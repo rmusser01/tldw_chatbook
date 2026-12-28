@@ -37,8 +37,8 @@ def ensure():
 workers=[threading.Thread(target=ensure,name=f'native-authority-{i}',daemon=True) for i in range(2)]
 def contend(context):
  assert raw.runtime_operation() is not None
- # A warm read skips the file lock since TASK-32804.1. Model the gap
- # between a config write invalidating and republishing its cache.
+ # A warm read skips the file lock since TASK-32804.1. Model the gap before a
+ # password change republishes; a plain save leaves none (TASK-50917).
  config._invalidate_config_caches()
  for worker in workers:worker.start()
  assert entered.wait(3),'native reader did not enter'
@@ -201,7 +201,8 @@ try:
    assert config._warm_config_cache_hit() is not None
    assert config.get_cli_setting('general','users_name')=='fixture'
   elif cache_state=='cold':
-   # A real write invalidates the ordinary cache before the guarded read.
+   # As after a password change or a failed load; a plain save keeps the cache
+   # warm (TASK-50917).
    config._invalidate_config_caches()
    assert config._warm_config_cache_hit() is None
   try:

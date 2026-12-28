@@ -544,8 +544,8 @@ def receive_console_visible_intent(
             and all(name in resident for name in ("general", "logging"))
             else resident
         )
-        if not isinstance(raw, Mapping):
-            return None
+        if not isinstance(raw, Mapping) or config.config_read_would_wait():
+            return None  # Mid-save: the ordinary dispatch waits for the new settings.
         preparation = capture_console_received_configuration_preparation(
             screen.app_instance, store, controller, session_id=session_id
         )

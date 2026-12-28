@@ -10,14 +10,25 @@ the real route; ``stock`` is the control. Each foreign case puts a callback on
 one object (or replaces a registered slot), which still declines.
 """
 
+import asyncio
 import copy
 import functools
+import threading
+import time
 from functools import partial
 from types import MethodType
 
 import pytest
 
-from Tests.UI.test_console_received_intent_feedback import _received_console_case
+from Tests.UI.test_console_received_intent_feedback import (
+    _SETTLE_SECONDS,
+    _assert_pressed_reply,
+    _install_received_wire_reply,
+    _received_console_case,
+    _send,
+    _until,
+)
+from Tests.UI.test_console_send_admission_off_pump import _record_notices
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -137,6 +148,64 @@ async def test_foreign_received_collaborator_is_refused(monkeypatch, foreign):
         assert not foreign_calls
         assert not case.runtime._turn_custody
         assert case.provider_calls == []
+
+
+async def test_a_send_pressed_while_a_save_reloads_the_config_is_sent(monkeypatch):
+    """TASK-50917: the received route leaves this Send to the ordinary dispatch.
+
+    That dispatch waits for the save. The received route would capture the
+    settings from before it, and the save's new generation would then refuse
+    the Send. It used to decline because a save emptied the running config.
+    """
+    from tldw_chatbook import config
+
+    async with _received_console_case(
+        monkeypatch, "save-reloads", durable=True
+    ) as case:
+        case.probe.release.set()
+        _install_received_wire_reply(monkeypatch, case)
+        notices = _record_notices(case.console)
+        replaced, met = threading.Event(), []
+
+        def routed():
+            # Only this Send sets either one, as it takes its route.
+            return bool(
+                case.console._hooks._send_in_progress or case.runtime._turn_custody
+            )
+
+        def hold_the_reload():
+            # Between the new file and the new settings. The hold ends by itself:
+            # a UI read that waits for this save must not hang the test.
+            replaced.set()
+            deadline = time.monotonic() + _SETTLE_SECONDS
+            while not routed() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            met.append(routed())
+
+        assert not routed()
+        save = asyncio.create_task(
+            asyncio.to_thread(
+                config.apply_settings_mutation_to_cli_config,
+                {"appearance": {"theme": "new-theme"}},
+                after_replace=hold_the_reload,
+            )
+        )
+        assert await _until(replaced.is_set, _SETTLE_SECONDS)
+        _send(case, "enter")
+        assert (await save).fully_applied
+        assert met == [True], "the Send never met the save"
+        assert await _until(
+            lambda: (
+                notices
+                or any(
+                    message.role.value == "assistant" and message.status == "complete"
+                    for message in case.store.messages_for_session(case.session.id)
+                )
+            ),
+            _SETTLE_SECONDS,
+        )
+        assert notices == []
+        _assert_pressed_reply(case)
 
 
 def test_own_methods_accepts_wrapped_class_methods_but_not_instance_overrides():

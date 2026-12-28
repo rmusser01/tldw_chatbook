@@ -45,6 +45,7 @@ def test_parse_failure_after_a_good_load_serves_last_known_good(tmp_path, monkey
 
     # AC#1: the last good config is served, NOT built-in defaults
     assert result.config["general"]["users_name"] == "Alice"
+    assert config_module._CONFIG_CACHE is None  # served, no longer installed
     # AC#3: the failure is recorded, naming the file
     failure = config_module.get_config_load_failure()
     assert failure is not None

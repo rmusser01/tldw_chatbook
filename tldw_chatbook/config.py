@@ -4617,7 +4617,8 @@ def _load_cli_config_bootstrap_unlocked(
     """Read, merge and install the CLI config; the caller holds the file lock.
 
     Args:
-        force_reload: Re-read even when the cache is warm. A file that does not
+        force_reload: Re-read even when the cache is warm. The installed config
+            stays until the new one is in (TASK-50917); a file that does not
             parse leaves config cold (TASK-36511, TASK-38949).
         external_edit: Re-read a warm cache because the file changed outside
             the app (TASK-34700). A file that does not parse is refused and the
@@ -4663,11 +4664,11 @@ def _load_cli_config_bootstrap_unlocked(
     # Raw-participant profile selection reads that cache: emptied, get_user_data_dir()
     # raised RecoveryRequired, Console failed to compose, and the app exited.
     keep_running = external_edit and warm
-    # TASK-26036: retain the last successfully loaded config for THIS path
-    # before clearing the cache, so a parse failure on a force-reload can
-    # serve it instead of reverting security-relevant settings to defaults.
+    # TASK-26036: retain the last successfully loaded config for THIS path,
+    # so a parse failure on a force-reload can serve it instead of reverting
+    # security-relevant settings to defaults.
     retained_good = copy.deepcopy(_CONFIG_CACHE) if warm and not keep_running else None
-    if not keep_running:
+    if not warm:
         _CONFIG_CACHE = None
         _CONFIG_CACHE_SOURCE = None
     # TASK-26040 (lane-7 review Minor): clear any prior schema conflict so a
@@ -4843,6 +4844,9 @@ def _load_cli_config_bootstrap_unlocked(
         # file) retires any previously recorded parse failure.
         _LAST_CONFIG_LOAD_FAILURE = None
         _CONFIG_FAILED_PARSE = None
+    elif not keep_running:  # Only now: until here the running config stays.
+        _CONFIG_CACHE = None
+        _CONFIG_CACHE_SOURCE = None
     # Log the keys of the configuration being returned to verify its structure
     logger.debug(
         f"load_cli_config_and_ensure_existence returning config with top-level keys: {[k for k in loaded_config if not str(k).startswith('legacy_')]}"
@@ -5238,20 +5242,10 @@ def _load_cli_config_bootstrap(
       re-check proves no install happened between the two cache reads, so
       the (cache, source) pair read here belongs to one single install and
       cannot be torn across two different installs.
-    * Writers store in the order: cache=None, source=None, <build>,
-      cache=new, source=path, all under `_config_file_lock`. In
-      `_load_cli_config_bootstrap_unlocked` and
-      `_invalidate_config_caches` the pre-clear is explicit; for
-      `_install_bootstrap_cache_from_raw` the coupling is IMPLICIT -- it
-      does no pre-clear itself, and the invariant holds only because
-      every `raw_config` it receives comes from
-      `_write_raw_cli_config_unlocked`, whose `_invalidate_config_caches()`
-      call performed the cache=None/source=None stores moments earlier
-      under the same lock. An external edit's re-read (TASK-34700 review r2)
-      skips the pre-clear, but it installs for the same path, so every
-      (cache, source) pair a reader can see is one install's. Combined with
-      the identity re-check, a hit therefore returns the config that IS the
-      currently installed cache for the caller's path.
+    * Writers store cache=new, then source=path, under `_config_file_lock`, after
+      a config of ANOTHER path was dropped (`_publish_runtime_config_unlocked`
+      says by whom). So every (cache, source) pair a reader can see is one path's,
+      and a hit returns the config that IS installed for the caller's path.
     * The `_CONFIG_GENERATION` sandwich (read, ..., re-read) is the
       double-check the task's AC names, but it is NOT what makes the read
       sound -- the identity re-check above carries the soundness on its
@@ -5260,9 +5254,9 @@ def _load_cli_config_bootstrap(
       guarantee intact). The generation term adds conservatism only: when
       a publication lands between the two generation reads, the reader
       declines the hit and re-validates through the locked path instead.
-    * A write's invalidate window (cache=None between file replace and
-      republish) makes readers MISS and serialize through the lock below,
-      which is the pre-existing behavior for every miss.
+    * A read that overlaps a write or a forced reload may return the config
+      from before it. Only a failure or a password change empties the cache:
+      lock-free code takes an empty one for a missing profile (TASK-50917).
 
     The fast path deliberately returns the SAME shared mutable dict the
     locked cache-hit path has always returned (no defensive copy) -- the
@@ -5333,14 +5327,19 @@ def _read_raw_cli_config_unlocked(config_path: Path) -> Dict[str, Any]:
     return loaded
 
 
-def _invalidate_config_caches() -> None:
-    """Drop config/settings caches after a successful whole-file write."""
+def _invalidate_config_caches(*, keep_config_of: Path | None = None) -> None:
+    """Drop config/settings caches after a successful whole-file write.
+
+    The config of `keep_config_of` stays: the caller, still under the lock,
+    installs the next one or calls this again without it.
+    """
 
     global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE
     global _SETTINGS_CACHE, _SETTINGS_CACHE_SOURCE
 
-    _CONFIG_CACHE = None
-    _CONFIG_CACHE_SOURCE = None
+    if keep_config_of is None or _CONFIG_CACHE_SOURCE != keep_config_of:
+        _CONFIG_CACHE = None
+        _CONFIG_CACHE_SOURCE = None
     _SETTINGS_CACHE = None
     _SETTINGS_CACHE_SOURCE = None
 
@@ -5450,7 +5449,7 @@ def _commit_serialized_cli_config_unlocked(
             target_precondition=precondition,
         )
     _report_config_path_posture(result)
-    _invalidate_config_caches()
+    _invalidate_config_caches(keep_config_of=config_path)
 
 
 def _install_bootstrap_cache_from_raw(
@@ -5495,13 +5494,8 @@ def _install_bootstrap_cache_from_raw(
     loaded_config = decryption.config
     # Same store order as `_load_cli_config_bootstrap_unlocked` (cache, then
     # source); the fast path's identity re-check makes either order safe --
-    # see `_load_cli_config_bootstrap`. NOTE an implicit coupling: this
-    # function performs no cache=None/source=None pre-clear of its own; the
-    # documented writer store order holds only because every caller's
-    # `raw_config` comes from `_write_raw_cli_config_unlocked`, whose
-    # `_invalidate_config_caches()` did that pre-clear moments earlier under
-    # the same lock. A new caller sourcing `raw_config` elsewhere must
-    # preserve that ordering.
+    # see `_load_cli_config_bootstrap`. NOTE: a config of another path must be
+    # gone by now; `_publish_runtime_config_unlocked` says who drops it.
     _CONFIG_CACHE = loaded_config
     _CONFIG_CACHE_SOURCE = config_path
     _CONFIG_CACHE_INSTALLS = next(_CONFIG_CACHE_INSTALL_NUMBERS)
@@ -5605,7 +5599,9 @@ def _publish_runtime_config_unlocked(
             without re-reading the file, and the settings rebuild reuses
             that just-primed cache (`reload_bootstrap=False`) -- TASK-21124
             takes one write from four TOML parses to two (the inherent
-            read-modify-write read plus the TASK-13157 verify parse).
+            read-modify-write read plus the TASK-13157 verify parse). First
+            drop a config of another path, as a write does, under the same lock:
+            `_invalidate_config_caches(keep_config_of=config_path)`.
         config_path: TASK-21235: the path the caller's read/write used, so
             the bootstrap cache is published under the path its data was
             actually read from even if ``TLDW_CONFIG_PATH`` flips mid-write.
@@ -6552,6 +6548,7 @@ def replace_revisioned_settings_section_to_cli_config(
                 raw_config=raw_written, config_path=config_path
             )
         except Exception as error:
+            _invalidate_config_caches()
             logger.error(
                 "Revisioned configuration replacement failed "
                 "(phase=cache_reload, section={}, error_type={}).",
@@ -6951,7 +6948,7 @@ def _apply_literal_settings_transaction_locked(
                 return LiteralConfigMutationResult(False, False, None, "before_replace")
             logger.success(f"Successfully replaced settings file at {config_path}")
         else:
-            _invalidate_config_caches()
+            _invalidate_config_caches(keep_config_of=config_path)
             raw_written = config_data
 
         if after_replace is not None:
@@ -6963,6 +6960,8 @@ def _apply_literal_settings_transaction_locked(
                     "(phase=after_replace_callback, error_type={}).",
                     type(error).__name__,
                 )
+                # Nothing installs the new config now: the next read does.
+                _invalidate_config_caches()
                 return LiteralConfigMutationResult(changed, False, None, "cache_reload")
 
         try:
@@ -6973,6 +6972,7 @@ def _apply_literal_settings_transaction_locked(
             )
             settings_view = _current_settings_view()
         except Exception as error:
+            _invalidate_config_caches()
             logger.error(
                 "Configuration mutation failed "
                 "(phase=cache_reload, config_path={}, error_type={}).",
@@ -7162,7 +7162,7 @@ def refresh_runtime_config_from_cli_config() -> LiteralConfigMutationResult:
     try:
         with _config_write_lock(config_path):
             raw = _read_raw_cli_config_unlocked(config_path)
-            _invalidate_config_caches()
+            _invalidate_config_caches(keep_config_of=config_path)
             _publish_runtime_config_unlocked(raw_config=raw, config_path=config_path)
             return LiteralConfigMutationResult(
                 False,
