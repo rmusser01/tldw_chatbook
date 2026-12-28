@@ -674,11 +674,16 @@ def acknowledge_console_transcript(
     gate: tuple | None,
 ) -> None:
     """Acknowledge exact mounted receipts once their projection is published."""
+    runtime_accessor = getattr(screen, "_console_runtime", None)
+    runtime = runtime_accessor() if callable(runtime_accessor) else None
+    # ADR-385 Rule 3: while the Textual host is hidden behind an external shell,
+    # nothing counts as seen -- skip acknowledging receipts AND leave the sync
+    # markers untouched so the first visible pass after resume acknowledges them.
+    if runtime is not None and bool(getattr(runtime, "host_presentation_hidden", False)):
+        return
     rendered = screen._rendered_console_terminal_receipts(
         transcript, messages, conversation_id=conversation_id
     )
-    runtime_accessor = getattr(screen, "_console_runtime", None)
-    runtime = runtime_accessor() if callable(runtime_accessor) else None
     acknowledge = getattr(runtime, "acknowledge_rendered_terminal_receipts", None)
     if rendered and callable(acknowledge):
         acknowledge(
