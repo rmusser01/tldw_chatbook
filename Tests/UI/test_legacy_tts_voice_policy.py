@@ -24,6 +24,9 @@ from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
     SpeechTTSSettingsPanel,
 )
 
+# As in test_kokoro_playground_generation.py (TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _legacy_state(provider="kokoro", voice_mode="exact"):
     return load_global_speech_tts_state(
