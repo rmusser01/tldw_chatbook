@@ -64,7 +64,7 @@ from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 pytestmark = pytest.mark.bootstrap_profile
 
 # Only a hang guard, for a loaded machine too; no test asserts a speed.
-_STEP_SECONDS = 30
+_STEP_SECONDS = 60
 
 
 @dataclass
@@ -319,7 +319,7 @@ async def _wait_for_paint_and_read(screen, marks_service, mark, content) -> None
 async def _reach(barrier, task) -> None:
     """Wait for a point inside the turn; a turn that ends before it says why."""
     await _settle(lambda: barrier.is_set() or task.done(), _STEP_SECONDS)
-    assert barrier.is_set(), task.result() if task.done() else "the turn hangs"
+    assert barrier.is_set(), task.result() if task.done() else "not reached yet"
 
 
 def _unique_terminal_rows(store, session_id: str, content: str):

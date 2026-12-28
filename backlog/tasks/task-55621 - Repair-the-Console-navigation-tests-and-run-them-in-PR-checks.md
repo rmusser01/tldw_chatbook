@@ -75,7 +75,7 @@ The review found a second order with the same result: any paint threw away a rea
 **The stand-in bridge.** The tests replaced the Console's agent bridge with a small object. Since 11d71e5db5 the bridge also prepares each turn's sources, and only the real class is accepted. With the stand-in no agent turn finished, the next send was refused, and the app waited for the turn at exit. That was the hang, and it hid the first error. The tests now use the real bridge and replace only `run_reply`.
 
 **Also changed in the test**
-- The time limits of 3 to 10 seconds are one hang guard of 30 seconds. No test asserts a speed.
+- The time limits of 3 to 10 seconds are one hang guard of 60 seconds. No test asserts a speed. With slow running forced on a busy Mac, single steps took 22 to 53 seconds, and every one was reached.
 - After coming back, the tests wait until the reply is painted and marked as read before they check it. Both happen on background workers.
 - A test turn now starts the Console's refresh timer, as a real send does. Without it, the check that a hidden Console stops refreshing could not fail.
 - The tests that count work on a hidden Console start counting once it has gone quiet. A paint that was running when the user left ends on the hidden screen, and it can start one reload of the conversation list and one follow-up worker. Each runs once. A Console that never goes quiet fails the test, and so does any later work. A failure names who searched the screen.
