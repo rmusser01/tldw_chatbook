@@ -29,8 +29,9 @@ references:
 - [ ] #1 All 16 cases pass on a branch from the current `dev`
 - [ ] #2 The notes say for each case whether the test or the product was wrong, and why
 - [ ] #3 A Console the user has left does not search its own screen when a turn starts or finishes
-- [ ] #4 No assertion is dropped or loosened, and each repaired test still fails when what it protects is broken
-- [ ] #5 PRs that change UI code or this file run all 16 cases
+- [ ] #4 A reply the user can see does not stay marked as unread
+- [ ] #5 No assertion is dropped or loosened, and each repaired test still fails when what it protects is broken
+- [ ] #6 PRs that change UI code or this file run the whole file
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,9 +51,10 @@ references:
 
 | Case | Wrong side | Why |
 | --- | --- | --- |
-| `both_outer_navigation_races[before_task-ordinary]` | product | see "The product fault" |
+| `both_outer_navigation_races[before_task-ordinary]` | product | see "Product fault 1" |
 | `both_outer_navigation_races[before_task-main_agent]` | product and test | the same, and the stand-in bridge |
-| `both_outer_navigation_races[during_stream-main_agent]`, `agent_interior_work` (4), `terminal_row_and_receipt` | test | stand-in bridge |
+| `terminal_row_and_receipt` | product and test | see "Product fault 2", and the stand-in bridge |
+| `both_outer_navigation_races[during_stream-main_agent]`, `agent_interior_work` (4) | test | stand-in bridge |
 | `async_interior_phase[async_preparation]` | test | it held `_capture_rag_context`, but a sent turn has used `_capture_frozen_rag_context` since TASK-33940.4 |
 | `hidden_completion` | test | it read the previous chat's transcript, which stays mounted but hidden |
 | the other 5 | test | only the general causes below |
@@ -62,7 +64,13 @@ General causes, all in the test:
 - They sent turns past the prepared capture that the Console has required since 11d71e5db5.
 - They expected leaving the Console to detach its screen, and coming back to build a new one. The route now keeps the screen (TASK-31520). The tests ask `has_answerable_view()` instead, and get a new screen through a changed runtime identity (TASK-39161).
 
-**The product fault.** When a turn starts, the archive recovery feature prepares its controls on the Console and checks that the user can answer them. It did this on a hidden Console too, which cost 9 or 10 searches of a screen nobody sees. Those controls could never count, because the check already required the screen to be the current one. `ConsoleArchiveRecoveryView` now asks the cheap questions first and searches only on the current screen. One edge: if the turn starts while the Console is hidden and the user comes back within that same moment, this one turn does not get the recovery tool. It gets no wrong permission.
+**Product fault 1: a hidden Console searched its own screen.** When a turn starts, the archive recovery feature prepares its controls on the Console and checks that the user can answer them. It did this on a hidden Console too, which cost 9 or 10 searches of a screen nobody sees. Those controls could never count, because the check already required the screen to be the current one. `ConsoleArchiveRecoveryView` now asks the cheap questions first and searches only on the current screen. One edge: if the turn starts on a hidden Console that never showed these controls, and the user comes back before the turn is admitted (evidence search, provider check and tool connection come first, so this can take seconds), this one turn does not get the recovery tool. It gets no wrong permission.
+
+**Product fault 2: a reply on screen stayed unread.** A finished turn gets an "unread" mark, and painting the reply clears it. The Console can paint the reply shortly before the database writes the mark. The runtime notices this and asks the visible Console for another paint. But the text had not changed, so the Console skipped that paint, and nothing cleared the mark. The chat stayed unread while the user looked at the reply. After the repair of the bridge the case failed in 13 of 30 repeats, each time because the mark stayed. `request_transcript_sync` now forces the paint. The runtime is its only caller, and it calls only when it finds such a mark.
+
+The review found a second order with the same result: any paint threw away a read of the marks that was under way, also when that paint had nothing to clear, and nobody read again. `acknowledge_rendered_terminal_receipts` now returns first when there is nothing to clear.
+
+**Product fault 3: a Console the user had left still redrew itself on late requests.** A background read of the character context asks for a control bar refresh 0.2 seconds later. If the user left in between, the hidden Console ran it, with 35 to 42 searches. The refresh now waits for the return, which already replays it. In the same way, a late request for a paint no longer starts the refresh timer of a hidden Console, and a paint that ends after the user left no longer marks a reply as read that nobody saw.
 
 **The stand-in bridge.** The tests replaced the Console's agent bridge with a small object. Since 11d71e5db5 the bridge also prepares each turn's sources, and only the real class is accepted. With the stand-in no agent turn finished, the next send was refused, and the app waited for the turn at exit. That was the hang, and it hid the first error. The tests now use the real bridge and replace only `run_reply`.
 
@@ -70,13 +78,18 @@ General causes, all in the test:
 - The time limits of 3 to 10 seconds are one hang guard of 30 seconds. No test asserts a speed.
 - After coming back, the tests wait until the reply is painted and marked as read before they check it. Both happen on background workers.
 - A test turn now starts the Console's refresh timer, as a real send does. Without it, the check that a hidden Console stops refreshing could not fail.
+- The tests that count work on a hidden Console start counting once it has gone quiet. A paint that was running when the user left ends on the hidden screen, and it can start one reload of the conversation list and one follow-up worker. Each runs once. A Console that never goes quiet fails the test, and so does any later work. A failure names who searched the screen.
+- A turn that ends before the point a test waits for now fails with the turn's result, not with a bare timeout.
+- `return_during_live_turn` also checks that the text appears while the turn still runs. The second fix would otherwise hide a returned Console that no longer refreshes.
 
 **Evidence** (2026-12-28, on dev fa318394fb)
-- All 16 cases pass, in two full runs.
-- Nine tests before and after. Every assertion is kept, two are new.
-- Seven throw-away copies, each with one thing broken. Every one made the tests fail that protect it: the old search order, leaving cancels the turn, no repaint after coming back, an old screen may detach its successor, no refresh for a returned Console, a background approval is not announced, a hidden Console goes on refreshing.
+- EVIDENCE_RUNS
+- No assertion is dropped. Six checks for `runtime.view is None` now ask `has_answerable_view()`, because the route keeps the screen. One check reads only the transcripts on display. Three assertions in existing tests are new.
+- Three tests are new, one for each order in which a mark stayed or went wrongly, and one for late requests to a hidden Console. All three fail without the fixes.
+- `terminal_row_and_receipt` passed 15 of 15 repeats with the second fix. The log shows that the paint came before the mark was read in 10 of them.
+- Eight throw-away copies, each with one thing broken. Each made the tests fail that protect it: the old search order, leaving cancels the turn, no repaint after coming back, an old screen may detach its successor, no refresh for a returned Console, a background approval is not announced, a hidden Console goes on refreshing, a late request starts a hidden Console's refresh timer.
 - `test_console_archive_recovery_cards.py`, `test_console_archive_recovery_dispatch.py`, `test_console_archive_recovery_followup.py` and `test_console_runtime_ownership.py` pass.
-- `test_console_archive_recovery_flow.py`: 42 of 43 passed. In `test_restore_as_requires_fresh_final_name_confirmation` the click on Save in the rename window missed once on a busy machine. That test passes 8 of 8 times with the old and with the new product file.
+- `test_console_archive_recovery_flow.py`: 42 of 43 passed. In `test_restore_as_requires_fresh_final_name_confirmation` the click on Save in the rename window missed once on a busy machine. It is not this change: with slow running forced, the test fails 3 of 6 times with the old product file and 1 of 6 with the new one.
 
 **PR checks.** `scripts/ui_pr_gate_census.txt` names the whole file instead of one test. The number of entries stays 3490.
 

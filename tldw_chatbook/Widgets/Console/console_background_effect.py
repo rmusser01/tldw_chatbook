@@ -673,14 +673,17 @@ def acknowledge_console_transcript(
     refresh_key: tuple,
     gate: tuple | None,
 ) -> None:
-    """Acknowledge exact mounted receipts once their projection is published."""
+    """Acknowledge exact mounted receipts once their projection is published.
+
+    A paint can end after the user left: nobody saw it, so it clears no mark.
+    """
     rendered = screen._rendered_console_terminal_receipts(
         transcript, messages, conversation_id=conversation_id
     )
     runtime_accessor = getattr(screen, "_console_runtime", None)
     runtime = runtime_accessor() if callable(runtime_accessor) else None
     acknowledge = getattr(runtime, "acknowledge_rendered_terminal_receipts", None)
-    if rendered and callable(acknowledge):
+    if rendered and callable(acknowledge) and getattr(screen, "is_current", True):
         acknowledge(
             rendered,
             view=screen,

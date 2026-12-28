@@ -556,7 +556,10 @@ def request_transcript_sync(screen: Any) -> None:
     The runtime asks because a visible reply is still marked unread. The reply
     may be painted already: a turn's commit can write the mark after the paint.
     Only a repaint clears the mark, so an unchanged transcript repaints too.
+    A user who left meanwhile sees no paint; the runtime asks again on return.
     """
+    if not screen.is_current:
+        return
     screen._last_native_transcript_refresh_key = None
     screen._console_transcript_sync_token = None  # past TASK-34958's gate
     screen._start_console_transcript_sync_timer()

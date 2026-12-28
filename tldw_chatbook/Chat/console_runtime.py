@@ -1975,6 +1975,16 @@ class ConsoleRuntime:
         acknowledge = getattr(service, "acknowledge_console_unseen", None)
         if not callable(acknowledge):
             return ()
+        with self._attention_lock:
+            known = self._last_known_terminal_marks
+        if known is not None:
+            rendered = tuple(
+                pair
+                for pair in rendered
+                if pair in known or pair not in self._acknowledged_receipt_pairs
+            )
+            if not rendered:
+                return ()  # Nothing to clear: a mark read under way stays valid.
         self._reserve_attention_revision()
         with self._attention_operation_lock:
             attached_view = self.view
@@ -1990,19 +2000,10 @@ class ConsoleRuntime:
                 return ()
             acknowledged: list[str] = []
             removed_pairs: set[tuple[str, str]] = set()
-            with self._attention_lock:
-                known = self._last_known_terminal_marks
-            known_marks = None if known is None else frozenset(known)
             for conversation_id, receipt_id in rendered:
                 if not conversation_id or not receipt_id:
                     continue
                 pair = (conversation_id, receipt_id)
-                if (
-                    known_marks is not None
-                    and pair not in known_marks
-                    and pair in self._acknowledged_receipt_pairs
-                ):
-                    continue
                 try:
                     removed = acknowledge(conversation_id, receipt_id) is True
                 except Exception as exc:  # noqa: BLE001 -- mark remains retryable
