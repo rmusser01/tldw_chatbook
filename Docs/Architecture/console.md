@@ -154,7 +154,12 @@ fresh layout. Foreground reconciliation and unmount cleanup retain their existin
 They wait the same way while updates are held (`App.batch_update`, TASK-47241):
 Textual then runs after-refresh callbacks at idle without any layout, so an immediate
 retry repeated forever. Textual also lays nothing out when a hold ends; the retry runs
-after whatever next refreshes the screen.
+after whatever next refreshes the screen. A waiting section stays scheduled, and the
+right rail's outer pass follows its sections, so the rail waits for the same layout
+(`ConsoleBoundedSection.reconcile_waits_for_layout`, TASK-55037).
+`Tests/ProductionApp/test_hidden_host_routes.py --run-slow` enters every route while
+updates are held, resizes it, and fails if any callback keeps asking to run again
+(ADR-385 rule 3).
 
 CSS application retains upstream Textual style resolution. A bounded 1024-entry
 candidate LRU uses live subject/ancestor names and the parsed rules-map identity;

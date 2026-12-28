@@ -3144,3 +3144,77 @@ async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
             stable_polls=3,
         )
         assert 0 < sum(held_runs) <= 60, f"{sum(held_runs)} wait runs during the hold"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ("shown", "removed"))
+async def test_the_rail_waits_with_a_section_that_waits_for_a_layout(
+    monkeypatch, ending
+):
+    """TASK-55037: while updates are held the rail does not re-queue itself.
+
+    A section that waits for a layout (TASK-47241) stays scheduled until one
+    comes, and held updates lay nothing out. The rail asked again after every
+    refresh while any section was scheduled: about 1,200 passes and one core a
+    second, for as long as the hold lasted.
+    """
+    from tldw_chatbook.UI.Console_Modules.right_rail import ConsoleInspectorRail
+
+    passes: list[int] = []
+    run = ConsoleInspectorRail._run_scheduled_outer_reconcile
+
+    def counted(rail) -> None:
+        passes.append(1)
+        run(rail)
+
+    monkeypatch.setattr(ConsoleInspectorRail, "_run_scheduled_outer_reconcile", counted)
+    async with make_console_pilot(size=(160, 70)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=CAPPED_TRAY_ROWS, open_rail=True
+        )
+        rail = screen.query_one(ConsoleInspectorRail)
+        section = screen.query_one(
+            "#console-bounded-section-sources", ConsoleBoundedSection
+        )
+        await _wait_reveal(
+            pilot,
+            lambda: (
+                not rail._outer_reconcile_scheduled
+                and not section._reconcile_scheduled
+                and section.viewport.content_region.height > 2
+            ),
+            description="the open rail to settle",
+            stable_polls=3,
+        )
+        laid_out = section.viewport.content_region.height
+        owner_passes = rail._outer_owner_reconcile_count
+        passes.clear()
+
+        app._begin_batch()
+        try:
+            section.set_allocation(laid_out - 2)
+            rail.request_outer_reconcile()
+            for _ in range(10):
+                # Not `pilot.pause`, which forces a layout. 20 ms, because
+                # Windows runs a shorter timer at once.
+                await asyncio.sleep(0.02)
+            assert len(passes) <= 3, f"{len(passes)} passes while updates were held"
+            assert section.reconcile_waits_for_layout
+            assert rail._outer_reconcile_scheduled
+            if ending == "removed":
+                await rail.remove()
+                assert rail not in screen.screen_layout_refresh_signal._subscriptions
+        finally:
+            app._end_batch()
+            app.refresh(layout=True)
+        if ending == "shown":
+            await _wait_reveal(
+                pilot,
+                lambda: (
+                    not rail._outer_reconcile_scheduled
+                    and section.viewport.content_region.height == laid_out - 2
+                ),
+                description="the rail to settle after the hold",
+            )
+            assert rail._outer_owner_reconcile_count > owner_passes

@@ -235,6 +235,16 @@ class ConsoleBoundedSection(Vertical):
         return self._viewport
 
     @property
+    def reconcile_waits_for_layout(self) -> bool:
+        """Whether the scheduled pass runs only after this screen's next layout.
+
+        An owner that follows this section must then wait for that layout too:
+        asking again after every refresh would repeat without end (TASK-55037).
+        """
+
+        return self._reconcile_layout_signal is not None
+
+    @property
     def native_scroll_owner(self) -> ScrollView | None:
         """The direct native scroll owner, or ``None`` in legacy wrapper mode."""
 

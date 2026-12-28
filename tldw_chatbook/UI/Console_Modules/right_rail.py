@@ -72,6 +72,8 @@ from textual.dom import NoScreen
 from textual.events import DescendantBlur, DescendantFocus, Key, MouseDown, Resize
 from textual.geometry import Size
 from textual.message import Message
+from textual.screen import Screen
+from textual.signal import Signal
 from textual.widget import Widget
 from textual.widgets import Button, Input, Static, TextArea
 
@@ -645,6 +647,7 @@ class ConsoleInspectorRail(Vertical):
         self._outer_reconcile_dirty = False
         self._outer_reconcile_owner_demand = False
         self._outer_owner_reconcile_count = 0
+        self._outer_layout_signal: Signal[Screen] | None = None
         self._on_viewport_resize = on_viewport_resize
         self._library_activity_focus_pending = False
         #: (P1-C final fix round, M2) ``screen.focused`` when the activity
@@ -1022,6 +1025,48 @@ class ConsoleInspectorRail(Vertical):
         self._outer_reconcile_scheduled = False
         self._outer_reconcile_dirty = False
         self._outer_reconcile_owner_demand = False
+        self._stop_waiting_for_layout()
+
+    def _stop_waiting_for_layout(self) -> None:
+        if self._outer_layout_signal is not None:
+            self._outer_layout_signal.unsubscribe(self)
+            self._outer_layout_signal = None
+
+    def _wait_for_sections(self) -> bool:
+        """Run the outer pass again later if a section has yet to settle.
+
+        A section that waits for a layout stays scheduled until one comes. While
+        updates are held (``App.batch_update``) none does, yet Textual keeps
+        running after-refresh callbacks, so the rail waits for the same layout
+        instead of asking again after every refresh (TASK-55037). The outer pass
+        stays scheduled throughout, as ``_outer_layout_settling`` expects.
+
+        Returns:
+            ``True`` when the outer pass was put off.
+        """
+
+        pending = [
+            section
+            for section in self.query(ConsoleBoundedSection)
+            if section._reconcile_scheduled
+        ]
+        if not pending:
+            return False
+        if not any(section.reconcile_waits_for_layout for section in pending):
+            self.call_after_refresh(self._run_scheduled_outer_reconcile)
+        elif self._outer_layout_signal is None:
+            signal = self.screen.screen_layout_refresh_signal
+            signal.subscribe(self, self._outer_reconcile_after_layout, immediate=True)
+            self._outer_layout_signal = signal
+        return True
+
+    def _outer_reconcile_after_layout(self, _screen: Screen) -> None:
+        """Queue the put-off outer pass now that geometry is fresh."""
+
+        if self._outer_layout_signal is None:
+            return
+        self._stop_waiting_for_layout()
+        self.call_after_refresh(self._run_scheduled_outer_reconcile)
 
     def _run_scheduled_outer_reconcile(self) -> None:
         """Reconcile the outer fold only after every local body has settled."""
@@ -1029,11 +1074,7 @@ class ConsoleInspectorRail(Vertical):
         if not self.is_mounted or not self.is_attached or self._pruning:
             self._clear_outer_reconcile_state()
             return
-        if any(
-            section._reconcile_scheduled
-            for section in self.query(ConsoleBoundedSection)
-        ):
-            self.call_after_refresh(self._run_scheduled_outer_reconcile)
+        if self._wait_for_sections():
             return
         # A local pass may have changed a fixed-height owner in this refresh.
         # Let Textual commit that physical geometry before measuring the outer
@@ -1051,11 +1092,7 @@ class ConsoleInspectorRail(Vertical):
         if not self.is_mounted or not self.is_attached or self._pruning:
             self._clear_outer_reconcile_state()
             return
-        if any(
-            section._reconcile_scheduled
-            for section in self.query(ConsoleBoundedSection)
-        ):
-            self.call_after_refresh(self._run_scheduled_outer_reconcile)
+        if self._wait_for_sections():
             return
         if self._outer_reconcile_dirty:
             self._outer_reconcile_dirty = False
