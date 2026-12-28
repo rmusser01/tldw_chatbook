@@ -1606,6 +1606,11 @@ class ConsoleContextReadSnapshot:
 
     Presentation callers outside the general refresh (spend and credentials)
     share this memo too. Live controller action/dispatch reads never use it.
+
+    The store's display token is not part of the memo's key (TASK-46217): a
+    change it alone saw keeps the value last read for this chat and is read
+    again, at once or, while the run poll's ticks keep asking about the
+    viewed chat, when the memo is due.
     """
 
     def __init__(
@@ -1624,12 +1629,16 @@ class ConsoleContextReadSnapshot:
         self.task = None
         self.key = None
         self.value = None
+        #: The store's display token ``value`` was read at (TASK-46217).
+        self.display = None
         self.at = 0.0
         self.unpublished = False
         self.max_age = max_age
         self.schedule = schedule
         self.refresh = refresh
         self.pending_key = None
+        #: The display token the pending read was asked for (TASK-46217).
+        self.pending_display = None
         self.lock = asyncio.Lock()
 
     @classmethod
@@ -1725,11 +1734,31 @@ class ConsoleContextReadSnapshot:
         except (AttributeError, KeyError, StopIteration):
             return None
 
-    def _cache_key(self, controller: Any, session_id: str) -> tuple | None:
+    def _memo(self, controller: Any, session_id: str) -> tuple[tuple | None, Any]:
+        """Return the memo's key and, apart from it, the display token.
+
+        TASK-46217: every streamed chunk moves the display token, and a chunk
+        cannot change policy (it changes memory only while a message inside a
+        memory's covered prefix is regenerated). So the key is ``_key``
+        without that token, and names the messages on the chat's path: a
+        message that joins or leaves it with no payload change (a rolled-back
+        append) is still a changed owner. What only the token then sees is a
+        change inside a message already on the path: streamed text, usage and
+        thinking mostly, and also a reset stream, a status or persisted id
+        rewritten in place, and a tool marker.
+        """
         owner = self._key(controller, session_id)
+        if owner is None:
+            return None, None
+        path = getattr(controller.store, "active_path_message_ids", None)
+        try:
+            ids = tuple(path(session_id)) if callable(path) else None
+        except KeyError:
+            return None, None
+        key, display = (*owner[1:], ids), owner[0]
         projection = self.config_projection
-        if owner is None or projection is None:
-            return owner
+        if projection is None:
+            return key, display
         if (
             not _same_readiness_key(projection.key, projection._key())
             or projection.value is None
@@ -1737,8 +1766,37 @@ class ConsoleContextReadSnapshot:
             is not controller.store
             or projection.key[5] != session_id
         ):
-            return None
-        return (*owner, projection.context_policy)
+            return None, None
+        return (*key, projection.context_policy), display
+
+    def _cache_key(self, controller: Any, session_id: str) -> tuple | None:
+        return self._memo(controller, session_id)[0]
+
+    def _left_to_the_run_poll(self, controller: Any, session_id: str) -> bool:
+        """Leave a change only the display token saw to the run poll's ticks.
+
+        While the poll ticks with live work it calls ``inputs`` for the
+        viewed chat again and again, so such a change can wait for the memo's
+        age limit: a later tick finds the memo due and re-reads it. Asking
+        the poll, as its starters do, keeps the tick that waited from being
+        its last (TASK-34789's rule); the tick after it still has live work
+        or re-reads at once. With no poll, no live work, another chat or
+        another controller, nothing promises another call and nothing waits.
+        """
+        screen = self.screen
+        needed = getattr(screen, "_console_transcript_poll_needed", None)
+        ask = getattr(screen, "_start_console_transcript_sync_timer", None)
+        if (
+            getattr(screen, "_console_transcript_sync_timer", None) is None
+            or getattr(screen, "_console_chat_controller", None) is not controller
+            or getattr(controller.store, "active_session_id", None) != session_id
+            or not callable(needed)
+            or not callable(ask)
+            or not needed()
+        ):
+            return False
+        ask()
+        return True
 
     async def warm(
         self,
@@ -1770,18 +1828,19 @@ class ConsoleContextReadSnapshot:
             )
             if not ready:
                 return False
-        key = self._cache_key(controller, session_id)
+        key, display = self._memo(controller, session_id)
         if key is None:
             return False
         if (
-            key is not None
-            and key == self.key
+            key == self.key
             and self.value is not None
+            and display == self.display
             and time.monotonic() - self.at < self.max_age
         ):
             return True
         if key != self.key:
             self.key = self.value = None
+        held = self.value
         read = getattr(controller, "context_control_presentation_inputs", None)
         if not callable(read):
             return False
@@ -1793,18 +1852,41 @@ class ConsoleContextReadSnapshot:
             else:
                 value = await read(session_id)
         except Exception:  # noqa: BLE001 - the existing live reader owns error policy.
+            if display != self.display:
+                # The store moved since ``held`` was read and the read that
+                # would confirm it failed: no value, as before TASK-46217.
+                self.key = self.value = None
             return False
-        now = self._cache_key(controller, session_id)
-        if now is None or key[1:] != now[1:]:
+        now, repainted_to = self._memo(controller, session_id)
+        if now is None or key != now:
             return False
-        if repainted := key[0] != now[0]:
+        if repainted_to != display:
             # TASK-48907: a streamed chunk or a sync's refresh repaints the chat
             # under most reads. The user's own open keeps the read, due again at
-            # once; passive display readers refuse it and ask again.
-            if retry_busy_if_current is None or not retry_busy_if_current():
+            # once; passive display readers take no new value from it and ask
+            # again: the memo's token stays behind the store's.
+            if retry_busy_if_current is not None and retry_busy_if_current():
+                self.key, self.value, self.display = key, value, display
+                self.at = float("-inf")
+                self.unpublished = True
+                return True
+            if held is None or value != held:
+                if held is not None:
+                    # TASK-46217: it disagrees with the value held across the
+                    # display change, so that value goes too.
+                    self.key = self.value = None
                 return False
-        self.key, self.value = now, value
-        self.at = float("-inf") if repainted else time.monotonic()
+            # TASK-46217: it agrees with the value held, which stays, due again
+            # at the age limit. A read of a chat whose memory may apply folds the
+            # text streamed since the last fold, which repaints under it;
+            # refusing this one too would re-read on every poll tick while such
+            # a reply streams.
+            self.key, self.value, self.display = key, value, display
+            self.at = time.monotonic()
+            self.unpublished = True
+            return True
+        self.key, self.value, self.display = key, value, display
+        self.at = time.monotonic()
         self.unpublished = True
         return True
 
@@ -1812,23 +1894,41 @@ class ConsoleContextReadSnapshot:
         """Read cheap UI state, scheduling finite work for cold/expired owners."""
         if self.config_projection is not None:
             self.config_projection.run(lambda: None)
-        key = self._cache_key(controller, session_id)
+        key, display = self._memo(controller, session_id)
         read = getattr(controller, "context_control_presentation_inputs", None)
         if not callable(read) and not self._closed(controller):
             return controller.context_control_inputs(session_id)
         current = key is not None and self.key == key and self.value is not None
-        if (not current or time.monotonic() - self.at >= self.max_age) and (
-            self.schedule is not None and key is not None and (self.pending_key != key)
+        # TASK-46217: a change only the display token saw is never skipped.
+        # It is read at once unless the run poll will ask again; then it
+        # waits for the age limit.
+        at_once = (
+            current
+            and display != self.display
+            and not self._left_to_the_run_poll(controller, session_id)
+        )
+        due = not current or at_once or time.monotonic() - self.at >= self.max_age
+        if (
+            due
+            and self.schedule is not None
+            and key is not None
+            and (
+                self.pending_key != key
+                # A read pending for an earlier token may have been taken
+                # before this one moved.
+                or (at_once and self.pending_display != display)
+            )
         ):
-            self.pending_key = key
+            self.pending_key, self.pending_display = key, display
             self.schedule(
                 self._refresh(controller, session_id, key),
                 exclusive=False,
                 group="console-context-presentation",
             )
         if current:
-            # Expiry keeps the last rendered presentation for this exact owner
-            # until its finite refresh publishes. It is never send authority.
+            # Expiry, or a moved display token, keeps the last rendered
+            # presentation for this exact owner until its finite refresh
+            # publishes. It is never send authority.
             return self.value
         owner = next(
             (item for item in controller.store.sessions() if item.id == session_id),
@@ -1839,24 +1939,38 @@ class ConsoleContextReadSnapshot:
         return owner.context_policy_overrides, None, None
 
     async def _refresh(self, controller: Any, session_id: str, key: tuple) -> None:
-        previous = self.key, self.value
+        previous = entered = self.key, self.value
         try:
             async with self.lock:
+                entered = self.key, self.value
                 published = key == self._cache_key(
                     controller, session_id
                 ) and await self._warm(controller, session_id)
         finally:
             if self.pending_key == key:
-                self.pending_key = None
+                self.pending_key = self.pending_display = None
+        now = self.key, self.value
+        # TASK-46217: a value this read withdrew is announced like one it
+        # stored, so no screen goes on showing it. Only a value held when the
+        # read began counts: a cold read that fails announces nothing, or it
+        # would loop.
+        withdrawn = (
+            not published
+            and entered[0] == key
+            and entered[1] is not None
+            and now[1] is None
+            and not self._closed(controller)
+        )
         # ``previous`` predates the lock, so a refresh that waited there also sees
         # the holder's fill as new. Settings fills never publish; a refresh's does.
-        if (
-            not published
-            or previous == (self.key, self.value)
-            or not self.unpublished
-        ):
+        # ``entered`` is the memo as the lock handed it over: a value another
+        # read withdrew meanwhile and this one restored is new to the screen.
+        if previous == now and entered == now:
             return
-        self.unpublished = False
+        if published and self.unpublished:
+            self.unpublished = False
+        elif not withdrawn:
+            return
         if self.publish:
             self.publish()  # TASK-33620.15.4: the next run tick, while one runs.
         elif self.refresh is not None:
