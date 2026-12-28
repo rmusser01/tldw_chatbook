@@ -78,8 +78,9 @@ In Library ▸ Notes ▸ Add from files, pressing Enter on **Keep a folder synce
 - After **Next** or **Previous** the pager keeps focus and is scrolled into view, as in the Notes Trash list. A review page longer than the window therefore shows its end first; it showed its top when focus was lost.
 - After **Dismiss** or **Undo** focus is on the page's scroll body, so that a second Enter neither works the next receipt nor leaves the review.
 
-**Known limits, as on dev**
-- While the Work pane itself rebuilds, focus is on the grip until the next task is there. A key pressed then works the grip.
-- A key pressed while the page rebuilds finds no control. It reaches the screen's own shortcuts only.
-- If the user opens the Notes list while an Apply or an activation runs, the list closes again when its notes are refreshed, and nothing has focus then. `_reconcile_library_entry_state` clears focus, the layout rule for this page closes the list, and the restore finds no filter to focus.
+**Rebased on 2026-12-28** onto dev `097186b3c3`, which has TASK-49587. There 10 of the 14 page tests still fail without this change, and all pass with it. A key pressed while the Work pane rebuilds now waits and then works the new task.
+
+**Known limits**
+- A key pressed while the page itself rebuilds finds no control. It reaches the screen's own shortcuts only.
+- As on dev: if the user opens the Notes list while an Apply or an activation runs, the list closes again when its notes are refreshed, and nothing has focus then. `_reconcile_library_entry_state` clears focus, the layout rule for this page closes the list, and the restore finds no filter to focus.
 <!-- SECTION:NOTES:END -->
