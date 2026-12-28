@@ -176,7 +176,7 @@
     }
   },
   "protocol": {
-    "control_protocol_version": 2,
+    "control_protocol_version": 3,
     "logs_protocol_schema_version": 1,
     "max_logs_filter_text_chars": 1024
   },
