@@ -485,9 +485,8 @@ class MCPProviderGroup:
     ) -> None:
         """Hand one reviewed one-way-door answer to the tool's own provider.
 
-        ``tool_name`` is the composed LLM name. No other member may hold the
-        stamp: it does not name a server, so a same-named tool elsewhere could
-        run on it.
+        ``tool_name`` is the composed LLM name; an answer for one member's tool
+        must never reach another member.
         """
         owner = self.owners.get(tool_name)
         if owner is not None:

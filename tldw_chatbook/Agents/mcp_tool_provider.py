@@ -1151,13 +1151,14 @@ class MCPToolProvider:
     ) -> None:
         """Record a single-use, call-id + args-bound stamp for one one-way-door call."""
         entry = getattr(self, "_entry_by_llm_name", {}).get(tool_name)
-        canonical_name = entry[0].name if entry is not None else tool_name
+        # The id names the server too: two servers may share a tool name.
+        stamped_id = entry[0].tool_id if entry is not None else tool_name
         with self._decisions_lock:
             self._owd_stamps().record(
                 run_id,
                 call_id,
                 verdict,
-                canonical_name,
+                stamped_id,
                 args,
                 unanswered=unanswered,
             )
@@ -1760,7 +1761,7 @@ class MCPToolProvider:
                 if current_mcp_invocation_policies()
                 or getattr(self, "_one_way_door_stamps", None) is None
                 else self._one_way_door_stamps.pop_verified_detail(
-                    current_run_id(), call_id, tool.name, call_args
+                    current_run_id(), call_id, tool.tool_id, call_args
                 )
             )
             if owd_detail is not None:

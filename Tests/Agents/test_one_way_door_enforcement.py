@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1229,13 +1230,13 @@ def test_console_interrupt_rounds_mixed_batch_stamps_one_way_door_per_call_id() 
         # Per-call_id one-way-door stamps were recorded with exact args binding!
         assert (
             mcp_provider._owd_stamps().pop_verified(
-                RUN_ID, "m-owd-1", "delete_repo", {"repo": "a"}
+                RUN_ID, "m-owd-1", destructive_mcp.tool_id, {"repo": "a"}
             )
             == "approve_once"
         )
         assert (
             mcp_provider._owd_stamps().pop_verified(
-                RUN_ID, "m-owd-2", "delete_repo", {"repo": "b"}
+                RUN_ID, "m-owd-2", destructive_mcp.tool_id, {"repo": "b"}
             )
             == "deny"
         )
@@ -1801,11 +1802,11 @@ def test_stamp_mcp_review_batch_preserves_provenance_and_llm_name_keying() -> No
         # OWD calls were NOT stamped by name; unanswered OWD deny preserves unanswered=True!
         assert mcp_provider.stamped_decision(RUN_ID, "delete_repo") is None
         owd_ok = mcp_provider._owd_stamps().pop_verified_detail(
-            RUN_ID, "owd-c1", "delete_repo", {"repo": "a"}
+            RUN_ID, "owd-c1", destructive_mcp.tool_id, {"repo": "a"}
         )
         assert owd_ok == ("approve_once", False)
         owd_unanswered = mcp_provider._owd_stamps().pop_verified_detail(
-            RUN_ID, "owd-c2", "delete_repo", {"repo": "b"}
+            RUN_ID, "owd-c2", destructive_mcp.tool_id, {"repo": "b"}
         )
         assert owd_unanswered == ("deny", True)
     finally:
@@ -2000,10 +2001,31 @@ def test_one_servers_approval_never_runs_another_servers_call(
     assert asked.prompts == []
 
 
+def test_an_unused_stamp_does_not_run_another_servers_tool(owd_mcp_case) -> None:
+    """Two of the user's own servers share one provider, tool name and call id."""
+    case = owd_mcp_case(plugin=False, answer="deny")
+    github, state = case.provider._entry_by_llm_name.pop(case.name)
+    gitlab = replace(github, server_key="local:gitlab", server_label="GitLab")
+    case.provider._entry_by_llm_name = {
+        "mcp__github__delete_repo": (github, state),
+        "mcp__gitlab__delete_repo": (gitlab, state),
+    }
+    case.provider.stamp_one_way_door_call(
+        RUN_ID, "c1", "mcp__github__delete_repo", {"repo": "x"}, "approve_once"
+    )
+
+    with use_run_id(RUN_ID), use_tool_call_id("c1"):
+        result = case.provider.invoke("mcp__gitlab__delete_repo", {"repo": "x"})
+
+    assert not result.ok
+    assert case.prompts == ["mcp__gitlab__delete_repo"]
+    assert not case.service.execute_calls
+
+
 def test_refused_plugin_call_uses_up_its_one_way_door_stamp(owd_mcp_case) -> None:
     case = owd_mcp_case(plugin=True, answer="deny")
     case.provider.stamp_one_way_door_call(
-        RUN_ID, "c1", "delete_repo", {"repo": "x"}, "approve_once"
+        RUN_ID, "c1", case.name, {"repo": "x"}, "approve_once"
     )
     admitted = case.provider.plugins.check_effect_actor
 
