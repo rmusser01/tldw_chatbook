@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from Tests.Chat.response_rules_fixtures import source
+from Tests.Chat.test_console_chat_controller import owned_store  # noqa: F401
 from tldw_chatbook.Agents.agent_models import ToolResult
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
@@ -230,12 +231,12 @@ def test_explicit_scope_root_retains_original_request_for_correction_chain():
 @pytest.mark.bootstrap_profile
 @pytest.mark.requires_cleanup
 async def test_actual_agent_send_binds_definitive_callback_to_response_owner(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, owned_store  # noqa: F811
 ):
     from Tests.Chat.test_console_chat_controller import (
         test_controller_bridge_agent_service_bound_private_history_on_real_send,
     )
 
     await test_controller_bridge_agent_service_bound_private_history_on_real_send(
-        tmp_path, monkeypatch
+        tmp_path, monkeypatch, owned_store
     )
