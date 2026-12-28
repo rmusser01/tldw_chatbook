@@ -71,4 +71,6 @@ The rule is `is_windows_device_name` in `Utils/path_validation.py`. A new module
 - **Scripts left alone.** `Packaging/check_manifest.py` and `scripts/check_backlog_task_ids.py` run without the package, and the second has tests that accept `LPT0.md` on purpose.
 - **Guard.** `Tests/Architecture/test_windows_device_name_single_copy.py` fails when a string literal in `tldw_chatbook/` outside the owner names `PRN`, which every copy did.
 
+- **Architecture tests.** `Utils/windows_files` now loads `path_validation` on Windows, so that module joined the reviewed cold-import list of the recovery bootstrap (it imports only the standard library). The generated worker bundle grew by 19 lines and its size row by the same.
+
 Files also changed: `Tests/Chatbooks/test_chatbook_archive_extraction_anchors.py` and `test_chatbook_item_id_containment.py` (their tables moved into `Tests/Utils/test_windows_device_names.py`).
