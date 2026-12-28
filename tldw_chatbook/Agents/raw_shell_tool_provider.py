@@ -622,7 +622,8 @@ class RawShellToolProvider:
             return None
         posix_shell = _is_posix_shell(request.shell)
         if (
-            call.name == RAW_SHELL_TOOL_NAME
+            owd_match is None
+            and call.name == RAW_SHELL_TOOL_NAME
             and self._prefix_allowlist
             and command_matches_prefix_allowlist(
                 request.command, self._prefix_allowlist, posix=posix_shell

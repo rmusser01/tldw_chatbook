@@ -464,16 +464,64 @@ def filter_reconcilable_orphan_rows(
     return reconcilable
 
 
+def init_db_lease(
+    db_path_str: str,
+    *,
+    is_memory: bool,
+    read_only: bool,
+    owner_lease: ProcessRunLease | None = None,
+) -> tuple[Path | None, ProcessRunLease | None]:
+    """Resolve ``(owners_dir, process_lease)`` for an ``AgentRunsDB`` instance."""
+    if is_memory or read_only:
+        return None, None
+    owners_dir = owners_dir_for_db(db_path_str)
+    if owner_lease is not None:
+        return owners_dir, owner_lease
+    try:
+        return owners_dir, get_or_acquire_process_lease(db_path_str)
+    except OSError:
+        return owners_dir, None
+
+
+def filter_orphan_rows(
+    rows: Iterable[_RowT],
+    *,
+    owners_dir: Path | None,
+    owner_lease: ProcessRunLease | None,
+    force: bool = False,
+) -> list[_RowT]:
+    """Convenience wrapper around ``filter_reconcilable_orphan_rows`` for DB callers."""
+    if owners_dir is None:
+        return list(rows)
+    return filter_reconcilable_orphan_rows(
+        rows,
+        owners_dir=owners_dir,
+        self_owner_id=owner_lease.owner_instance_id if owner_lease else None,
+        protect_self=force,
+    )
+
+
+def release_run_claims(owners_dir: Path | None, run_ids: Iterable[object]) -> None:
+    """Best-effort remove per-run claim files for a sequence of reconciled IDs."""
+    if owners_dir is None:
+        return
+    for run_id in run_ids:
+        release_run_claim(owners_dir, str(run_id))
+
+
 __all__ = [
     "ProcessRunLease",
     "RunOwnerClaim",
     "claim_run",
+    "filter_orphan_rows",
     "filter_reconcilable_orphan_rows",
     "get_or_acquire_process_lease",
     "has_any_other_live_owner",
+    "init_db_lease",
     "is_owner_lease_live",
     "owners_dir_for_db",
     "read_run_claim",
     "release_cached_process_lease",
     "release_run_claim",
+    "release_run_claims",
 ]

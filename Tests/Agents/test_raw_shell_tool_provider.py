@@ -791,3 +791,24 @@ def test_console_raw_shell_known_unbound_workspace_can_still_request_approval(
 
     assert row is not None
     assert row.arguments["command"] == "echo hello"
+
+
+def test_one_way_door_command_never_bypasses_approval_via_prefix_allowlist(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.Agents.agent_models import ToolCall
+    from tldw_chatbook.MCP.one_way_door import ONE_WAY_DOOR_REASON
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import RawShellHostConfig
+
+    provider = _provider(
+        tmp_path,
+        host_config=RawShellHostConfig(
+            prefix_allowlist=("git push",),
+            background_processes_enabled=True,
+        ),
+    )
+    row = provider.pending_gate_for(
+        ToolCall("shell_exec", {"command": "git push --force origin main"}, "owd-1")
+    )
+    assert row is not None
+    assert row.reason == ONE_WAY_DOOR_REASON
