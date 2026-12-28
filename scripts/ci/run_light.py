@@ -28,6 +28,10 @@ PARALLEL_SUITES = {
     # shard. Two workers, as their child processes have time limits.
     "Tests/Backup_Recovery/test_mobile_content_settings.py": ["-n", "2"],
     "Tests/Backup_Recovery/test_mobile_history_files.py": ["-n", "2"],
+    # TASK-32472: 16 to 19 (23 on a slow runner) and 12 to 15 minutes serially,
+    # in one shard that was cancelled at the 40-minute cap twice in PR 4367.
+    "Tests/Backup_Recovery/test_mobile_consolidation_lifecycle.py": ["-n", "2"],
+    "Tests/Backup_Recovery/test_mobile_source_control_inventory.py": ["-n", "2"],
     "Tests/CI": CONTRACT_WORKERS,
     "Tests/Chat/test_console_failed_call_retry_ownership.py": CONTRACT_WORKERS,
     "Tests/Chat/test_console_hook_context_trace_component.py": CONTRACT_WORKERS,
