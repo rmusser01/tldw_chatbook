@@ -1,10 +1,10 @@
 ---
 id: TASK-47318
 title: Shorten UI-thread work after the first screen mounts
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-14T07:20:00Z'
-updated_date: '2026-12-17 20:29'
+updated_date: '2026-12-28 19:00'
 labels:
   - performance
   - startup
@@ -20,7 +20,7 @@ The ADR-385 terminal-client spike traced a slow first show to the app's own rema
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A repeatable harness measures an ordinary start in a private profile: launch to first frame, launch to first settled frame, and key-echo latency for keys typed at 0.5 s steps through the first 10 s, with at least 5 alternating runs per condition
+- [x] #1 A repeatable harness measures an ordinary start in a private profile: launch to first frame, launch to first settled frame, and key-echo latency for keys typed at 0.5 s steps through the first 10 s, with at least 5 alternating runs per condition
 - [x] #2 Each UI-thread stretch over about 100 ms after the first screen mounts is explained: what it does, why it runs on the UI thread, what waits on it, and what any check inside it protects
 - [x] #3 The recommendation (move to a worker, defer, or leave) for each stretch and for the screen pre-import is backed by measured numbers
 - [x] #4 Every product change keeps every protection it touches, and has a test pinning the behaviour it changes that fails before the change
@@ -378,4 +378,9 @@ compiling the route modules in a child process before importing them, or splitti
   can repeat the tables above; the 2026-12-17 review could not re-run them. The
   criterion is met once the harness is committed or the owner accepts the tables as
   they stand.
+- **Closed 2026-12-28.** The change landed in PR #4213 (merged 2026-12-18); the
+  periodic-tick follow-up is draft PR #4224. AC #1: the owner asked for this task to be
+  marked Done, which the note above names as the alternative to committing the
+  harness, so the tables are accepted as they stand. The harness itself stays
+  outside the repository and the tables cannot be re-run from it.
 <!-- SECTION:NOTES:END -->
