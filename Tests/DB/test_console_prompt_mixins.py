@@ -126,6 +126,39 @@ def test_attempt_rollback_deduplication_immutability_and_missing_items(make_data
         )
 
 
+def test_a_second_attempt_must_name_the_attempt_it_follows(make_database):
+    """TASK-49873: two attempts may not claim one reply unawares.
+
+    That includes two retries of the same attempt: the second one is late.
+    """
+    db = make_database(":memory:", "mixin-test")
+    cid, ids = saved_turn(db)
+    first, second = attempt(), attempt(attempt_id="second")
+    with db.transaction() as cursor:
+        write_attempt(cursor, cid, batch=first, native_message_ids=ids)
+        with pytest.raises(
+            MixinSnapshotUnavailableError, match="mixin_anchor_attempt_conflict"
+        ):
+            write_attempt(cursor, cid, batch=second, native_message_ids=ids)
+        write_attempt(
+            cursor,
+            cid,
+            batch=replace(second, retry_of_attempt_id=first.attempt_id),
+            native_message_ids=ids,
+        )
+        with pytest.raises(
+            MixinSnapshotUnavailableError, match="mixin_anchor_attempt_conflict"
+        ):
+            write_attempt(
+                cursor,
+                cid,
+                batch=replace(
+                    first, attempt_id="third", retry_of_attempt_id=first.attempt_id
+                ),
+                native_message_ids=ids,
+            )
+
+
 def test_empty_attempt_and_lost_marked_record_are_distinct(make_database):
     db = make_database(":memory:", "mixin-test")
     cid, ids = saved_turn(db)

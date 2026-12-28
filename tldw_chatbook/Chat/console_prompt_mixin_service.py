@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
 from weakref import ref
 
 from tldw_chatbook.Chat.console_prompt_mixins import MixinAttemptWrite, MixinForkState
@@ -18,6 +18,15 @@ from .console_prompt_mixins import (
     MixinPreferences,
     MixinSourceRef,
 )
+from .message_metadata import MessageMetadata
+
+if TYPE_CHECKING:
+    from .console_chat_models import ConsoleChatMessage
+    from .console_chat_store import (
+        ConsoleChatSession,
+        ConsoleChatStore,
+        ConsoleDurableTurnCommit,
+    )
 
 
 @dataclass(frozen=True)
@@ -78,6 +87,89 @@ class MixinAttemptContribution(ConsoleExactNativeIdTransactionContribution):
         writer.append_mixin_attempt(
             batch=self.batch, native_message_ids=native_message_ids
         )
+
+
+def committed_mixin_count(contributions: Sequence[object]) -> int | None:
+    """Count the mix-ins of the attempt a turn's acceptance saves.
+
+    Args:
+        contributions: What the acceptance writes in the turn's commit.
+
+    Returns:
+        The number of mix-ins, or None when no attempt is saved.
+    """
+    for contribution in contributions:
+        if isinstance(contribution, MixinAttemptContribution):
+            return len(contribution.batch.snapshot.items)
+    return None
+
+
+def mark_mixin_attempt(
+    message: ConsoleChatMessage, attempt_id: str, item_count: int | None
+) -> None:
+    """Mirror a saved attempt's marker onto its live reply.
+
+    Args:
+        message: The live reply to mark.
+        attempt_id: The saved attempt.
+        item_count: How many mix-ins the attempt used, or None if unknown.
+    """
+    message.mixin_usage_count = item_count
+    message.mixin_replay_status = "recorded"
+    message.metadata = replace(
+        message.metadata or MessageMetadata(),
+        mixin_attempt_id=attempt_id,
+        mixin_snapshot_schema_version=1,
+    )
+
+
+def mark_committed_mixin_attempt(
+    session: ConsoleChatSession,
+    reply: ConsoleChatMessage,
+    commit: ConsoleDurableTurnCommit,
+) -> None:
+    """Mirror the marker a turn's commit wrote to its saved reply (TASK-49873).
+
+    Without it, a retry of a turn that never streamed names no earlier attempt
+    and the database refuses it. A later attempt's own marker stays. A chat that
+    never learned its saved id stays unmarked: it cannot look the attempt up.
+
+    Args:
+        session: The chat the turn belongs to.
+        reply: The turn's live reply.
+        commit: What the turn's commit saved.
+    """
+    if (
+        commit.checkpoint.mixin_snapshot_schema_version is not None
+        and getattr(reply.metadata, "mixin_attempt_id", None) is None
+        and session.persisted_conversation_id is not None
+    ):
+        mark_mixin_attempt(reply, commit.checkpoint.attempt_id, commit.mixin_item_count)
+
+
+def publish_mixin_attempt(
+    store: ConsoleChatStore, session_id: str, batch: MixinAttemptWrite
+) -> None:
+    """Show a confirmed attempt in its chat.
+
+    Args:
+        store: The store that owns the chat. It calls this inside the reply's
+            generation owner scope.
+        session_id: The chat the attempt's reply belongs to.
+        batch: The confirmed attempt.
+
+    Raises:
+        ValueError: The reply belongs to another chat.
+    """
+    session = store._sessions[session_id]
+    message = store._message_or_raise(batch.assistant_message_id)
+    if store.session_id_for_message(message.id) != session_id:
+        raise ValueError("mixin_attempt_owner_changed")
+    if session.ephemeral or session.persisted_conversation_id is None:
+        session.prompt_mixin_attempts[batch.attempt_id] = batch
+    else:
+        store._adopt_saved_pending_assistant(message)
+    mark_mixin_attempt(message, batch.attempt_id, len(batch.snapshot.items))
 
 
 @dataclass(frozen=True)

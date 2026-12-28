@@ -1386,6 +1386,13 @@ def test_public_fork_transition_inventory_is_bidirectional() -> None:
     mutating = _fork_mutating_routes(methods)
     for route in DIRECT_TRANSITION_ROUTES - {"fork_source_transition"}:
         assert _transitioned(methods[route], methods=methods, mutating=mutating), route
+    # TASK-49873: this route's writes are in another module, which the scan above
+    # does not read, so pin that the call stays inside the scope.
+    publish = methods["publish_prompt_mixin_attempt"]
+    assert ast.unparse(publish.body[-1]) == (
+        "with self._generation_owner_scope(batch.assistant_message_id):\n"
+        "    publish_mixin_attempt(self, session_id, batch)"
+    )
     for route, owner in DELEGATED_TRANSITION_ROUTES.items():
         assert owner in _called_attributes(methods[route])
         assert not _mutation_events(methods[route]), route

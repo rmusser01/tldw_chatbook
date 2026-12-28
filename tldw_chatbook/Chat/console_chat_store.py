@@ -854,6 +854,7 @@ class ConsoleDurableTurnCommit:
     tool_overrides: ConsoleSessionToolOverrides | None = None
     tool_overrides_durable_revision: int = 0
     reasoning_prefill_revision: int = 0
+    mixin_item_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -6891,6 +6892,8 @@ class ConsoleChatStore(
                         identity,
                         True,
                     )
+            from .console_prompt_mixin_service import committed_mixin_count
+
             commit = ConsoleDurableTurnCommit(
                 identity=identity,
                 user_message_id=owners.user_message_id,
@@ -6915,6 +6918,7 @@ class ConsoleChatStore(
                 tool_overrides=tool_overrides,
                 tool_overrides_durable_revision=1 if tool_overrides is not None else 0,
                 reasoning_prefill_revision=pin_revision,
+                mixin_item_count=committed_mixin_count(acceptance.contributions),
             )
             with self._preparation_lock:
                 if (
@@ -7609,6 +7613,9 @@ class ConsoleChatStore(
             raise RuntimeError("Committed assistant owner changed role.")
         assistant.persisted_message_id = commit.assistant_message_id
         assistant.parent_message_id = commit.user_message_id
+        from .console_prompt_mixin_service import mark_committed_mixin_attempt
+
+        mark_committed_mixin_attempt(self._sessions[session_id], assistant, commit)
         # TASK-22302: arm here, AFTER the durable id is assigned.
         # `append_message` gates arming on its own `persist` flag, which is
         # False on this path and correctly so -- the checkpoint already wrote
@@ -9265,22 +9272,10 @@ class ConsoleChatStore(
         self, session_id: str, batch: MixinAttemptWrite
     ) -> None:
         """Publish a confirmed attempt without repeating its durable transaction."""
+        from .console_prompt_mixin_service import publish_mixin_attempt
+
         with self._generation_owner_scope(batch.assistant_message_id):
-            session = self._sessions[session_id]
-            message = self._message_or_raise(batch.assistant_message_id)
-            if self.session_id_for_message(message.id) != session_id:
-                raise ValueError("mixin_attempt_owner_changed")
-            if session.ephemeral or session.persisted_conversation_id is None:
-                session.prompt_mixin_attempts[batch.attempt_id] = batch
-            else:
-                self._adopt_saved_pending_assistant(message)
-            message.mixin_usage_count = len(batch.snapshot.items)
-            message.mixin_replay_status = "recorded"
-            message.metadata = replace(
-                message.metadata or MessageMetadata(),
-                mixin_attempt_id=batch.attempt_id,
-                mixin_snapshot_schema_version=1,
-            )
+            publish_mixin_attempt(self, session_id, batch)
 
     def adopt_saved_pending_assistant(self, message_id: str) -> None:
         """Mark a reply row saved before provider entry as durable (TASK-39119)."""
