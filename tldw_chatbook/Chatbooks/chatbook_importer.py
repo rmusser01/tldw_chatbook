@@ -72,11 +72,7 @@ from ..Prompt_Management.prompt_chatbook_record import (
     PromptChatbookRecordError,
     decode_chatbook_prompt_record,
 )
-from ..Utils.path_validation import (
-    is_windows_device_name,
-    validate_filename,
-    validate_path_simple,
-)
+from ..Utils.path_validation import validate_filename, validate_path_simple
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
 from .archive_paths import has_unsafe_component, is_anchored_path
@@ -2743,12 +2739,6 @@ class ChatbookImporter:
                 raise ValueError("Chatbook manifest file path component is too long")
             if strict_names:
                 validate_filename(part)
-                # By name, before ``resolve()`` opens a handle to it. Strict
-                # names come from ids, so no real export names a device.
-                if is_windows_device_name(part):
-                    raise ValueError(
-                        "Chatbook manifest file paths cannot name a device"
-                    )
             elif part == "..":
                 raise ValueError(
                     "Chatbook manifest file paths cannot contain parent "

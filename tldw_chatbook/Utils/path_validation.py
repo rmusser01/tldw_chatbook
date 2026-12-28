@@ -370,8 +370,8 @@ def validate_path(
 
 #: Base names Windows maps to a device in any directory (Microsoft's "Naming
 #: Files, Paths, and Namespaces" list, with the console handles, ``COM0`` and
-#: ``LPT0``, and the superscript digits). The one copy in the package: call
-#: ``is_windows_device_name`` instead of writing another list (TASK-46333).
+#: ``LPT0``, and the superscript digits). The one Python copy in the
+#: package: call ``is_windows_device_name``, do not write another (TASK-46333).
 _WINDOWS_DEVICE_STEMS = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {

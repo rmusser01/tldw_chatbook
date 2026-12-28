@@ -474,10 +474,7 @@ def _member_name(value: object, *, directory: bool) -> str:
     ):
         raise ValueError
     for part in parts:
-        if (
-            len(part.encode()) > 255
-            or is_windows_device_name(part)
-        ):
+        if len(part.encode()) > 255 or is_windows_device_name(part):
             raise ValueError
     if (
         parts[0] not in _ALLOWED_ROOTS

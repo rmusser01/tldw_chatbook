@@ -19,13 +19,28 @@ OWNER = "Utils/path_validation.py"
 #: proves it matches.
 GENERATED = "Tools/remote_worker_bundle.py"
 
-# Every copy found had PRN, and nothing else in the package says it.
-_MARKER = re.compile(r"(?<![a-z0-9])prn(?![a-z0-9])", re.IGNORECASE)
+#: One literal naming PRN is a copy: no other Python string in the package
+#: says it. A regex may write ``\\b`` right before the word.
+_MARKER = re.compile(r"(?:(?<![a-z0-9])|(?<=\\b))prn(?![a-z0-9])", re.IGNORECASE)
+#: A list without PRN still spells at least two of the other names.
+_OTHER_STEMS = frozenset({"con", "aux", "nul", "conin$", "conout$"})
+_WORTH_PARSING = re.compile(
+    rb"prn|isreserved|[\"'](?:con|aux|nul|conin\$|conout\$)[\"']",
+    re.IGNORECASE,
+)
 
 
 def device_list_lines(source: str) -> list[int]:
-    """Return the lines whose string literals (docstrings aside) name PRN."""
-    if _MARKER.search(source) is None:
+    """Return the lines that spell a device list or ask the standard library.
+
+    Args:
+        source: Python source text.
+
+    Returns:
+        Lines whose literals (docstrings aside) name PRN or are two or more
+        other device names, and lines that use ``ntpath.isreserved``.
+    """
+    if _WORTH_PARSING.search(source.encode("utf-8")) is None:
         return []
     tree = ast.parse(source)
     prose = {
@@ -33,16 +48,24 @@ def device_list_lines(source: str) -> list[int]:
         for node in ast.walk(tree)
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
     }
-    return sorted(
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant)
-        and isinstance(node.value, (str, bytes))
-        and id(node) not in prose
-        and _MARKER.search(
-            node.value if isinstance(node.value, str) else node.value.decode("latin-1")
-        )
-    )
+    lines: set[int] = set()
+    others: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "isreserved":
+            lines.add(node.lineno)
+        elif isinstance(node, ast.Constant) and id(node) not in prose:
+            value = node.value
+            if isinstance(value, bytes):
+                value = value.decode("latin-1")
+            if not isinstance(value, str):
+                continue
+            if _MARKER.search(value):
+                lines.add(node.lineno)
+            elif value.casefold() in _OTHER_STEMS:
+                others.setdefault(value.casefold(), node.lineno)
+    if len(others) > 1:
+        lines.update(others.values())
+    return sorted(lines)
 
 
 def test_only_the_shared_rule_lists_the_device_names():
@@ -67,6 +90,9 @@ def test_only_the_shared_rule_lists_the_device_names():
         'R = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9])")',
         'NAMES = "con prn aux nul".split()',
         'NAMES = (b"CON", b"PRN")',
+        'NAMES = {"CON", "AUX", "NUL"}',
+        r'R = re.compile(r"\bprn\b")',
+        "bad = ntpath.isreserved(name)",
     ],
 )
 def test_the_guard_sees_each_shape_a_copy_has_taken(copy):
@@ -74,5 +100,5 @@ def test_the_guard_sees_each_shape_a_copy_has_taken(copy):
 
 
 def test_the_guard_ignores_prose_and_longer_words():
-    source = '"""CON, PRN and AUX are devices."""\n# PRN\nX = "uprn prnt"\n'
+    source = '"""CON, PRN and AUX are devices."""\n# PRN\nX = "uprn prnt"\nY = "con"\n'
     assert device_list_lines(source) == []

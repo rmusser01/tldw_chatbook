@@ -9,6 +9,7 @@ on:
       - Tests/Agents/**
       - tldw_chatbook/Tools/**
       - tldw_chatbook/Utils/windows_files.py
+      - tldw_chatbook/Utils/path_validation.py
       - Tests/Tools/**
       - Tests/CI/test_cli_recovery_workflow.py
       - Tests/hooks_v2_process_support.py

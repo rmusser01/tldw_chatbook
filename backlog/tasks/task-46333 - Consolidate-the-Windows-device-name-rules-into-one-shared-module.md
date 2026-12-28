@@ -63,13 +63,15 @@ The rule is `is_windows_device_name` in `Utils/path_validation.py`. A new module
 | `Persona_Visual/assets`, `Persona_Visual/importer`, `Plugins/package_files`, `Canvas/models` | Strengthened: spaces before the extension, COM0/LPT0, `CONIN$`/`CONOUT$`, superscripts (the persona importer already refused non-ASCII) |
 | `Actor_Packs/contracts`, `Model_Artifacts/descriptors`, `TTS/audio_cpp_guided_config` | Strengthened by COM0/LPT0 only; their character sets exclude the other forms |
 | `Chat/attachment_metadata.portable_name` | Strengthened as `Canvas/models`. Also a sync check: see below |
-| `Sync_Interop/research_studio_files` | Strengthened: COM0/LPT0, superscripts, `CONIN$`/`CONOUT$` (it already dropped the spaces). Also a sync check |
+| `Sync_Interop/research_studio_files` | Strengthened: COM0/LPT0, superscripts, `CONIN$`/`CONOUT$` (it already dropped the spaces). It used to drop Unicode spaces too, so `con` plus a no-break space is now accepted; Windows does not map that to a device. Also a sync check |
 
 `attachment_metadata`, `research_studio_files` and `Model_Artifacts/descriptors` had copies this task did not list.
 
-- **Sync.** The two sync checks also run on names a peer sends. A peer with the older rule can send a file named, for example, `COM0.png` or `CON .png`; this client now holds it, as it already did for `CON.png`.
+- **Sync.** The two sync checks also run on names a peer sends. A peer with the older rule can send a file named, for example, `COM0.png` or `CON .png`; this client now holds it, as it already did for `CON.png`. The chat check also runs on the user's own attachments, on any platform: a stored attachment with such a name now holds its message (`chat_attachment_manifest_invalid`) instead of sending it.
 - **Scripts left alone.** `Packaging/check_manifest.py` and `scripts/check_backlog_task_ids.py` run without the package, and the second has tests that accept `LPT0.md` on purpose.
-- **Guard.** `Tests/Architecture/test_windows_device_name_single_copy.py` fails when a string literal in `tldw_chatbook/` outside the owner names `PRN`, which every copy did.
+- **JavaScript left alone.** Six regexes in `Canvas/static/*.js` keep the older, weaker rule. Python checks each download name again; the title of a runnable HTML save is checked only there. TASK-56172 covers them.
+- **Guard.** `Tests/Architecture/test_windows_device_name_single_copy.py` reads the package's Python files. It fails when a string literal outside the owner names `PRN`, when a module lists two or more other device names, or when it calls `ntpath.isreserved`.
+- **CI filters.** `plugin-qualification.yml` and `tool-recovery.yml` start for `windows_files.py`, so they now start for `path_validation.py` too.
 
 - **Architecture tests.** `Utils/windows_files` now loads `path_validation` on Windows, so that module joined the reviewed cold-import list of the recovery bootstrap (it imports only the standard library). The generated worker bundle grew by 19 lines and its size row by the same.
 

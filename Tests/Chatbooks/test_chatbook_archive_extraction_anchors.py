@@ -907,7 +907,7 @@ def test_a_device_named_attachment_is_refused_before_any_path_call(
 def test_a_device_named_manifest_path_is_refused_before_any_path_call(
     tmp_path, monkeypatch, relative
 ):
-    """``validate_filename`` refuses ``CON`` and ``NUL`` but none of these."""
+    """``validate_filename`` once missed all of these (TASK-46333)."""
     base = tmp_path / "extract"
     base.mkdir()
     with monkeypatch.context() as patch:

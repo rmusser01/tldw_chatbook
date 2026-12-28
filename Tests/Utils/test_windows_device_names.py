@@ -135,14 +135,8 @@ def test_a_full_path_through_a_device_name_is_never_opened(
 
 @pytest.mark.parametrize("path", [r"C:\p\CON .txt", r"C:\p\CON .d\note.md"])
 def test_the_admission_pin_never_opens_a_device_name(no_native_handles, path):
-    pin_type = next(
-        value
-        for value in vars(windows_files).values()
-        if isinstance(value, type) and "_uncertain_closes" in vars(value)
-        and "open" in vars(value)
-    )
     with pytest.raises(ValueError, match="reserved_windows_component"):
-        pin_type().open(PureWindowsPath(path))
+        windows_files.WindowsReadPin().open(PureWindowsPath(path))
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="takes native drive paths")
