@@ -502,6 +502,7 @@ def _install_textual_compatibility_shims() -> None:
             lambda self, value: self.update(value),
         )
     _install_zero_width_fold_guard()
+    _install_removed_widget_style_guard()
     _install_queued_message_keeper()
     # Optional allocation adapters: any failure (e.g. missing Textual
     # dist-info metadata in a packaged build) leaves native Textual in place.
@@ -591,6 +592,52 @@ def _install_zero_width_fold_guard() -> None:
     setattr(_wrap_and_format, ZERO_WIDTH_FOLD_GUARD, True)
     _wrap_and_format.__wrapped__ = upstream  # type: ignore[attr-defined]
     Content._wrap_and_format = _wrap_and_format  # type: ignore[method-assign]
+
+
+#: Marks the guarded ``DOMNode.get_component_styles`` (idempotent, detectable).
+REMOVED_WIDGET_STYLE_GUARD = "_tldw_removed_widget_style_guard"
+
+
+def _install_removed_widget_style_guard() -> None:
+    """Let a removed widget be painted without ending the app (TASK-33162).
+
+    Textual 8.2.8 detaches a widget and clears its component styles when its
+    message loop ends (``Widget._message_loop_exit``), but the compositor keeps
+    the widget until the next layout. A paint in between, from the screen's timer
+    or for the style under the mouse, asks it for its lines. Nearly every
+    widget then comes out blank, because a removed widget has no region.
+    ``TextArea.render_lines`` reads its theme's component styles first and
+    raises ``KeyError: No 'text-area--gutter' key``, and no handler keeps the
+    app alive in a paint. Clicking a text area whose page is rebuilt right
+    after was enough.
+
+    So a removed widget gets empty styles for the components it declares, and
+    comes out blank like the others. Any other missing name still raises: one
+    the widget never declared, or a lookup before it is mounted. The guard is
+    on the lookup, not on ``TextArea``, because start-up does not import that
+    (nor its tree-sitter), and it holds for every widget, new ones included.
+    """
+    from textual.css.styles import RenderStyles, Styles
+    from textual.dom import DOMNode
+
+    native = DOMNode.get_component_styles
+    if getattr(native, REMOVED_WIDGET_STYLE_GUARD, False):
+        return
+
+    @wraps(native)
+    def get_component_styles(self, *names):
+        try:
+            return native(self, *names)
+        except KeyError:
+            # Not ``_closing``: a widget whose own handler raised is detached
+            # without it, and the app stays up around such a widget.
+            removed = self._is_mounted and self._parent is None
+            if not removed or not self._get_component_classes().issuperset(names):
+                raise
+            return RenderStyles(self, Styles(), Styles())
+
+    setattr(get_component_styles, REMOVED_WIDGET_STYLE_GUARD, True)
+    DOMNode.get_component_styles = get_component_styles  # type: ignore[method-assign]
 
 
 if TYPE_CHECKING:

@@ -45,6 +45,7 @@ These recurring traps are retired from active prose because runtime defaults, pi
 | `super().on_mount()` MRO double-dispatch | `Tests/Architecture/test_on_mount_super_guard.py` |
 | Calling `.clear()` on Textual layout containers | `Tests/Architecture/test_container_clear_guard.py` |
 | Mutable `reactive([])` / `reactive({})` shared defaults | `Tests/Architecture/test_reactive_mutable_default_inventory.py` |
+| Plain `TextArea` painted after its removal ends the app (`KeyError: text-area--gutter`, TASK-33162) | `_install_removed_widget_style_guard` (`tldw_chatbook/__init__.py`) + `Tests/Widgets/test_detach_safe_text_area.py` |
 | Self-awaited surface/screen swaps deadlocking the pump | `tldw_chatbook/UI/Navigation/surface_swap_guard.py` + `Tests/Architecture/test_surface_swap_guard.py` |
 | Ruff lint regressions, layer-direction violations, and derived-artifact, backlog/ADR uniqueness, Textual worker-contract, markup-interpolation, and timestamp-writer drift | `Tests/lint/ruff_gate.py`, `Tests/Architecture/test_layer_direction.py`, `scripts/preflight.sh` |
 | Unbounded growth or broken links in active lessons docs | `Tests/Architecture/test_lessons_docs_hygiene.py` |
