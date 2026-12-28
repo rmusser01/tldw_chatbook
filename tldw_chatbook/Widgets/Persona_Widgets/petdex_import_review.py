@@ -22,6 +22,7 @@ from ...Petdex.review import (
     drain_thread,
     preview_state,
 )
+from ...UI.Navigation.surface_swap_guard import replace_children
 from ..modal_dismissal import SafeModalDismissMixin
 
 _REQUIRED = ("idle", "thinking", "error", "listening", "speaking")
@@ -469,25 +470,26 @@ class PetdexImportReviewDialog(
                     "Showing the first frame: animated preview needs Pillow with WebP support. "
                     "The native pack keeps the full animation."
                 )
-        if not self._current() or generation != self._preview_generation:
+
+        def is_current() -> bool:
+            return self._current() and generation == self._preview_generation
+
+        if not is_current():
             return
-        host = self.query_one("#petdex-preview-host", Container)
-        await host.remove_children()
-        if not self._current() or generation != self._preview_generation:
-            return
-        await host.mount(
+        # The next preview choice cancels this exclusive worker.
+        await replace_children(
+            self.query_one("#petdex-preview-host", Container),
             CharacterExpressionAvatar(
                 data,
                 box=(24, 10),
                 animate=animated
                 and expression_motion_enabled(self._config, react=True, manual=False),
-                is_current=lambda: (
-                    self._current() and generation == self._preview_generation
-                ),
+                is_current=is_current,
                 monochrome=False,
                 mode="pixels",
                 id="petdex-preview",
-            )
+            ),
+            is_current=is_current,
         )
 
     @on(Button.Pressed, "#petdex-accept")

@@ -131,6 +131,7 @@ from tldw_chatbook.Third_Party.textual_fspicker import (
     SelectDirectory,
 )
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
 from tldw_chatbook.UI.Navigation.audio_cpp_model_handoff import (
     AudioCppManagedLeaseHold,
     AudioCppManagedLeasePublication,
@@ -5719,6 +5720,10 @@ class SpeechTTSSettingsPanel(Vertical):
             exit_on_error=False,
         )
 
+    async def _recompose_after_package_scan(self) -> None:
+        await self.recompose()
+        self._apply_audio_cpp_mode_visibility()
+
     async def _scan_audio_cpp_package(self, path: Path, revision: int) -> None:
         """Accept exact reviewed candidates only when this scan still owns the UI."""
 
@@ -5793,8 +5798,9 @@ class SpeechTTSSettingsPanel(Vertical):
         ]
         if not values.get("guided_default_model_id") and existing:
             values["guided_default_model_id"] = existing[0].public_model_id
-        await self.recompose()
-        self._apply_audio_cpp_mode_visibility()
+        # TASK-54907: another scan, or a changed audio.cpp mode, cancels this
+        # exclusive worker. A cancel inside the recompose would end the app.
+        await finish_removal(self._recompose_after_package_scan())
         try:
             self.query_one(
                 "#settings-speech-audio-cpp-guided-add-package",

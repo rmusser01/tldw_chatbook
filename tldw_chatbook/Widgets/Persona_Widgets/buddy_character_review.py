@@ -16,6 +16,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, Select, Static, TextArea
 
 from ...Chat.character_expression_playback import expression_motion_enabled
+from ...UI.Navigation.surface_swap_guard import replace_children
 from ..Console.character_expression_avatar import CharacterExpressionAvatar
 from ..modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.Widgets.status_line import set_status_line
@@ -359,9 +360,10 @@ class BuddyCharacterReviewDialog(
         host = self.query_one("#buddy-preview-host", Container)
         self._preview_generation += 1
         generation = self._preview_generation
-        await host.remove_children()
-        if not self._current() or generation != self._preview_generation:
-            return
+
+        def is_current() -> bool:
+            return self._current() and generation == self._preview_generation
+
         state = str(self.query_one("#buddy-preview-state", Select).value)
         expression = next(
             (
@@ -372,28 +374,31 @@ class BuddyCharacterReviewDialog(
             None,
         )
         if expression is None:
-            await host.mount(Static("This state is excluded.", markup=False))
+            await replace_children(
+                host,
+                Static("This state is excluded.", markup=False),
+                is_current=is_current,
+            )
             return
         dynamic = self.query_one("#buddy-preview-mode", Select).value == "dynamic"
         animate = dynamic and expression_motion_enabled(
             self._config, react=True, manual=False
         )
-        await host.mount(
+        # The next preview choice cancels this exclusive worker.
+        await replace_children(
+            host,
             CharacterExpressionAvatar(
                 expression.data,
                 box=(24, 8),
                 animate=animate,
-                is_current=lambda: (
-                    self._current()
-                    and self._conversion is not None
-                    and generation == self._preview_generation
-                ),
+                is_current=lambda: is_current() and self._conversion is not None,
                 monochrome=False,
                 mode="pixels",
                 id="buddy-expression-preview",
-            )
+            ),
+            is_current=is_current,
         )
-        if dynamic and not animate:
+        if dynamic and not animate and is_current():
             self._set_status("Motion preferences are showing a static preview.")
 
     @on(Button.Pressed, "#buddy-create")

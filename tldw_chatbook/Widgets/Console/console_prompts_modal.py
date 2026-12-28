@@ -34,6 +34,11 @@ from tldw_chatbook.Prompt_Management.prompt_artifact_models import (
 from tldw_chatbook.Prompt_Management.prompt_legacy_decomposer import (
     decompose_legacy_lanes,
 )
+from tldw_chatbook.UI.Navigation.surface_swap_guard import (
+    finish_removal,
+    replace_children,
+)
+from tldw_chatbook.Utils.prune_safe_select import is_retired
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.Widgets.Prompts.prompt_block_editor import (
     RECIPE_MAPPED_CONTEXT_BLOCKED_COPY,
@@ -375,11 +380,15 @@ class ConsolePromptsModal(
         editor = editors.first() if editors else None
         return editor, editor.read_draft() if editor is not None else None
 
+    def _live_mixins_view(self) -> ConsolePromptMixinsView | None:
+        """The Mix-ins view, unless a newer one is already replacing it."""
+        views = self.query(ConsolePromptMixinsView)
+        return next((view for view in views if not is_retired(view)), None)
+
     async def _refresh_mixins(self, *, query=None, page=None):
         if self.state.mode != "mixins" or not self.is_mounted:
             return None
-        views = self.query(ConsolePromptMixinsView)
-        prior_view = views.first() if views else None
+        prior_view = self._live_mixins_view()
         if prior_view is not None and prior_view.dirty:
             return None
         self._mixin_generation += 1
@@ -394,25 +403,25 @@ class ConsolePromptsModal(
                 or self._mixin_editor_snapshot(prior_view) != editor_snapshot
             ):
                 return None
-            await body.remove_children()
-            if self._mixin_ui_current(generation):
-                await body.mount(
-                    Static(
-                        "Mix-ins unavailable or chat changed. Close and reopen Prompts.",
-                        markup=False,
-                    )
-                )
+            await replace_children(
+                body,
+                Static(
+                    "Mix-ins unavailable or chat changed. Close and reopen Prompts.",
+                    markup=False,
+                ),
+                is_current=lambda: self._mixin_ui_current(generation),
+            )
             return None
         if (
             not self._mixin_ui_current(generation, prior_view)
             or self._mixin_editor_snapshot(prior_view) != editor_snapshot
         ):
             return None
-        await body.remove_children()
-        if not self._mixin_ui_current(generation):
-            return None
         view = ConsolePromptMixinsView(projection)
-        await body.mount(view)
+        # The next "console-mixins" press cancels this exclusive worker.
+        await replace_children(
+            body, view, is_current=lambda: self._mixin_ui_current(generation)
+        )
         return view if self._mixin_ui_current(generation, view) else None
 
     @on(ConsolePromptsBrowse.MixinsRequested)
@@ -464,10 +473,9 @@ class ConsolePromptsModal(
         )
 
     async def _apply_mixin_intent(self, intent) -> None:
-        views = self.query(ConsolePromptMixinsView)
-        if not self._mixin_ui_current(self._mixin_generation) or not views:
+        view = self._live_mixins_view()
+        if not self._mixin_ui_current(self._mixin_generation) or view is None:
             return
-        view = views.first()
         generation = self._mixin_generation
         editor_snapshot = self._mixin_editor_snapshot(view)
         try:
@@ -831,11 +839,18 @@ class ConsolePromptsModal(
 
     async def _mount_mode(self, mode: PromptModalMode) -> None:
         self._mixin_generation += 1
-        body = self.query_one("#console-prompts-body", Vertical)
-        await body.remove_children()
         self.query_one("#console-prompts-location", Static).update(
             self._location_copy(mode)
         )
+        # TASK-54907: exclusive workers open Mix-ins and artifacts, so a second
+        # press cancels the first. A cancel inside the removal would end the app.
+        await finish_removal(self._replace_mode_body(mode, self._mixin_generation))
+
+    async def _replace_mode_body(self, mode: PromptModalMode, generation: int) -> None:
+        body = self.query_one("#console-prompts-body", Vertical)
+        await body.remove_children()
+        if generation != self._mixin_generation:
+            return  # A newer mode or refresh fills the body.
         if mode == "mixins":
             await self._refresh_mixins()
         elif mode == "browse":
@@ -848,15 +863,16 @@ class ConsolePromptsModal(
             await browse.show_result(self.browse_result, query=self.state.query)
         elif mode == "edit":
             if self._editor_state is not None:
+                notes = []
                 if self._decoded is not None and self._decoded.compatibility_stale:
-                    await body.mount(
+                    notes.append(
                         Static(
                             "Saved compiled text differs from the blocks. The block definition is authoritative; Saving repairs the compiled System and User fields.",
                             id="console-prompts-compatibility-stale",
                             markup=False,
                         )
                     )
-                await body.mount(
+                notes.append(
                     Static(
                         "",
                         id="console-prompts-improvement-status",
@@ -869,7 +885,8 @@ class ConsolePromptsModal(
                     show_back=False,
                     id="console-prompts-editor",
                 )
-                await body.mount(editor)
+                # One mount: a newer mode then removes all of these or none.
+                await body.mount(*notes, editor)
                 self._sync_editor_host_gates(editor)
             else:
                 await self._mount_compatibility(body)
