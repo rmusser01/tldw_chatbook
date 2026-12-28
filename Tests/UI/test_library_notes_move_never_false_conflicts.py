@@ -72,7 +72,6 @@ from tldw_chatbook.Notes.note_import_execution_models import (
 )
 from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
-from tldw_chatbook.Utils.text_selection_crash_guard import DetachedFocusGuard
 from tldw_chatbook.Widgets.Library.library_canvas_sync import WaitingKeys
 from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
     LibraryFileNotesWorkspace,
@@ -801,9 +800,8 @@ async def test_new_note_keeps_focus_after_a_targeted_notes_refresh(tmp_path) -> 
         )
 
 
-class _Host(DetachedFocusGuard, LibraryGlobalKeyProductionCSSHarness):
-    """With the app's guard, which asks the screen about each key. ``keys``
-    lists those it has handed out, or that the screen has kept back."""
+class _Host(LibraryGlobalKeyProductionCSSHarness):
+    """``keys`` lists those the app has handed out, or the screen has kept back."""
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -1511,6 +1509,154 @@ async def test_keys_right_after_leaving_a_note_go_on_from_its_row(
         assert journal in state.tree_expanded_ids
 
 
+@pytest.mark.parametrize("left", ["escape", "enter", "click"])
+async def test_leaving_a_note_in_a_small_window_lands_on_its_row(
+    tmp_path, left
+) -> None:
+    """TASK-49587: the list takes the whole window there, and the layout puts
+    focus on its filter. That is not the user's move."""
+    plain, _seeded = _mounted(tmp_path)
+    host = _Host(plain.app_instance, screen=LibraryScreen(plain.app_instance))
+    async with host.run_test(size=(60, 52)) as pilot:
+        screen = await _notes_ready(host, pilot)
+        await _wait(
+            pilot, lambda: _note_rows(screen) and notes_settled(screen), "the notes"
+        )
+        row = _note_rows(screen)[-1]
+        screen.set_focus(row)
+        await pilot.press("enter")
+        await _wait(
+            pilot,
+            lambda: (
+                _laid_out(screen, "#library-note-body")
+                and screen._notes_state.selected_note_id == row.note_id
+                and notes_settled(screen)
+            ),
+            "the note",
+        )
+        if left == "click":
+            assert await pilot.click("#library-note-back")
+        else:
+            back = "#library-note-body" if left == "escape" else "#library-note-back"
+            screen.set_focus(screen.query_one(back))
+            await pilot.press(left)
+        await _wait(
+            pilot,
+            lambda: screen._notes_state.view == "list" and notes_settled(screen),
+            "the list",
+        )
+        assert getattr(screen.focused, "note_id", None) == row.note_id, screen.focused
+
+
+@pytest.mark.parametrize("opened", ["from the list", "elsewhere"])
+@pytest.mark.parametrize("clicked", ["library-notes-filter", "library-search-input"])
+@pytest.mark.parametrize("saving", [False, True])
+@pytest.mark.parametrize("asked", ["escape", "back"])
+async def test_a_click_right_after_leaving_a_note_keeps_the_focus(
+    tmp_path, monkeypatch, asked, saving, clicked, opened
+) -> None:
+    """TASK-49587, fifth review: focus went back to the note's row, at once or
+    when the list had been read again, and what was typed was lost. Escape with
+    focus on another control still goes to the row."""
+    plain, _seeded = _mounted(tmp_path)
+    host = _Host(plain.app_instance, screen=LibraryScreen(plain.app_instance))
+
+    async def save(self, *_preference, **_kwargs) -> None:
+        """The panes that are open are not saved."""
+
+    monkeypatch.setattr(LibraryScreen, "_persist_library_reader_preference", save)
+    async with host.run_test(size=(235, 52)) as pilot:
+        screen = await _notes_ready(host, pilot)
+        await _wait(
+            pilot, lambda: _note_rows(screen) and notes_settled(screen), "the notes"
+        )
+        note_id, state = _note_rows(screen)[0].note_id, screen._notes_state
+
+        async def open_note() -> None:
+            _row_for(screen, note_id, None).press()
+            await _wait(
+                pilot,
+                lambda: (
+                    state.selected_note_id == note_id
+                    and _laid_out(screen, "#library-note-body")
+                    and notes_settled(screen)
+                ),
+                "the note",
+            )
+
+        def click(selector: str) -> list[events.MouseEvent]:
+            x, y = screen.query_one(selector).region.center
+            return [
+                kind(None, x, y, 0, 0, 1, False, False, False, screen_x=x, screen_y=y)
+                for kind in (events.MouseDown, events.MouseUp)
+            ]
+
+        def send(*sent: events.Event) -> None:
+            for event in sent:
+                host._driver.send_message(event.set_sender(host))
+
+        def listed() -> bool:
+            return (
+                state.view == "list"
+                and not state.pending_focus_waits_for_snapshot
+                and notes_settled(screen)
+            )
+
+        await open_note()
+        if clicked == "library-search-input":
+            screen.query_one("#library-browse-library-grip").press()
+        await _wait(pilot, lambda: _laid_out(screen, f"#{clicked}"), "the control")
+        if opened == "elsewhere":  # by a link, for example
+            state.browse_return_receipt = None
+        screen.set_focus(screen.query_one("#library-note-body"))
+        flush = screen._flush_library_note_save
+        started, saved = asyncio.Event(), asyncio.Event()
+
+        async def slow_flush():
+            started.set()
+            await asyncio.wait_for(saved.wait(), WAIT)
+            return await flush()
+
+        if saving:
+            monkeypatch.setattr(screen, "_flush_library_note_save", slow_flush)
+        leave = (
+            [events.Key("escape", None)]
+            if asked == "escape"
+            else click("#library-note-back")
+        )
+        typed = [*click(f"#{clicked}"), *(events.Key(key, key) for key in "zq")]
+        rows, set_focus = [], screen.set_focus
+
+        def watched(widget, *args, **kwargs) -> None:
+            if getattr(widget, "note_id", None):
+                rows.append(widget)
+            set_focus(widget, *args, **kwargs)
+
+        monkeypatch.setattr(screen, "set_focus", watched)
+        if saving:
+            send(*leave)
+            await asyncio.wait_for(started.wait(), WAIT)
+            send(*typed)
+            if asked == "back":  # Escape keeps the app's queue busy until then
+                box = screen.query_one(f"#{clicked}")
+                await _soon(lambda: box.value == "zq", "the click and the letters")
+            saved.set()
+        else:  # all at once: the click acts before the note starts to close
+            send(*leave, *typed)
+        await _wait(pilot, listed, "the list")
+        box = screen.query_one(f"#{clicked}")
+        assert screen.focused is box and box.value == "zq", repr(screen.focused)
+        assert not rows, "a note's row had focus for a moment"
+
+        if clicked == "library-search-input" and asked == "escape" and not saving:
+            await open_note()
+            screen.set_focus(box)
+            await pilot.pause()
+            send(events.Key("escape", None))
+            await _wait(pilot, listed, "the list again")
+            assert screen.focused is _row_for(screen, note_id, None)
+
+
 @pytest.mark.parametrize("dies", ["library-notes-new", "library-notes-canvas"])
 async def test_an_error_in_a_handler_leaves_the_keyboard_alive(dies) -> None:
     """TASK-49587, second review: an error that the app survives ends the queue
@@ -1896,6 +2042,8 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
         return True
 
     async def on_event(key) -> None:
+        assert not waiting.hold(key)  # the app asks about these too
+        assert key.typed_on is screen.focus_place, "noted when it was typed"
         got.append(key.key)
 
     async def work() -> None:
@@ -1930,8 +2078,8 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
         return
     before = {
         "focus goes elsewhere": ["enter"],
-        "focus goes to a text": ["n", "backspace", "f1"],
-        "focus goes to a box": ["n", "backspace", "f1"],
+        "focus goes to a text": ["f1", "n", "backspace"],
+        "focus goes to a box": ["f1", "n", "backspace"],
     }
     for key in [*before.get(happens, []), "down", "enter"]:
         assert waiting.hold(events.Key(key, key if len(key) == 1 else None))

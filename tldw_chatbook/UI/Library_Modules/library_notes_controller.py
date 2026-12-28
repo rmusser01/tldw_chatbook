@@ -6223,7 +6223,7 @@ class LibraryNotesController:
             self._library_notes_workflow_active()
             and self._library_notes_view == "editor"
         ):
-            await self._exit_library_note_editor_guarded()
+            await self._exit_library_note_editor_guarded(event.button)
     @on(Button.Pressed, "#library-notes-source-database")
     async def _show_library_database_notes(self, event: Button.Pressed) -> None:
         """Return to Database Notes only after the File Notes leave guard."""
@@ -8067,7 +8067,7 @@ class LibraryNotesController:
             event: Button press event emitted by the "‹ Back to list" action.
         """
         event.stop()
-        await self._exit_library_note_editor_guarded()
+        await self._exit_library_note_editor_guarded(event.button)
     async def action_library_note_editor_back(self) -> None:
         """Escape: leave the note editor while honoring the dirty guard."""
         await self._exit_library_note_editor_guarded()
