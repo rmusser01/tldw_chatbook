@@ -1170,14 +1170,20 @@ def test_a_retry_with_no_saved_user_turn_is_refused(monkeypatch):
             console_action_capture, "_capture_mode", lambda *_args: (mode, None)
         )
         rows = [
-            SimpleNamespace(id=str(index), role=role) for index, role in enumerate(roles)
+            SimpleNamespace(
+                id=str(index),
+                role=user if role == "refused" else role,
+                status="failed" if role == "refused" else "complete",
+                persisted_message_id=None,
+            )
+            for index, role in enumerate(roles)
         ]
         store = SimpleNamespace(
             session_is_ephemeral=lambda _session: False,
             messages_for_session=lambda _session: rows,
         )
         capture, refusal = retry.freeze_retry_capture(
-            SimpleNamespace(store=store), "session", rows[-1].id
+            SimpleNamespace(store=store), "session", str(roles.index(reply))
         )
         assert capture == (mode, None)
         return refusal
@@ -1190,6 +1196,10 @@ def test_a_retry_with_no_saved_user_turn_is_refused(monkeypatch):
     assert refusal(system, reply) == ACTION_NOT_SENT_COPY
     assert refusal(user, reply) is None
     assert refusal(system, reply, mode=ConsoleTraceCaptureMode.CAPTURE_OFF) is None
+    # A refused question was never saved: it owns no reply and follows none.
+    assert refusal("refused", reply) == ACTION_NOT_SENT_COPY
+    assert refusal(user, reply, "refused") is None
+    assert refusal(user, reply, user) == ACTION_NOT_SENT_COPY
 
 
 @pytest.mark.parametrize(
