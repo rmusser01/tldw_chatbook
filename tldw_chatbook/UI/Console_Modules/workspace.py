@@ -6819,7 +6819,9 @@ class ConsoleWorkspaceController:
         ):
             from .session import request_console_repaint
 
-            request_console_repaint(self._screen)
+            # With no prior chat, a first Resume still picks the workspace itself.
+            if prior_active_session_id is not None:
+                request_console_repaint(self._screen)
             return False
         restored = True
         try:
