@@ -491,8 +491,8 @@ from tldw_chatbook.Backup_Recovery import native_files
 service=plane();review=service.capture_recovery_review()
 fresh=service.local_service.store.path.parent
 flush=native_files._flush_private_tree
-def interrupted(parent,*args):
- result=flush(parent,*args)
+def interrupted(parent,*args,**kwargs):
+ result=flush(parent,*args,**kwargs)
  if (os.fstat(parent).st_dev,os.fstat(parent).st_ino)==(fresh.stat().st_dev,fresh.stat().st_ino):
   raise InterruptedError('after actual fresh-file flush')
  return result
