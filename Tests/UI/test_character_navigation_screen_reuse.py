@@ -289,13 +289,14 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
     from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 
     _configure_native_ready_console(app)
-    async with app.run_test(size=(170, 48)) as pilot:
+    async with app.run_test(size=(170, 48), eager_task_factory=True) as pilot:
         await asyncio.wait_for(_boot_settled(app, pilot), timeout=30)
         await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
         console = app.screen
         runtime = app.console_runtime
         store = console._workspace._ensure_console_chat_store()
         prior_session = store.active_session_id
+        chats = {session.id for session in store.sessions()}
         database = app.chachanotes_db
         character_id = database.add_character_card({"name": "Exact cached actor"})
         authority = database.get_local_authority_id()
@@ -370,6 +371,7 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
                 session.persisted_conversation_id != conversation_id
                 for session in store.sessions()
             )
+            assert {session.id for session in store.sessions()} == chats
         elif switch_away:
             assert result.kind is ConsoleActivationResultKind.SUPERSEDED
             assert app.screen is console
@@ -503,7 +505,7 @@ async def test_first_console_of_the_run_opens_the_character_chat(request, monkey
 
     app = TldwCli()
     _configure_native_ready_console(app)
-    async with app.run_test(size=(170, 48)) as pilot:
+    async with app.run_test(size=(170, 48), eager_task_factory=True) as pilot:
         await asyncio.wait_for(_boot_settled(app, pilot), timeout=30)
         database = app.chachanotes_db
         character_id = database.add_character_card({"name": "First actor"})

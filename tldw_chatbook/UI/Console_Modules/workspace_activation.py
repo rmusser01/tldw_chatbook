@@ -104,7 +104,9 @@ def remove_restored_row(
         prior_active_session_id=prior_active_session_id,
         cleanup_owner=cleanup_owner,
     )
-    if removed:
+    # With no chat in front, a sync pass makes a blank one at once (the app runs
+    # tasks eagerly). The restore that follows a failed open repaints instead.
+    if removed and store.active_session_id is not None:
         request_console_repaint(self._screen)
     return removed
 

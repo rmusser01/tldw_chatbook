@@ -10,6 +10,7 @@ import pytest
 import pytest_asyncio
 from textual.widgets import Button, Input, Static
 
+from Tests.UI.pump_probe import task_factory
 from Tests.UI.test_console_workbench_contract import (
     ConsoleHarness,
     _configure_native_ready_console,
@@ -875,6 +876,13 @@ def _exact_request(db):
     )
 
 
+@pytest_asyncio.fixture
+async def eager_tasks():
+    """Start tasks at once, as the real app does and ``run_test`` does not."""
+    with task_factory("eager"):
+        yield
+
+
 def _hold_activation(monkeypatch, workspace, phase):
     """Pause the next character activation at one point; return its two events."""
     import tldw_chatbook.UI.Console_Modules.conversation_token_preparation as tokens
@@ -937,6 +945,7 @@ def _hold_activation(monkeypatch, workspace, phase):
         if entry == "roleplay" or not phase.startswith("recheck")
     ],
 )
+@pytest.mark.usefixtures("eager_tasks")
 async def test_switching_chats_during_a_character_activation_keeps_the_users_chat(
     activation_library, monkeypatch, entry, phase
 ):
@@ -1011,11 +1020,11 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
         exact = [s for s in store.sessions() if s.persisted_conversation_id == "exact"]
         assert exact == ([] if phase in ("loading", "recheck_fails") else [opening])
         if not exact:
-            # Its tab goes too. Until then, pressing it must not end the screen.
+            # Its tab goes too, and a late press on it does not end the screen.
+            await _until(lambda: not chat.query(f"#console-session-tab-{opening.id}"))
             await chat._session._handle_console_session_tab_press(
                 Button.Pressed(Button(id=f"console-session-tab-{opening.id}"))
             )
-            await _until(lambda: not chat.query(f"#console-session-tab-{opening.id}"))
             assert store.active_session_id == elsewhere.id
         assert prior in {session.id for session in store.sessions()}
         # Nothing provisional is left behind: the same chat still opens.
@@ -1025,6 +1034,7 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("entry", ["roleplay", "console", "saved_chat"])
+@pytest.mark.usefixtures("eager_tasks")
 async def test_a_load_that_fails_after_the_user_moved_leaves_them_there(
     activation_library, monkeypatch, entry
 ):
@@ -1090,6 +1100,7 @@ async def test_a_load_that_fails_after_the_user_moved_leaves_them_there(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("eager_tasks")
 async def test_closing_the_starting_tab_during_a_load_still_opens_the_chat(
     activation_library, monkeypatch
 ):
@@ -1121,6 +1132,7 @@ async def test_closing_the_starting_tab_during_a_load_still_opens_the_chat(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("eager_tasks")
 async def test_a_failed_open_from_the_console_says_so_and_goes_back(
     activation_library, monkeypatch
 ):
@@ -1133,6 +1145,7 @@ async def test_a_failed_open_from_the_console_says_so_and_goes_back(
         await _until(lambda: chat.query("#console-native-composer"))
         workspace, store = chat._workspace, chat._ensure_console_chat_store()
         prior = store.active_session_id
+        chats = {s.id for s in store.sessions()}
         monkeypatch.setattr(
             workspace, "_character_conversation_target_visible", lambda _request: False
         )
@@ -1143,4 +1156,4 @@ async def test_a_failed_open_from_the_console_says_so_and_goes_back(
 
         assert notices == ["The conversation could not be opened."]
         assert store.active_session_id == prior
-        assert "exact" not in {s.persisted_conversation_id for s in store.sessions()}
+        assert {s.id for s in store.sessions()} == chats

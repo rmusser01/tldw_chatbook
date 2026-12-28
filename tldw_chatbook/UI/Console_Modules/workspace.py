@@ -6817,6 +6817,9 @@ class ConsoleWorkspaceController:
         if not any(
             session.id == prior_active_session_id for session in store.sessions()
         ):
+            from .session import request_console_repaint
+
+            request_console_repaint(self._screen)
             return False
         restored = True
         try:
