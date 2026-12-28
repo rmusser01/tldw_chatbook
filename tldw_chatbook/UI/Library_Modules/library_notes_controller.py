@@ -1862,18 +1862,6 @@ class LibraryNotesController:
             return
         self._trash_reload_owed = ""
         self._refresh_library_notes_trash(focus_role=role)
-    def _library_notes_operation_is_current_and_active(
-        self, operation: LibraryNotesOperationState
-    ) -> bool:
-        """Return whether a running token still owns the visible region."""
-        current = self._library_notes_operation
-        return bool(
-            current is not None
-            and current.running
-            and current.token == operation.token
-            and current.kind == operation.kind
-            and current.region == self._library_notes_active_region()
-        )
     def _apply_library_notes_operation_state(self) -> None:
         """Synchronize the one active Notes operation status surface."""
         if not self.is_mounted:
@@ -1917,21 +1905,6 @@ class LibraryNotesController:
         self._library_notes_operation = operation
         self._apply_library_notes_operation_state()
         return operation
-    def _move_library_notes_operation(
-        self,
-        token: int,
-        region: Literal["navigator", "editor", "context"],
-    ) -> bool:
-        """Move a current operation to the region its success opened."""
-        operation = self._library_notes_operation
-        if (
-            operation is None
-            or operation.token != token
-            or region not in {"navigator", "editor", "context"}
-        ):
-            return False
-        self._library_notes_operation = dataclasses.replace(operation, region=region)
-        return True
     def _finish_library_notes_operation(
         self,
         operation: LibraryNotesOperationState,
@@ -5276,10 +5249,6 @@ class LibraryNotesController:
             }
         )
 
-    def _library_note_meta_base_line(self) -> str:
-        """The static Created/Modified/version portion of the meta line."""
-        base = self._library_note_meta_base_state()
-        return "" if base is None else base.meta_line
     def _update_library_note_meta_static(self, *, content: str) -> None:
         """Synchronize persistent metadata and status without recomposition.
 
