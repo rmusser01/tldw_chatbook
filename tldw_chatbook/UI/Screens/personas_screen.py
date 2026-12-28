@@ -12,7 +12,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_identity_direction
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
-from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _delete_still_finishing, _refresh_kind_rows, _wait_unless_superseded
+from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _anchor_in_place, _delete_still_finishing, _list_unselected_import, _refresh_kind_rows, _wait_unless_superseded
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _character_duplicate_payload, _finish_shielded, _roleplay_import_filters
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
@@ -2119,13 +2119,8 @@ class PersonasScreen(BaseAppScreen):
         self._character_unfiltered_total = None
         if self.state.active_mode != "characters":
             return
-        anchor: frame_state.ListAnchor | None = None
         try:
-            anchor = self.query_one(PersonasLibraryPane).list_anchor()
-        except QueryError:
-            pass
-        try:
-            await self._reload_character_page(anchor=anchor)
+            await self._reload_character_page(anchor=_anchor_in_place(self))
         except Exception:
             # Tolerate refreshes that race screen teardown.
             logger.opt(exception=True).warning(
@@ -3575,11 +3570,7 @@ class PersonasScreen(BaseAppScreen):
         term = fence.query.strip()
         search = quote_fts5_prefix(term) if term else None
         cache_key = (search, fence.tag)
-        target_index = (
-            request.anchor.loaded - 1
-            if request.anchor is not None and request.anchor.loaded
-            else None
-        )
+        target_index = self._window_state.reload_through(request.anchor)
         records: list[dict] = []
         try:
             if request.replace and self._count_cache_key != cache_key:
@@ -3767,6 +3758,7 @@ class PersonasScreen(BaseAppScreen):
         async with self._render_lock:
             if not self._list_fence_is_current(fence):
                 return
+            anchor = request.anchor and (_anchor_in_place(self) or request.anchor)  # The user may have moved during the read.
             if request.replace:
                 self._count_cache_key = cache_key
                 self._characters = [dict(record) for record in records]
@@ -3820,7 +3812,7 @@ class PersonasScreen(BaseAppScreen):
                         matched=total,
                         title=self._character_title(),
                         recovery_copy=_CHARACTERS_LOAD_FAILED if failed else None,
-                        anchor=request.anchor,
+                        anchor=anchor,
                         query=fence.query,
                         tag=fence.tag,
                     )
@@ -4275,8 +4267,8 @@ class PersonasScreen(BaseAppScreen):
             state=state,
         )
 
-    async def _render_dictionary_rows(self, query: str = "") -> None:
-        """Fetch and render dictionary rows; degrade to recovery copy on failure."""
+    async def _render_dictionary_rows(self, query: str = "", *, keep_place: bool = False) -> None:
+        """Fetch and render dictionary rows (``keep_place``: see ``_refresh_kind_rows``); degrade to recovery copy on failure."""
         expected_mode = "dictionaries"
         expected_query = query.strip()
         if not self._library_render_snapshot_is_current(
@@ -4286,6 +4278,7 @@ class PersonasScreen(BaseAppScreen):
             return
         self._window_state.reload_started()
         fence = self._list_fence()
+        anchor = _anchor_in_place(self) if keep_place else None
         self._dictionary_lore_request_generation += 1
         request_generation = self._dictionary_lore_request_generation
 
@@ -4303,7 +4296,7 @@ class PersonasScreen(BaseAppScreen):
                     mode="local",
                     include_inactive=True,
                     query=expected_query,
-                    limit=PERSONAS_LIBRARY_PAGE_SIZE,
+                    limit=max(PERSONAS_LIBRARY_PAGE_SIZE, anchor.loaded + 1 if anchor else 0),
                     with_counts=True,
                 )
                 records = list(response.get("dictionaries") or [])
@@ -4333,6 +4326,7 @@ class PersonasScreen(BaseAppScreen):
                 )
             ):
                 return
+            anchor = anchor and _anchor_in_place(self)
             if recovery_copy is None:
                 self._dictionaries_cache = visible
                 self._dictionary_total = total
@@ -4354,6 +4348,7 @@ class PersonasScreen(BaseAppScreen):
                         failed=recovery_copy is not None,
                     ),
                     recovery_copy=recovery_copy,
+                    anchor=anchor,
                     query=expected_query,
                 )
             if not self._list_fence_is_current(fence):
@@ -4461,8 +4456,8 @@ class PersonasScreen(BaseAppScreen):
             book["entry_count"] = counts.get(str(book["id"]), 0)
         return books
 
-    async def _render_lore_rows(self, query: str = "") -> None:
-        """Fetch and render lore/world-book rows; degrade to recovery copy on failure."""
+    async def _render_lore_rows(self, query: str = "", *, keep_place: bool = False) -> None:
+        """Fetch and render lore rows (``keep_place``: see ``_refresh_kind_rows``); degrade to recovery copy on failure."""
         from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         expected_mode = "lore"
         expected_query = query.strip()
@@ -4509,8 +4504,11 @@ class PersonasScreen(BaseAppScreen):
                 )
             ):
                 return
+            anchor = _anchor_in_place(self) if keep_place else None
             if recovery_copy is None:
                 self._lore_books_cache = records
+                self._window_state.landing(fence)
+                self._update_purpose_line()
             library = self.query_one(PersonasLibraryPane)
             no_match = await library.update_rows(
                 rows,
@@ -4525,6 +4523,7 @@ class PersonasScreen(BaseAppScreen):
                     failed=recovery_copy is not None,
                 ),
                 recovery_copy=recovery_copy,
+                anchor=anchor,
                 query=expected_query,
             )
             if no_match:
@@ -14402,6 +14401,7 @@ class PersonasScreen(BaseAppScreen):
             )
 
         if landing(intent) != "select":
+            await _list_unselected_import(self, kind)
             return False
         mode = frame_state.MODE_FOR_KIND[kind]
         selected = False

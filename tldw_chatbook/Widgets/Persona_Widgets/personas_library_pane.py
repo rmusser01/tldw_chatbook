@@ -710,13 +710,11 @@ class PersonasLibraryPane(Vertical):
         )
 
     def list_anchor(self) -> frame_state.ListAnchor:
-        """Where the list stands now: the cursor (id and index), the top row and the loaded count."""
-        item_list = self.item_list
-        return frame_state.ListAnchor(
-            cursor_id=item_list.highlighted_id(),
-            cursor_index=item_list.highlighted,
-            top_index=int(item_list.scroll_y) // max(1, item_list.density),
-            loaded=item_list.option_count,
+        """Where the list stands now: the cursor, the first row in view and the loaded count."""
+        rows = self.item_list
+        first, height = rows.scroll_offset.y, rows.scrollable_content_region.height
+        return frame_state.ListAnchor.of(
+            rows.loaded_ids(), rows.highlighted, rows.density, first, height
         )
 
     def set_title(self, title: str, *, total: int | None = None) -> None:

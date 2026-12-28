@@ -614,8 +614,9 @@ async def test_the_import_toast_paints_a_hostile_card_name_literally(
                 what="the painted toast",
             )
             assert name in [row["name"] for row in db.list_character_cards()]
-            # The toast is the only copy: the draft keeps the screen.
-            await _assert_literal_and_inert(pilot, name, at_least=1)
+            # The toast, and the card's row in the list (TASK-50587); a click
+            # on the row only asks about the draft, which keeps the screen.
+            await _assert_literal_and_inert(pilot, name, at_least=2)
             assert screen._edit_mode == "create"
     finally:
         db.close_connection()

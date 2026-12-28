@@ -171,6 +171,24 @@ async def test_deleting_the_cursor_row_past_row_200_leaves_the_cursor_on_its_nei
         assert after.index(neighbour) == 250
 
 
+async def test_a_write_while_a_typed_search_waits_brings_no_place_from_the_old_list(
+    mock_app_instance, volume_348
+):
+    """The searched list starts at its top with one window: where the user
+    stood in the list the search replaces means nothing in it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _to_the_end(pilot, screen)
+        screen.state.search_query = "Seeded"  # typed; its own read has not started
+        await screen.refresh_character_library_list(None)
+        await settle(pilot)
+        searched = _listed(volume_348, query="Seeded")
+        assert list(visible_item_ids(screen)) == searched[:200]
+        assert screen.query_one(RoleplayItemList).scroll_y == 0
+
+
 async def test_a_late_window_from_a_superseded_query_is_dropped(
     mock_app_instance, volume_348, monkeypatch
 ):
@@ -4306,6 +4324,7 @@ async def test_escape_in_the_list_clears_the_search_then_the_marks(
             lambda: str(pane.border_title) == "Characters 349",
             what="the search cleared",
         )
+        await settle(pilot)  # the marks bar repaints after the title
         assert screen.query_one("#personas-library-search", Input).value == ""
         assert screen.state.search_query == "" and len(screen._marked_rows) == 2
         assert screen.focused is item_list
@@ -4327,6 +4346,7 @@ async def test_escape_in_the_list_clears_the_search_then_the_marks(
             ),
             what="the tag cleared",
         )
+        await settle(pilot)  # the marks bar repaints after the title
         assert len(screen._marked_rows) == 2
         assert screen._import_intent > intent
         assert "Clear esc" in _bar(screen)
@@ -5850,6 +5870,25 @@ def _server_world(mock_app_instance, *, remote: list[dict], search: list[dict]):
         get_character=AsyncMock(return_value=dict(remote[0])),
     )
     mock_app_instance.chat_dictionary_scope_service = _dictionary_service()
+
+
+async def test_a_reload_of_the_servers_list_keeps_the_cursor_through_its_blank(
+    mock_app_instance,
+):
+    """That reload empties the list before it reads, so the only place it can
+    come back to is the one taken before the blank."""
+    remote = [{"id": n, "name": f"Remote {n:03d}"} for n in range(1, 4)]
+    _server_world(mock_app_instance, remote=remote, search=remote)
+    async with open_styled_roleplay("mock", mock_app_instance, size=SIZE) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        item_list.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        assert item_list.highlighted_id() == "character:3"
+        await screen.refresh_character_library_list(None)
+        await settle(pilot)
+        assert item_list.highlighted_id() == "character:3"
 
 
 async def test_server_search_marks_hint_follows_query_without_changing_counts(
