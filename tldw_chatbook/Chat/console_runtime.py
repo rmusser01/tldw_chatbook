@@ -1978,13 +1978,10 @@ class ConsoleRuntime:
         with self._attention_lock:
             known = self._last_known_terminal_marks
         if known is not None:
-            rendered = tuple(
-                pair
-                for pair in rendered
-                if pair in known or pair not in self._acknowledged_receipt_pairs
-            )
-            if not rendered:
-                return ()  # Nothing to clear: a mark read under way stays valid.
+            done = self._acknowledged_receipt_pairs
+            rendered = tuple(p for p in rendered if p in known or p not in done)
+        if not rendered:
+            return ()  # All acknowledged before: a mark read under way stays valid.
         self._reserve_attention_revision()
         with self._attention_operation_lock:
             attached_view = self.view
@@ -2026,7 +2023,9 @@ class ConsoleRuntime:
                             for pair in self._last_known_terminal_marks
                             if pair not in removed_pairs
                         )
-                self.request_console_attention_refresh()
+            refresh = self._attention_refresh_task
+            if acknowledged or (refresh is not None and not refresh.done()):
+                self.request_console_attention_refresh()  # Any read under way is void.
             return tuple(acknowledged)
 
     # -- handle writes (the screen's properties, and 59 test sites) --------
