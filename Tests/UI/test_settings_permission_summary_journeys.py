@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+import time
 import tomllib
 from pathlib import Path
 
@@ -21,6 +22,19 @@ async def _settle(host, pilot):
     await pilot.pause()
     await asyncio.wait_for(host.workers.wait_for_complete(), timeout=10)
     await pilot.wait_for_scheduled_animations()
+
+
+async def _until_painted(host, pilot, widget):
+    """Textual only queues the scroll to a focused control, then animates it."""
+    deadline = time.monotonic() + 10
+    while True:
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        try:
+            return _assert_painted(host.screen, widget)
+        except AssertionError:
+            if time.monotonic() > deadline:
+                raise
 
 
 def _setup(monkeypatch, writer=None):
@@ -151,9 +165,7 @@ async def test_permission_summary_failure_retains_values_and_keyboard_retry(
         )
         retry = host.screen.query_one("#settings-permission-summary-retry", Button)
         retry.focus()
-        await pilot.wait_for_scheduled_animations()
-        await pilot.pause()
-        _assert_painted(host.screen, retry)
+        await _until_painted(host, pilot, retry)
         assert "Retry" in _painted(host, retry)
         # TASK-33007.7 (review M6), rewritten on purpose: "Saved as" left the
         # guide for the "config key" disclosure, so "Applies" is row 2.
