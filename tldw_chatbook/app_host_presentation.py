@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -172,13 +173,18 @@ class HostPresentationMixin:
         if now_hidden:
             pause_pi = getattr(runtime, "_pause_project_instruction_generation", None)
             if callable(pause_pi):
+                generation = getattr(runtime, "_attached_generation", None)
                 try:
-                    pause_pi(getattr(runtime, "_attached_generation", None))
+                    try:
+                        pause_pi(generation, clear_projection=False)
+                    except TypeError:
+                        pause_pi(generation)
                 except Exception as exc:  # noqa: BLE001 -- hide hook must never raise
                     logger.debug(
                         "_pause_project_instruction_generation failed on hide: {}",
                         type(exc).__name__,
                     )
+            self._request_console_attention_refresh(runtime)
             return
 
         # Showing (True -> False): acknowledge deferred receipts, clear SUBAGENT_UNSEEN
@@ -260,19 +266,43 @@ class HostPresentationMixin:
                 )
                 derive = getattr(controller, "pending_decision_projection", None)
                 pending_proj = derive(active_session_id) if callable(derive) else None
-                if (
-                    pending_proj is not None
-                    and getattr(pending_proj, "decision_id", None) != mounted_id
-                ):
-                    remount_approval = getattr(runtime, "remount_pending_approval", None)
-                    if callable(remount_approval):
-                        try:
-                            remount_approval()
-                        except Exception as exc:  # noqa: BLE001 -- resume hook must never raise
-                            logger.debug(
-                                "remount_pending_approval failed on show: {}",
-                                type(exc).__name__,
-                            )
+                if pending_proj is not None:
+                    if getattr(pending_proj, "decision_id", None) != mounted_id:
+                        remount_approval = getattr(
+                            runtime, "remount_pending_approval", None
+                        )
+                        if callable(remount_approval):
+                            try:
+                                remount_approval()
+                            except Exception as exc:  # noqa: BLE001 -- resume hook must never raise
+                                logger.debug(
+                                    "remount_pending_approval failed on show: {}",
+                                    type(exc).__name__,
+                                )
+                else:
+                    resume_state = getattr(view, "_task_resume_state", None)
+                    has_stale_card = mounted_id is not None or any(
+                        getattr(resume_state, attr, None) is not None
+                        for attr in (
+                            "pending_approval",
+                            "pending_skill_install",
+                            "pending_skill_script",
+                        )
+                    )
+                    if has_stale_card:
+                        project_active = getattr(
+                            controller,
+                            "project_pending_decision_for_active_session",
+                            None,
+                        )
+                        if callable(project_active):
+                            try:
+                                project_active()
+                            except Exception as exc:  # noqa: BLE001 -- resume hook must never raise
+                                logger.debug(
+                                    "project_pending_decision_for_active_session failed on show: {}",
+                                    type(exc).__name__,
+                                )
                 remount_kinds = getattr(controller, "_remount_session_kinds", None)
                 if callable(remount_kinds):
                     try:
@@ -293,6 +323,60 @@ class HostPresentationMixin:
                         "_project_pending_project_instruction_decisions failed on show: {}",
                         type(exc).__name__,
                     )
+
+        self._resume_hidden_project_instruction_decisions(runtime, view)
+        self._request_console_attention_refresh(runtime)
+
+    def _request_console_attention_refresh(self, runtime: Any) -> None:
+        """Ask ConsoleRuntime to recompute attention/receipt state after visibility changes."""
+        refresh_attention = getattr(runtime, "request_console_attention_refresh", None)
+        if callable(refresh_attention):
+            try:
+                refresh_attention()
+            except Exception as exc:  # noqa: BLE001 -- visibility transition must never raise
+                logger.debug(
+                    "request_console_attention_refresh failed during visibility change: {}",
+                    type(exc).__name__,
+                )
+
+    def _resume_hidden_project_instruction_decisions(
+        self, runtime: Any, view: Any
+    ) -> None:
+        """Resume timers for project-instruction modals that stayed mounted across hide."""
+        generation = getattr(runtime, "_attached_generation", None)
+        lock = getattr(runtime, "_project_decision_lock", None)
+        dispatch_map = getattr(runtime, "_project_dispatch_decisions", None)
+        if generation is None or lock is None or not isinstance(dispatch_map, dict):
+            return
+        session_module = getattr(view, "_session", None)
+        modals = getattr(session_module, "_project_instruction_decision_modals", None)
+        try:
+            screen_stack = tuple(getattr(self, "screen_stack", ()))
+        except Exception:  # noqa: BLE001 -- screen-free test doubles have no screen_stack
+            screen_stack = ()
+        try:
+            top_screen = getattr(self, "screen", None)
+        except Exception:  # noqa: BLE001 -- screen-free test doubles have no active screen
+            top_screen = None
+        on_screen_fn = getattr(runtime, "_console_is_on_screen", None)
+        console_on_screen = bool(on_screen_fn()) if callable(on_screen_fn) else False
+        with lock:
+            for decision_id, decision in dispatch_map.items():
+                if (
+                    getattr(decision, "projected_generation", None) != generation
+                    or getattr(decision, "answerable_since", None) is not None
+                ):
+                    continue
+                completed = getattr(decision, "completed", None)
+                if completed is not None and completed.is_set():
+                    continue
+                if isinstance(modals, dict) and decision_id in modals:
+                    modal = modals[decision_id]
+                    is_live = modal is top_screen or modal in screen_stack
+                else:
+                    is_live = console_on_screen
+                if is_live:
+                    decision.answerable_since = time.monotonic()
 
     def set_presentation_hidden(self, hidden: bool) -> None:
         """Toggle whether the host's Textual presentation is hidden (ADR-385 Rule 3).
@@ -387,6 +471,9 @@ class HostPresentationMixin:
 
     def _on_notify(self, event: Any) -> None:
         """Intercept in-flight Textual ``Notify`` messages that arrive after hiding."""
+        prevent = getattr(event, "prevent_default", None)
+        if callable(prevent):
+            prevent()
         if self.presentation_hidden:
             notification = getattr(event, "notification", None)
             if notification is not None:
