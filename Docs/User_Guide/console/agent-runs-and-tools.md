@@ -155,8 +155,9 @@ choose its model, and keeps the last answer that server gave for later sends
 while it checks again in the background. On llama.cpp a blank Model works
 too: the app uses the model the server has loaded. Other servers need a
 Model (or a default model in their settings) before a send. The window counts
-as unknown again only once checks have failed or found no window for three
-minutes, counted from the first such check, so a chat left idle keeps it.
+as unknown again only after three checks in a row have failed or found no
+window, however long the chat sits idle between them; a check that finds a
+window starts the count again.
 Only a server it has not sized yet (or one that does not report a window) is
 planned as 4,096 tokens.
 Full agent tools needs a much larger window than the light set. On a model

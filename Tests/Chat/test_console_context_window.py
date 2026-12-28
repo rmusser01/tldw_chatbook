@@ -842,7 +842,7 @@ async def test_overlapping_sends_share_one_reasoning_metadata_refresh():
         assert first.ready and second.ready
         in_flight = dict(gateway._reasoning_metadata_refreshes)
         assert len(in_flight) <= 1
-        third = await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
+        await asyncio.wait_for(gateway.resolve_for_send(selection), 0.5)
         assert gateway._reasoning_metadata_refreshes.keys() <= set(in_flight)
         release.set()
         await asyncio.gather(*list(gateway._reasoning_metadata_refreshes.values()))
@@ -1086,24 +1086,27 @@ async def test_a_llama_cpp_server_window_is_probed_without_a_model_id():
 
 
 @pytest.mark.asyncio
-async def test_a_stale_window_lasts_three_ttls_after_the_first_unconfirmed_probe(
+async def test_a_kept_window_drops_after_three_unconfirmed_probes_in_a_row(
     monkeypatch,
 ):
     """TASK-47843 review: a window kept past its freshness had no bound, and a
     probe that answered without a window relabelled the old value "server
     metadata" forever. A restart with a smaller ``-c`` replaces it on the
-    next probe; while probes fail or report none, the last reported window
-    lasts three TTLs after the first such probe, then the send plans
-    unverified. Review (Critical 1): the clock starts at that probe, not at
-    the last report, so an idle chat (probes are rare) keeps its window."""
+    next probe; the last reported window is dropped only by the third
+    re-probe in a row that failed or reported none, and a report resets the
+    count. PR #4319 review round 2: the bound was wall time since the first
+    such probe, so one 503 during a llama.cpp reload and four idle minutes
+    planned the next send on the unverified fallback."""
     from tldw_chatbook.Chat import console_context_window
 
     ttl = console_context_window.METADATA_SUCCESS_TTL
     clock = [1000.0]
     monkeypatch.setattr(console_context_window, "monotonic", lambda: clock[0])
-    served = [262144]
+    served = [262144]  # a window, 0 for none, or None for a 503
 
     def handler(request):
+        if served[0] is None:
+            return httpx.Response(503)
         props = {"default_generation_settings": {"n_ctx": served[0]}}
         return httpx.Response(200, json=props if served[0] else {})
 
@@ -1111,32 +1114,36 @@ async def test_a_stale_window_lasts_three_ttls_after_the_first_unconfirmed_probe
         "llama_cpp", "llama_cpp", "http://localhost:9000", "qwen"
     )
     cache = ContextWindowCache()
+
+    async def probe(answer):
+        served[0] = answer
+        clock[0] += ttl + 1
+        return _window_facts(await cache.resolve(target, client))
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         await cache.resolve(target, client)
-        served[0] = 8192  # restarted with -c 8192
-        clock[0] += ttl + 1
-        assert (await cache.resolve(target, client)).tokens == 8192
-        assert _window_facts(cache.cached(target)) == (8192, "server metadata", True)
+        kept = (8192, "server metadata", True)
+        assert await probe(8192) == kept  # restarted with -c 8192
 
-        served[0] = 0  # still answers, no longer reports a window
-        clock[0] += 10 * ttl  # idle: no probe ran, nothing unconfirmed yet
-        assert cache.cached(target).tokens == 8192
-        assert (await cache.resolve(target, client)).tokens == 8192
-        unconfirmed_at = clock[0]
-        clock[0] += ttl + 1
-        assert (await cache.resolve(target, client)).tokens == 8192
-        clock[0] = unconfirmed_at + 3 * ttl + 1
-        stale = await cache.resolve(target, client)
-        assert stale.verified is False and stale.source != "server metadata"
+        assert await probe(None) == kept  # one 503 while it reloads
+        clock[0] += 4 * 60  # the reviewer's idle gap before the next send
+        assert _window_facts(cache.cached(target)) == kept
+        clock[0] += 100 * ttl
+        assert _window_facts(cache.cached(target)) == kept
+
+        assert await probe(0) == kept  # the second miss in a row
+        third = await probe(None)
+        assert third[1] != "server metadata" and third[2] is False
+        assert cache.cached(target).verified is False
+        clock[0] += 100 * ttl
         assert cache.cached(target).verified is False
 
-        served[0] = 4096  # a report restarts the window and clears the clock
-        clock[0] += ttl + 1
-        assert _window_facts(await cache.resolve(target, client)) == (
-            4096, "server metadata", True
-        )
-        clock[0] += 10 * ttl
-    assert _window_facts(cache.cached(target)) == (4096, "server metadata", True)
+        # A report restarts the window and resets the count: two more
+        # misses keep it, the third in a row drops it again.
+        assert await probe(4096) == (4096, "server metadata", True)
+        assert await probe(None) == (4096, "server metadata", True)
+        assert await probe(0) == (4096, "server metadata", True)
+        assert (await probe(None))[2] is False
 
 
 @pytest.mark.asyncio

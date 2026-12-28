@@ -112,6 +112,15 @@ route over `httpx.MockTransport` (`test_local_reasoning_prefill.py`), each
 with complete arguments as the negative control. The generic route's own
 transport is `requests`, so its test uses the gateway's `chat_api_call_fn`
 seam, like the route's other tests.
+**PR #4319 review round 2 (2026-12-27):** Minor 2: the generic route's
+cut-off test asserted "not re-sent without streaming" on groq, which is
+never re-sent, so it held whatever the error's class. It now runs on a
+self-hosted vLLM resolution, where a streamed 400 with nothing delivered is
+in `REFUSED_STREAM_STATUSES` and is retried; only `ChatToolCallCutOffError`
+subclassing `ChatReplyBudgetExhaustedError` stops that. Checked in a scratch
+copy with the subclass changed to `ChatProviderError`: counting calls, vLLM
+makes a second, unstreamed one and groq still makes only one (both tests also
+fail earlier there, on the lost `console_copy`).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

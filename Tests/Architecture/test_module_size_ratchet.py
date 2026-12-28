@@ -2079,7 +2079,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-21, TASK-47845 review round 2 (same rule): 8358 -> 8359 (+1),
     # exact: the import that lets the generic route keep the tool-call cap's
     # own sentence.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8384,
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8399,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

@@ -4306,7 +4306,11 @@ class ConsoleProviderGateway:
         self.track_context_window_task(task)
 
     def track_context_window_task(self, task: "asyncio.Task[None]") -> None:
-        """Keep window work (a refresh, or a chat's warm) referenced until done."""
+        """Keep window work (a refresh, or a chat's warm) referenced until done.
+
+        Args:
+            task: The refresh or warm task; dropped from the set when it ends.
+        """
         self._context_window_refreshes.add(task)
         task.add_done_callback(self._context_window_refreshes.discard)
 
@@ -4317,9 +4321,20 @@ class ConsoleProviderGateway:
         """The settings' window key and app config when a warm should resolve them.
 
         TASK-47843, PR #4319 review: the warm read four gateway privates for
-        this. None for a family whose server reports no window, or when
-        ``last`` (the chosen and resolved keys a warm kept) is this target
-        and, on open, that window is fresh or being probed.
+        this.
+
+        Args:
+            settings: The chat's effective session settings.
+            last: The chosen and resolved window keys the chat's last warm
+                kept, or None when it has not warmed.
+            opened: Whether the chat was just opened or switched to; only
+                then is an unchanged target warmed again, if its window is
+                stale.
+
+        Returns:
+            The chosen window key and the app config, or None when the
+            family's server reports no window, or ``last`` is this target
+            and, on open, its window is fresh or being probed.
         """
         from .console_context_window import SERVER_REPORTED_WINDOW_FAMILIES
 

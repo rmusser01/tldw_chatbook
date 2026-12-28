@@ -8027,20 +8027,18 @@ async def test_a_tool_call_cut_off_at_max_tokens_stops_instead_of_running_empty(
     partway through a tool call's arguments counted as a reply, so the call
     went out with invalid JSON and ran with ``{}`` arguments. It now stops,
     once, naming the tool and Max tokens; a call whose arguments are complete
-    still runs (negative control)."""
+    still runs (negative control). Review round 2: it runs on vLLM, where a
+    streamed 400 with nothing delivered is asked again without streaming
+    (TASK-37421); only the error's budget-stop base class prevents that, and
+    a cloud provider is never re-sent, so it could not show it."""
     from tldw_chatbook.Agents.model_retry import is_transient_model_error
     from tldw_chatbook.Chat.provider_failures import describe_stream_failure
 
     calls = []
     gateway = ConsoleProviderGateway(
-        config_provider=lambda: {"api_settings": {"groq": {"api_key": "sk-test"}}},
-        chat_api_call_fn=_length_stopped_fs_write(calls, arguments),
+        chat_api_call_fn=_length_stopped_fs_write(calls, arguments), environ={}
     )
-    resolution = await gateway.resolve_for_send(
-        ConsoleProviderSelection(
-            provider="groq", explicit_model="llama3-groq", streaming=True
-        )
-    )
+    resolution = _self_hosted_streaming_resolution("vllm", "vllm")
 
     if not cut_off:
         items = await _collect(gateway, resolution, tools=TOOLS)

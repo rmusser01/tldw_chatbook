@@ -90,6 +90,23 @@ probe and shows a report clearing it. The warm keeps only window keys
 gateway methods (`context_window_warm_inputs`, `track_context_window_task`)
 instead of four privates. User Guide: the stale sentence, and only llama.cpp
 accepts a blank Model.
+**PR #4319 review round 2 (2026-12-27):** Minor 1: the stale bound was
+wall time since the first unconfirmed re-probe, so one 503 during a
+llama.cpp reload followed by a four-minute idle gap dropped the window, and
+the next send planned on the unverified fallback (`resolve_for_send` reads
+`cached()` before it re-probes). The cache record now counts consecutive
+re-probes that failed or reported no window; the third in a row drops the
+window and a report resets the count, so idle time never counts.
+`STALE_WINDOW_TTLS` became `STALE_WINDOW_PROBES` (3); its only users were in
+`console_context_window.py`. Accepted trade-off (reviewer's): a window lasts
+indefinitely while a chat is idle, so a server restarted with a smaller `-c`
+costs one send that fails with a context-overflow error. Test:
+`test_a_kept_window_drops_after_three_unconfirmed_probes_in_a_row` replaces
+the three-TTL test (one 503 then idle keeps the window; three misses in a
+row drop it; a report resets the count). User Guide: the stale sentence in
+`console/agent-runs-and-tools.md`. Nit: `context_window_warm_inputs` and
+`track_context_window_task` have Google-style Args/Returns sections. Also
+dropped a pre-existing unused `third =` in the same test file (ruff F841).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
