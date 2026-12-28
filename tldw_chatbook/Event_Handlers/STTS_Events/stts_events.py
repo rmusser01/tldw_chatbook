@@ -2662,14 +2662,16 @@ class STTSEventHandler:
             )
 
             # Wait for the process to complete
-            stdout, stderr = await process.communicate()
+            await process.communicate()
 
             if process.returncode == 0:
                 logger.info(f"Successfully converted audio to {output_format}")
                 return output_file
             else:
-                stderr_text = stderr.decode("utf-8") if stderr else "Unknown error"
-                logger.error(f"ffmpeg conversion failed: {stderr_text}")
+                # Never log ffmpeg's own text: it can hold private paths.
+                logger.error(
+                    "ffmpeg conversion failed (exit code {})", process.returncode
+                )
                 return None
 
         except asyncio.CancelledError:
@@ -2686,7 +2688,7 @@ class STTSEventHandler:
             )
             return None
         except Exception as e:
-            logger.error(f"Audio conversion failed: {e}")
+            logger.error("Audio conversion failed ({})", type(e).__name__)
             return None
 
     @staticmethod
@@ -2794,7 +2796,7 @@ class STTSEventHandler:
                             # Update progress message
                             if progress.current_chapter:
                                 log.write(
-                                    f"[cyan]Processing: {progress.current_chapter}[/cyan]"
+                                    f"[cyan]Processing: {escape(progress.current_chapter)}[/cyan]"
                                 )
 
                             # Update progress bar if available
@@ -2822,7 +2824,7 @@ class STTSEventHandler:
 
                             # Show errors if any
                             for error in progress.errors:
-                                log.write(f"[bold red]Error: {error}[/bold red]")
+                                log.write(f"[bold red]Error: {escape(error)}[/bold red]")
                     except Exception:
                         pass  # UI element not found, continue without UI updates
 
@@ -2844,7 +2846,7 @@ class STTSEventHandler:
                         log.write(
                             "[bold green]✓ AudioBook generation complete![/bold green]"
                         )
-                        log.write(f"Output file: {output_path}")
+                        log.write(f"Output file: {escape(output_path)}")
                         log.write(
                             f"Total duration: {generator.progress.actual_duration / 60:.1f} minutes"
                         )
@@ -2872,11 +2874,14 @@ class STTSEventHandler:
             self.app.notify(
                 f"AudioBook generated successfully: {output_path.name}",
                 severity="information",
+                markup=False,
             )
 
         except Exception as e:
             logger.error("Audiobook generation failed ({})", type(e).__name__)
-            self.app.notify(f"AudioBook generation failed: {e}", severity="error")
+            self.app.notify(
+                f"AudioBook generation failed: {e}", severity="error", markup=False
+            )
 
             # Notify the UI widget of failure
             try:

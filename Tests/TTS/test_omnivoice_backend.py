@@ -515,7 +515,7 @@ async def test_generate_mp3_request_converts_via_audio_service(
     assert str(call["dtype"]) == "float32"
 
 
-async def test_generate_conversion_failure_maps_generation_failed(
+async def test_generate_conversion_failure_maps_audio_response_invalid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tldw_chatbook.TTS import audio_service as audio_service_module
@@ -535,7 +535,7 @@ async def test_generate_conversion_failure_maps_generation_failed(
             text="hello world", voice="", response_format="mp3"
         ):
             pass
-    assert err.value.code == "generation_failed"
+    assert err.value.code == "audio_response_invalid"
 
 
 async def test_unsupported_format_maps_request_invalid() -> None:

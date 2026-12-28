@@ -183,6 +183,9 @@ cloning, independent of the audio.cpp runtime.
   transcript*, so clone voices are managed as profiles in the Voice
   Cloning window (which asks for the transcript). A bare reference upload
   in the playground cannot clone.
+- **A clip that cannot be encoded**: with `pydub` but no FFmpeg, every format
+  except WAV and PCM fails, FLAC too. The Console and Speech Lab then say to
+  choose WAV; Speech Lab also says what to install.
 
 
 ## llama.cpp transport checks
