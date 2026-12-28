@@ -1056,6 +1056,17 @@ async def test_periodic_db_size_tick_leaves_the_app_message_pump_free(
         try:
             await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
             await _wait_until(settled, timeout_seconds=30.0)
+            # Count the interval's ticks from here on, so the start-up
+            # one-shot is not one of them. ``start_periodic_updates`` looks
+            # the method up on the instance when it arms the interval.
+            ticks: list[float] = []
+            real_start = manager.start_update_task
+
+            def counted_start() -> None:
+                ticks.append(time.monotonic())
+                real_start()
+
+            monkeypatch.setattr(manager, "start_update_task", counted_start)
             hold.set()
             manager.start_periodic_updates(0.05)
             await _wait_until(collect_started.is_set, timeout_seconds=10.0)
@@ -1063,8 +1074,9 @@ async def test_periodic_db_size_tick_leaves_the_app_message_pump_free(
             # Other App work can hold the pump for a while on a loaded
             # machine; the stat thread is held for 30 s.
             await _wait_until(lambda: ran, timeout_seconds=10.0)
-            # Several more ticks come while the update still waits.
-            await asyncio.sleep(0.3)
+            # Three more ticks come while the update still waits.
+            seen = len(ticks)
+            await _wait_until(lambda: len(ticks) >= seen + 3, timeout_seconds=10.0)
             assert manager._maintenance_calls == 1
         finally:
             release_collect.set()
@@ -1107,26 +1119,42 @@ async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
     safety: threading.Timer | None = None
     try:
         async with app.run_test(size=(120, 36)):
-            await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
-            await _wait_until(
-                lambda: (
-                    manager._maintenance_calls == 0
-                    and not manager._maintenance_workers
-                    and getattr(app, "db_sizes_status", None) is not None
-                ),
-                timeout_seconds=30.0,
-            )
-            hold.set()
-            manager.start_periodic_updates(0.05)
-            await _wait_until(collect_started.is_set, timeout_seconds=10.0)
-            task = manager._update_task
-            assert task in app._deferred_startup_tasks
-            # From the quit on, the thread is let go after 60 s whatever
-            # happens, so a shutdown that waits for it fails the test instead
-            # of hanging the run.
-            safety = threading.Timer(60.0, release_collect.set)
-            safety.start()
-            quit_started = time.monotonic()
+            try:
+                await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
+                await _wait_until(
+                    lambda: (
+                        manager._maintenance_calls == 0
+                        and not manager._maintenance_workers
+                        and getattr(app, "db_sizes_status", None) is not None
+                    ),
+                    timeout_seconds=30.0,
+                )
+                hold.set()
+                manager.start_periodic_updates(0.05)
+                await _wait_until(collect_started.is_set, timeout_seconds=10.0)
+                # Find the update the way shutdown sees it: one pending task
+                # in the app's deferred-task registry.
+                pending = [
+                    t
+                    for t in app._deferred_startup_tasks
+                    if t.get_name() == "deferred_db_size_update" and not t.done()
+                ]
+                assert len(pending) == 1, (
+                    "the tick's update is not one task the app tracks, so "
+                    "shutdown cannot cancel it"
+                )
+                (task,) = pending
+                # From the quit on, the thread is let go after 60 s whatever
+                # happens, so a shutdown that waits for it fails the test
+                # instead of hanging the run.
+                safety = threading.Timer(60.0, release_collect.set)
+                safety.start()
+                quit_started = time.monotonic()
+            except BaseException:
+                # Let the held thread go first, so a failure here does not
+                # also wait out its 120 s hold during shutdown.
+                release_collect.set()
+                raise
         shutdown_seconds = time.monotonic() - quit_started
         assert not release_collect.is_set(), (
             f"shutdown took {shutdown_seconds:.1f} s and outlasted the 60 s "

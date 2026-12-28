@@ -162,7 +162,9 @@ class DBStatusManager:
         runs at a time: a tick that comes while one still runs starts
         nothing, and the next tick collects again. (The pump used to queue
         such ticks and run them one after another.) Library's Details
-        refresh calls :meth:`update_db_sizes` directly and is not counted.
+        refresh calls :meth:`update_db_sizes` directly; this one-at-a-time
+        rule does not cover it, though its maintenance admission and count
+        do.
         """
         if self._update_task is not None and not self._update_task.done():
             return

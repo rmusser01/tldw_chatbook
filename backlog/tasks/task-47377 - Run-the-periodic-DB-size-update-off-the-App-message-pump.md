@@ -139,8 +139,9 @@ update a tick started after a backup closed admission returns at once), the
 `Docs/Development/backup-uat-remediation-evidence-20260913/db-size-maintenance-causal-review-20260914.md`
 asked for the gate to cover already queued timer deliveries: a task a tick created is
 such a delivery, and it passes the same gate. Shutdown cancels the task with the app's
-other deferred startup tasks (`_drain_app_unmount_services`), and both shutdown hooks
-still stop the interval. A cancel leaves the stat worker tracked until its thread
+other deferred startup tasks (`_drain_app_unmount_services`). No tick can start one
+afterwards: Textual stops the App's timers before it sends Unmount, and a tick does
+nothing once `app._exit` is set; `on_unmount` also stops the interval. A cancel leaves the stat worker tracked until its thread
 returns, as for the start-up update in TASK-47318: quit no longer waits for that
 thread (before, the quit key waited behind the held pump), and the first part of
 `on_unmount` can overlap it. If the thread finishes before the drain cancels the task,
@@ -149,7 +150,8 @@ discarded. Each config getter it calls runs its own storage admission, and the W
 folder pins are borrow-counted, so no protection waits on it. One timer-started update runs at a time: a tick that comes
 while an update still runs starts nothing (`_update_task`), and the next tick collects
 again. The pump used to queue such ticks and run them one after another. Library's
-Details refresh calls `update_db_sizes` directly, as before, and is not counted.
+Details refresh calls `update_db_sizes` directly, as before; this one-at-a-time rule
+does not cover it, though its maintenance admission and count do.
 Skipping dropped 4 of 15 ticks in one idle after-change run, the one whose ticks took
 up to 14 s at 90% machine CPU, with the interval at 6 s. (AC #3 said "one DB-size
 update"; a review pointed out the Details refresh and the queueing, and it now says
@@ -164,12 +166,13 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   (the interval's callback was the lambda),
   `::test_a_tick_while_an_update_runs_starts_no_second_one` (4 updates started, not 1),
   `Tests/Performance/test_app_startup_performance.py::test_periodic_db_size_tick_leaves_the_app_message_pump_free`
-  (booted app, stat thread held, an App callback must still run: "condition was not met
-  within 3.0s" before), and
+  (booted app, stat thread held, an App callback must still run; before, the wait for
+  that callback timed out), and
   `::test_shutdown_cancels_a_periodic_db_size_update_still_waiting` (the app quits while a
   tick's stat thread is held; the update is cancelled and its count settles). The last
-  one is red before only because `_update_task` does not exist there: the shutdown path
-  of a tick's task has no earlier form to compare.
+  one looks for the update the way shutdown sees it, as the one pending
+  `deferred_db_size_update` task in the app's registry; before the change there is none,
+  because the tick's update ran on the App pump instead.
 - `Tests/Utils/test_db_status_manager.py::test_a_tick_while_admission_is_closed_collects_nothing`
   (added after review): a tick while a backup has closed admission counts no call,
   starts no stat worker and publishes nothing. It passes before the change too; it pins
@@ -227,7 +230,8 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   names a Chat approval-card site reached from the Buddy conversation modal's poll and
   fails the same way on unchanged dev `fa318394fb`. The shutdown drain now lives in
   `app_shutdown.py`; it still cancels and gathers the deferred startup tasks after the
-  exit watchdog is armed, and both shutdown hooks still stop the interval. The wall-clock
+  exit watchdog is armed, and no tick can start an update after it (Textual stops the
+  App's timers before Unmount). The wall-clock
   figures above were measured on the dev of 2026-12-13 and not re-run.
 
 ### Not verified
