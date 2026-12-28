@@ -1846,3 +1846,25 @@ def test_agent_runtime_binds_tool_call_id_for_invoke_tool_at_step() -> None:
         deps,
     )
     assert observed_call_ids == [("step-corr-1", "step-corr-1")]
+
+
+def test_plugin_provider_passes_the_one_way_door_flag_on(monkeypatch):
+    """The plugin override must accept and forward what the base caller sends."""
+    from tldw_chatbook.Plugins.mcp_provider import PluginMCPProvider
+
+    seen: dict[str, Any] = {}
+
+    def _base(_self, verdict, _tool, _args, **kwargs):
+        seen.update(kwargs, verdict=verdict)
+        return ToolResult(ok=True, content="ok")
+
+    monkeypatch.setattr(MCPToolProvider, "_apply_verdict", _base)
+    monkeypatch.setattr(PluginMCPProvider, "_check_permission", lambda *_a: None)
+    provider = object.__new__(PluginMCPProvider)
+
+    result = provider._apply_verdict(
+        "approve_once", SimpleNamespace(), {}, unanswered=True, one_way_door=True
+    )
+
+    assert result.ok
+    assert seen == {"verdict": "approve_once", "unanswered": True, "one_way_door": True}
