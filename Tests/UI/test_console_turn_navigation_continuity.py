@@ -308,10 +308,13 @@ async def _wait_until_quiet(screen) -> None:
 
 
 async def _count_hidden_work(screen, state, counters) -> None:
-    """Count from the moment the user left; searches once that paint has ended."""
+    """Count polls from the moment the user left, and the rest from quiet on.
+
+    Until then a running paint searches, and the next screen publishes once.
+    """
     state["detached"] = True
     await _wait_until_quiet(screen)
-    counters.dom_queries = 0
+    counters.dom_queries = counters.shell_updates = 0
     counters.searches.clear()
 
 
