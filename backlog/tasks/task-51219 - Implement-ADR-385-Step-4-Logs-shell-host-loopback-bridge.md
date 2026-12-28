@@ -28,7 +28,7 @@ references:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Implements ADR-385 Rule 5 Step 4 for the Logs vertical slice: wires `LogsProtocolHandler` and `LogsViewService` onto `CanvasControlClient` inside a clean opt-in Python host bridge (`tldw_chatbook/Logs/shell_host_bridge.py`), adds live `--live-logs` parent mode + `health.request`/`shutdown.request` RPCs to `shell-rs`, and verifies the real cross-language Rust parent <-> Python host child loopback over `Canvas/control_protocol.py` v3.
+Implements the standalone ADR-385 Rule 5 Step 4 host bridge and live parent shell runner for the Logs vertical slice: wires `LogsProtocolHandler` and `LogsViewService` onto `CanvasControlClient` inside an opt-in Python host bridge (`tldw_chatbook/Logs/shell_host_bridge.py`), adds live `--live-logs` parent mode + `health.request`/`shutdown.request` RPCs to `shell-rs`, and verifies the real cross-language Rust parent <-> Python host child loopback over `Canvas/control_protocol.py` v3. Flipping `TAB_LOGS` inside `TldwCli` itself remains gated on ADR-385 Rule 6.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -62,4 +62,11 @@ Reason: Wires the already-accepted Logs host service, protocol v3 channel, and r
 - Implemented opt-in `LogsShellHostBridge`, `suspend_textual_host_for_shell`, and `python -m tldw_chatbook.Logs.shell_host_bridge` in `tldw_chatbook/Logs/shell_host_bridge.py` plus listener hooks on `LogsBufferHandler` (`tldw_chatbook/Logging_Config.py`).
 - Extended `shell-rs` (`src/transport.rs`, `src/main.rs`) with `send_health_check`, `send_shutdown`, and `--live-logs -- <host-cmd>` live parent mode.
 - Added cross-language Rust parent <-> Python host loopback tests in `shell-rs/tests/python_rust_loopback.rs` and `Tests/Logs/test_logs_shell_host_bridge.py`.
+- Addressed all Carbon Round-1 review findings (C1–C4, I5–I10, M11–M13) and mypy ratchet fix:
+  - C1: Switched Rust launch secret generation to OS CSPRNG (`getrandom` 0.3) and scoped `Command` drop.
+  - C2: Scrubbed all 5 `CHATBOOK_CANVAS_CONTROL_*` env keys in `from_environment()` and eliminated double `CanvasControlClient` construction.
+  - C3: Hardened `suspend_textual_host_for_shell` (`driver.can_suspend` pre-check, preserved `sys.stdout`/`sys.stderr`, `BaseException` catch inside `ExitStack` so Textual's non-`try/finally` `App.suspend()` always resumes before `set_presentation_hidden(False)`).
+  - C4: Locked `LogsBufferHandler` listeners under `_log_records_lock` (typed for mypy) and marshaled off-loop `publish_record` onto the event loop with monotonic revision gating.
+  - I5–I10 & M11–M13: Deferred `_shutdown_requested.set()` until `shutdown.response` drains; initialized terminal before host attach (`try_accept_once` + `ChildGuard` + 120s shutdown grace); drove `logs.changed` reconciliation through `state.note_changed_event` with error backoff + dirty-flag rendering; ignored late replies to timed-out/cancelled requests; added strict `HealthResponsePayload`/`ShutdownResponsePayload` + `i64::try_from` deadlines; added `--locked` CI/pytest parity and `ratatui-shell.yml` path trigger.
+- Verified: `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `ruff`, `39/39` targeted pytest (including real Rust <-> Python loopback), and `./scripts/preflight.sh` (exit 0).
 <!-- SECTION:NOTES:END -->

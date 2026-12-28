@@ -621,6 +621,18 @@ impl ControlErrorPayload {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HealthResponsePayload {
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShutdownResponsePayload {
+    pub status: String,
+}
+
 // ---------------------------------------------------------------------------
 // Typed Logs payloads (mirroring tldw_chatbook/Logs/protocol.py)
 // ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ on:
       - 'tldw_chatbook/Canvas/control_protocol.py'
       - 'tldw_chatbook/Canvas/limits.py'
       - 'tldw_chatbook/Logs/protocol.py'
+      - 'tldw_chatbook/Logs/shell_host_bridge.py'
       - '.github/workflows/ratatui-shell.yml'
   push:
     branches:
@@ -25,6 +26,7 @@ on:
       - 'tldw_chatbook/Canvas/control_protocol.py'
       - 'tldw_chatbook/Canvas/limits.py'
       - 'tldw_chatbook/Logs/protocol.py'
+      - 'tldw_chatbook/Logs/shell_host_bridge.py'
       - '.github/workflows/ratatui-shell.yml'
   workflow_dispatch:
 

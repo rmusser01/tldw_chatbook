@@ -3,18 +3,18 @@
 //! Modes:
 //! - `--demo`: offline fixture preview (zero host process, zero profile I/O).
 //! - `--live-logs -- <host-cmd> [args...]`: opt-in parent shell mode that binds
-//!   the loopback control broker, spawns the Python host child with
-//!   `CHATBOOK_CANVAS_CONTROL_*`, renders live `logs.*` snapshots/commands,
-//!   reacts to coalesced `logs.changed` push events, and runs graceful shutdown.
+//!   the loopback control broker with an OS CSPRNG capability secret, renders
+//!   the initial frame before Python boots (ADR-385 Rule 2), spawns the Python
+//!   host child with `CHATBOOK_CANVAS_CONTROL_*`, drives live `logs.*` snapshots,
+//!   commands, and coalesced `logs.changed` push events, and runs graceful
+//!   bounded shutdown (120 s per ADR-385 Rule 2).
 
-use std::collections::hash_map::RandomState;
 use std::env;
-use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use ratatui::crossterm::event::{self, Event};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
 
 use tldw_shell::contract::ShellContract;
 use tldw_shell::logs_view::{
@@ -34,44 +34,68 @@ impl Drop for TerminalGuard {
     }
 }
 
-const HOST_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const HOST_CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 const HOST_RPC_TIMEOUT: Duration = Duration::from_secs(5);
-const HOST_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// ADR-385 Rule 2: never shorten the host's 120 s graceful shutdown bound.
+const HOST_SHUTDOWN_GRACE: Duration = Duration::from_secs(120);
+const RECONCILE_ERROR_BACKOFF: Duration = Duration::from_millis(500);
 
-fn generate_launch_secret() -> String {
-    // Combine OS/process entropy across multiple RandomState hashers into a 48-char ASCII token.
-    let mut out = String::with_capacity(48);
-    let now_ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let pid = std::process::id();
-    for round in 0u64..3 {
-        let state = RandomState::new();
-        let mut hasher = state.build_hasher();
-        hasher.write_u128(now_ns);
-        hasher.write_u32(pid);
-        hasher.write_u64(round);
-        out.push_str(&format!("{:016x}", hasher.finish()));
+fn generate_launch_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|err| format!("OS CSPRNG unavailable: {err}"))?;
+    let mut hex = String::with_capacity(64);
+    for byte in bytes {
+        hex.push_str(&format!("{byte:02x}"));
     }
-    out
+    Ok(hex)
 }
 
-fn wait_for_child_exit(child: &mut Child, grace: Duration) -> Result<i32, String> {
-    let deadline = Instant::now() + grace;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status.code().unwrap_or(1)),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(
-                        "host child exceeded shutdown grace period and was killed".to_string()
-                    );
+/// RAII child guard ensuring a panic or early exit never leaves an orphan host child.
+struct ChildGuard {
+    child: Option<Child>,
+}
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        match self.child.as_mut() {
+            Some(child) => child.try_wait(),
+            None => Ok(None),
+        }
+    }
+
+    fn wait_graceful(&mut self, grace: Duration) -> Result<i32, String> {
+        let Some(mut child) = self.child.take() else {
+            return Ok(0);
+        };
+        let deadline = Instant::now() + grace;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status.code().unwrap_or(1)),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(
+                            "host child exceeded shutdown grace period and was killed".to_string()
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                Err(err) => return Err(format!("failed waiting on host child: {err}")),
             }
-            Err(err) => return Err(format!("failed waiting on host child: {err}")),
+        }
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -94,9 +118,9 @@ fn run_demo(contract: &ShellContract) -> Result<(), String> {
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
-        let before_notice = state.notice.is_some();
+        let had_notice = state.notice.is_some();
         state.expire_notice_if_needed(Instant::now());
-        if before_notice && state.notice.is_none() {
+        if had_notice && state.notice.is_none() {
             dirty = true;
         }
 
@@ -144,62 +168,157 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
         return Err("missing host command after --live-logs --".to_string());
     }
     let palette = contract.resolved_palette()?;
-    let secret = generate_launch_secret();
-    let broker = ShellControlBroker::bind("logs-shell-host", secret, None)
+    let secret = generate_launch_secret()?;
+    let mut broker = ShellControlBroker::bind("logs-shell-host", secret, None)
         .map_err(|e| format!("failed to bind control broker: {e}"))?;
 
-    let mut cmd = Command::new(&host_cmd[0]);
-    cmd.args(&host_cmd[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for (k, v) in broker.launch_env().as_env_map() {
-        cmd.env(k, v);
+    // Draw the shell's first frame BEFORE spawning/waiting on Python (ADR-385 Rule 2).
+    let mut state = LogsViewState::new();
+    let mut terminal = ratatui::init();
+
+    let spawn_result = {
+        let mut cmd = Command::new(&host_cmd[0]);
+        cmd.args(&host_cmd[1..])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        for (k, v) in broker.launch_env().as_env_map() {
+            cmd.env(k, v);
+        }
+        // Scope `cmd` so its internal env map containing the launch secret drops immediately.
+        cmd.spawn()
+    };
+
+    let mut child = match spawn_result {
+        Ok(c) => ChildGuard::new(c),
+        Err(err) => {
+            ratatui::restore();
+            return Err(format!("failed to spawn host '{}': {err}", host_cmd[0]));
+        }
+    };
+
+    // Wait for authenticated connection while rendering "Connecting..." and accepting q / Ctrl+C.
+    let connect_deadline = Instant::now() + HOST_CONNECT_TIMEOUT;
+    let mut session = None;
+    let mut early_exit_code: Option<i32> = None;
+    let mut connect_error: Option<String> = None;
+    let mut dirty = true;
+
+    while session.is_none() {
+        if dirty {
+            if let Err(err) =
+                terminal.draw(|frame| render_logs_view(&mut state, contract, &palette, frame))
+            {
+                connect_error = Some(err.to_string());
+                break;
+            }
+            dirty = false;
+        }
+
+        if let Ok(Some(status)) = child.try_wait() {
+            let code = status.code().unwrap_or(1);
+            early_exit_code = Some(if code == 0 { 1 } else { code });
+            connect_error = Some(format!("host exited before attaching (exit code {code})"));
+            break;
+        }
+
+        if Instant::now() >= connect_deadline {
+            connect_error = Some("timed out waiting for authenticated host child".to_string());
+            break;
+        }
+
+        match broker.try_accept_once(Duration::from_secs(2)) {
+            Ok(Some(sess)) => {
+                session = Some(sess);
+                break;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                connect_error = Some(format!("control broker error: {err}"));
+                break;
+            }
+        }
+
+        if let Ok(true) = event::poll(Duration::from_millis(20)) {
+            if let Ok(ev) = event::read() {
+                match ev {
+                    Event::Key(key)
+                        if key.code == KeyCode::Char('q')
+                            || (key.code == KeyCode::Char('c')
+                                && key.modifiers.contains(KeyModifiers::CONTROL)) =>
+                    {
+                        early_exit_code = Some(0);
+                        break;
+                    }
+                    Event::Resize(_, _) => {
+                        dirty = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|err| format!("failed to spawn host '{}': {err}", host_cmd[0]))?;
-
-    let session = match broker.accept_authenticated(HOST_CONNECT_TIMEOUT) {
-        Ok(s) => s,
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("host authentication failed: {err}"));
+    let Some(session) = session else {
+        ratatui::restore();
+        if let Some(code) = early_exit_code {
+            let _ = child.wait_graceful(Duration::from_secs(2));
+            if let Some(err) = connect_error {
+                eprintln!("tldw-shell: {err}");
+            }
+            return Ok(code);
         }
+        return Err(connect_error.unwrap_or_else(|| "host failed to attach".to_string()));
     };
 
     if let Err(err) = session.send_health_check(HOST_RPC_TIMEOUT) {
+        ratatui::restore();
         let _ = session.send_shutdown(Duration::from_secs(1));
-        let _ = wait_for_child_exit(&mut child, HOST_SHUTDOWN_GRACE);
+        drop(session);
+        let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
         return Err(format!("host health check failed: {err}"));
     }
 
-    let initial_snapshot = match session.request_logs_snapshot(true, HOST_RPC_TIMEOUT) {
-        Ok(snap) => snap,
+    match session.request_logs_snapshot(true, HOST_RPC_TIMEOUT) {
+        Ok(snap) => {
+            state.apply_snapshot(snap);
+            dirty = true;
+        }
         Err(err) => {
+            ratatui::restore();
             let _ = session.send_shutdown(Duration::from_secs(1));
-            let _ = wait_for_child_exit(&mut child, HOST_SHUTDOWN_GRACE);
+            drop(session);
+            let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
             return Err(format!("initial logs snapshot failed: {err}"));
         }
-    };
+    }
 
-    let mut state = LogsViewState::new();
-    state.apply_snapshot(initial_snapshot);
-
-    let mut terminal = ratatui::init();
+    let mut next_reconcile_attempt = Instant::now();
     let ui_result = (|| -> Result<(), String> {
         loop {
-            state.expire_notice_if_needed(Instant::now());
+            let now = Instant::now();
+            let had_notice = state.notice.is_some();
+            state.expire_notice_if_needed(now);
+            if had_notice && state.notice.is_none() {
+                dirty = true;
+            }
 
-            if session.take_logs_changed().is_some() {
+            if let Some(evt) = session.take_logs_changed() {
+                state.note_changed_event(&evt);
+            }
+
+            if state.pending_reconcile && now >= next_reconcile_attempt {
                 match session.request_logs_snapshot(false, HOST_RPC_TIMEOUT) {
-                    Ok(snap) => state.apply_snapshot(snap),
+                    Ok(snap) => {
+                        state.apply_snapshot(snap);
+                        dirty = true;
+                    }
                     Err(err) => {
+                        next_reconcile_attempt = now + RECONCILE_ERROR_BACKOFF;
                         state.notice = Some(TransientNotice::error(format!(
                             "Failed to refresh logs: {err}"
                         )));
+                        dirty = true;
                     }
                 }
             }
@@ -208,9 +327,12 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
                 break;
             }
 
-            terminal
-                .draw(|frame| render_logs_view(&mut state, contract, &palette, frame))
-                .map_err(|e| e.to_string())?;
+            if dirty {
+                terminal
+                    .draw(|frame| render_logs_view(&mut state, contract, &palette, frame))
+                    .map_err(|e| e.to_string())?;
+                dirty = false;
+            }
 
             if let Some(text) = state.take_pending_clipboard() {
                 let seq = encode_osc52_clipboard(&text);
@@ -220,32 +342,39 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
             }
 
             if event::poll(Duration::from_millis(50)).map_err(|e| e.to_string())? {
-                if let Event::Key(key) = event::read().map_err(|e| e.to_string())? {
-                    match state.handle_key_event(key, contract) {
-                        LogsUiIntent::Quit => break,
-                        LogsUiIntent::SendCommand(cmd_req) => {
-                            match session.send_logs_command(&cmd_req, HOST_RPC_TIMEOUT) {
-                                Ok(resp) => state.apply_command_response(resp),
-                                Err(err) => {
-                                    state.notice = Some(TransientNotice::error(format!(
-                                        "Command '{}' failed: {err}",
-                                        cmd_req.action
-                                    )));
+                match event::read().map_err(|e| e.to_string())? {
+                    Event::Key(key) => {
+                        dirty = true;
+                        match state.handle_key_event(key, contract) {
+                            LogsUiIntent::Quit => break,
+                            LogsUiIntent::SendCommand(cmd_req) => {
+                                match session.send_logs_command(&cmd_req, HOST_RPC_TIMEOUT) {
+                                    Ok(resp) => state.apply_command_response(resp),
+                                    Err(err) => {
+                                        state.notice = Some(TransientNotice::error(format!(
+                                            "Command '{}' failed: {err}",
+                                            cmd_req.action
+                                        )));
+                                    }
                                 }
                             }
-                        }
-                        LogsUiIntent::RequestSnapshot { reseed } => {
-                            match session.request_logs_snapshot(reseed, HOST_RPC_TIMEOUT) {
-                                Ok(snap) => state.apply_snapshot(snap),
-                                Err(err) => {
-                                    state.notice = Some(TransientNotice::error(format!(
-                                        "Snapshot failed: {err}"
-                                    )));
+                            LogsUiIntent::RequestSnapshot { reseed } => {
+                                match session.request_logs_snapshot(reseed, HOST_RPC_TIMEOUT) {
+                                    Ok(snap) => state.apply_snapshot(snap),
+                                    Err(err) => {
+                                        state.notice = Some(TransientNotice::error(format!(
+                                            "Snapshot failed: {err}"
+                                        )));
+                                    }
                                 }
                             }
+                            LogsUiIntent::None => {}
                         }
-                        LogsUiIntent::None => {}
                     }
+                    Event::Resize(_, _) => {
+                        dirty = true;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -255,7 +384,7 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
 
     let _ = session.send_shutdown(Duration::from_secs(2));
     drop(session);
-    let exit_code = wait_for_child_exit(&mut child, HOST_SHUTDOWN_GRACE)?;
+    let exit_code = child.wait_graceful(HOST_SHUTDOWN_GRACE)?;
     ui_result?;
     Ok(exit_code)
 }

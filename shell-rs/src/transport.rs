@@ -31,9 +31,9 @@ use serde_json::json;
 use crate::protocol::{
     read_control_frame, read_control_frame_with_deadline, validate_identifier,
     validate_runtime_snapshot_id, validate_secret, write_control_frame, AuthRequestPayload,
-    AuthResponsePayload, ControlErrorPayload, ControlMessage, HostIdentity, LogsChangedEvent,
-    LogsCommandRequest, LogsCommandResponse, LogsSnapshotRequest, LogsSnapshotResponse,
-    ProtocolError, CONTROL_PROTOCOL_VERSION,
+    AuthResponsePayload, ControlErrorPayload, ControlMessage, HealthResponsePayload, HostIdentity,
+    LogsChangedEvent, LogsCommandRequest, LogsCommandResponse, LogsSnapshotRequest,
+    LogsSnapshotResponse, ProtocolError, ShutdownResponsePayload, CONTROL_PROTOCOL_VERSION,
 };
 
 pub const ENV_HOST: &str = "CHATBOOK_CANVAS_CONTROL_HOST";
@@ -45,7 +45,7 @@ pub const ENV_VERSION: &str = "CHATBOOK_CANVAS_CONTROL_VERSION";
 const PER_CONNECTION_AUTH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_PRE_AUTH_FRAME_BYTES: usize = 4_096;
 const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
-const MAX_CANCELLED_IDS: usize = 128;
+const MAX_CANCELLED_IDS: usize = 256;
 
 static NEXT_INCARNATION_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -146,6 +146,7 @@ pub struct ShellControlBroker {
     expected_runtime_snapshot_id: Option<String>,
     server_epoch: String,
     console_id: String,
+    last_auth_error: Option<ProtocolError>,
 }
 
 impl Drop for ShellControlBroker {
@@ -181,6 +182,9 @@ impl ShellControlBroker {
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
         let listener = TcpListener::bind(addr)
             .map_err(|err| ProtocolError::new("transport_bind_failed", err.to_string()))?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|err| ProtocolError::new("transport_bind_failed", err.to_string()))?;
         let port = listener
             .local_addr()
             .map_err(|err| ProtocolError::new("transport_bind_failed", err.to_string()))?
@@ -199,11 +203,74 @@ impl ShellControlBroker {
             expected_runtime_snapshot_id,
             server_epoch,
             console_id,
+            last_auth_error: None,
         })
     }
 
     pub fn launch_env(&self) -> &ChildLaunchEnv {
         &self.launch_env
+    }
+
+    pub fn last_auth_error(&self) -> Option<&ProtocolError> {
+        self.last_auth_error.as_ref()
+    }
+
+    /// Perform one non-blocking accept attempt against the loopback listener.
+    ///
+    /// Returns `Ok(None)` when no peer is ready or when an unauthenticated probe was
+    /// rejected (leaving the one-use secret intact for the legitimate host child).
+    pub fn try_accept_once(
+        &mut self,
+        handshake_budget: Duration,
+    ) -> Result<Option<ShellControlSession>, ProtocolError> {
+        if self.launch_env.secret.is_empty() {
+            return Err(ProtocolError::new(
+                "broker_already_consumed",
+                "launch secret already consumed",
+            ));
+        }
+
+        match self.listener.accept() {
+            Ok((mut stream, peer)) => {
+                let budget = handshake_budget.min(PER_CONNECTION_AUTH_TIMEOUT);
+                match self.try_authenticate(&mut stream, peer, budget) {
+                    Ok(runtime_snapshot_id) => {
+                        // Wipe the one-use secret immediately upon acceptance.
+                        self.launch_env.secret.wipe();
+                        stream.set_read_timeout(None).map_err(|err| {
+                            ProtocolError::new("transport_io_error", err.to_string())
+                        })?;
+                        stream.set_write_timeout(None).map_err(|err| {
+                            ProtocolError::new("transport_io_error", err.to_string())
+                        })?;
+                        Ok(Some(ShellControlSession::spawn(
+                            stream,
+                            runtime_snapshot_id,
+                        )?))
+                    }
+                    Err(err) => {
+                        if !matches!(
+                            err.code,
+                            "non_loopback_peer" | "transport_eof" | "authentication_timeout"
+                        ) {
+                            if let Ok(err_msg) = ControlMessage::new(
+                                "control.error",
+                                "request-auth",
+                                None,
+                                json!({"code": err.code}),
+                            ) {
+                                let _ = write_control_frame(&mut stream, &err_msg);
+                            }
+                        }
+                        self.last_auth_error = Some(err);
+                        drop(stream);
+                        Ok(None)
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(err) => Err(ProtocolError::new("transport_io_error", err.to_string())),
+        }
     }
 
     /// Keep accepting loopback connections until one authenticates or `timeout` elapses.
@@ -221,18 +288,14 @@ impl ShellControlBroker {
                 "accept timeout must be > 0 and <= 300s",
             ));
         }
-        self.listener
-            .set_nonblocking(true)
-            .map_err(|err| ProtocolError::new("transport_io_error", err.to_string()))?;
         let deadline = Instant::now().checked_add(timeout).ok_or_else(|| {
             ProtocolError::new("invalid_timeout", "accept timeout overflowed Instant")
         })?;
-        let mut last_auth_error: Option<ProtocolError> = None;
 
         loop {
             let now = Instant::now();
             if now >= deadline {
-                return Err(last_auth_error.unwrap_or_else(|| {
+                return Err(self.last_auth_error.take().unwrap_or_else(|| {
                     ProtocolError::new(
                         "connection_deadline_exceeded",
                         "timed out waiting for authenticated host child",
@@ -240,48 +303,11 @@ impl ShellControlBroker {
                 }));
             }
 
-            match self.listener.accept() {
-                Ok((mut stream, peer)) => {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    let handshake_budget = remaining.min(PER_CONNECTION_AUTH_TIMEOUT);
-                    match self.try_authenticate(&mut stream, peer, handshake_budget) {
-                        Ok(runtime_snapshot_id) => {
-                            // Wipe the one-use secret immediately upon acceptance.
-                            self.launch_env.secret.wipe();
-                            stream.set_read_timeout(None).map_err(|err| {
-                                ProtocolError::new("transport_io_error", err.to_string())
-                            })?;
-                            stream.set_write_timeout(None).map_err(|err| {
-                                ProtocolError::new("transport_io_error", err.to_string())
-                            })?;
-                            return ShellControlSession::spawn(stream, runtime_snapshot_id);
-                        }
-                        Err(err) => {
-                            if !matches!(
-                                err.code,
-                                "non_loopback_peer" | "transport_eof" | "authentication_timeout"
-                            ) {
-                                if let Ok(err_msg) = ControlMessage::new(
-                                    "control.error",
-                                    "request-auth",
-                                    None,
-                                    json!({"code": err.code}),
-                                ) {
-                                    let _ = write_control_frame(&mut stream, &err_msg);
-                                }
-                            }
-                            last_auth_error = Some(err);
-                            drop(stream);
-                        }
-                    }
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(5));
-                }
-                Err(err) => {
-                    return Err(ProtocolError::new("transport_io_error", err.to_string()));
-                }
+            let remaining = deadline.saturating_duration_since(now);
+            if let Some(session) = self.try_accept_once(remaining)? {
+                return Ok(session);
             }
+            thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -435,12 +461,31 @@ impl ShellControlSession {
                         if msg.message_type == "control.error"
                             || msg.message_type.ends_with(".response")
                         {
-                            let delivered = pending_bg
-                                .lock()
-                                .ok()
-                                .and_then(|mut map| map.remove(&msg.request_id));
+                            // Lock `pending` then `cancelled_ids` in the same order as `send_request`
+                            // timeout handling so a late reply to a timed-out request is ignored
+                            // atomically instead of closing the session as out_of_order_reply.
+                            let mut was_cancelled = false;
+                            let delivered = if let Ok(mut map) = pending_bg.lock() {
+                                if let Some(tx) = map.remove(&msg.request_id) {
+                                    Some(tx)
+                                } else {
+                                    if let Ok(mut cancelled) = cancelled_bg.lock() {
+                                        if let Some(pos) =
+                                            cancelled.iter().position(|id| id == &msg.request_id)
+                                        {
+                                            cancelled.remove(pos);
+                                            was_cancelled = true;
+                                        }
+                                    }
+                                    None
+                                }
+                            } else {
+                                None
+                            };
                             if let Some(tx) = delivered {
                                 let _ = tx.send(Ok(msg));
+                            } else if was_cancelled {
+                                continue;
                             } else {
                                 let was_cancelled =
                                     cancelled_bg.lock().ok().is_some_and(|mut q| {
@@ -558,8 +603,8 @@ impl ShellControlSession {
 
     /// Send one `health.request` and verify the host returns `health.response` with `status == "ok"`.
     pub fn send_health_check(&self, timeout: Duration) -> Result<(), ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
         let req_id = self.next_request_id("health");
-        let deadline_ms = now_epoch_ms().saturating_add(timeout.as_millis() as i64);
         let msg = ControlMessage::new("health.request", req_id, Some(deadline_ms), json!({}))?;
         let reply = self.send_request(msg, timeout)?;
         if reply.message_type != "health.response" {
@@ -568,15 +613,12 @@ impl ShellControlSession {
                 format!("expected health.response, got {}", reply.message_type),
             ));
         }
-        let status = reply
-            .payload
-            .get("status")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if status != "ok" {
+        let payload: HealthResponsePayload = serde_json::from_value(reply.payload)
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        if payload.status != "ok" {
             return Err(ProtocolError::new(
                 "invalid_payload_field",
-                format!("unexpected health status '{status}'"),
+                format!("unexpected health status '{}'", payload.status),
             ));
         }
         Ok(())
@@ -584,8 +626,8 @@ impl ShellControlSession {
 
     /// Send one `shutdown.request` and verify the host acknowledges `shutdown.response`.
     pub fn send_shutdown(&self, timeout: Duration) -> Result<String, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
         let req_id = self.next_request_id("shutdown");
-        let deadline_ms = now_epoch_ms().saturating_add(timeout.as_millis() as i64);
         let msg = ControlMessage::new("shutdown.request", req_id, Some(deadline_ms), json!({}))?;
         let reply = self.send_request(msg, timeout)?;
         if reply.message_type != "shutdown.response" {
@@ -594,14 +636,15 @@ impl ShellControlSession {
                 format!("expected shutdown.response, got {}", reply.message_type),
             ));
         }
-        let status = reply
-            .payload
-            .get("status")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                ProtocolError::new("invalid_payload_field", "missing shutdown status")
-            })?;
-        Ok(status.to_string())
+        let payload: ShutdownResponsePayload = serde_json::from_value(reply.payload)
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        if payload.status.is_empty() {
+            return Err(ProtocolError::new(
+                "invalid_payload_field",
+                "empty shutdown status",
+            ));
+        }
+        Ok(payload.status)
     }
 
     fn next_request_id(&self, prefix: &str) -> String {
@@ -670,13 +713,14 @@ impl ShellControlSession {
             Ok(Err(err)) => return Err(err),
             Err(_) => {
                 if let Ok(mut map) = self.pending.lock() {
-                    map.remove(&req_id);
-                }
-                if let Ok(mut cancelled) = self.cancelled_ids.lock() {
-                    if cancelled.len() >= MAX_CANCELLED_IDS {
-                        cancelled.pop_front();
+                    if map.remove(&req_id).is_some() {
+                        if let Ok(mut cancelled) = self.cancelled_ids.lock() {
+                            if cancelled.len() >= MAX_CANCELLED_IDS {
+                                cancelled.pop_front();
+                            }
+                            cancelled.push_back(req_id.clone());
+                        }
                     }
-                    cancelled.push_back(req_id.clone());
                 }
                 self.send_cancel(&req_id);
                 return Err(ProtocolError::new(

@@ -259,7 +259,8 @@ fn broker_surfaces_host_control_error_and_sends_cancel_on_timeout() {
 
         // 2. Stall on req2 until the broker sends control.cancel, then send a late
         //    deadline_exceeded control.error (simulating Python CanvasControlClient)
-        //    followed by a host relay event, and finally answer req3 cleanly.
+        //    followed by a host relay event, and verify both a follow-up snapshot and
+        //    health check succeed.
         let req2 = read_control_frame(&mut stream).expect("read req2");
         let cancel = read_control_frame(&mut stream).expect("read cancel");
         assert_eq!(cancel.message_type, "control.cancel");
@@ -283,12 +284,23 @@ fn broker_surfaces_host_control_error_and_sends_cancel_on_timeout() {
         .expect("console.changed");
         write_control_frame(&mut stream, &relay_evt).expect("write console.changed");
 
-        // 3. Session must still be alive for subsequent requests!
+        // 3. Session must still be alive for subsequent snapshot and health requests.
         let req3 = read_control_frame(&mut stream).expect("read req3");
         let snap3 = sample_snapshot(3, "all", 4)
             .to_control_message(req3.request_id, None)
             .expect("snap3");
         write_control_frame(&mut stream, &snap3).expect("write snap3");
+
+        let health_req = read_control_frame(&mut stream).expect("read health");
+        assert_eq!(health_req.message_type, "health.request");
+        let health_reply = ControlMessage::new(
+            "health.response",
+            health_req.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("health reply");
+        write_control_frame(&mut stream, &health_reply).expect("write health reply");
     });
 
     let session = broker
@@ -305,11 +317,14 @@ fn broker_surfaces_host_control_error_and_sends_cancel_on_timeout() {
         .expect_err("stalled request must time out");
     assert_eq!(timeout_err.code, "request_timeout");
 
-    // Late deadline_exceeded reply was absorbed via cancelled_ids; req3 succeeds!
+    // Late deadline_exceeded reply was absorbed via cancelled_ids; req3 and health check succeed.
     let recovered = session
         .request_logs_snapshot(false, Duration::from_secs(5))
         .expect("session stays alive after timeout + late reply");
     assert_eq!(recovered.revision, 3);
+    session
+        .send_health_check(Duration::from_secs(5))
+        .expect("session must survive late reply to cancelled request");
 
     child.join().expect("child exit");
 }

@@ -5,7 +5,10 @@ to an external ``tldw-shell`` parent over the single ``Canvas/control_protocol.p
 loopback channel (v3).
 
 Opt-in only (ADR-385 Rule 6): :meth:`LogsShellHostBridge.from_environment` returns
-``None`` unless the parent shell populated ``CHATBOOK_CANVAS_CONTROL_*``.
+``None`` unless the parent shell populated ``CHATBOOK_CANVAS_CONTROL_*``, and
+scrubs those keys from mutable environments (such as ``os.environ``) immediately
+so child processes (tools, hooks, MCP servers) never inherit the one-use secret
+(ADR-385 Rule 4).
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ import contextlib
 import hashlib
 import os
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
 from typing import Any
 
 from tldw_chatbook.Canvas.control_protocol import (
@@ -24,9 +27,22 @@ from tldw_chatbook.Canvas.control_protocol import (
     CanvasControlClient,
     ControlMessage,
     ControlProtocolError,
+    _ENV_CHILD_ID,
+    _ENV_HOST,
+    _ENV_PORT,
+    _ENV_SECRET,
+    _ENV_VERSION,
 )
 from tldw_chatbook.Logs.protocol import LogsChangedEvent, LogsProtocolHandler
 from tldw_chatbook.Utils.logs_service import LogsViewService
+
+_CONTROL_ENV_KEYS: tuple[str, ...] = (
+    _ENV_HOST,
+    _ENV_PORT,
+    _ENV_CHILD_ID,
+    _ENV_SECRET,
+    _ENV_VERSION,
+)
 
 
 class LogsShellHostBridge:
@@ -64,17 +80,26 @@ class LogsShellHostBridge:
         runtime_snapshot_id: str,
         on_report_bug: Callable[[], bool] | None = None,
         on_shutdown: Callable[[], None] | None = None,
+        scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
-        """Return a bridge only when launched with ``CHATBOOK_CANVAS_CONTROL_*`` env vars."""
-        # Reuse CanvasControlClient's exact presence/partial-env validation.
-        probe = CanvasControlClient.from_environment(
-            environment,
-            runtime_snapshot_id=runtime_snapshot_id,
-        )
-        if probe is None:
+        """Return a bridge only when launched with ``CHATBOOK_CANVAS_CONTROL_*`` env vars.
+
+        When ``environment`` is a ``MutableMapping`` (such as ``os.environ``) and
+        ``scrub_environment`` is ``True`` (the default), all five control env vars
+        are popped immediately so tools, hooks, and MCP servers never inherit the
+        one-use capability secret (ADR-385 Rule 4).
+        """
+        present = [key in environment for key in _CONTROL_ENV_KEYS]
+        if not any(present):
             return None
+        snapshot = {key: environment[key] for key in _CONTROL_ENV_KEYS if key in environment}
+        if scrub_environment and isinstance(environment, MutableMapping):
+            for key in _CONTROL_ENV_KEYS:
+                environment.pop(key, None)
+        if not all(present):
+            raise ControlProtocolError("invalid_spawn_environment")
         return cls(
-            environment,
+            snapshot,
             logs_service=logs_service,
             runtime_snapshot_id=runtime_snapshot_id,
             on_report_bug=on_report_bug,
@@ -119,7 +144,7 @@ class LogsShellHostBridge:
         await self._client.start()
 
     async def wait_until_done(self) -> None:
-        """Wait until the shell requests shutdown or closes the control channel."""
+        """Wait until the shell requests shutdown (after reply drains) or closes the channel."""
 
         async def _wait_disconnect() -> None:
             while True:
@@ -138,13 +163,6 @@ class LogsShellHostBridge:
                 {shutdown_task, disconnect_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            if self._shutdown_requested.is_set():
-                # Allow CanvasControlClient._dispatch to flush shutdown.response before closing.
-                try:
-                    await self._client.wait_disconnected(timeout=0.25)
-                except ControlProtocolError as err:
-                    if err.code != "connection_deadline_exceeded":
-                        raise
         finally:
             for task in (shutdown_task, disconnect_task):
                 if not task.done():
@@ -154,6 +172,7 @@ class LogsShellHostBridge:
     async def close(self) -> None:
         """Unbind live log subscription, cancel pending pushes, and close the channel."""
         self.unbind_buffer_handler()
+        self._loop = None
         if self._flush_task is not None and not self._flush_task.done():
             self._flush_task.cancel()
             await asyncio.gather(self._flush_task, return_exceptions=True)
@@ -171,23 +190,36 @@ class LogsShellHostBridge:
     ) -> LogsChangedEvent | None:
         """Ingest a log record and schedule a coalesced ``logs.changed`` push.
 
-        Safe to call from any thread once :meth:`start` has captured the running loop.
+        Safe to call from any thread once :meth:`start` has captured the running loop:
+        off-loop callers marshal both ingestion and push scheduling onto the event loop
+        so ``LogsProtocolHandler`` and ``LogsViewService`` stay strictly single-threaded.
         """
-        event = self._handler.ingest_record(level, name, message, sequence=sequence)
-        if event is None:
-            return None
         loop = self._loop
-        if loop is None or loop.is_closed():
-            return event
-        try:
-            running = asyncio.get_running_loop()
-        except RuntimeError:
-            running = None
-        if running is loop:
+        if loop is not None:
+            if loop.is_closed():
+                return None
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is not loop:
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(
+                        self._ingest_and_schedule, level, name, message, sequence
+                    )
+                return None
+        return self._ingest_and_schedule(level, name, message, sequence)
+
+    def _ingest_and_schedule(
+        self,
+        level: str,
+        name: str,
+        message: str,
+        sequence: int | None,
+    ) -> LogsChangedEvent | None:
+        event = self._handler.ingest_record(level, name, message, sequence=sequence)
+        if event is not None and self._loop is not None and not self._loop.is_closed():
             self._schedule_coalesced_push(event)
-        else:
-            with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(self._schedule_coalesced_push, event)
         return event
 
     def _on_buffer_record(
@@ -196,6 +228,11 @@ class LogsShellHostBridge:
         self.publish_record(level, name, message, sequence=sequence)
 
     def _schedule_coalesced_push(self, event: LogsChangedEvent) -> None:
+        if (
+            self._pending_changed is not None
+            and event.revision < self._pending_changed.revision
+        ):
+            return
         self._pending_changed = event
         if self._flush_task is None or self._flush_task.done():
             self._flush_task = asyncio.create_task(self._flush_pending_changed())
@@ -219,10 +256,16 @@ class LogsShellHostBridge:
                 {"status": "ok"},
             )
         if message.message_type == "shutdown.request":
-            self._shutdown_requested.set()
             if self._on_shutdown is not None:
                 with contextlib.suppress(Exception):
                     self._on_shutdown()
+            # Signal _shutdown_requested only AFTER CanvasControlClient._dispatch
+            # finishes writing & draining shutdown.response (Carbon I5).
+            dispatch_task = asyncio.current_task()
+            if dispatch_task is not None:
+                dispatch_task.add_done_callback(lambda _t: self._shutdown_requested.set())
+            else:
+                self._shutdown_requested.set()
             return ControlMessage(
                 CONTROL_PROTOCOL_VERSION,
                 "shutdown.response",
@@ -237,30 +280,52 @@ class LogsShellHostBridge:
 async def suspend_textual_host_for_shell(app: Any) -> AsyncIterator[None]:
     """Guard Textual suspension while an external shell owns the terminal (ADR-385 Rule 3).
 
-    Enforces the exact visibility ordering contract:
-    1. Mark ``presentation_hidden = True`` before holding updates so no unseen
+    Enforces the exact visibility and driver-resume invariants:
+    1. Reject drivers that cannot suspend (e.g. served WebDriver) BEFORE toggling
+       ``presentation_hidden``.
+    2. Mark ``presentation_hidden = True`` before holding updates so no unseen
        receipts, decision clocks, or notices slip through during teardown.
-    2. Hold both ``batch_update()`` and ``suspend()`` while hidden so
-       ``WriterThread`` cannot wedge on hidden repaints.
-    3. Release ``suspend()`` and ``batch_update()`` FIRST on return, and call
-       ``set_presentation_hidden(False)`` ONLY after the terminal driver is
-       emitting writes again.
+    3. Hold both ``batch_update()`` and ``suspend()`` while preserving host
+       ``sys.stdout``/``sys.stderr`` redirections (Textual's ``suspend()``
+       redirects to ``sys.__stdout__``/``sys.__stderr__``).
+    4. Catch any body ``BaseException`` (including ``asyncio.CancelledError``)
+       inside the ``ExitStack`` so Textual's non-``try/finally`` ``App.suspend()``
+       always runs ``resume_application_mode()`` before ``batch_update()`` exits
+       and before ``set_presentation_hidden(False)`` runs, then re-raise.
     """
+    driver = getattr(app, "_driver", None)
+    if driver is not None and not getattr(driver, "can_suspend", True):
+        raise RuntimeError("Textual driver does not support suspend for shell handoff")
+
+    saved_stdout, saved_stderr = sys.stdout, sys.stderr
     set_hidden = getattr(app, "set_presentation_hidden", None)
-    if callable(set_hidden):
-        set_hidden(True)
+    hidden_entered = False
+    captured: BaseException | None = None
     try:
         with contextlib.ExitStack() as stack:
+            if callable(set_hidden):
+                set_hidden(True)
+                hidden_entered = True
             batch_fn = getattr(app, "batch_update", None)
             if callable(batch_fn):
                 stack.enter_context(batch_fn())
             suspend_fn = getattr(app, "suspend", None)
             if callable(suspend_fn):
                 stack.enter_context(suspend_fn())
-            yield
+            # Keep quiet-start stream redirections active across App.suspend().
+            stack.enter_context(contextlib.redirect_stdout(saved_stdout))
+            stack.enter_context(contextlib.redirect_stderr(saved_stderr))
+            try:
+                yield
+            except BaseException as exc:
+                # Let ExitStack exit cleanly (None, None, None) so App.suspend()
+                # always executes resume_application_mode() before re-raising.
+                captured = exc
     finally:
-        if callable(set_hidden):
+        if hidden_entered and callable(set_hidden):
             set_hidden(False)
+    if captured is not None:
+        raise captured
 
 
 def _build_demo_logs_service() -> tuple[LogsViewService, list[tuple[str, str, str]]]:
