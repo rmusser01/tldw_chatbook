@@ -47,6 +47,7 @@ from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_workspace_context_rail import (
     _base_grouped_workspace_state,
     _browser_row,
+    _wait_for_console_startup_settled,
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -151,10 +152,22 @@ async def _await_session_closed(pilot, store, session_id: str) -> None:
 
 
 async def _sync_tray(console, pilot, state) -> ConsoleWorkspaceContextTray:
+    """Show ``state`` in the rail, and return once it has stayed there.
+
+    Any refresh of the Console's own puts its real rows back. The last one of
+    the start-up came about 0.1 s after the push, so the star test read the
+    wrong row in 19 of 24 fresh runs (TASK-49943). A later one can come at any
+    time, hence the check after the wait.
+    """
+
+    await _wait_for_console_startup_settled(console, pilot)
     tray = console.query_one("#console-workspace-context", ConsoleWorkspaceContextTray)
-    tray.sync_state(state)
-    await pilot.pause()
-    return tray
+    for _ in range(50):
+        tray.sync_state(state)
+        await pilot.pause()
+        if tray.state is state:
+            return tray
+    raise AssertionError("the Console kept putting its own rows back")
 
 
 def _section_collapsed(console, group_id: str) -> bool:
@@ -191,6 +204,17 @@ def _browser_config(app) -> dict:
 # --------------------------------------------------------------------------
 # console-conversation-star-  (65 lines -- the second-largest branch)
 # --------------------------------------------------------------------------
+
+
+async def _star_worker_done(console) -> None:
+    """Wait for the worker of the star just chosen, and for no other.
+
+    The star repaints the rail, which can replace a running worker there, and
+    `workers.wait_for_complete()` then raises `WorkerCancelled` (TASK-49943).
+    """
+
+    (star,) = [w for w in console.workers if w.group == "console-conversation-star"]
+    await star.wait()
 
 
 @pytest.mark.asyncio
@@ -234,10 +258,9 @@ async def test_star_button_writes_a_durable_local_mark_and_toggles_it_back(tmp_p
                 ),
             )
         )
-        await pilot.pause()
         # task-15471: the durable write runs on a worker now -- wait for it
         # rather than racing the pool thread with the assertion.
-        await console.workers.wait_for_complete()
+        await _star_worker_done(console)
         assert marks.is_starred("conv-star-1") is True
 
         # Choosing it again unstars: the branch reads current truth from the
@@ -253,8 +276,7 @@ async def test_star_button_writes_a_durable_local_mark_and_toggles_it_back(tmp_p
                 ),
             )
         )
-        await pilot.pause()
-        await console.workers.wait_for_complete()
+        await _star_worker_done(console)
         assert marks.is_starred("conv-star-1") is False
 
 
@@ -748,7 +770,10 @@ async def test_session_tab_button_activates_an_inactive_session():
         await console._sync_native_console_chat_ui()
         await pilot.pause()
 
-        console.query_one(f"#console-session-tab-{second.id}", Button).press()
+        # The strip mounts its buttons late: see `_close_tab_button`.
+        tab = f"#console-session-tab-{second.id}"
+        await _wait_for_selector(console, pilot, tab, timeout=10.0)
+        console.query_one(tab, Button).press()
         await pilot.pause()
         await pilot.pause()
 
@@ -789,6 +814,8 @@ async def test_header_stop_button_stops_the_reply_being_read_aloud(monkeypatch):
         token = message_dom_token(reply.id)
         stop = f"#console-message-speech-action-{token}"
         await _wait_for_selector(console, pilot, stop, timeout=10.0)
+        # A refresh of the start-up could repaint the header as well.
+        await _wait_for_console_startup_settled(console, pilot)
 
         assert await pilot.click(stop)
 
