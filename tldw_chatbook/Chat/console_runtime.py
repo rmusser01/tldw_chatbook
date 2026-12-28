@@ -1652,6 +1652,8 @@ class ConsoleRuntime:
         A modal suspends the view (``_reconciled_view`` is cleared), but the
         screen still shows behind it, so only the stack above it counts.
         """
+        if self.host_presentation_hidden:
+            return False
         if self.has_answerable_view():
             return True
         view = self.view
@@ -2782,8 +2784,10 @@ class ConsoleRuntime:
             )
             decision.answerable_since = None
 
-    def _pause_project_instruction_generation(self, generation: int | None) -> None:
-        """Pause and unclaim decisions projected by one retiring view."""
+    def _pause_project_instruction_generation(
+        self, generation: int | None, *, clear_projection: bool = True
+    ) -> None:
+        """Pause (and optionally unclaim) decisions projected by one view."""
         if generation is None:
             return
         with self._project_decision_lock:
@@ -2794,7 +2798,8 @@ class ConsoleRuntime:
                 if decision.projected_generation != generation:
                     continue
                 self._pause_project_dispatch_locked(decision)
-                decision.projected_generation = None
+                if clear_projection:
+                    decision.projected_generation = None
 
     def _project_decision_for_id_locked(self, decision_id: str) -> Any | None:
         return self._project_binding_decisions.get(
