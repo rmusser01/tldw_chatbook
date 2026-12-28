@@ -3098,9 +3098,7 @@ class ConsoleSessionController:
         """Schedule at most one pending acknowledgement, on the Console itself (TASK-54573)."""
         from tldw_chatbook.app_services import read_presentation_hidden
 
-        if self._pending_manual_read_visit is None or self._manual_read_scheduled:
-            return
-        if read_presentation_hidden(self.app_instance):
+        if self._pending_manual_read_visit is None or self._manual_read_scheduled or read_presentation_hidden(self.app_instance):
             return
         self._manual_read_scheduled = True
         self._screen.call_later(self._finish_manual_read)
@@ -3109,24 +3107,15 @@ class ConsoleSessionController:
         self._manual_read_scheduled = False
         visit = self._pending_manual_read_visit
         if visit is not None:
-            self.run_worker(
-                self._acknowledge_manual_read_visit(visit),
-                group="console-manual-read",
-                exclusive=False,
-            )
+            self.run_worker(self._acknowledge_manual_read_visit(visit), group="console-manual-read", exclusive=False)
 
-    async def _acknowledge_manual_read_visit(
-        self, visit: ConsoleManualReadVisit
-    ) -> bool:
+    async def _acknowledge_manual_read_visit(self, visit: ConsoleManualReadVisit) -> bool:
         from tldw_chatbook.app_services import read_presentation_hidden
 
         if read_presentation_hidden(self.app_instance):
             return False
         store = self._ensure_console_chat_store()
-        active = next(
-            (item for item in store.sessions() if item.id == store.active_session_id),
-            None,
-        )
+        active = next((item for item in store.sessions() if item.id == store.active_session_id), None)
         if (
             visit.navigation_generation != self._manual_navigation_generation
             or visit.profile_key != self._manual_profile_key()

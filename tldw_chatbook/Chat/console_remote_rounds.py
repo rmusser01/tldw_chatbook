@@ -65,10 +65,13 @@ def remote_rounds(self, session_id: str) -> tuple[dict, ...]:
                 or round_id in self.payloads[kind]
             )
         ]
+        host_hidden = self._host_presentation_hidden()
         rendered_rounds = {
             rendered[3]
-            for target, _kinds, rendered in self._decision_views.values()
-            if target == session_id and rendered is not None
+            for owner, (target, _kinds, rendered) in self._decision_views.items()
+            if target == session_id
+            and rendered is not None
+            and self._decision_view_visible_to_host(owner, host_hidden=host_hidden)
         }
     for kind, round_id, state, payload in captured:
         supported = False

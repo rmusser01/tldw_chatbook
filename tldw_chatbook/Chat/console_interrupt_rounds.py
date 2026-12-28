@@ -868,10 +868,19 @@ class InterruptRoundHost(InitialHookReviewMixin):
             for target in {session_id, previous[0] if previous else None} - {None}:
                 refresh(target)
 
+    def _decision_view_visible_to_host(self, owner: Any, *, host_hidden: bool) -> bool:
+        """Only remote decision views remain answerable while Textual host is hidden."""
+        return not host_hidden or (isinstance(owner, tuple) and owner[:1] == ("remote",))
+
     def rendered_decision_ids(self, session_id: str) -> set[str]:
         """Snapshot live exact-binding card claims without retaining the host lock."""
+        host_hidden = self._host_presentation_hidden()
         with self.lock:
-            views = tuple(self._decision_views.values())
+            views = tuple(
+                entry
+                for owner, entry in self._decision_views.items()
+                if self._decision_view_visible_to_host(owner, host_hidden=host_hidden)
+            )
         sessions = self.read_controller_store().sessions()
         result = set()
         for target, _kinds, rendered in views:
@@ -905,7 +914,11 @@ class InterruptRoundHost(InitialHookReviewMixin):
         """Charge only a visible session's FIFO head, across every decision kind."""
         host_hidden = self._host_presentation_hidden()
         with self.lock:
+            self.decision_view_revision += 1
             active_session_id = self._active_session_id()
+            refresh_targets = set(self.read_controller__answerable_decision_by_session())
+            if active_session_id:
+                refresh_targets.add(active_session_id)
             now = time.monotonic()
             for kind, states in self.registries.items():
                 for state in states.values():
@@ -933,11 +946,14 @@ class InterruptRoundHost(InitialHookReviewMixin):
                                 )
                             )
                             for owner, (target, kinds, _rendered) in self._decision_views.items()
-                            if not host_hidden
-                            or (isinstance(owner, tuple) and owner[:1] == ("remote",))
+                            if self._decision_view_visible_to_host(owner, host_hidden=host_hidden)
                         )
                     ) and (not clock.requires_head or head is clock.payload)
                     clock.update(now, answerable)
+        refresh_retained = self.read_controller__refresh_answerable_decision()
+        if callable(refresh_retained):
+            for target_session_id in refresh_targets:
+                refresh_retained(target_session_id)
 
     def announce_hidden_decisions(self) -> None:
         """Notify once per live round, including one hidden after it was mounted."""
@@ -1749,7 +1765,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         TASK-31520 retains hooks during navigation. Attachment alone therefore
         cannot tell whether the user can see a card; modals also suspend it.
         """
-        if self.view_visible is False:
+        if self.view_visible is False or self._host_presentation_hidden():
             return True
         router = getattr(self.read_controller_set_pending_decision(), "__self__", None)
         available = getattr(router, "has_answerable_view", None)
@@ -2659,6 +2675,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
         if (
             session_id == self.read_controller_store().active_session_id
             and console_id is not None
+            and self.view_visible is not False
+            and not self._host_presentation_hidden()
         ):
             rendered.add(console_id)
         decision_id = (
