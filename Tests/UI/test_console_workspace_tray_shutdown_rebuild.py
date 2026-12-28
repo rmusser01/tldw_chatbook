@@ -204,5 +204,6 @@ async def test_archive_confirmed_at_once_shows_default_and_exits_cleanly():
             lambda: isinstance(host.screen_stack[-1], WorkspaceArchiveReceiptModal),
             SETTLE_SECONDS,
         ), "the archive receipt never opened"
+        assert shows_default(), "the tray must show Default behind the receipt"
     # Leaving `run_test` exits the app with the receipt open; a DuplicateIds
     # from a tray rebuild in that window would be re-raised here.
