@@ -1389,21 +1389,18 @@ async def test_an_import_while_a_save_is_in_flight_does_not_auto_select(
 
 
 def _hold_the_landing_refresh(
-    monkeypatch, screen, *, lore: bool = False
+    monkeypatch, screen, kind: str = "character"
 ) -> tuple[asyncio.Event, asyncio.Event]:
-    """Hold the landing's own list refresh until ``gate`` is set.
-
-    The character-list refresh by default; ``lore`` holds a lore landing's
-    ``_render_lore_rows`` instead.
-    """
+    """Hold the landing's own refresh of ``kind``'s list until ``gate`` is set."""
     entered, gate = asyncio.Event(), asyncio.Event()
     landing = False
     real_land = screen._land_import
-    real_refresh = (
-        screen._render_lore_rows
-        if lore
-        else screen.character_handler.refresh_character_list
-    )
+    owner, name = {
+        "character": (screen.character_handler, "refresh_character_list"),
+        "lore": (screen, "_render_lore_rows"),
+        "dictionary": (screen, "_render_dictionary_rows"),
+    }[kind]
+    real_refresh = getattr(owner, name)
 
     async def land(*args, **kwargs):
         nonlocal landing
@@ -1420,10 +1417,7 @@ def _hold_the_landing_refresh(
         return await real_refresh(*args, **kwargs)
 
     monkeypatch.setattr(screen, "_land_import", land)
-    if lore:
-        monkeypatch.setattr(screen, "_render_lore_rows", refresh)
-    else:
-        monkeypatch.setattr(screen.character_handler, "refresh_character_list", refresh)
+    monkeypatch.setattr(owner, name, refresh)
     return entered, gate
 
 
@@ -1465,6 +1459,41 @@ async def test_what_happens_while_the_landing_refreshes_its_list_wins(
         else:
             assert pilot.app.screen is not screen
             assert screen.state.selected_entity_id == loaded
+
+
+@pytest.mark.parametrize("kind", sorted(_LISTED_FIXTURES))
+async def test_a_landing_overtaken_while_it_refreshes_leaves_a_scrolled_list(
+    kind, import_env, mock_app_instance, monkeypatch
+):
+    """The import was to be selected, so its landing reloads the list itself;
+    a cursor move meanwhile wins, and the reload keeps that cursor and view."""
+    fixture = _LISTED_FIXTURES[kind]
+    more = 38 - len(import_env.names(kind))
+    _seed_rows(import_env, kind, *(f"Zed {index:02d}" for index in range(more)))
+    fake_file_picker(monkeypatch, import_env.files[fixture])
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(220, 55), character_db=import_env.db
+    ) as pilot:
+        screen = pilot.app.screen
+        await _show_kind(pilot, screen, kind)
+        item_list = screen.query_one("#personas-library-rows")
+        entered, gate = _hold_the_landing_refresh(monkeypatch, screen, kind)
+        await _press_import(pilot)
+        await wait_until(pilot, entered.is_set, what="the landing's refresh")
+        item_list.focus()
+        await pilot.press("end")
+        item_list.scroll_to(y=4.6, animate=False, immediate=True)
+        await pilot.pause()
+        cursor, in_view = item_list.highlighted_id(), _painted_ids(item_list)
+        assert cursor not in in_view
+        selected = screen.state.selected_entity_id
+        gate.set()
+        await wait_until(pilot, lambda: _import_idle(screen), what="the import done")
+        await settle(pilot)
+        assert EXPECTED_NAMES[fixture] in _listed_names(screen)
+        assert screen.state.selected_entity_id == selected
+        assert item_list.highlighted_id() == cursor
+        assert _painted_ids(item_list) == in_view
 
 
 async def test_end_with_rows_still_unloaded_during_an_import_keeps_the_cursor(
@@ -2015,7 +2044,7 @@ async def test_a_lore_landing_restores_nothing_once_the_kind_changed_under_it(
             what="the search's one match",
         )
         notices = _record_notices(monkeypatch, screen)
-        entered, gate = _hold_the_landing_refresh(monkeypatch, screen, lore=True)
+        entered, gate = _hold_the_landing_refresh(monkeypatch, screen, "lore")
         await _press_import(pilot)
         await wait_until(pilot, entered.is_set, what="the lore landing's refresh")
         # As the deep link does: the kind set directly, then a load (a newer

@@ -697,6 +697,28 @@ def test_an_anchor_finds_its_first_row_by_id_and_the_very_top_stays_the_top():
     assert top.first_line_in(grown, 2) == 0
 
 
+def test_an_anchor_does_not_go_with_a_first_row_that_a_write_moves():
+    ids = [f"lore:{index}" for index in range(20)]
+    first, others = ids[5], [*ids[:5], *ids[6:]]
+    anchor = frame_state.ListAnchor.of(ids, 0, 2, 11, 10)
+    assert anchor.first_line_in([*others, first], 2) == 11, "it went to the end"
+    assert anchor.first_line_in([first, *others], 2) == 13, "it went to the top"
+    assert anchor.first_line_in([*ids[:6], "lore:new", *ids[6:]], 2) == 11
+    assert anchor.first_line_in([*ids[:5], "lore:new", *ids[5:]], 2) == 13
+    assert anchor.first_line_in([*ids[:6], *ids[7:], ids[6]], 2) == 11
+    assert anchor.first_line_in(ids[2:4] + ids[6:], 2) == 5, "not the next row left"
+
+
+def test_an_anchor_puts_the_cursor_of_a_deleted_row_on_the_next_row_left():
+    ids = [f"lore:{index}" for index in range(20)]
+    anchor = frame_state.ListAnchor.of(ids, 10, 2, 0, 10)
+    assert anchor.cursor_in(ids) == 10
+    assert anchor.cursor_in([*ids[2:10], *ids[11:]]) == 8, "not on lore:11"
+    assert anchor.cursor_in([*ids[:10], "lore:20"]) == 10, "a row newly read"
+    assert anchor.cursor_in(ids[:10]) == 9, "not the last row left"
+    assert frame_state.ListAnchor.of(ids, None, 2, 0, 10).cursor_in(ids) is None
+
+
 def test_an_anchor_knows_whether_the_cursor_row_was_wholly_in_view():
     ids = [f"character:{index}" for index in range(20)]
     shown = [
@@ -706,6 +728,7 @@ def test_an_anchor_knows_whether_the_cursor_row_was_wholly_in_view():
     ]
     assert shown == [6, 7, 8, 9]
     assert frame_state.ListAnchor.of([], None, 1, 0, 10).cursor_shown
+    assert frame_state.ListAnchor.of(ids, 3, 2, 0, 0).cursor_shown, "a hidden list"
 
 
 def test_only_the_live_lists_own_rows_hold_the_users_place():

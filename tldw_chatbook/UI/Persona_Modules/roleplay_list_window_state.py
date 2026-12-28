@@ -32,24 +32,27 @@ class ListAnchor:
 
     Attributes:
         cursor_id: The cursor row's option id.
-        cursor_index: Its index: where the cursor goes once that row is gone.
+        cursor_index: Its index.
         top_index: The index of the first row in view.
-        loaded: How many rows were loaded.
-        top_id: The first row in view, so a row added or deleted above it does
-            not shift the view. None at the very top, which stays the top: a
-            row added there shows.
-        top_line: How many of that row's lines were scrolled out of view.
+        ids: The loaded rows, so a row added, deleted or moved above the first
+            one in view does not shift the view. Without them it goes by index.
+        top_line: How many of the first row's lines were scrolled out of view.
         cursor_shown: Whether the cursor row was in view. If not (the wheel
-            scrolled away from it), the view is not pulled back to it.
+            scrolled away from it), the view is not pulled back to it. True in
+            a hidden list, which scrolls to its cursor when it shows.
     """
 
     cursor_id: str | None
     cursor_index: int | None = None
     top_index: int = 0
-    loaded: int = 0
-    top_id: str | None = None
+    ids: tuple[str, ...] = ()
     top_line: int = 0
     cursor_shown: bool = True
+
+    @property
+    def loaded(self) -> int:
+        """How many rows were loaded."""
+        return len(self.ids)
 
     @classmethod
     def of(
@@ -75,17 +78,47 @@ class ListAnchor:
             cursor_id=None if cursor is None else ids[cursor],
             cursor_index=cursor,
             top_index=top,
-            loaded=len(ids),
-            top_id=ids[top] if first_line and top < len(ids) else None,
+            ids=tuple(ids),
             top_line=line,
-            cursor_shown=cursor is None or cursor * density in shown,
+            cursor_shown=not height or cursor is None or cursor * density in shown,
         )
 
+    def _split(self, index: int, ids: Sequence[str]) -> tuple[list[int], list[int]]:
+        """Where ``ids`` holds the rows left from above ``index``, and from ``index`` on.
+
+        With none left from there on, the place after the last one above stands in.
+        """
+        at = {row: place for place, row in enumerate(ids)}
+        above = [at[row] for row in self.ids[:index] if row in at]
+        below = [at[row] for row in self.ids[index:] if row in at]
+        after = above[-1] + 1 if above else 0
+        return above, below or [min(after, len(ids) - 1)]
+
+    def cursor_in(self, ids: Sequence[str]) -> int | None:
+        """The cursor's index once the list holds ``ids`` (at least one).
+
+        Its row's, or once that is gone the next row's that is left.
+        """
+        if self.cursor_id in ids:
+            return ids.index(self.cursor_id)
+        if self.cursor_index is None:
+            return None
+        return self._split(self.cursor_index, ids)[1][0]
+
     def first_line_in(self, ids: Sequence[str], density: int) -> int:
-        """The line the view starts at once the list holds ``ids`` (at least one)."""
+        """The line the view starts at once the list holds ``ids`` (at least one).
+
+        The very top stays the top: a row added there shows. A first row that
+        the write itself moved (a new name) does not take the view along: it is
+        next to neither of the rows it was between, and the next one leads.
+        """
         top = min(self.top_index, len(ids) - 1)
-        if self.top_id in ids:
-            top = ids.index(self.top_id)
+        if self.ids and (self.top_index or self.top_line):
+            above, below = self._split(self.top_index, ids)
+            top = below[0]
+            stayed = top == (above[-1] if above else -1) + 1
+            if len(below) > 1 and not stayed and below[1] != top + 1:
+                top = below[1]
         return top * density + min(self.top_line, density - 1)
 
 
