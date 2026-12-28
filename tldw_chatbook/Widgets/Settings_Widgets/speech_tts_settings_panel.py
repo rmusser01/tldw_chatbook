@@ -1070,6 +1070,7 @@ class SpeechTTSSettingsPanel(Vertical):
         focus_id = self._focused_id() if self.is_mounted else None
         live_metadata = self.state
         original_metadata = self.original_state
+        self._audio_cpp_scan_revision += 1  # A running scan was for the old draft.
         self.state = deepcopy(restored.state)
         self.original_state = deepcopy(restored.original_state)
         for target, metadata in (
@@ -5579,7 +5580,9 @@ class SpeechTTSSettingsPanel(Vertical):
     def handle_audio_cpp_mode_changed(self, event: Select.Changed) -> None:
         if self._syncing or not isinstance(event.value, str):
             return
-        self._fence_audio_cpp_package_scan()
+        # A repaint announces the unchanged value again; that ends no scan.
+        if event.value != self.state.providers["audio_cpp"].get("mode"):
+            self._fence_audio_cpp_package_scan()
         if event.value == "managed" and not _AUDIO_CPP_MANAGED_UI_SUPPORTED:
             with event.select.prevent(Select.Changed):
                 event.select.value = "external"
@@ -5619,8 +5622,10 @@ class SpeechTTSSettingsPanel(Vertical):
     def handle_audio_cpp_setup_source_changed(self, event: Select.Changed) -> None:
         if self._syncing or not isinstance(event.value, str):
             return
-        self._fence_audio_cpp_package_scan()
-        self.state.providers["audio_cpp"]["managed_setup_source"] = event.value
+        values = self.state.providers["audio_cpp"]
+        if event.value != values.get("managed_setup_source"):
+            self._fence_audio_cpp_package_scan()
+        values["managed_setup_source"] = event.value
         self._apply_audio_cpp_mode_visibility()
         self._announce_draft_state()
 
@@ -5969,6 +5974,7 @@ class SpeechTTSSettingsPanel(Vertical):
                 severity="error",
             )
             return
+        self._fence_audio_cpp_package_scan()
         self.state = restored
         self.result_text = (
             "Non-secret defaults restored in the draft — global defaults and "

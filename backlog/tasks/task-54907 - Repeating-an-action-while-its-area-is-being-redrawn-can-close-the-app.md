@@ -26,10 +26,12 @@ Several screens redraw an area in a background worker that a repeated action res
 <!-- AC:BEGIN -->
 - [x] #1 Every place the scan found has a verdict: whether the redraw can be interrupted, and what the user then sees
 - [x] #2 Closing the MCP Test Tool panel twice in quick succession closes the panel and keeps the app open
-- [x] #3 Opening Mix-ins, or moving through them, twice in quick succession shows the Mix-ins once
+- [x] #3 Opening Mix-ins or a saved Prompt twice, paging Mix-ins twice, or inspecting two Mix-ins in quick succession shows the last choice once, and Back then returns to Browse
 - [x] #4 Changing the Petdex or Buddy preview twice in quick succession shows the last choice
 - [x] #5 Scanning a second audio.cpp package, or changing the setup source, while the first scan is redrawing keeps the Speech settings on screen
-- [x] #6 Each fix has a deterministic test that fails without it
+- [x] #6 Changing the MCP mode twice while the Test Tool panel is open closes the panel and keeps the app open
+- [x] #7 Pressing Back while Improve is redrawing returns to Browse and keeps the app open
+- [x] #8 Each fix has a deterministic test that fails without it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -44,7 +46,7 @@ Several screens redraw an area in a background worker that a repeated action res
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Six of the 20 places could close the app. All six are fixed.
+Six of the 20 places could close the app. So could four more that the scan did not list but that use the same workers. All ten are fixed.
 
 **What a cancelled removal does (Textual 8.2.8).** `remove_children()` waits for the message pumps of the removed widgets, and the App's own message loop waits for the same pumps. Cancelling the worker cancels them.
 
@@ -58,7 +60,7 @@ So a place needs a fix when its worker can be cancelled during the removal and e
 | Place | Can the worker be cancelled during the removal? | What the user sees | Result |
 |---|---|---|---|
 | `mcp_inspector.py:3093` | Yes: a second Close press that arrives after the removal began | The app closes | Fixed |
-| `console_prompts_modal.py:397`, `:411` | Yes: any second press in Mix-ins (page, search, open) | The app closes | Fixed, with `_mount_mode`, which the same worker runs |
+| `console_prompts_modal.py:397`, `:411` | Yes: a second press on search, Previous or Next in Mix-ins | The app closes | Fixed |
 | `buddy_character_review.py:362` | Yes: changing the preview state or mode | The app closes | Fixed |
 | `petdex_import_review.py:475` | Yes: changing the preview state | The app closes | Fixed |
 | `speech_tts_settings_panel.py:5796` | Yes: a second scan, or a changed mode or setup source | The app closes | Fixed |
@@ -68,17 +70,31 @@ So a place needs a fix when its worker can be cancelled during the removal and e
 | `console_conversation_action_menu.py:314` | Yes: a page press or Escape | Nothing: flat buttons, redrawn | No change |
 | `console_workspace_action_menu.py:246` | Yes: a page press or Escape | Nothing: flat buttons, redrawn | No change |
 | `console_scope_picker_modal.py:573` | Yes: typing in the tag filter | Nothing: flat buttons, redrawn | No change |
-| `backup_restore_screen.py:2204`, `:2390`, `:2458` | No: one start per operation, recorded before the redraw | Nothing | No change |
+| `backup_restore_screen.py:2204`, `:2390`, `:2458` | `:2204`, `:2390` no: one start per operation, recorded before the redraw. `:2458` yes: a new review result | Nothing: flat widgets, and the new worker redraws them | No change |
 | `buddy_character_review.py:288`, `:289`, `:335` | No: `_busy` ignores a second Prepare | Nothing | No change |
 | `workspace_create_modal.py:638` | No: `_committed` blocks a second submit until the redraw ends | Nothing | No change |
 
+Places in the same workers that the scan missed (the first was found while fixing, the others by the code review):
+
+| Place | Can the worker be cancelled during the removal? | What the user sees | Result |
+|---|---|---|---|
+| `console_prompts_modal.py`, `_mount_mode` | Yes: a second press on Mix-ins or a saved Prompt in Browse, or Back while Improve redraws after its provider could not be resolved | The app closes | Fixed |
+| `console_prompts_modal.py`, `_mount_recipe_editor` | Yes: choosing a saved Recipe twice | The app closes | Fixed |
+| `console_prompt_mixins_view.py`, `show_editor` | Yes: any Mix-ins press while the previous editor is leaving | The app closes | Fixed |
+| `mcp_inspector.py`, `show_tool` | Yes: changing the MCP mode twice while the Test Tool panel is open | The app closes | Fixed |
+
 Closing a dialog or leaving a screen is harmless in all of them: Textual cancels the workers only after the children have left.
 
-One path stays theoretical. The MCP Connect/Cancel pass also refreshes the inspector's tool details, which hold nested widgets while the Test Tool panel is open. It removes them only if the selected tool disappeared or its permissions changed between two quick presses.
+**The fix.** `replace_children` in `UI/Navigation/surface_swap_guard.py` removes and mounts as one shielded step, using the existing `finish_removal`. The old step now runs on beside the new one, so it asks `is_current` after the removal and mounts nothing if a newer step has started. Where the redraw is more than one removal and one mount, the whole redraw goes through `finish_removal` instead. A press from a Browse or Mix-ins view that is already being replaced is ignored. Without that, a double press would survive but leave the same mode on the Back stack twice. The Prompt and compatibility views now mount all their widgets in one call, so a newer mode removes all of them or none.
 
-**The fix.** `replace_children` in `UI/Navigation/surface_swap_guard.py` removes and mounts as one shielded step, using the existing `finish_removal`. The old step now runs on beside the new one, so it asks `is_current` after the removal and mounts nothing if a newer step has started. Where the redraw is more than one removal and one mount, the whole redraw goes through `finish_removal` instead. In Mix-ins, an action from a view that is already being replaced is now ignored.
+Two things the tests turned up on the way:
 
-**Evidence.** `Tests/UI/test_replacement_survives_restart.py` holds a nested child in its exit, repeats the user's action and expects the second result on a running app. Without the fixes, all 7 of its screen tests fail with `CancelledError` from the App's loop.
+- Pressing Inspect while the previous mix-in editor was leaving read a field that was already gone, which also closed the app. The view now has one `editor` property that skips an editor that is leaving or not ready, and every reader uses it. Save does nothing during that time. Preview replaces the running Inspect, as before, so the editor area can stay empty until Inspect is pressed again; no text is lost.
+- The shield ends a package scan's repaint a few loop turns later. By then the new drop-downs have announced the values they already had, and the panel took that for a change and cancelled the scan before it could show "Added…". It now cancels only when the value differs. Restore defaults and a restored draft had relied on that announcement to stop a running scan, so they now stop it themselves.
 
-The two size budgets rise by exactly the lines added here (`mcp_inspector.py` 4173 to 4177, `speech_tts_settings_panel.py` 6085 to 6091).
+**Evidence.** `Tests/UI/test_replacement_survives_restart.py` holds a nested child in its exit, repeats the user's action and expects the right result on a running app. On `dev` at 097186b3c3, 14 of its 17 tests fail: 11 with the `CancelledError` that ends the app, one because Inspect reads the missing field, two because a scan for a replaced draft still reports. With the fix all 17 pass. The other three passed on `dev` too: one tests the new helper, two guard against regressions the review found in earlier versions of this fix.
+
+In the real app on a scratch profile (235x60), two presses on Mix-ins at six gaps from 0 to 0.2 s opened it once and one Back returned to Browse; two presses on Close in the Test Tool panel closed it at all six gaps.
+
+The two size budgets rise by exactly the lines added here (`mcp_inspector.py` 4173 to 4177, `speech_tts_settings_panel.py` 6085 to 6097).
 <!-- SECTION:NOTES:END -->

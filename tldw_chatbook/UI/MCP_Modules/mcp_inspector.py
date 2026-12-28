@@ -2108,7 +2108,7 @@ class MCPInspector(VerticalScroll):
                 # Retire focus before removal chooses an arbitrary sibling.
                 # A new user focus during the awaits below must remain theirs.
                 self.app.set_focus(None)
-            await container.remove_children()
+            await finish_removal(container.remove_children())
             # RAG-50 / task-2270: the empty-state badge's DISPLAY is owned
             # by `_sync_readiness_display()` (badge shows exactly when NO
             # detail view is displayed -- RAG-50 fixed Tools mode alone and
