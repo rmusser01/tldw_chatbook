@@ -9,7 +9,7 @@ so the screen pre-importer does not pay for it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +29,7 @@ from .region_layout import (
     RegionLayout,
 )
 from .screen_diagnostics import LOCAL_ERRORS, logger
+from .table_selection import row_with_id
 
 if TYPE_CHECKING:
     from ..Screens.watchlists_collections_screen import WatchlistsCollectionsScreen
@@ -169,30 +170,54 @@ def seed_list_status(
     pane.batch_receipt = screen._reader_batch_receipt
 
 
-def forget_missing_article(
-    screen: WatchlistsCollectionsScreen, pane: ArticleListPane
-) -> None:
+def forget_missing_article(screen: WatchlistsCollectionsScreen) -> None:
     """Close an open article that has left the list it was opened from.
 
     It must not leave stale actions enabled, or silently mark its neighbour
     read.
     """
     screen._items_view_scroll_y = 0
-    open_id = str((screen._selected_content_item or {}).get("id"))
-    if open_id != screen._items_view_anchor_id:
+    opened = screen._selected_content_item or {}
+    if str(opened.get("id")) != screen._items_view_anchor_id:
         return
-    screen._item_detail_generation += 1
-    screen._selected_content_item = None
-    screen._selected_content_page_key = None
-    pane.selected_item = None
-    for content in screen.query("#watchlists-content-pane").results(ContentPane):
-        content.item = None
-        content.position = ""
+    if listed_row(screen, opened) is not None:
+        return
+    close_article(screen, keep=screen._loaded_items)
     screen._notify_watchlists(
         "Previous article no longer in this list. Choose another article or change the filter."
     )
     if screen.has_class("wl-show-content"):
         screen.action_reader_back()
+
+
+def close_article(
+    screen: WatchlistsCollectionsScreen, *, keep: Iterable[Mapping[str, Any]] = ()
+) -> None:
+    """Clear the list's selection and the reader, except an article in `keep`.
+
+    The two can differ: the selection moves on a press, and the reader follows
+    once the body has loaded.
+    """
+    kept = {row.get("id") for row in keep}
+    for pane in screen.query("#watchlists-items-pane").results(ArticleListPane):
+        if (pane.selected_item or {}).get("id") not in kept:
+            pane.selected_item = None
+    if (screen._selected_content_item or {}).get("id") in kept:
+        return
+    screen._selected_content_item = None
+    screen._selected_content_page_key = None
+    for content in screen.query("#watchlists-content-pane").results(ContentPane):
+        content.item = None
+        content.position = ""
+
+
+def listed_row(
+    screen: WatchlistsCollectionsScreen, item: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    """The current page's own row for `item`, whichever load built that page."""
+    if not item:
+        return None
+    return row_with_id(screen._loaded_items, str(item.get("id")))
 
 
 def closes_open_article(

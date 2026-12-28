@@ -1088,8 +1088,13 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
                 and str(self.selected_item.get("id")) == event.item.item_id_key
             ):
                 # Moving the cursor already opened it, except in the one-pane
-                # layout, where Enter has to bring the reader back.
-                if self.screen.has_class("wl-single"):
+                # layout, where Enter has to bring the reader back, and when a
+                # reload dropped that open: the reader still lacks the article.
+                shown = getattr(self.screen, "_selected_content_item", None) or {}
+                if (
+                    self.screen.has_class("wl-single")
+                    or str(shown.get("id")) != event.item.item_id_key
+                ):
                     self.post_message(ItemSelected(self.selected_item))
             else:
                 self.select_item_by_id(event.item.item_id_key)

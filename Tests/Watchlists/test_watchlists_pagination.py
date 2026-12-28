@@ -6,6 +6,7 @@ import asyncio
 import inspect
 from collections.abc import Callable, Iterable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -30,6 +31,7 @@ from tldw_chatbook.UI.Watchlists_Modules.article_list import (
     ArticleListPane,
     NextItemsPageRequested,
     PreviousItemsPageRequested,
+    _ArticleRow,
 )
 from tldw_chatbook.UI.Watchlists_Modules.content_pane import ContentPane
 from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import (
@@ -1799,6 +1801,342 @@ async def test_detail_result_cannot_select_from_replaced_snapshot():
         assert screen._selected_content_page_key is None
         assert content.item is None
         screen._mark_item_read_on_open.assert_not_called()
+
+
+@asynccontextmanager
+async def _held_open(pages: list[WatchlistItemPage]):
+    """A Read screen whose page loads and article bodies finish on request.
+
+    ``load`` starts one reload and returns once its query is waiting;
+    ``commit`` lets it answer and mount. ``body`` lets the article body arrive
+    and waits for that open to publish or be dropped. The first of ``pages`` is
+    already committed. No order depends on timing.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = pages[0]
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        controller.get_item_status.return_value = "new"
+        screen._mark_item_read_on_open = Mock(wraps=screen._mark_item_read_on_open)
+        remaining = iter(pages[1:])
+        asked, answer = asyncio.Event(), asyncio.Event()
+        reading, detail = asyncio.Event(), asyncio.Event()
+
+        async def next_page(**_kwargs):
+            page = next(remaining)
+            asked.set()
+            await answer.wait()
+            return page
+
+        async def content(**_kwargs):
+            reading.set()
+            await detail.wait()
+            return "Fetched"
+
+        controller.list_reader_items_page.side_effect = next_page
+        controller.get_item_content.side_effect = content
+
+        class Held:
+            pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+            reader = screen.query_one("#watchlists-content-pane", ContentPane)
+
+            async def load(self, start: Callable[[], None]) -> None:
+                asked.clear()
+                answer.clear()
+                start()
+                await _wait_until(pilot, asked.is_set)
+
+            async def commit(self) -> None:
+                before = screen._items_snapshot
+                answer.set()
+                await _wait_until(
+                    pilot,
+                    lambda: (
+                        screen._items_snapshot is not before
+                        and not screen._items_page_loading
+                    ),
+                )
+
+            async def open(self, item_id: str) -> None:
+                reading.clear()
+                self.pane.select_item_by_id(item_id)
+                await _wait_until(pilot, reading.is_set)
+
+            async def body(self) -> None:
+                detail.set()
+                await _wait_until(
+                    pilot,
+                    lambda: (
+                        not any(
+                            worker.group == "wc_item_detail" and not worker.is_finished
+                            for worker in list(screen.workers)
+                        )
+                    ),
+                )
+
+            def shown(self) -> str | None:
+                assert screen._selected_content_item is self.reader.item
+                return (self.reader.item or {}).get("id")
+
+            def marked_read(self) -> list[str]:
+                # Clearing the reader reports "no article", which marks nothing.
+                calls = screen._mark_item_read_on_open.call_args_list
+                return [call.args[0]["id"] for call in calls if call.args[0]]
+
+        yield screen, pilot, controller, Held()
+
+
+def _change_filter(screen) -> None:
+    screen.query_one("#watchlists-items-pane", ArticleListPane).status_filter = "unread"
+
+
+def _change_search(screen) -> None:
+    screen.query_one("#items-search-input", Input).value = "Item"
+
+
+def _press_refresh(screen) -> None:
+    screen.handle_refresh_items_requested(RefreshItemsRequested())
+
+
+_ROW = "local:watchlist_item:4"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ids", [[4], [5, 4]], ids=["one-row", "two-rows"])
+@pytest.mark.parametrize("opened_first", [True, False])
+@pytest.mark.parametrize("reload", [_change_filter, _change_search, _press_refresh])
+async def test_an_open_survives_a_reload_that_still_lists_the_article(
+    reload, opened_first, ids
+):
+    page = _page(ids, high_water=5, snapshot_count=len(ids))
+    later = replace(
+        page, items=tuple({**row, "title": "Corrected"} for row in page.items)
+    )
+    async with _held_open([page, later]) as (screen, pilot, controller, held):
+        if opened_first:
+            await held.open(_ROW)
+        await held.load(lambda: reload(screen))
+        if not opened_first:
+            await held.open(_ROW)
+        await held.commit()
+        await held.body()
+
+        assert held.shown() == _ROW
+        assert held.reader.item is screen._loaded_items[-1], "the reloaded row"
+        assert held.reader.item["title"] == "Corrected"
+        assert held.reader.item["content"] == "Fetched"
+        assert screen._selected_content_page_key == (
+            screen._items_snapshot.query.context_key
+        )
+        assert held.marked_read() == [_ROW]
+        await _wait_until(
+            pilot, lambda: screen._loaded_items[-1]["status"] == "reviewed"
+        )
+        controller.update_item_status.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_open_does_not_wait_for_a_slow_reload():
+    page = _page([4], high_water=4, snapshot_count=1)
+    async with _held_open([page, page]) as (screen, _pilot, _controller, held):
+        await held.open(_ROW)
+        await held.load(lambda: _change_filter(screen))
+        await held.body()
+        assert held.shown() == _ROW
+        await held.commit()
+        assert held.shown() == _ROW
+        assert held.marked_read() == [_ROW]
+
+
+@pytest.mark.asyncio
+async def test_a_filter_that_closes_the_old_article_keeps_the_one_being_opened():
+    """All to Ignored closes a read article, but not the ignored one just pressed."""
+    ignored = {**_item(4), "status": "ignored"}
+    first = _page([5], high_water=5, snapshot_count=1)
+    second = WatchlistItemPage(
+        items=(ignored,),
+        has_more=False,
+        snapshot_max_item_id=5,
+        snapshot_count=1,
+        next_cursor=None,
+    )
+    async with _held_open([first, second]) as (screen, _pilot, _controller, held):
+        old = screen._loaded_items[0]
+        old["status"] = "reviewed"
+        screen._selected_content_item = held.reader.item = old
+        # The pane still lists the ignored row, as a page loaded before it did.
+        screen._loaded_items.append(ignored)
+        await held.load(lambda: setattr(held.pane, "status_filter", "dismissed"))
+        await held.open(_ROW)
+        await held.commit()
+        assert held.shown() is None, "the old article does not belong in Ignored"
+        await held.body()
+        assert held.shown() == _ROW
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["before-commit", "after-commit"])
+@pytest.mark.parametrize("opened_first", [True, False])
+async def test_a_scope_change_drops_an_open_even_when_the_new_scope_lists_it(
+    opened_first, finish
+):
+    page = _page([4], high_water=4, snapshot_count=1)
+    scope = TreeScope(kind="source", source_id=9)
+    async with _held_open([page, page]) as (screen, _pilot, _controller, held):
+        if opened_first:
+            await held.open(_ROW)
+        await held.load(lambda: screen._request_tree_scope(scope))
+        if not opened_first:
+            await held.open(_ROW)
+        if finish == "before-commit":
+            await held.body()
+            assert held.shown() == (None if opened_first else _ROW)
+        await held.commit()
+        assert screen.tree_scope == scope
+        await held.body()
+        # The commit itself retires opens, before the list reports its cleared row.
+        before = screen._item_detail_generation
+        screen._apply_tree_scope(scope)
+        assert screen._item_detail_generation > before
+
+        assert held.shown() is None
+        if opened_first or finish == "after-commit":
+            assert held.marked_read() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["section", "backend", "page"])
+async def test_leaving_the_list_and_returning_drops_an_open(change):
+    pages = [
+        _page([4], high_water=4, snapshot_count=2, has_more=True),
+        _page([3], high_water=4),
+        _page([4], high_water=4, snapshot_count=2),
+    ]
+    async with _held_open(pages) as (screen, pilot, controller, held):
+        await held.open(_ROW)
+        controller.list_reader_items_page.side_effect = None
+        controller.list_reader_items_page.return_value = pages[
+            1 if change == "page" else 2
+        ]
+        if change == "page":
+            assert await screen._load_next_items_page() is True
+            assert await screen._present_cached_items_page(0) is True
+        elif change == "section":
+            screen.active_section = "sources"
+            screen.active_section = "items"
+        else:
+            screen.runtime_backend = "server"
+            screen.runtime_backend = "local"
+        await _wait_until(
+            pilot,
+            lambda: (
+                not screen._items_page_loading
+                and [row["id"] for row in screen._loaded_items] == [_ROW]
+            ),
+        )
+        await held.body()
+
+        assert screen._selected_content_item is None
+        assert held.marked_read() == []
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_that_lost_the_old_article_keeps_the_one_being_opened():
+    """The list was hidden and shown again while the refresh ran."""
+    first = _page([5, 4], high_water=5, snapshot_count=2)
+    second = _page([4], high_water=5, snapshot_count=1)
+    async with _held_open([first, second]) as (screen, _pilot, _controller, held):
+        old = screen._loaded_items[0]
+        held.pane.set_reactive(ArticleListPane.selected_item, old)
+        screen._selected_content_item = held.reader.item = old
+        held.pane.focus_first_row_without_selecting()
+        await held.load(lambda: _press_refresh(screen))
+        screen._capture_items_view_state()
+        assert screen._items_view_anchor_id == old["id"]
+        await held.open(_ROW)
+        await held.commit()
+        assert held.shown() is None, "the old article left the list"
+        await held.body()
+        assert held.shown() == _ROW
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typing", [True, False])
+async def test_a_slow_open_never_takes_the_one_pane_from_a_typed_search(typing):
+    page = _page([4], high_water=4, snapshot_count=1)
+    async with _held_open([page, page]) as (screen, pilot, _controller, held):
+        await pilot.resize_terminal(80, 30)
+        await _wait_until(pilot, lambda: screen.has_class("wl-single"))
+        await held.open(_ROW)
+        if typing:
+            search = screen.query_one("#items-search-input", Input)
+            search.focus()
+            await _wait_until(pilot, lambda: screen.focused is search)
+        await held.body()
+        await pilot.pause()
+
+        assert held.shown() == (None if typing else _ROW)
+        assert screen.has_class("wl-show-content") is not typing
+        assert held.marked_read() == ([] if typing else [_ROW])
+
+        if typing:
+            # Clearing the selection interrupts nothing, so it still goes through.
+            screen.selected_entity = screen._loaded_items[0]
+            held.pane.selected_item = None
+            await _wait_until(pilot, lambda: screen.selected_entity is None)
+            assert screen.focused is search
+
+
+@pytest.mark.asyncio
+async def test_a_click_and_repeated_presses_load_the_article_once():
+    page = _page([5, 4], high_water=5, snapshot_count=2)
+    async with _held_open([page]) as (screen, pilot, controller, held):
+        assert not screen.has_class("wl-single")
+        row = next(
+            node for node in held.pane.query(_ArticleRow) if node.item_id_key == _ROW
+        )
+        await pilot.click(row)  # lands on the text inside the row
+        await _wait_until(pilot, lambda: controller.get_item_content.await_count)
+        await pilot.press("enter", "enter")
+        await held.body()
+        assert held.shown() == _ROW
+        assert controller.get_item_content.await_count == 1
+        assert held.marked_read() == [_ROW]
+
+
+@pytest.mark.asyncio
+async def test_pressing_the_selected_row_opens_it_only_when_the_reader_lacks_it():
+    """A one-row list has no other row to move to, so the press must recover."""
+    held_row = _page([4], high_water=9, snapshot_count=1)
+    without = _page([9], high_water=9, snapshot_count=1)
+    async with _held_open([held_row, without, held_row]) as (
+        screen,
+        pilot,
+        controller,
+        held,
+    ):
+        await held.open(_ROW)
+        await held.load(lambda: _press_refresh(screen))
+        await held.commit()
+        await held.body()
+        assert held.shown() is None, "a page without the article drops its open"
+        await held.load(lambda: _press_refresh(screen))
+        await held.commit()
+
+        assert not screen.has_class("wl-single")
+        held.pane.focus_first_row_without_selecting()
+        await pilot.pause()
+        assert str(held.pane.selected_item["id"]) == _ROW
+        assert held.shown() is None
+        await pilot.press("enter")
+        await _wait_until(pilot, lambda: held.shown() == _ROW)
+        assert held.marked_read() == [_ROW]
+
+        reads = controller.get_item_content.await_count
+        await pilot.press("enter")
+        await pilot.pause()
+        assert controller.get_item_content.await_count == reads
+        assert held.marked_read() == [_ROW]
 
 
 @pytest.mark.asyncio

@@ -736,6 +736,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._items_retry_inflight = False
         self._items_snapshot_generation = 0
         self._item_detail_generation = 0
+        self._item_opening: tuple[Any, Callable[[], bool]] | None = None
         self._items_page_presentation_lock = asyncio.Lock()
         self._items_inflight_replacement: (
             tuple[tuple[Any, ...], asyncio.Future[bool], asyncio.Task[Any] | None]
@@ -3650,7 +3651,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         table.index = index
                     break
             else:
-                reader_actions().forget_missing_article(self, pane)
+                reader_actions().forget_missing_article(self)
         # Deferred past the scroll that setting the cursor above queues.
         table.call_after_refresh(
             table.scroll_to, y=self._items_view_scroll_y, animate=False
@@ -4038,6 +4039,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         selections as well as the live entity so a rebuilt pane cannot
         resurrect a row belonging to the previous scope.
         """
+        self._item_detail_generation += 1
         prior_unread_pin = self._unread_pin_source_id()
         self._breadcrumb_labels = self._resolve_breadcrumb_labels(scope)
         self.selected_entity = None
@@ -4125,6 +4127,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def _request_tree_scope(self, scope: TreeScope) -> None:
         """Request Read navigation, or commit management navigation now."""
         if self.active_section == "items" and self.runtime_backend == "local":
+            self._item_detail_generation += 1
             self._set_pending_tree_scope(scope)
             self._supersede_items_query_intent(scope=scope)
             try:
@@ -11978,21 +11981,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 if clear_reader_on_commit:
                     if scope is not None:
                         self._apply_tree_scope(scope)
-                    self._selected_content_item = None
-                    self._selected_content_page_key = None
-                    try:
-                        pane = self.query_one("#watchlists-items-pane", ArticleListPane)
-                        pane.selected_item = None
-                    except NoMatches:
-                        pass
-                    try:
-                        content = self.query_one(
-                            "#watchlists-content-pane", ContentPane
-                        )
-                        content.item = None
-                        content.position = ""
-                    except NoMatches:
-                        pass
+                    # A filter closes the old article, not one opened since.
+                    reader_actions().close_article(
+                        self, keep=rows if scope is None else ()
+                    )
                     if self._pending_tree_scope == scope:
                         self._set_pending_tree_scope(None)
                 self._push_items_pager_state()
@@ -12217,39 +12209,52 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         event.stop()
         if self.runtime_backend != "local":
             return
+        opening, item_id = self._item_opening, event.item and event.item.get("id")
+        if item_id and opening and opening[0] == item_id and opening[1]():
+            return  # A click posts a highlight and a press: one open serves both.
         self._item_detail_generation += 1
         selection_generation = self._item_detail_generation
-        snapshot_generation = self._items_snapshot_generation
         snapshot = self._items_snapshot
         page_index = self._items_page_index
         backend = self.runtime_backend
-        selection_page_key = (
-            snapshot.query.context_key if snapshot is not None else None
-        )
 
         def current() -> bool:
             # Cancellation cannot stop an already-running DB thread. Authority
-            # also retires on away/back transitions, even if identities match.
+            # also retires on away/back transitions, even if identities match:
+            # each scope, page, section and backend change moves the generation.
+            # An open survives a reload that still lists its article (TASK-55655).
             return (
                 self._dom_is_live
                 and self.active_section == "items"
                 and self.runtime_backend == backend
                 and self._item_detail_generation == selection_generation
-                and self._items_snapshot_generation == snapshot_generation
-                and self._items_snapshot is snapshot
-                and self._items_page_index == page_index
+                # One pane: showing the article would interrupt a typed search.
+                and not (
+                    item_id
+                    and self.has_class("wl-single")
+                    and isinstance(self.focused, Input)
+                )
+                and (
+                    (
+                        self._items_snapshot is snapshot
+                        and self._items_page_index == page_index
+                    )
+                    or reader_actions().listed_row(self, event.item) is not None
+                )
             )
 
         async def load_detail() -> None:
             # Highlight and Enter can arrive in one frame. Create the
             # coroutine only after its exclusive worker actually starts.
-            await self._load_item_content(
-                event.item,
-                runtime_backend=backend,
-                selection_page_key=selection_page_key,
-                is_current=current,
-            )
+            try:
+                await self._load_item_content(
+                    event.item, runtime_backend=backend, is_current=current
+                )
+            finally:
+                if self._item_opening is opening:
+                    self._item_opening = None
 
+        self._item_opening = opening = (item_id, current)
         self.run_worker(
             load_detail,
             name="watchlists-item-detail",
@@ -12262,7 +12267,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         item: dict[str, Any] | None,
         *,
         runtime_backend: str,
-        selection_page_key: tuple[Any, ...] | None,
         is_current: Callable[[], bool],
     ) -> None:
         """Hydrate and publish one shared row while its selection still owns it.
@@ -12298,10 +12302,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     )
             elif item is not None and fetched is not None:
                 # Preserve row identity and any existing body on a detail miss.
+                item = reader_actions().listed_row(self, item) or item
                 item["content"] = fetched
             self._select_entity(item)
             self._selected_content_item = item
-            self._selected_content_page_key = selection_page_key
+            snapshot = self._items_snapshot
+            self._selected_content_page_key = snapshot and snapshot.query.context_key
             try:
                 content = self.query_one("#watchlists-content-pane", ContentPane)
                 content.item = item
