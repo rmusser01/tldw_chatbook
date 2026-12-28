@@ -1,9 +1,10 @@
 ---
 id: TASK-47460
 title: Measure whether config-lock contention delays anything a user sees
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-14T22:30:00Z'
+updated_date: '2026-12-28 13:59'
 labels:
   - performance
   - responsiveness
@@ -178,10 +179,9 @@ Busy loops were skipped when the machine was already at 80% or more. Three b1 ru
 
 ### Picking this up (state on 2026-12-28)
 
-- **Done.** The measurement this task asked for is finished; the findings are above. This branch does not depend on PR 4213 or PR 4224. The two trees measured were dev `a687dcc72b` and PR 4224's head of 2026-12-14, `9cafb68262`; nothing here needs PR 4224 merged. PR 4213 merged on 2026-12-18, and this branch was rebased onto dev on 2026-12-28.
+- **Done.** The measurement this task asked for is finished; the findings are above. The owner marked the task Done on 2026-12-28. This branch does not depend on PR 4213 or PR 4224. The two trees measured were dev `a687dcc72b` and PR 4224's head of 2026-12-14, `9cafb68262`; nothing here needs PR 4224 merged. PR 4213 merged on 2026-12-18, and this branch was rebased onto dev on 2026-12-28.
 - **Left.**
   - The owner's answers to the two design questions above.
-  - Moving this task to Done once the owner accepts the findings.
   - Optional runs for the not-verified items. The most useful three:
     - a provider or model switch while a worker holds the locks;
     - configured hooks, which make the two hooks-config reads per send matter more;
