@@ -26,6 +26,10 @@ from textual.screen import Screen
 from textual.widgets import Button, Input, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
+
+# Chunk_Lib reads the config when imported (the Chunking Lab route loads it), so
+# it loads here too: inside a test the config belongs to another profile.
+import tldw_chatbook.Chunking.Chunk_Lib  # noqa: F401
 from tldw_chatbook.app_command_providers import _bindings_to_shortcuts
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
 from tldw_chatbook.UI.Navigation.screen_registry import registered_screen_routes
