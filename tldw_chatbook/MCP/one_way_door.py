@@ -82,7 +82,7 @@ _NON_SQL_TEXT_COMMANDS = frozenset(
 _GIT_NON_SQL_SUBCOMMANDS = frozenset(
     {"commit", "tag", "log", "grep", "shortlog", "notes", "describe"}
 )
-_SHELL_TOOL_NAMES = frozenset({"shell_exec", "raw_shell", "raw_cli"})
+_SHELL_TOOL_NAMES = frozenset({"shell_exec", "shell_start", "raw_shell", "raw_cli"})
 _SQL_ARG_KEYS = ("sql", "statement")
 _QUERY_ARG_KEYS = ("query",)
 _CMD_ARG_KEYS = ("command", "cmd")

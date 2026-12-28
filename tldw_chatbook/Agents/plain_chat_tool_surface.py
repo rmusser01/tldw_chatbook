@@ -352,7 +352,9 @@ def light_surface_allowed_tools(
             mapped_id = user_source_ids.get(name) if user_source_ids else None
             if mapped_id and mapped_id in disabled:
                 return True
-            if name == "shell_exec" and "raw_shell:shell_exec" in disabled:
+            if name in {"shell_exec", "shell_start", "shell_poll", "shell_stop"} and (
+                "raw_shell:shell_exec" in disabled or f"raw_shell:{name}" in disabled
+            ):
                 return True
             if f"library:{name}" in disabled or f"library_rag:{name}" in disabled:
                 return True

@@ -104,6 +104,8 @@ def catalog_entry_is_disabled(
         return True
     if entry_source and f"{entry_source}:{entry_name}" in valid_disabled:
         return True
+    if entry_source == "raw_shell" and "raw_shell:shell_exec" in valid_disabled:
+        return True
     if disabled_mcp_ids:
         mapped_id = mcp_tool_ids.get(entry_name) if mcp_tool_ids else None
         if isinstance(mapped_id, str):
@@ -269,6 +271,8 @@ def narrow_catalog_names_by_disabled_tools(
             return True
         source = source_by_name.get(name)
         if source and f"{source}:{name}" in valid_disabled:
+            return True
+        if source == "raw_shell" and "raw_shell:shell_exec" in valid_disabled:
             return True
         if disabled_mcp_ids and mcp_hub_tool_id(mcp_provider, name) in disabled_mcp_ids:
             return True

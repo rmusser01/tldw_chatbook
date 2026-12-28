@@ -3841,8 +3841,8 @@ async def test_armed_raw_shell_with_background_tools_passes_ordinary_tree_admiss
     assert runtime.arm().armed is True
     h.app.raw_cli_runtime = runtime
     h.app.app_config = {
-        "console": {"local_tools_enabled": True},
-        "raw_shell": {"background_processes_enabled": True},
+        "console": {"local_tools_enabled": True, "raw_cli_permitted": True},
+        "tools": {"raw_shell": {"background_processes_enabled": True}},
     }
     perm_store = MCPPermissionStore(h.tmp_path / "mcp_permissions.json")
     service = UnifiedMCPControlPlaneService(
@@ -3876,6 +3876,9 @@ async def test_armed_raw_shell_with_background_tools_passes_ordinary_tree_admiss
     await until(lambda: not h.runtime.execution_capacity.snapshot().executions)
     assert len(gateway.payloads) == 1
     assert observed_trees and observed_trees[0] is not None
+    assert observed_trees[0].footprint.opaque is True
+    assert observed_trees[0].raw_projection is not None
+    assert observed_trees[0].raw_projection[1] is True
     assert observed_trees[0].other_maximum.get("raw_shell") == frozenset(
         {"shell_exec", "shell_start", "shell_poll", "shell_stop"}
     )

@@ -228,6 +228,9 @@ def raw_shell_schema(
     ):
         params = copy.deepcopy(_MODEL_SCHEMA)
         params["properties"]["timeout_seconds"]["maximum"] = max_timeout_seconds
+        params["properties"]["timeout_seconds"]["default"] = min(
+            MAX_RAW_TIMEOUT_SECONDS, max_timeout_seconds
+        )
     return ToolSchema(
         id=tool_id,
         name=RAW_SHELL_TOOL_NAME,
@@ -365,6 +368,7 @@ class RawShellToolProvider:
         command: str,
         verdict: str,
         *,
+        tool_name: str = RAW_SHELL_TOOL_NAME,
         shell: str | None = None,
         initial_directory: str | Path | None = None,
         unanswered: bool = False,
@@ -376,7 +380,7 @@ class RawShellToolProvider:
                 run_id,
                 call_id,
                 verdict,
-                RAW_SHELL_TOOL_NAME,
+                tool_name,
                 fp_args,
                 unanswered=unanswered,
             )
@@ -525,18 +529,21 @@ class RawShellToolProvider:
     ) -> RawCliRequest:
         if not isinstance(args, Mapping):
             raise ValueError("arguments must be an object")
+        cfg = self._host_config
+        max_timeout = (
+            cfg.max_timeout_seconds if cfg is not None else MAX_RAW_TIMEOUT_SECONDS
+        )
+        payload = dict(args)
+        if "timeout_seconds" not in payload and max_timeout < MAX_RAW_TIMEOUT_SECONDS:
+            payload["timeout_seconds"] = max_timeout
         try:
-            validated = RawShellExecInput.model_validate(dict(args))
+            validated = RawShellExecInput.model_validate(payload)
         except PydanticValidationError as exc:
             raise ValueError("arguments do not match the shell_exec schema") from exc
         directory = (
             Path(validated.initial_directory)
             if validated.initial_directory is not None
             else Path(self._initial_directory())
-        )
-        cfg = self._host_config
-        max_timeout = (
-            cfg.max_timeout_seconds if cfg is not None else MAX_RAW_TIMEOUT_SECONDS
         )
         if validated.timeout_seconds > max_timeout:
             raise ValueError(
@@ -598,10 +605,23 @@ class RawShellToolProvider:
         if call.name == RAW_SHELL_START_TOOL_NAME and not self._background_enabled:
             return None
         try:
-            request = self._validated_request(
-                call.args,
-                invocation_id=call.call_id or "raw-shell-approval",
-            )
+            if call.name == RAW_SHELL_START_TOOL_NAME:
+                parsed_start = RawShellStartInput.model_validate(dict(call.args))
+                start_args: dict[str, object] = {
+                    "command": parsed_start.command,
+                    "shell": parsed_start.shell,
+                }
+                if parsed_start.initial_directory is not None:
+                    start_args["initial_directory"] = parsed_start.initial_directory
+                request = self._validated_request(
+                    start_args,
+                    invocation_id=call.call_id or "raw-shell-approval",
+                )
+            else:
+                request = self._validated_request(
+                    call.args,
+                    invocation_id=call.call_id or "raw-shell-approval",
+                )
             state = resolve_raw_shell_state(self._resolve_state(self.hub_tool()))
             session_granted = self._runtime.model_session_granted(
                 self.console_session_id
@@ -640,12 +660,20 @@ class RawShellToolProvider:
             server_key=RAW_SHELL_SERVER_KEY,
             tool_name=call.name,
             server_label=RAW_SHELL_SERVER_LABEL,
-            arguments={
-                "command": request.command,
-                "shell": request.shell,
-                "initial_directory": str(request.initial_directory),
-                "timeout_seconds": request.timeout_seconds,
-            },
+            arguments=(
+                {
+                    "command": request.command,
+                    "shell": request.shell,
+                    "initial_directory": str(request.initial_directory),
+                }
+                if call.name == RAW_SHELL_START_TOOL_NAME
+                else {
+                    "command": request.command,
+                    "shell": request.shell,
+                    "initial_directory": str(request.initial_directory),
+                    "timeout_seconds": request.timeout_seconds,
+                }
+            ),
             reason=ONE_WAY_DOOR_REASON if owd_match is not None else "ask",
             options=(
                 ONE_WAY_DOOR_OPTIONS
@@ -746,7 +774,7 @@ class RawShellToolProvider:
                             run_id,
                             row.call_id,
                             decision,
-                            RAW_SHELL_TOOL_NAME,
+                            row.tool_name or RAW_SHELL_TOOL_NAME,
                             self._owd_fingerprint_args(
                                 _row_command(row),
                                 row_args.get("shell"),
@@ -1068,17 +1096,27 @@ class RawShellToolProvider:
     ) -> ToolResult:
         from .workflow_task_scope import check_task_provider
 
+        run_id = current_run_id()
+        is_start = name == RAW_SHELL_START_TOOL_NAME
         try:
             check_task_provider(self, f"{SOURCE}:{name}", dict(args))
         except Exception:  # noqa: BLE001 - authority failures must refuse
+            if is_start:
+                self._discard_owd_stamp(run_id)
             return ToolResult.blocked("workflow task scope refused")
         if not self.catalog_enabled():
+            if is_start:
+                self._discard_owd_stamp(run_id)
             return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
         try:
             state = resolve_raw_shell_state(self._resolve_state(self.hub_tool()))
         except Exception:
+            if is_start:
+                self._discard_owd_stamp(run_id)
             return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
         if state == "deny":
+            if is_start:
+                self._discard_owd_stamp(run_id)
             return ToolResult.blocked(
                 RAW_SHELL_DENY_REFUSAL, approval_decision="denied"
             )
@@ -1107,7 +1145,7 @@ class RawShellToolProvider:
                     f"stderr:\n{snap.stderr_delta or '(no output)'}"
                 ),
             )
-        # shell_start requires explicit approval stamp or session grant.
+        # shell_start requires explicit approval stamp (and OWD single-use stamp for OWD commands).
         try:
             parsed_start = RawShellStartInput.model_validate(dict(args))
             request = self._validated_request(
@@ -1123,21 +1161,48 @@ class RawShellToolProvider:
                 invocation_id=current_tool_call_id() or f"raw-shell-bg-{uuid4()}",
             )
         except RawCliHardlineViolation as exc:
+            self._discard_owd_stamp(run_id)
             return _hardline_refusal(exc)
         except (PydanticValidationError, TypeError, ValueError, OSError) as exc:
+            self._discard_owd_stamp(run_id)
             return ToolResult(ok=False, error=f"invalid shell_start request: {exc}")
-        run_id = current_run_id()
-        detail = self._pop_stamp_detail(run_id, RAW_SHELL_START_TOOL_NAME)
-        stamp = detail.decision if detail is not None else None
-        if detail is not None and detail.decision in {"deny", "timeout"}:
-            return ToolResult.blocked(
-                RAW_SHELL_APPROVAL_REFUSAL, approval_decision=detail.approval_decision
+        from tldw_chatbook.MCP.one_way_door import classify_shell_command_one_way_door
+
+        if classify_shell_command_one_way_door(request.command) is not None:
+            owd_detail = (
+                self._one_way_door_stamps.pop_verified_detail(
+                    run_id,
+                    current_tool_call_id(),
+                    RAW_SHELL_START_TOOL_NAME,
+                    self._owd_fingerprint_args(
+                        request.command,
+                        request.shell,
+                        request.initial_directory,
+                    ),
+                )
+                if self._one_way_door_stamps is not None
+                else None
             )
-        approved = stamp in {"approve_once", "approve_session"} or bool(
-            self._runtime.model_session_granted(self.console_session_id)
-        )
-        if not approved:
-            return ToolResult.blocked(RAW_SHELL_APPROVAL_REFUSAL)
+            if owd_detail is None:
+                return ToolResult.blocked(RAW_SHELL_APPROVAL_REFUSAL)
+            owd_verdict, owd_unanswered = owd_detail
+            if owd_verdict != "approve_once":
+                return ToolResult.blocked(
+                    RAW_SHELL_APPROVAL_REFUSAL,
+                    approval_decision=None if owd_unanswered else "denied",
+                )
+        else:
+            detail = self._pop_stamp_detail(run_id, RAW_SHELL_START_TOOL_NAME)
+            stamp = detail.decision if detail is not None else None
+            if detail is not None and detail.decision in {"deny", "timeout"}:
+                return ToolResult.blocked(
+                    RAW_SHELL_APPROVAL_REFUSAL, approval_decision=detail.approval_decision
+                )
+            approved = stamp in {"approve_once", "approve_session"} or bool(
+                self._runtime.model_session_granted(self.console_session_id)
+            )
+            if not approved:
+                return ToolResult.blocked(RAW_SHELL_APPROVAL_REFUSAL)
         # Post-approval recheck right before spawning host process.
         if not self.catalog_enabled():
             return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)

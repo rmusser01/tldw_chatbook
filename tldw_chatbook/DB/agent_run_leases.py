@@ -474,12 +474,15 @@ def init_db_lease(
     """Resolve ``(owners_dir, process_lease)`` for an ``AgentRunsDB`` instance."""
     if is_memory or read_only:
         return None, None
-    owners_dir = owners_dir_for_db(db_path_str)
+    try:
+        owners_dir = owners_dir_for_db(db_path_str)
+    except (OSError, RuntimeError):
+        return None, None
     if owner_lease is not None:
         return owners_dir, owner_lease
     try:
         return owners_dir, get_or_acquire_process_lease(db_path_str)
-    except OSError:
+    except (OSError, RuntimeError):
         return owners_dir, None
 
 
