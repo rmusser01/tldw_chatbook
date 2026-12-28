@@ -922,7 +922,7 @@ class LocalCalDavSyncService:
                 outcome = self._sync_binding_sync(
                     binding.id, req, skip_if_unavailable=True
                 )
-            except CalendarNotFound:
+            except (CalendarNotFound, CalendarError):
                 continue
             if outcome is not None:
                 results.append(outcome)

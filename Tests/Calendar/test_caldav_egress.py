@@ -352,7 +352,7 @@ def test_cross_origin_redirect_suppresses_client_and_call_auth() -> None:
 
     assert resp.status_code == 200
     assert len(captured) == 3
-    assert captured[0]["authorization"].startswith("Basic ")
+    assert "authorization" not in captured[0]
     assert "authorization" not in captured[1]
     assert "authorization" not in captured[2]
 
@@ -575,4 +575,39 @@ def test_caldav_request_propagates_initial_ip_class_and_blocks_follow_up_private
                     initial_ip_class=resp.initial_ip_class,
                 )
         assert seen_urls == ["https://public.example.com/dav/"]
+
+
+def test_hop0_suppresses_ambient_client_and_netrc_auth(tmp_path) -> None:
+    netrc_file = tmp_path / ".netrc"
+    netrc_file.write_text(
+        "machine a.example.com login netrc-user password netrc-secret\n",
+        encoding="utf-8",
+    )
+    captured: list[dict[str, str]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured.append({k.lower(): v for k, v in request.headers.items()})
+        return httpx.Response(200, content=b"ok")
+
+    with httpx.Client(
+        transport=httpx.MockTransport(_handler),
+        auth=httpx.NetRCAuth(file=str(netrc_file)),
+    ) as client:
+        resp = caldav_request("GET", "https://a.example.com/dav/", client=client)
+
+    assert resp.status_code == 200
+    assert len(captured) == 1
+    assert "authorization" not in captured[0]
+
+    captured.clear()
+    with httpx.Client(
+        transport=httpx.MockTransport(_handler),
+        auth=("ambient-user", "ambient-pass"),
+    ) as client:
+        resp = caldav_request("GET", "https://a.example.com/dav/", client=client)
+
+    assert resp.status_code == 200
+    assert len(captured) == 1
+    assert "authorization" not in captured[0]
+
 

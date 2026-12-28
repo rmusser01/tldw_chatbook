@@ -273,16 +273,25 @@ class _Launcher:
         return SimpleNamespace(returncode=self.returncode)
 
 
-def _host_seam(monkeypatch, reveal, platform, *, gdbus="/usr/bin/gdbus", returncode=0):
-    """Point the reveal module's own ``sys``/``subprocess``/``shutil`` at fakes."""
+_EXPLORER = str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "explorer.exe")
+
+
+def _host_seam(
+    monkeypatch,
+    reveal,
+    platform,
+    *,
+    gdbus="/usr/bin/gdbus",
+    explorer=_EXPLORER,
+    returncode=0,
+):
+    """Point the reveal module's own ``sys``/``subprocess``/lookup names at fakes."""
     launcher = _Launcher(returncode)
     monkeypatch.setattr(reveal, "subprocess", launcher)
     monkeypatch.setattr(reveal, "sys", SimpleNamespace(platform=platform))
-    monkeypatch.setattr(reveal, "shutil", SimpleNamespace(which=lambda _name: gdbus))
+    monkeypatch.setattr(reveal, "find_path_program", lambda _name: gdbus)
+    monkeypatch.setattr(reveal, "windows_program", lambda _name: explorer)
     return launcher
-
-
-_EXPLORER = str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "explorer.exe")
 _DETACHED = {
     "stdin": subprocess.DEVNULL,
     "stdout": subprocess.DEVNULL,

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import math
 import os
-import shutil
 import signal
 import stat
 import struct
@@ -33,6 +32,7 @@ from typing import Literal
 from loguru import logger
 
 from tldw_chatbook.Utils.Utils import coerce_bool_flag
+from tldw_chatbook.Utils.path_programs import find_path_program
 from tldw_chatbook.Utils.path_validation import validate_browsing_path
 from tldw_chatbook.Utils.paths import get_user_data_dir
 
@@ -549,14 +549,14 @@ def select_audio_player(
     platform: str,
     ext: str,
     *,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = find_path_program,
 ) -> tuple[str, str] | None:
     """Select the highest-priority local audio player supporting ``ext``.
 
     Args:
         platform: ``sys.platform``-style platform string.
         ext: File extension (e.g. ``".wav"`` or ``".mp3"``).
-        which: Executable lookup callable (defaults to ``shutil.which``).
+        which: Executable lookup callable (defaults to ``find_path_program``).
 
     Returns:
         ``(player_name, binary_path)`` or ``None`` if no compatible player is
@@ -573,8 +573,9 @@ def select_audio_player(
     if platform == "darwin":
         if ext_norm in _AFPLAY_EXTENSIONS:
             binary = which("afplay")
-            if not binary and which is shutil.which:
-                binary = which("/usr/bin/afplay")
+            if not binary and which is find_path_program:
+                if os.path.isfile("/usr/bin/afplay") and os.access("/usr/bin/afplay", os.X_OK):
+                    binary = "/usr/bin/afplay"
             if binary:
                 return ("afplay", binary)
         ffplay = which("ffplay")
@@ -750,7 +751,7 @@ class ConsoleAudioNotificationDispatcher:
         self._platform = platform if platform is not None else sys.platform
         self._cache_dir = cache_dir
         self._environ = environ
-        self._which = which if which is not None else shutil.which
+        self._which = which if which is not None else find_path_program
         self._clock = clock if clock is not None else time.monotonic
         self._subprocess_runner = subprocess_runner
         self._winsound_runner = winsound_runner
@@ -859,6 +860,8 @@ class ConsoleAudioNotificationDispatcher:
             create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             if create_no_window:
                 popen_kwargs["creationflags"] = create_no_window
+        if argv:
+            popen_kwargs["executable"] = argv[0]
         try:
             proc = subprocess.Popen(argv, **popen_kwargs)  # type: ignore[arg-type]
         except (OSError, subprocess.SubprocessError) as exc:

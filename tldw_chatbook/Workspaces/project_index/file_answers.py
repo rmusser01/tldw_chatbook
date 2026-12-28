@@ -41,6 +41,7 @@ from tldw_chatbook.Provider_Contract import ChatConfigurationError
 from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     resolve_provider_endpoint,
 )
+from tldw_chatbook.Utils.tls_trust import build_httpx_async_client
 from tldw_chatbook.config import provider_settings_for_key
 
 from .models import BindingSearchResult, ProjectIndexHit
@@ -254,7 +255,7 @@ async def answer_files(
             raise _AnswerUnavailable("Confirm sending this question and file excerpts.")
 
         try:
-            async with httpx.AsyncClient(
+            async with build_httpx_async_client(
                 trust_env=False, follow_redirects=False
             ) as client:
                 if destination.provider == "ollama" and is_current():

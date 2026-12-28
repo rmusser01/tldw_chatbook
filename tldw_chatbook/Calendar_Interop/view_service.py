@@ -391,7 +391,7 @@ class CalendarViewService:
                             warnings,
                             f"Occurrence expansion reached limit of {MAX_EXPANDED_OCCURRENCES} items",
                         )
-                except CalendarValidationError as exc:
+                except (CalendarValidationError, OverflowError, ValueError) as exc:
                     partial = True
                     _append_unique_warning(
                         warnings,
@@ -413,23 +413,26 @@ class CalendarViewService:
                     max_occurrences=remaining,
                     window_timezone=view_timezone,
                 )
-            except CalendarValidationError as exc:
+            except (CalendarValidationError, OverflowError, ValueError) as exc:
                 partial = True
                 _append_unique_warning(
                     warnings,
                     f"Invalid recurrence for item {item.id}: {exc}",
                 )
-                fallback_item = self._build_non_recurring_view_item(
-                    item,
-                    cal_tz_name=cal_tz_name,
-                    win_start_dt=win_start_dt,
-                    win_end_dt=win_end_dt,
-                    civil_tz=item_civil_tz,
-                    merged_tags=merged_tags,
-                    item_links=item_links,
-                    read_only_reason=read_only_reason,
-                    metadata=metadata,
-                )
+                try:
+                    fallback_item = self._build_non_recurring_view_item(
+                        item,
+                        cal_tz_name=cal_tz_name,
+                        win_start_dt=win_start_dt,
+                        win_end_dt=win_end_dt,
+                        civil_tz=item_civil_tz,
+                        merged_tags=merged_tags,
+                        item_links=item_links,
+                        read_only_reason=read_only_reason,
+                        metadata=metadata,
+                    )
+                except (CalendarValidationError, OverflowError, ValueError):
+                    fallback_item = None
                 if fallback_item is not None:
                     view_items.append(fallback_item)
                 continue
@@ -473,13 +476,19 @@ class CalendarViewService:
                         out_due = None
                     elif item.all_day and due_delta_days is not None:
                         assert isinstance(occ.start_at, date)
-                        out_due = (occ.start_at + due_delta_days).isoformat()
+                        try:
+                            out_due = (occ.start_at + due_delta_days).isoformat()
+                        except OverflowError:
+                            out_due = None
                     elif not item.all_day and due_delta_time is not None:
                         assert isinstance(occ.start_at, datetime)
                         tz = occ.start_at.tzinfo or timezone.utc
-                        out_due = (
-                            occ.start_at.astimezone(timezone.utc) + due_delta_time
-                        ).astimezone(tz).isoformat()
+                        try:
+                            out_due = (
+                                occ.start_at.astimezone(timezone.utc) + due_delta_time
+                            ).astimezone(tz).isoformat()
+                        except OverflowError:
+                            out_due = None
                     else:
                         out_due = item.due_at
 

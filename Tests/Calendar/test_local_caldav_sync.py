@@ -1366,3 +1366,73 @@ async def test_sync_apply_failure_records_error_and_inline_recurrence_drop(
         assert "simulated database locked" in (events.items[0].error_message or "")
     finally:
         local.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_due_bindings_skips_overflowing_duration_vevent_and_continues_other_bindings(
+    tmp_path: Path,
+) -> None:
+    server = _FakeCalDavServer()
+    bad_and_good_ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:bad-dur-ev\r\n"
+        "DTSTART:20261221T100000Z\r\n"
+        "DURATION:P999999999999999W\r\n"
+        "SUMMARY:Overflow Event\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:good-dur-ev\r\n"
+        "DTSTART:20261221T110000Z\r\n"
+        "DURATION:PT30M\r\n"
+        "SUMMARY:Good Event\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    server.resources = {
+        "/dav/calendars/alice/work/mixed.ics": ('"etag-mix"', bad_and_good_ics),
+    }
+    _db_path, _keyring, _store, local, scope = _build_env(tmp_path, server)
+    try:
+        cal1 = await scope.create_calendar(CalendarCreateRequest(name="Binding One"))
+        cal2 = await scope.create_calendar(CalendarCreateRequest(name="Binding Two"))
+        acct = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Mixed Account",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password=server.expected_password,
+            )
+        )
+        b1 = await scope.create_external_calendar_binding(
+            ExternalCalendarBindingCreateRequest(
+                account_id=acct.id,
+                calendar_id=cal1.id,
+                remote_calendar_id=server.calendar_url,
+            )
+        )
+        b2 = await scope.create_external_calendar_binding(
+            ExternalCalendarBindingCreateRequest(
+                account_id=acct.id,
+                calendar_id=cal2.id,
+                remote_calendar_id=server.calendar_url,
+            )
+        )
+
+        results = local.sync_due_external_bindings(reason="auto_sync_on_open")
+        assert {r.binding_id for r in results} == {b1.id, b2.id}
+        assert all(r.status == "succeeded" for r in results)
+
+        cal1_items = local.db.list_items_in_window(
+            [cal1.id], "2026-12-01T00:00:00+00:00", "2026-12-31T00:00:00+00:00"
+        )
+        cal2_items = local.db.list_items_in_window(
+            [cal2.id], "2026-12-01T00:00:00+00:00", "2026-12-31T00:00:00+00:00"
+        )
+        assert [i.title for i in cal1_items] == ["Good Event"]
+        assert [i.title for i in cal2_items] == ["Good Event"]
+    finally:
+        local.close()
+
