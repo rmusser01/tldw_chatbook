@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import ExitStack
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +32,23 @@ def _send_in_worker(console, draft):
     return console.run_worker(
         console._dispatch_console_draft_send(draft), group="test-hook-send"
     )
+
+
+def _record_turns(monkeypatch) -> list[str]:
+    """Accept each turn in the runtime's place and record its draft.
+
+    A reviewed Send hands its turn to the runtime without the prompt queue's
+    ``dispatch`` (TASK-52417), and this app has no database to save one."""
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    calls: list[str] = []
+
+    async def run_turn(_runtime, record, **_kwargs):
+        calls.append(record.request.draft)
+        return SimpleNamespace(accepted=True)
+
+    monkeypatch.setattr(ConsoleRuntime, "_run_custodied_turn", run_turn)
+    return calls
 
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
@@ -134,12 +152,9 @@ async def test_a_warm_console_refresh_shows_an_unsafe_store_directory(
 
 
 @pytest.mark.parametrize("v2", [False, True])
-async def test_next_send_cancel_keeps_draft_then_allow_resumes_once(hook_file, v2):
-    from tldw_chatbook.UI.Console_Modules.prompt_queue import (
-        ConsolePromptDispatchResult,
-        ConsolePromptDispatchStatus,
-    )
-
+async def test_next_send_cancel_keeps_draft_then_allow_resumes_once(
+    hook_file, v2, monkeypatch
+):
     if v2:
         import toml
 
@@ -166,16 +181,7 @@ async def test_next_send_cancel_keeps_draft_then_allow_resumes_once(hook_file, v
         composer = console._console_composer_or_none()
         composer.load_draft("retained draft")
         await pilot.pause()
-        session_id = console._console_visible_send_session_id()
-        calls = []
-
-        async def dispatch(draft, **kwargs):
-            calls.append(draft)
-            return ConsolePromptDispatchResult(
-                ConsolePromptDispatchStatus.SENT, session_id, ""
-            )
-
-        console._prompt_queue.dispatch = dispatch
+        calls = _record_turns(monkeypatch)
         first = _send_in_worker(console, "retained draft")
         async with asyncio.timeout(5):
             while not isinstance(host.screen, ConsoleHooksReviewModal):
@@ -198,20 +204,16 @@ async def test_next_send_cancel_keeps_draft_then_allow_resumes_once(hook_file, v
         detail = str(modal.query_one(".hook-review-detail", Static).render())
         assert '"-c"' in detail and '"pass"' in detail
         await pilot.click("#console-hooks-allow-all")
-        assert await second.wait()
+        assert await asyncio.wait_for(second.wait(), 10)
         assert calls == ["retained draft"]
         await console_attach_ended(console)
-        third = await console._dispatch_console_draft_send("retained draft")
-        assert third and calls == ["retained draft", "retained draft"]
+        third = _send_in_worker(console, "retained draft")
+        assert await asyncio.wait_for(third.wait(), 10)
+        assert calls == ["retained draft", "retained draft"]
         assert host.screen is console
 
 
-async def test_escape_during_approval_keeps_send_cancelled(hook_file):
-    from tldw_chatbook.UI.Console_Modules.prompt_queue import (
-        ConsolePromptDispatchResult,
-        ConsolePromptDispatchStatus,
-    )
-
+async def test_escape_during_approval_keeps_send_cancelled(hook_file, monkeypatch):
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -220,17 +222,7 @@ async def test_escape_during_approval_keeps_send_cancelled(hook_file):
         composer = console._console_composer_or_none()
         composer.load_draft("keep while saving")
         await pilot.pause()
-        calls = []
-
-        async def dispatch(draft, **kwargs):
-            calls.append(draft)
-            return ConsolePromptDispatchResult(
-                ConsolePromptDispatchStatus.SENT,
-                console._console_visible_send_session_id(),
-                "",
-            )
-
-        console._prompt_queue.dispatch = dispatch
+        calls = _record_turns(monkeypatch)
         send = _send_in_worker(console, "keep while saving")
         async with asyncio.timeout(5):
             while not isinstance(host.screen, ConsoleHooksReviewModal):

@@ -299,6 +299,37 @@ async def run_received_intent(runtime, record, source):
             raise
 
 
+async def received_send_outcome(runtime, turn_id: str) -> bool:
+    """Wait for a received Send and say whether its message was accepted.
+
+    A refused Send ends its task with an error, for the runtime to read and
+    log. For the caller that waits (the spoken "Console, send."), a
+    refusal is an answer: the message was not sent (TASK-52417).
+
+    Args:
+        runtime: The runtime that holds the turn.
+        turn_id: The turn ``accept_received_intent`` returned.
+
+    Returns:
+        Whether the Send was accepted or queued.
+
+    Raises:
+        Exception: Any error that is not a refusal: one of another type than
+            the received route shows as a refusal, or one after the message
+            was accepted.
+    """
+    record = runtime._turn_custody[turn_id]
+    try:
+        outcome = await asyncio.shield(record.task)
+    except (RuntimeError, ValueError):
+        if record.inputs.durable_accepted:
+            raise
+        return False
+    return bool(
+        getattr(outcome, "accepted", False) or getattr(outcome, "applied", False)
+    )
+
+
 #: The received route's attachment refusal, shown as a SYSTEM row instead.
 ATTACHMENT_REFUSAL_COPY = "The selected model cannot accept this attachment; draft kept."
 
