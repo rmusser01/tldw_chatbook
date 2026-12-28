@@ -29,8 +29,8 @@ use serde_json::json;
 use crate::protocol::{
     read_control_frame, validate_identifier, validate_runtime_snapshot_id, validate_secret,
     write_control_frame, AuthRequestPayload, AuthResponsePayload, ControlErrorPayload,
-    ControlMessage, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse, LogsSnapshotRequest,
-    LogsSnapshotResponse, ProtocolError, CONTROL_PROTOCOL_VERSION,
+    ControlMessage, HostIdentity, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse,
+    LogsSnapshotRequest, LogsSnapshotResponse, ProtocolError, CONTROL_PROTOCOL_VERSION,
 };
 
 pub const ENV_HOST: &str = "CHATBOOK_CANVAS_CONTROL_HOST";
@@ -243,14 +243,27 @@ impl ShellControlBroker {
             }
         }
 
+        let host_identity = HostIdentity {
+            server_epoch: format!("shell-{}", std::process::id()),
+            console_id: self.launch_env.child_id.clone(),
+        };
         let auth_reply = ControlMessage::new(
             "auth.response",
             auth_msg.request_id,
             None,
             serde_json::to_value(AuthResponsePayload {
                 status: "accepted".to_string(),
+                host_identity,
             })
-            .unwrap_or_else(|_| json!({"status": "accepted"})),
+            .unwrap_or_else(|_| {
+                json!({
+                    "status": "accepted",
+                    "host_identity": {
+                        "server_epoch": format!("shell-{}", std::process::id()),
+                        "console_id": self.launch_env.child_id,
+                    }
+                })
+            }),
         )?;
         write_control_frame(stream, &auth_reply)?;
         Ok(auth.runtime_snapshot_id)

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Wire envelope version matching `tldw_chatbook.Canvas.control_protocol.CONTROL_PROTOCOL_VERSION`.
-pub const CONTROL_PROTOCOL_VERSION: u32 = 2;
+pub const CONTROL_PROTOCOL_VERSION: u32 = 3;
 
 /// Logs payload schema version matching `tldw_chatbook.Logs.protocol.LOGS_PROTOCOL_SCHEMA_VERSION`.
 pub const LOGS_PROTOCOL_SCHEMA_VERSION: u32 = 1;
@@ -327,8 +327,16 @@ pub struct AuthRequestPayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct HostIdentity {
+    pub server_epoch: String,
+    pub console_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuthResponsePayload {
     pub status: String,
+    pub host_identity: HostIdentity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
