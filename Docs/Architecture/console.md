@@ -1103,7 +1103,10 @@ A character activation is superseded, not failed, when the user goes to another
 chat before it commits: it keeps an already opened row as an ordinary tab, does
 not open one still loading, and never restores the chat it started from. The
 store's activation epoch tells the two apart; `failed_open_left` marks an epoch
-that a failed open made (TASK-51217).
+that a failed open made, and a blank chat made by a starting Console or the
+neighbour of a closed tab is not the user's choice. An open that fails undoes
+only its own switch (`undo_failed_open`), so it never moves a user who has gone
+to another chat (TASK-51217).
 Runtime shutdown drains the physical read and existing native teardown before
 returning cancellation. Detached task/future failures are consumed.
 

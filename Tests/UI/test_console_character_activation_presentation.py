@@ -1001,3 +1001,100 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
         # Nothing provisional is left behind: the same chat still opens.
         assert await workspace.open_console_workspace_conversation("exact")
         assert workspace._character_conversation_target_ready(request)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["roleplay", "console", "saved_chat"])
+async def test_a_load_that_fails_after_the_user_moved_leaves_them_there(
+    activation_library, monkeypatch, entry
+):
+    """The real opener undoes only its own switch, and it had not switched yet."""
+    from tldw_chatbook.UI.Console_Modules import workspace as workspace_module
+
+    owner, _, db = activation_library
+    _seed(owner, db)
+    host = ConsoleHarness(owner)
+    async with host.run_test(size=(120, 50)):
+        chat = host.screen
+        await _until(lambda: chat.query("#console-native-composer"))
+        workspace, store = chat._workspace, chat._ensure_console_chat_store()
+        elsewhere = store.create_session(title="Elsewhere", activate=False)
+        await chat._sync_native_console_chat_ui()
+        tab = f"#console-session-tab-{elsewhere.id}"
+        await _until(lambda: chat.query(tab))
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def fail_load(*_args):
+            entered.set()
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
+            raise workspace_module.ConversationLoadFailed("synthetic")
+
+        monkeypatch.setattr(
+            workspace_module, "load_console_conversation_tree", fail_load
+        )
+        notices, promoted = [], []
+        monkeypatch.setattr(owner, "notify", lambda *a, **k: notices.append(a[0]))
+
+        async def promote():
+            promoted.append(True)
+
+        request = _exact_request(db)
+        activation = asyncio.create_task(
+            {
+                "roleplay": lambda: (
+                    workspace.activate_character_conversation_after_commit(
+                        request, finalize_visible=promote
+                    )
+                ),
+                "console": lambda: workspace.open_character_navigation_target(request),
+                "saved_chat": lambda: workspace.open_console_workspace_conversation(
+                    "exact"
+                ),
+            }[entry]()
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
+            chat.query_one(tab, Button).press()
+            await _until(lambda: store.active_session_id == elsewhere.id)
+        finally:
+            release.set()
+        await asyncio.wait_for(activation, WAIT_SECONDS)
+
+        assert store.active_session_id == elsewhere.id
+        assert chat._session._console_visible_draft_session_id == elsewhere.id
+        # The failure is still reported, once, by the opener.
+        assert notices == [
+            workspace_module.CONSOLE_SAVED_CONVERSATION_RESUME_FAILURE_COPY
+        ]
+        assert promoted == ([True] if entry == "roleplay" else [])
+
+
+@pytest.mark.asyncio
+async def test_closing_the_starting_tab_during_a_load_still_opens_the_chat(
+    activation_library, monkeypatch
+):
+    """The neighbour a closed tab uncovers is not a chat the user went to."""
+    owner, _, db = activation_library
+    _seed(owner, db)
+    host = ConsoleHarness(owner)
+    async with host.run_test(size=(120, 50)):
+        chat = host.screen
+        await _until(lambda: chat.query("#console-native-composer"))
+        workspace, store = chat._workspace, chat._ensure_console_chat_store()
+        prior = store.active_session_id
+        neighbour = store.create_session(title="Neighbour", activate=False)
+        entered, release = _hold_activation(monkeypatch, workspace, "loading")
+        request = _exact_request(db)
+        activation = asyncio.create_task(
+            workspace.activate_character_conversation_after_commit(request)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
+            store.close_session(prior)
+            assert store.active_session_id == neighbour.id
+        finally:
+            release.set()
+        result = await asyncio.wait_for(activation, WAIT_SECONDS)
+
+        assert result.kind is ConsoleActivationResultKind.OPENED
+        assert workspace._character_conversation_target_visible(request)

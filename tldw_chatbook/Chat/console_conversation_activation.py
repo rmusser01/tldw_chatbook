@@ -324,16 +324,15 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
                     False,
                 )
 
-            superseded = ConsoleConversationActivationResult(
-                ConsoleActivationResultKind.SUPERSEDED,
-                target.target
-                if isinstance(target, CharacterConversationActivationRequest)
-                else target,
-                True,
-            )
             if self._user_left(target, prior_state):
                 self.phase = ConsoleActivationPhase.IDLE
-                return replace(superseded, commit_started=False)
+                return ConsoleConversationActivationResult(
+                    ConsoleActivationResultKind.SUPERSEDED,
+                    target.target
+                    if isinstance(target, CharacterConversationActivationRequest)
+                    else target,
+                    False,
+                )
 
             commit_started = True
             self.phase = ConsoleActivationPhase.COMMITTING
@@ -370,7 +369,7 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
             if not presentation_refused and self._user_left(target, prior_state):
                 self._keep_opened_target(opened_token)
                 self.phase = ConsoleActivationPhase.IDLE
-                return superseded
+                return replace(result, kind=ConsoleActivationResultKind.SUPERSEDED)
         except asyncio.CancelledError:
             if not commit_started:
                 self.phase = ConsoleActivationPhase.IDLE

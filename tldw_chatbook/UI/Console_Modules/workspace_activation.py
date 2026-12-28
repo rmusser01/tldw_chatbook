@@ -61,17 +61,40 @@ async def refresh_resumed_session(self, store: Any, session: Any) -> None:
         session.settings = host.replace(session.settings, character_label="")
 
 
+async def undo_failed_open(
+    self, store: Any, prior_session_id: str | None, opened_id: str | None = None
+) -> None:
+    """Go back to the chat before a failed open, unless the user has moved on.
+
+    Args:
+        store: Console chat store the open worked on.
+        prior_session_id: Chat that was in front when the open began.
+        opened_id: The opened chat, once this open may have put it in front.
+    """
+    if store.active_session_id in (None, prior_session_id, opened_id):
+        await self._restore_console_session_after_failed_open(store, prior_session_id)
+
+
+def character_activation_start(self) -> tuple[str | None, int]:
+    """Return the chat in front and the store's activation epoch."""
+    store = self._ensure_console_chat_store()
+    return store.active_session_id, store.active_session_epoch()
+
+
 def user_left_character_activation(
     self,
     request: host.LocalCharacterConversationTarget
     | host.CharacterConversationActivationRequest,
-    start_epoch: int,
+    start: tuple[str | None, int],
 ) -> bool:
     """Tell a user who went to another chat apart from an open that failed.
 
+    Only a chat that is still there can have been left: a Console mounting for
+    the first time makes a blank chat, and closing a tab shows its neighbour.
+
     Args:
         request: The chat being activated.
-        start_epoch: The store's activation epoch when the activation began.
+        start: ``character_activation_start`` when the activation began.
 
     Returns:
         True when another chat is in front and no failed open put it there.
@@ -86,14 +109,15 @@ def user_left_character_activation(
         else request
     )
     store = self._ensure_console_chat_store()
+    prior_session_id, start_epoch = start
     epoch = store.active_session_epoch()
     if epoch == start_epoch or (store.failed_open_left or (None, None))[1] == epoch:
         return False
-    shown = next(
-        (row for row in store.sessions() if row.id == store.active_session_id), None
-    )
+    chats = {row.id: row.persisted_conversation_id for row in store.sessions()}
     return (
-        shown is not None and shown.persisted_conversation_id != target.conversation_id
+        prior_session_id in chats
+        and store.active_session_id in chats
+        and chats[store.active_session_id] != target.conversation_id
     )
 
 
@@ -116,6 +140,28 @@ def keep_superseded_activation(self, owned_runtime: object) -> None:
         )
 
 
+async def settle_superseded_activation(
+    self, owned_runtime: object, *, failed: bool, finalize_visible: Any
+) -> None:
+    """Leave the user in the chat they went to, on this Console.
+
+    Args:
+        owned_runtime: This activation's handle, or None if it opened nothing.
+        failed: The open also failed: remove its chat and say so here.
+        finalize_visible: Promotes this Console over its caller, or None.
+    """
+    if failed:
+        await self._rollback_character_conversation_activation(owned_runtime)
+        self.app_instance.notify(
+            "The conversation could not be opened.", severity="warning"
+        )
+    else:
+        keep_superseded_activation(self, owned_runtime)
+    # On another screen by now, the user is not in this Console to be kept.
+    if finalize_visible is not None and self._screen.app.screen is self._screen:
+        await finalize_visible()
+
+
 async def _open_character_conversation_activation(
     self,
     request: host.LocalCharacterConversationTarget
@@ -136,13 +182,13 @@ async def _open_character_conversation_activation(
     from ...Chat.console_chat_store import ConsoleSavedSessionCleanup
 
     cleanup_owner = object()
-    start_epoch = store.active_session_epoch()
+    start = character_activation_start(self)
     try:
         opened = bool(
             await self.open_console_workspace_conversation(
                 target.conversation_id,
                 resume_if=lambda: (
-                    not user_left_character_activation(self, target, start_epoch)
+                    not user_left_character_activation(self, target, start)
                 ),
                 restore_cleanup_owner=cleanup_owner,
             )
@@ -171,6 +217,10 @@ async def _open_character_conversation_activation(
         if session is not None
         else None
     )
+    if not opened and owned is not None:
+        # Never shown: release this claim on a row another opener may still hold.
+        await _rollback_character_conversation_activation(self, owned)
+        owned = None
     if opened:
         # Widget.focus() is queued by Textual. This committed Character
         # boundary must establish focus before the immediate exact-visible

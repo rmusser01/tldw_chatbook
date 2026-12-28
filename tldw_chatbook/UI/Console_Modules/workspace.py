@@ -1012,31 +1012,26 @@ class ConsoleWorkspaceController:
         )
 
         if self._character_conversation_activation_coordinator is None:
-            from .workspace_activation import (
-                keep_superseded_activation,
-                user_left_character_activation,
-            )
-
-            def capture_state() -> tuple[str | None, int]:
-                store = self._ensure_console_chat_store()
-                return store.active_session_id, store.active_session_epoch()
+            from . import workspace_activation
 
             self._character_conversation_activation_coordinator = ConsoleConversationActivationCoordinator[
                 tuple[str | None, int]
             ](
-                capture_state=capture_state,
+                capture_state=lambda: (
+                    workspace_activation.character_activation_start(self)
+                ),
                 revalidate=self._revalidate_character_conversation_target,
                 open_target=self._open_character_conversation_activation,
                 rollback_opened_target=self._rollback_character_conversation_activation,
                 commit_opened_target=self._commit_character_conversation_activation,
-                restore_state=lambda prior: (
-                    self._restore_character_conversation_prior_session(prior[0])
+                restore_state=lambda start: (
+                    self._restore_character_conversation_prior_session(start[0])
                 ),
-                user_left=lambda target, prior: user_left_character_activation(
-                    self, target, prior[1]
+                user_left=partial(
+                    workspace_activation.user_left_character_activation, self
                 ),
-                keep_opened_target=lambda owned: keep_superseded_activation(
-                    self, owned
+                keep_opened_target=partial(
+                    workspace_activation.keep_superseded_activation, self
                 ),
                 exact_target_visible=self._character_conversation_target_visible,
                 mutation_lock=getattr(
@@ -5728,10 +5723,10 @@ class ConsoleWorkspaceController:
             if self._begin_manual_read_visit
             else None
         )
+        from .workspace_activation import refresh_resumed_session, undo_failed_open
+
         try:
             if rescued:
-                from .workspace_activation import refresh_resumed_session
-
                 await refresh_resumed_session(self, store, candidate)
             from .conversation_token_preparation import prepare_conversation_tokens
 
@@ -5769,17 +5764,13 @@ class ConsoleWorkspaceController:
             self._focus_composer_if_needed_fn(force=True)
             await self._refresh_console_conversation_browser_after_selection()
         except asyncio.CancelledError:
-            await self._restore_console_session_after_failed_open(
-                store, prior_active_session_id
-            )
+            await undo_failed_open(self, store, prior_active_session_id, session_id)
             raise
         except Exception:
             logger.opt(exception=True).warning(
                 "Failed to present an already-open Console saved conversation"
             )
-            await self._restore_console_session_after_failed_open(
-                store, prior_active_session_id
-            )
+            await undo_failed_open(self, store, prior_active_session_id, session_id)
             self.app_instance.notify(
                 CONSOLE_SAVED_CONVERSATION_RESUME_FAILURE_COPY,
                 severity="error",
@@ -6573,14 +6564,10 @@ class ConsoleWorkspaceController:
             ConsoleActivationResultKind,
             ConsoleConversationActivationResult,
         )
-        from .workspace_activation import (
-            keep_superseded_activation,
-            user_left_character_activation,
-        )
+        from . import workspace_activation
 
-        store = self._ensure_console_chat_store()
-        prior_session_id = store.active_session_id
-        start_epoch = store.active_session_epoch()
+        start = workspace_activation.character_activation_start(self)
+        failed = False
         owned_runtime: object | None = None
         failure_kind = ConsoleActivationResultKind.FAILED
         cancellation: asyncio.CancelledError | None = None
@@ -6596,6 +6583,7 @@ class ConsoleWorkspaceController:
                 ):
                     if finalize_visible is not None:
                         await finalize_visible()
+                        finalize_visible = None
                     if owned_runtime is not None:
                         self._commit_character_conversation_activation(owned_runtime)
                     return ConsoleConversationActivationResult(
@@ -6605,17 +6593,11 @@ class ConsoleWorkspaceController:
                     )
                 if validation is not None:
                     failure_kind = validation
-            if user_left_character_activation(self, request, start_epoch):
-                # The user went to another chat: leave them there, on this Console.
-                if finalize_visible is not None:
-                    await finalize_visible()
-                keep_superseded_activation(self, owned_runtime)
-                return ConsoleConversationActivationResult(
-                    ConsoleActivationResultKind.SUPERSEDED, request.target, True
-                )
+                    failed = True
         except asyncio.CancelledError as error:
             cancellation = error
         except Exception:  # noqa: BLE001 - committed adapters must enter exact-runtime rollback
+            failed = True
             logger.bind(
                 operation_id=id(request),
                 workspace_token=id(self),
@@ -6623,6 +6605,19 @@ class ConsoleWorkspaceController:
                 stage="open_target",
             ).opt(exception=True).warning(
                 "Committed character-conversation activation failed"
+            )
+
+        if (
+            cancellation is None
+            and workspace_activation.user_left_character_activation(
+                self, request, start
+            )
+        ):
+            await workspace_activation.settle_superseded_activation(
+                self, owned_runtime, failed=failed, finalize_visible=finalize_visible
+            )
+            return ConsoleConversationActivationResult(
+                ConsoleActivationResultKind.SUPERSEDED, request.target, True
             )
 
         async def settle_failed_activation() -> None:
@@ -6643,12 +6638,12 @@ class ConsoleWorkspaceController:
                     ).opt(exception=True).error(
                         "Could not remove owned Console session after committed failure"
                     )
-            if user_left_character_activation(self, request, start_epoch):
+            if workspace_activation.user_left_character_activation(
+                self, request, start
+            ):
                 return
             try:
-                await self._restore_character_conversation_prior_session(
-                    prior_session_id
-                )
+                await self._restore_character_conversation_prior_session(start[0])
             except Exception:  # noqa: BLE001 - report prior-session recovery without replacing outcome
                 logger.bind(
                     operation_id=id(request),
@@ -6894,6 +6889,8 @@ class ConsoleWorkspaceController:
         target = str(conversation_id or "").strip()
         if not target:
             return None
+        from .workspace_activation import refresh_resumed_session, undo_failed_open
+
         # Every resume caller (rail, Library and switcher) shares this window,
         # including awaits before the conversation tree itself is loaded.
         with self._screen._session.conversation_activation_window():
@@ -6917,9 +6914,7 @@ class ConsoleWorkspaceController:
             try:
                 tree = await load_console_conversation_tree(self.app_instance, target)
             except ConversationServiceUnavailable:
-                await self._restore_console_session_after_failed_open(
-                    store, prior_active_session_id
-                )
+                await undo_failed_open(self, store, prior_active_session_id)
                 self.app_instance.notify(
                     "Saved conversation resume is unavailable in this build.",
                     severity="warning",
@@ -6929,9 +6924,7 @@ class ConsoleWorkspaceController:
                 logger.exception(
                     f"Unable to resume Console saved conversation: conversation_id={target}"
                 )
-                await self._restore_console_session_after_failed_open(
-                    store, prior_active_session_id
-                )
+                await undo_failed_open(self, store, prior_active_session_id)
                 self.app_instance.notify(
                     CONSOLE_SAVED_CONVERSATION_RESUME_FAILURE_COPY,
                     severity="error",
@@ -6946,9 +6939,7 @@ class ConsoleWorkspaceController:
                 # TASK-717: missing record - the caller owns this failure's UX
                 # (honest toast + marking the row visibly broken), so do not
                 # stack a second notification here.
-                await self._restore_console_session_after_failed_open(
-                    store, prior_active_session_id
-                )
+                await undo_failed_open(self, store, prior_active_session_id)
                 return False
 
             if reuse_existing or preserve_persisted_scope:
@@ -6997,8 +6988,6 @@ class ConsoleWorkspaceController:
                     activate=False,
                     cleanup_owner=cleanup_owner,
                 )
-                from .workspace_activation import refresh_resumed_session
-
                 await refresh_resumed_session(self, store, session)
                 # Warm the effective conversation/workspace scope before the final
                 # activation commit so any failure leaves the prior session active.
@@ -7034,8 +7023,8 @@ class ConsoleWorkspaceController:
                         prior_active_session_id=prior_active_session_id,
                         cleanup_owner=cleanup_owner,
                     )
-                await self._restore_console_session_after_failed_open(
-                    store, prior_active_session_id
+                await undo_failed_open(
+                    self, store, prior_active_session_id, session and session.id
                 )
                 raise
             except Exception:
@@ -7049,8 +7038,8 @@ class ConsoleWorkspaceController:
                         prior_active_session_id=prior_active_session_id,
                         cleanup_owner=cleanup_owner,
                     )
-                await self._restore_console_session_after_failed_open(
-                    store, prior_active_session_id
+                await undo_failed_open(
+                    self, store, prior_active_session_id, session and session.id
                 )
                 self.app_instance.notify(
                     CONSOLE_SAVED_CONVERSATION_RESUME_FAILURE_COPY,
