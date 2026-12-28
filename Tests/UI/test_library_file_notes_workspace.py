@@ -4402,7 +4402,7 @@ async def test_wide_files_source_switch_restores_database_browse_receipt(
             editor = screen.query_one("#library-note-body", TextArea)
             target = screen.query_one("#library-notes-filter", Input)
             if entry == "wide-editor-clear-filter":
-                target.focus()
+                screen.set_focus(target)  # at once, as a click does
                 target.value = "Browse note"
                 await pilot.press("enter")
                 await _wait_for_condition(
