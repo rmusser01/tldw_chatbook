@@ -225,7 +225,7 @@ def _focus_name(screen: Any, control: Any) -> Any:
     return screen._library_notes_semantic_role(control) or getattr(control, "id", None)
 
 
-def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
+def follow_notes_focus(screen: Any, asked_on: Any = None) -> Callable[[Any], Any]:
     """Return a function that moves a Notes focus identity along with the focus.
 
     TASK-49587: a Notes repaint captures an identity when it is asked for and
@@ -238,6 +238,8 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
 
     Args:
         screen: The Library screen, or a controller that holds it.
+        asked_on: What had focus when the user asked for the repaint, if focus
+            can have moved since. Without it, what has focus now.
 
     Returns:
         A function from the captured identity to the one to restore. It returns
@@ -245,7 +247,7 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
         if nobody moved, except that it completes one that has no role.
     """
     owner = getattr(screen, "_screen", screen)
-    asked_on = getattr(owner, "focus_place", None)
+    asked_on = asked_on or getattr(owner, "focus_place", None)
 
     def follow(identity: Any) -> Any:
         place = getattr(owner, "focus_place", None)
@@ -354,6 +356,9 @@ class WaitingKeys:
         self._sent: Optional[Key] = None  # on its way, no longer in the line
         #: The control that the first key is for, or got the one on its way.
         self._aim: Any = None
+        #: What had focus when the key that came up last was handed out. A click
+        #: or another key can be faster than that key's way up.
+        self.typed_on: Any = None
 
     def drop(self, clicked: Any) -> None:
         """Drop the keys if the user clicked a control after them."""
@@ -380,9 +385,14 @@ class WaitingKeys:
             return False
         screen, waiting = self._screen, bool(self._keys or self._sent)
         came_up, again = event.is_forwarded, event is self._sent
-        if not waiting and not came_up:
-            # Noted as it is typed: focus can be elsewhere when it has come up.
-            self._aim = self._name(screen.focus_place)
+        if came_up:
+            self.typed_on = getattr(event, "typed_on", None)
+        else:
+            # Noted as it is handed out: focus can be elsewhere when it has
+            # come up. Once more if it waited: focus can have moved by then.
+            event.typed_on = screen.focus_place
+            if not waiting:
+                self._aim = self._name(event.typed_on)
         # Typed before all that wait, if any do.
         first = came_up or again or not waiting
         if first and not self._wait(event):
