@@ -14,10 +14,8 @@ from textual.notifications import Notification
 from textual.widgets import Static
 
 from tldw_chatbook import app_entry
-from tldw_chatbook.app_lifecycle import (
-    _MAX_HIDDEN_NOTICES,
-    LifecycleMixin,
-)
+from tldw_chatbook.app_host_presentation import _MAX_HIDDEN_NOTICES
+from tldw_chatbook.app_lifecycle import LifecycleMixin
 from tldw_chatbook.app_services import read_presentation_hidden
 from tldw_chatbook.Backup_Recovery import launcher as recovery_launcher
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -568,22 +566,22 @@ def test_receipts_not_acked_while_hidden_without_freezing_poll_markers() -> None
     assert screen._console_transcript_sync_token == ("new-gate",)
     assert screen._hidden_receipt_resync_needed is True
 
-    # On show: LifecycleMixin resets both markers once so the next visible pass
-    # re-runs and acknowledges the receipts actually on screen.
+    # On show with answerable view: LifecycleMixin acknowledges deferred receipts directly
+    # without forcing a redundant DOM rebuild, and pokes the sync timer / fleet wake.
+    sync_started: list[bool] = []
+    wake_poked: list[bool] = []
+    screen._start_console_transcript_sync_timer = lambda: sync_started.append(True)
+    screen._fleet = SimpleNamespace(_poke_console_wake_retry=lambda: wake_poked.append(True))
+    app.screen = screen
+    runtime._reconciled_view = screen
+
     app.set_presentation_hidden(False)
     assert screen._hidden_receipt_resync_needed is False
-    assert screen._last_native_transcript_refresh_key is None
-    assert screen._console_transcript_sync_token is None
-
-    acknowledge_console_transcript(
-        screen,  # type: ignore[arg-type]
-        MagicMock(),
-        [],
-        "conv-1",
-        ("new-refresh",),
-        ("new-gate",),
-    )
+    assert screen._hidden_deferred_receipts is None
     assert ack_calls == [("conv-1", "receipt-1")]
+    assert sync_started == [True]
+    assert wake_poked == [True]
+    # Refresh key stayed intact (no unnecessary DOM rebuild after turn already painted).
     assert screen._last_native_transcript_refresh_key == ("new-refresh",)
     assert screen._console_transcript_sync_token == ("new-gate",)
 
@@ -722,3 +720,163 @@ async def test_screen_displayed_predicate_and_manual_read_defer_while_hidden() -
     app.set_presentation_hidden(False)
     assert len(scheduled_callbacks) == 1
     assert module._manual_read_scheduled is True
+
+
+@pytest.mark.unit
+def test_minimal_recovery_never_imports_app_or_app_entry_in_fresh_process() -> None:
+    """Carbon C1: minimal_recovery must run before admit_startup without importing app."""
+    import subprocess
+    import sys
+
+    probe = """
+import sys
+class _ForbidApp:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in ("tldw_chatbook.app", "tldw_chatbook.app_entry"):
+            raise AssertionError(f"forbidden import during minimal_recovery: {fullname}")
+        return None
+sys.meta_path.insert(0, _ForbidApp())
+from tldw_chatbook.Backup_Recovery import launcher
+class _StubApp:
+    return_code = 7
+    fatal_ui_crash = False
+    def run(self):
+        return None
+launcher.recovery_app = lambda reason, *, restart_request=None: _StubApp()
+code = launcher.minimal_recovery("recovery_pending")
+assert code == 7, f"expected 7, got {code}"
+assert "tldw_chatbook.app" not in sys.modules
+assert "tldw_chatbook.app_entry" not in sys.modules
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+@pytest.mark.unit
+def test_inflight_notify_event_captured_while_hidden_and_bool_time_left_ignored() -> None:
+    """Carbon I2 + M2: _on_notify intercepts in-flight toasts; bool time_left is ignored."""
+    app = _HostApp()
+    app._notifications = [
+        SimpleNamespace(
+            message="bool-left",
+            title="",
+            severity="information",
+            timeout=5.0,
+            time_left=True,
+            has_expired=False,
+            markup=False,
+        )
+    ]
+    app.set_presentation_hidden(True)
+    assert app.pending_hidden_notices[0]["timeout"] == 5.0
+
+    # Simulate an in-flight Textual Notify event dispatched after set_presentation_hidden(True).
+    inflight = SimpleNamespace(
+        notification=Notification("arrived-in-flight", severity="warning", timeout=4.0)
+    )
+    app._on_notify(inflight)
+    assert [n["message"] for n in app.pending_hidden_notices] == [
+        "bool-left",
+        "arrived-in-flight",
+    ]
+
+
+@pytest.mark.unit
+def test_adr336_retained_decision_and_project_instruction_pause_on_hide_and_remount_on_show() -> (
+    None
+):
+    """Carbon C2: real ADR-336 retained decisions and project-instruction timers pause when hidden."""
+    app = _HostApp()
+    store = ConsoleChatStore()
+    session = store.create_session(title="ADR-336 Retained Hidden Test")
+    store.active_session_id = session.id
+
+    controller = ConsoleChatController(store=store, provider_gateway=MagicMock())
+    controller.app = app
+    runtime = ConsoleRuntime(app)
+    runtime._chat_controller = controller
+    runtime._chat_store = store
+    controller.set_pending_decision = runtime._project_pending_decision_to_attached_view
+    app.console_runtime = runtime
+
+    fake_view = SimpleNamespace(
+        app=app,
+        _hidden_receipt_resync_needed=False,
+        _hidden_deferred_receipts=None,
+    )
+    app.screen = fake_view
+    runtime.view = fake_view
+    runtime._reconciled_view = fake_view
+    runtime._attached_generation = 3
+
+    pause_calls: list[int | None] = []
+    project_pi_calls: list[bool] = []
+    remount_approval_calls: list[bool] = []
+    remount_kinds_calls: list[str] = []
+
+    runtime._pause_project_instruction_generation = lambda gen: pause_calls.append(gen)  # type: ignore[method-assign]
+    runtime._project_pending_project_instruction_decisions = lambda: project_pi_calls.append(True)  # type: ignore[method-assign]
+    runtime.remount_pending_approval = lambda: remount_approval_calls.append(True)  # type: ignore[method-assign]
+    controller._remount_session_kinds = lambda sid: remount_kinds_calls.append(sid)  # type: ignore[method-assign]
+
+    interrupt_host = controller._interrupt_host
+    interrupt_host.view_visible = True
+
+    # Register a real ADR-336 retained approval round on Console.
+    now = time.monotonic()
+    decision_id = "dec-adr336-1"
+    state = {
+        "session_id": session.id,
+        "decision_type": "approval",
+        "decision_id": decision_id,
+        "timeout_seconds": 30.0,
+        "remaining_active_seconds": 30.0,
+        "active_since": now,
+        "settled": False,
+        "revoked": False,
+    }
+    interrupt_host.registries[CONSOLE_PENDING_APPROVAL_KIND][decision_id] = state
+    interrupt_host.payloads[CONSOLE_PENDING_APPROVAL_KIND][decision_id] = {
+        "round_id": decision_id,
+        "session_id": session.id,
+        "phase": "pending",
+    }
+    controller._console_answerable_decision_by_session[session.id] = decision_id
+    controller._answerable_decision_by_session[session.id] = decision_id
+    controller.pending_decision_projection = lambda sid: (  # type: ignore[method-assign]
+        SimpleNamespace(
+            decision_id=decision_id,
+            decision_type="approval",
+            session_id=sid,
+            payload={"phase": "pending"},
+        )
+        if sid == session.id
+        else None
+    )
+
+    assert runtime.has_answerable_view() is True
+    assert interrupt_host._approval_view_is_detached() is False
+
+    # Hide host: has_answerable_view becomes False, _approval_view_is_detached becomes True,
+    # ADR-336 answerable clock pauses, and project-instruction generation pauses.
+    app.set_presentation_hidden(True)
+    assert runtime.has_answerable_view() is False
+    assert interrupt_host._approval_view_is_detached() is True
+    assert controller._answerable_decision_by_session.get(session.id) is None
+    assert pause_calls == [3]
+
+    # Clear mounted Console decision to simulate a decision raised while hidden, then show:
+    # remount_pending_approval, _remount_session_kinds, and _project_pending_project_instruction_decisions run.
+    controller._console_answerable_decision_by_session.pop(session.id, None)
+    app.set_presentation_hidden(False)
+    assert runtime.has_answerable_view() is True
+    assert interrupt_host._approval_view_is_detached() is False
+    assert remount_approval_calls == [True]
+    assert remount_kinds_calls == [session.id]
+    assert project_pi_calls == [True]
+
