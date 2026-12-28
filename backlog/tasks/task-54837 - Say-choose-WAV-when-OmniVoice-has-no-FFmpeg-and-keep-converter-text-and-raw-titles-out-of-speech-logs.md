@@ -3,7 +3,7 @@ id: TASK-54837
 title: >-
   Say choose WAV when OmniVoice has no FFmpeg and keep converter text and raw
   titles out of speech logs
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-28 20:00'
@@ -28,10 +28,10 @@ Three faults in how the app reports failed speech. They were seen during TASK-54
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When OmniVoice cannot encode MP3, Opus, AAC or FLAC because FFmpeg is missing, the Console and Speech Lab say to choose WAV and do not say "retry"
-- [ ] #2 When one of the three older converter steps fails, the log holds the type of the error, the exit code or "timed out", and never the converter's own text
-- [ ] #3 The audiobook log and the two toasts when a book ends show a title, a file name or an error with its brackets as written
-- [ ] #4 Each fault has a test that fails without its fix
+- [x] #1 When OmniVoice cannot encode MP3, Opus, AAC or FLAC because FFmpeg is missing, the Console and Speech Lab say to choose WAV and do not say "retry"
+- [x] #2 When one of the three older converter steps fails, the log holds the type of the error, the exit code or "timed out", and never the converter's own text
+- [x] #3 The audiobook log and the two toasts when a book ends show a title, a file name or an error with its brackets as written
+- [x] #4 Each fault has a test that fails without its fix
 <!-- AC:END -->
 
 ## Implementation Plan
