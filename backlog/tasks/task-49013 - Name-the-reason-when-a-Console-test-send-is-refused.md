@@ -50,12 +50,10 @@ priority: medium
 
 One assertion was turned round: `test_turn_sources_prove_a_bound_store_and_select_an_unbound_ones_permissions` checked that the slot is empty after start-up. It now checks that it is filled, and then empties it by hand to cover a failed build.
 
-The two new tests are skipped where stores stay unbound (Windows). There a Send never compares them, and a link is not refused.
-
 **Checks of the fix.**
 - The first-read test fails on unchanged code with `mcp_source_selection_changed`, at the same line as CI. The unusable-file test fails without the `except`.
 - The CI test, with the store's first build held until the first send was being prepared, was refused on unchanged code and passes with the fix.
-- Four tests in `Tests/Backup_Recovery` are red with and without the fix (three cases of `test_actual_review_retries_interruption_after_fresh_files_before_bindings`, and `test_mounted_restored_mcp_root_review[cancel_accepted]`): their stand-ins for `_flush_private_tree` do not accept `_custody`.
+- Four tests in `Tests/Backup_Recovery` are red with and without the fix (three cases of `test_actual_review_retries_interruption_after_fresh_files_before_bindings`, and `test_mounted_restored_mcp_root_review[cancel_accepted]`). Their stand-ins for `_flush_private_tree` do not accept `_custody`; for the first three the traceback shows that as the cause.
 
 Two related gaps are left alone:
 - The MCP call log is also built on first use, and a run's tool catalog pins it. The log would have to be built by something else, such as the MCP hub's Audit view, at that very moment. It would affect a run that has already started, not the refusal of a Send. Not observed.

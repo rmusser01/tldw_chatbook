@@ -71,11 +71,6 @@ from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_run_inspector import ConsoleRunInspector
 
 pytestmark = pytest.mark.bootstrap_profile
-# Where files cannot be pinned (Windows), stores stay unbound: a Send does not
-# prove them, and a link is not refused.
-bound_stores_only = pytest.mark.skipif(
-    not raw_participants._pinned_io_available(), reason="stores stay unbound here"
-)
 
 
 class _ToolRecordingGateway(CapturingGateway):
@@ -226,7 +221,6 @@ def _agent_sources(app) -> native_source_storage._AgentSources:
     )
 
 
-@bound_stores_only
 def test_the_first_read_of_the_permission_store_does_not_refuse_a_send():
     """TASK-49013: a Send pins its MCP sources before anything else reads them.
 
@@ -246,7 +240,6 @@ def test_the_first_read_of_the_permission_store_does_not_refuse_a_send():
     assert turn.permission is store
 
 
-@bound_stores_only
 def test_an_unusable_permission_file_does_not_stop_start_up(tmp_path):
     """TASK-49013: start-up builds the store, but the app never depends on it."""
     path = config_module.get_user_data_dir() / "mcp_permissions.json"
