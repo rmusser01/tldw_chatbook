@@ -36,9 +36,7 @@ class _HiddenSpinHarness(LifecycleMixin, App[None]):
 
 @pytest.mark.ui
 @pytest.mark.asyncio
-async def test_hidden_console_bounded_section_and_logs_window_do_not_spin_under_held_updates() -> (
-    None
-):
+async def test_hidden_console_bounded_section_does_not_spin_under_held_updates() -> None:
     """Under batch_update() + presentation_hidden=True, height changes and timers stay idle."""
     content = Static("\n".join(f"row {i}" for i in range(18)), id="conversations-body")
     section = ConsoleBoundedSection(
@@ -51,7 +49,6 @@ async def test_hidden_console_bounded_section_and_logs_window_do_not_spin_under_
 
     async with app.run_test(size=(60, 24)) as pilot:
         await pilot.pause()
-        # Mount children and hide with held updates (ADR-385 Rule 3 guarded hold).
         reconcile_calls = 0
         original_reconcile = section._run_scheduled_reconcile
 
@@ -76,20 +73,49 @@ async def test_hidden_console_bounded_section_and_logs_window_do_not_spin_under_
         app.set_presentation_hidden(False)
         await pilot.pause()
 
-    # A hidden app under batch_update() must retain short-timeout notices without
-    # letting them expire unseen, and stay completely idle while hidden.
-    notice_app = _HiddenSpinHarness(lambda: Static("hidden-route-body", id="route-body"))
-    async with notice_app.run_test(size=(90, 24)) as pilot:
+
+@pytest.mark.ui
+@pytest.mark.asyncio
+async def test_hidden_presentation_preserves_short_timeout_and_live_toasts_until_resume() -> (
+    None
+):
+    """Negative control vs hidden hold: visible toasts expire; hidden toasts survive and flush."""
+    app = _HiddenSpinHarness(lambda: Static("hidden-route-body", id="route-body"))
+    async with app.run_test(size=(90, 24)) as pilot:
         await pilot.pause()
-        notice_app.set_presentation_hidden(True)
-        with notice_app.batch_update():
-            notice_app.notify("hidden-toast-must-not-expire", timeout=0.05)
+
+        # Negative control: a short-timeout toast while visible expires on schedule.
+        app.notify("visible-ephemeral-toast", timeout=0.05)
+        await pilot.pause()
+        await asyncio.sleep(0.12)
+        await pilot.pause()
+        assert not any(
+            n.message == "visible-ephemeral-toast" for n in list(app._notifications)
+        )
+
+        # Hide with both an already-live toast and a toast raised while hidden.
+        app.notify("live-before-hide", timeout=0.5)
+        await pilot.pause()
+        assert any(n.message == "live-before-hide" for n in list(app._notifications))
+
+        app.set_presentation_hidden(True)
+        with app.batch_update():
+            app.notify("hidden-toast-must-not-expire", timeout=0.6)
             t0 = time.monotonic()
             await asyncio.sleep(0.15)
             elapsed = time.monotonic() - t0
             assert elapsed < 0.6
-            assert len(notice_app.pending_hidden_notices) == 1
-        notice_app.set_presentation_hidden(False)
-        assert notice_app.pending_hidden_notices == ()
+            assert [n["message"] for n in app.pending_hidden_notices] == [
+                "live-before-hide",
+                "hidden-toast-must-not-expire",
+            ]
+            assert list(app._notifications) == []
+
+        # Resume AFTER releasing batch_update(): both toasts flush into live app._notifications.
+        app.set_presentation_hidden(False)
+        assert app.pending_hidden_notices == ()
         await pilot.pause()
-        assert notice_app.query_one("#route-body", Static) is not None
+        live_messages = [n.message for n in list(app._notifications)]
+        assert "live-before-hide" in live_messages
+        assert "hidden-toast-must-not-expire" in live_messages
+        assert app.query_one("#route-body", Static) is not None

@@ -677,10 +677,17 @@ def acknowledge_console_transcript(
     runtime_accessor = getattr(screen, "_console_runtime", None)
     runtime = runtime_accessor() if callable(runtime_accessor) else None
     # ADR-385 Rule 3: while the Textual host is hidden behind an external shell,
-    # nothing counts as seen -- skip acknowledging receipts AND leave the sync
-    # markers untouched so the first visible pass after resume acknowledges them.
-    if runtime is not None and bool(getattr(runtime, "host_presentation_hidden", False)):
+    # nothing counts as seen -- skip acknowledging receipts, but STILL advance
+    # refresh_key and sync token so the 0.2s Console poll does not redraw the
+    # transcript on every tick. Mark the screen so set_presentation_hidden(False)
+    # resets both markers once on show and acknowledges the newly visible view.
+    if runtime is not None and getattr(runtime, "host_presentation_hidden", False) is True:
+        screen._hidden_receipt_resync_needed = True
+        screen._last_native_transcript_refresh_key = refresh_key
+        if gate is not None:
+            screen._console_transcript_sync_token = gate
         return
+    screen._hidden_receipt_resync_needed = False
     rendered = screen._rendered_console_terminal_receipts(
         transcript, messages, conversation_id=conversation_id
     )

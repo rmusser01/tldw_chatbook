@@ -45,6 +45,7 @@ from loguru import logger
 
 from tldw_chatbook.app_services import (
     read_console_runtime,
+    read_presentation_hidden,
     read_raw_cli_runtime,
 )
 from tldw_chatbook.Chat.console_chat_models import (
@@ -1995,13 +1996,7 @@ class ConsoleRuntime:
     @property
     def host_presentation_hidden(self) -> bool:
         """Return True while the host's Textual UI is hidden (ADR-385 Rule 3)."""
-        app = self._app
-        if app is None:
-            return False
-        try:
-            return bool(app.presentation_hidden)
-        except AttributeError:
-            return False
+        return read_presentation_hidden(self._app)
 
     def acknowledge_rendered_terminal_receipts(
         self,
