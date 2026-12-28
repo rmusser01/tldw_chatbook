@@ -13833,6 +13833,7 @@ class ConsoleChatController:
                 provider_started=not before_dispatch,
             )
         except BaseException as exc:
+            from .console_native_commit import publish_failed_turn_recovery_owner
             from .console_unproven_cleanup import explain_pre_run_stop  # TASK-41307
 
             if not isinstance(exc, asyncio.CancelledError):
@@ -13843,7 +13844,7 @@ class ConsoleChatController:
                         native_owner, commit
                     )
                 native_owner.caller_cancelled |= isinstance(exc, asyncio.CancelledError)
-                self.store.publish_durable_recovery_owner(session_id, commit)
+                publish_failed_turn_recovery_owner(self.store, continuation)
                 explain_pre_run_stop(self, commit.assistant_message_id, exc)
                 self._restore_dispatch_recovery_after_settlement_failure(
                     session_id, commit.assistant_message_id
@@ -14052,8 +14053,7 @@ class ConsoleChatController:
                         # never clears armed state, only declines to arm.
                         # Forwarding the finalizer here instead would arm it on a
                         # turn whose delivery is unknown -- provenance worse than
-                        # absent. All three orderings pinned by the TASK-22617
-                        # tests in test_console_terminal_citation_persistence.py.
+                        # absent. Tests pin this on the native path only (TASK-22617).
                         terminal_citation_finalizer=None,
                         defer_terminal_persistence=(
                             continuation.citation_repair_session is not None

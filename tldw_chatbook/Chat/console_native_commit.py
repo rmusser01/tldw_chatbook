@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from .console_chat_controller import (
         ConsoleChatController,
+        _DurablePostcommitContinuation,
         _OrdinaryNativeCommitOwner,
     )
     from .console_chat_models import ConsoleChatMessage
@@ -537,6 +538,38 @@ def _controller_retain_original_native_commit_recovery(self, owner, commit=None)
         blocker=_source_controller.ConsoleSubmitBlocker.OWNER_CHANGED,
         preparation_id=preparation_id,
         provider_started=False,
+    )
+
+
+def publish_failed_turn_recovery_owner(
+    store: ConsoleChatStore, continuation: _DurablePostcommitContinuation
+) -> None:
+    """Give a saved turn that failed before dispatch its recovery owner, once.
+
+    Owner publication already registers one for this reply, with the turn's citation
+    finalizer armed, so nothing is published again after it (TASK-22617). Another
+    reply's owner does not count: the store decides whether it yields.
+
+    Args:
+        store: The store that saved the turn.
+        continuation: The turn's frozen postcommit continuation.
+
+    Raises:
+        RuntimeError: If another reply's owner still holds the chat.
+    """
+    session_id, commit = continuation.session_id, continuation.commit
+    recovery = store.dispatch_recovery_for_session(session_id)
+    if (
+        recovery is not None
+        and recovery.assistant_message_id == commit.assistant_message_id
+    ):
+        return
+    store.publish_durable_recovery_owner(
+        session_id,
+        commit,
+        # This creates the live reply: without the mark, a resumed turn refuses its
+        # repaired citation body.
+        defer_terminal_persistence=continuation.citation_repair_session is not None,
     )
 
 
