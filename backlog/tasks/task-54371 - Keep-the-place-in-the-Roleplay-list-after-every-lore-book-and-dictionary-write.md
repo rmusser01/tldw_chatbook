@@ -1,10 +1,10 @@
 ---
 id: TASK-54371
 title: Keep the place in the Roleplay list after every lore book and dictionary write
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-28 07:40'
-updated_date: '2026-12-28 07:40'
+updated_date: '2026-12-28 09:40'
 labels:
   - roleplay
   - lore
@@ -23,12 +23,12 @@ Found by reading the code while working on TASK-50587.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After a settings save, an entry change, an on/off switch, a revert or a delete of a lore book or dictionary, the cursor and the rows in view are where they were, also when the cursor is scrolled out of view; only a cursor in view on an item that the write renames follows it to its new place
-- [ ] #2 A created or duplicated item opens with the cursor on it, and the rows in view move only as far as needed to show it
-- [ ] #3 A dictionary list with more than 200 loaded rows keeps them loaded after a write
-- [ ] #4 A kind switch, a new search and Retry do not take over the place of the list they replace
-- [ ] #5 An import that would be selected, but is not because the user did something newer meanwhile, leaves (with no search on) a lore book or dictionary list where it was
-- [ ] #6 Tests that fail without the fix cover lore books and dictionaries
+- [x] #1 After a settings save, an entry change, an on/off switch, a revert or a delete of a lore book or dictionary, the cursor and the rows in view are where they were, also when the cursor is scrolled out of view; only a cursor in view on an item that the write renames follows it to its new place
+- [x] #2 A created or duplicated item opens with the cursor on it, and the rows in view move only as far as needed to show it
+- [x] #3 A dictionary list with more than 200 loaded rows keeps them loaded after a write
+- [x] #4 A kind switch, a new search and Retry do not take over the place of the list they replace
+- [x] #5 An import that would be selected, but is not because the user did something newer meanwhile, leaves (with no search on) a lore book or dictionary list where it was
+- [x] #6 Tests that fail without the fix cover lore books and dictionaries
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -53,9 +53,13 @@ Every reload of the lore book and dictionary lists now starts from the place of 
 - A created or duplicated item still opens and takes the cursor; the list scrolls only as far as needed to show it.
 - The import landing needed no code of its own; its reloads use the same functions.
 
-Limits: with a search on, an import landing that is overtaken shows the restored search from its top, as for characters. A dictionary list with more than 1000 loaded rows shrinks to 1000 on a write, because its service caps a read there (marked `ponytail:`).
+Limits: with a search on, an import landing that is overtaken shows the restored search from its top, as for characters. A dictionary list with more than 1000 loaded rows shrinks to 1000 on a write, because its service caps a read there (marked `ponytail:`). If a write swaps the first row in view with the one just above it, the view starts one row lower: from the list alone the two cases look the same.
 
-Verified on 2026-12-28 against `dev` at d8a2a5b27f: the new tests fail there and pass with the change, and the app itself, in a scratch profile with 60 lore books and 230 dictionaries, kept the list in place where `dev` jumped to the top.
+Verified on 2026-12-28 against `dev` at d8a2a5b27f, then rebased onto 23ffd361bd, where the related suites ran again:
+
+- Fail on `dev`, pass here: every in-place write, create and duplicate, the 230 dictionaries, and the overtaken import landing for both kinds. The tests for the review findings (renamed first row, moved cursor, bulk delete, hidden list) failed on this branch before their fix.
+- Pass on both, and guard what already worked: another list starts at its top, and a cursor in view follows a renamed item.
+- In the app, in a scratch profile with 60 lore books and 230 dictionaries (before the review fixes): toggles, a save, a delete, a duplicate and a rename behaved as described; one toggle on `dev` threw the list back to its top.
 
 Changed: `persona_row_refresh.py`, `persona_save_completion.py`, `personas_screen.py` (18 lines shorter), `personas_library_pane.py`, `roleplay_item_list.py`, `roleplay_list_window_state.py`. Tests: `test_roleplay_writes_keep_place.py` (new), `test_roleplay_import_app.py`, `test_roleplay_item_list.py`. Docs: `Docs/User_Guide/roleplay-chat-dictionaries.md`.
 <!-- SECTION:NOTES:END -->
