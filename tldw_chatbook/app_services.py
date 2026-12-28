@@ -893,6 +893,9 @@ class ConsoleApplicationServices(Protocol):
     def console_runtime(self) -> ConsoleRuntime | None: ...
 
     @property
+    def presentation_hidden(self) -> bool: ...
+
+    @property
     def raw_cli_runtime(self) -> RawCliRuntime | None: ...
 
     @property
@@ -928,6 +931,22 @@ def read_console_runtime(
         return app.console_runtime if app is not None else None
     except AttributeError:
         return None
+
+
+def read_presentation_hidden(
+    app: ConsoleApplicationServices | None,
+) -> bool:
+    """Return True only when the host explicitly reports hidden presentation (ADR-385 Rule 3).
+
+    Uses identity comparison (``is True``) so test doubles such as ``MagicMock``
+    do not silently read as hidden.
+    """
+    if app is None:
+        return False
+    try:
+        return app.presentation_hidden is True
+    except AttributeError:
+        return False
 
 
 def read_raw_cli_runtime(
