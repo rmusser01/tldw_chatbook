@@ -517,12 +517,25 @@ class MessageMetadata:
             del payload["mixin_snapshot_schema_version"]
         return json.dumps(payload, sort_keys=True)
 
-    def remap_canvas_origins(self, message_ids: Mapping[str, str]) -> "MessageMetadata":
-        """Return metadata with only Canvas card message origins remapped."""
+    def remap_canvas_origins(
+        self,
+        message_ids: Mapping[str, str],
+        sequences: Mapping[str, int] | None = None,
+    ) -> "MessageMetadata":
+        """Return metadata with its Canvas cards rewritten for saved messages.
 
+        Args:
+            message_ids: Native to saved message ids.
+            sequences: Revision id to the number it is saved under, for the
+                revisions of a temporary chat being saved.
+
+        Returns:
+            Metadata whose cards name the saved message and number.
+        """
         cards = tuple(
             replace(
                 card,
+                sequence=(sequences or {}).get(card.revision_id, card.sequence),
                 origin=replace(
                     card.origin,
                     message_id=message_ids.get(

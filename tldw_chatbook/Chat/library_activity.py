@@ -168,9 +168,14 @@ class LibraryActivityContributionItem:
 
 @dataclass(frozen=True, slots=True)
 class LibraryActivityContribution:
-    """Persist an ordered batch through the existing Console transaction seam."""
+    """Persist an ordered batch through the existing Console transaction seam.
+
+    ``skip_unsaved_turns`` is for saving a temporary chat: a question deleted
+    there is not saved, so its events are left out instead of refused.
+    """
 
     items: tuple[LibraryActivityContributionItem, ...]
+    skip_unsaved_turns: bool = False
 
     def write(
         self,
@@ -196,6 +201,8 @@ class LibraryActivityContribution:
         for item in self.items:
             owner_id = message_ids.get(item.owner_message_key)
             if not isinstance(owner_id, str) or not owner_id:
+                if self.skip_unsaved_turns:
+                    continue
                 raise ValueError("Library activity requires a durable turn opener.")
             if (
                 not isinstance(item.captured_at, (int, float))
@@ -206,6 +213,8 @@ class LibraryActivityContribution:
             prepared.append(
                 (owner_id, encode_library_activity_event(item.event), item.captured_at)
             )
+        if not prepared:
+            return
 
         rows = []
         for owner_id, payload_json, captured_at in prepared:
