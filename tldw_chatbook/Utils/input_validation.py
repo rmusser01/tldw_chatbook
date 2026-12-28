@@ -104,7 +104,9 @@ class ConsoleHookInput(BaseModel):
 
 
 _BATCH_TRANSCRIPTION_PROVIDER = TypeAdapter(
-    Literal["default", "faster-whisper", "parakeet-onnx", "transcribe-cpp"]
+    Literal[
+        "default", "faster-whisper", "parakeet-mlx", "parakeet-onnx", "transcribe-cpp"
+    ]
 )
 _TMUX_IDENTIFIER = TypeAdapter(
     Annotated[

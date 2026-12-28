@@ -310,7 +310,8 @@ _BUDGETS: dict[str, int] = {
     # 5072 -> 5081 (+9).
     # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
     # lines): 5081 -> 5107, measured; the startup research resume tries again after a slow open.
-    "tldw_chatbook/app_ingest_queue.py": 5107,
+    # 2026-12-27, TASK-48346 (PR #4344): tightened by 2 lines to 5105.
+    "tldw_chatbook/app_ingest_queue.py": 5105,
     # TASK-33011: TldwCli's service composition moved verbatim out of app.py.
     # It was governed there; without its own row, wiring code could regrow in
     # the mixin unchecked.

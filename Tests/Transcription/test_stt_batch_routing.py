@@ -1,5 +1,6 @@
 """Tests for the dependency-free batch speech-to-text routing policy."""
 
+import json
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -8,6 +9,7 @@ from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
     PARAKEET_V2_MODEL,
     PARAKEET_V3_MODEL,
     BatchSTTRoutingError,
+    freeze_batch_stt_options,
     resolve_batch_stt_route,
 )
 
@@ -267,3 +269,185 @@ def test_routes_are_immutable() -> None:
 
     with pytest.raises(FrozenInstanceError):
         setattr(route, "provider", "parakeet-onnx")
+
+
+MLX_V2 = "mlx-community/parakeet-tdt-0.6b-v2"
+MLX_V3 = "mlx-community/parakeet-tdt-0.6b-v3"
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected_model"),
+    [("parakeet-mlx", MLX_V2), ("parakeet-onnx", PARAKEET_V2_MODEL)],
+)
+def test_auto_uses_the_configured_parakeet_engine(configured, expected_model) -> None:
+    route = resolve_batch_stt_route(
+        provider="default", language="en", default_provider=configured
+    )
+
+    assert (route.provider, route.model) == (configured, expected_model)
+    assert route.requested_provider == "default"
+
+
+@pytest.mark.parametrize("configured", ["parakeet-mlx", "parakeet-onnx"])
+@pytest.mark.parametrize(
+    ("language", "target"), [("auto", None), ("ja", None), ("de", "en")]
+)
+def test_auto_keeps_faster_whisper_for_work_parakeet_cannot_do(
+    configured, language, target
+) -> None:
+    route = resolve_batch_stt_route(
+        provider="default",
+        language=language,
+        target_language=target,
+        default_provider=configured,
+        parakeet_mlx_model=MLX_V3,
+    )
+
+    assert route.provider == "faster-whisper"
+
+
+@pytest.mark.parametrize(
+    "configured", [None, "", "faster-whisper", "remote-whisper", 7]
+)
+def test_auto_ignores_engines_imports_do_not_offer(configured) -> None:
+    route = resolve_batch_stt_route(
+        provider="default", language="en", default_provider=configured
+    )
+
+    assert route.provider == "faster-whisper"
+
+
+def test_mlx_language_support_follows_the_configured_model() -> None:
+    german = {"provider": "parakeet-mlx", "language": "de"}
+
+    assert resolve_batch_stt_route(**german, parakeet_mlx_model=MLX_V3).model == MLX_V3
+    with pytest.raises(BatchSTTRoutingError, match="faster-whisper"):
+        resolve_batch_stt_route(**german, parakeet_mlx_model=MLX_V2)
+    with pytest.raises(BatchSTTRoutingError, match="translation"):
+        resolve_batch_stt_route(
+            provider="parakeet-mlx", language="en", target_language="en"
+        )
+
+
+def test_freezing_auto_records_the_engine_and_never_a_whisper_model_name() -> None:
+    options = {"transcription_provider": "default", "transcription_model": "small.en"}
+    frozen = freeze_batch_stt_options(
+        options,
+        default_model="base",
+        default_provider="parakeet-mlx",
+        parakeet_mlx_model=MLX_V3,
+    )
+
+    assert frozen["transcription_provider"] == "parakeet-mlx"
+    assert frozen["parakeet_mlx_model"] == MLX_V3
+    assert options == {
+        "transcription_provider": "default",
+        "transcription_model": "small.en",
+    }
+
+
+def test_freezing_auto_translation_uses_the_configured_whisper_model() -> None:
+    frozen = freeze_batch_stt_options(
+        {"translate_to_english": True, "language": "de"},
+        default_model="large-v3",
+        default_provider="parakeet-mlx",
+        parakeet_mlx_model=MLX_V3,
+    )
+
+    assert frozen["transcription_provider"] == "faster-whisper"
+    assert frozen["model"] == frozen["transcription_model"] == "large-v3"
+
+
+def test_auto_does_not_reuse_parakeet_onnx_fields_the_form_greys_out() -> None:
+    """A folder or precision left from an explicit choice is not Auto's choice."""
+    options = {
+        "transcription_provider": "default",
+        "transcription_model_dir": "/moved/away",
+        "transcription_precision": "f32",
+    }
+
+    frozen = freeze_batch_stt_options(
+        options, default_model="base", default_provider="parakeet-onnx"
+    )
+    assert frozen["transcription_provider"] == "parakeet-onnx"
+    assert not frozen.get("transcription_model_dir")
+    assert not frozen.get("transcription_precision")
+
+    explicit = {**options, "transcription_provider": "parakeet-onnx"}
+    assert freeze_batch_stt_options(explicit, default_model="base") == explicit
+
+
+@pytest.mark.parametrize(
+    ("extra", "reason"),
+    [
+        ({"parakeet_mlx_ready": False}, "parakeet_mlx_not_ready"),
+        ({"vad_filter": True}, "vad_requires_faster_whisper"),
+    ],
+)
+def test_auto_uses_faster_whisper_when_parakeet_mlx_cannot_serve_it(
+    extra, reason
+) -> None:
+    route = resolve_batch_stt_route(
+        provider="default", language="en", default_provider="parakeet-mlx", **extra
+    )
+    assert (route.provider, route.reason) == ("faster-whisper", reason)
+
+    explicit = resolve_batch_stt_route(provider="parakeet-mlx", language="en", **extra)
+    assert explicit.provider == "parakeet-mlx"
+
+
+def test_freezing_auto_keeps_a_ticked_vad_filter_working() -> None:
+    frozen = freeze_batch_stt_options(
+        {"vad_filter": True},
+        default_model="small",
+        default_provider="parakeet-mlx",
+        parakeet_mlx_model=MLX_V2,
+    )
+    assert frozen["transcription_provider"] == "faster-whisper"
+    assert frozen["model"] == "small"
+
+
+def _mlx_folder(root, name, words):
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps({"joint": {"vocabulary": ["x"] * words}})
+    )
+    return str(folder)
+
+
+def test_a_local_mlx_folder_states_its_languages_whatever_its_name(tmp_path) -> None:
+    v3 = _mlx_folder(tmp_path, "parakeet_multilingual", 8192)
+    v2 = _mlx_folder(tmp_path / "models-v3", "parakeet-v3-backup", 1024)
+
+    german = {"provider": "parakeet-mlx", "language": "de"}
+    assert resolve_batch_stt_route(**german, parakeet_mlx_model=v3).model == v3
+    with pytest.raises(BatchSTTRoutingError, match="language"):
+        resolve_batch_stt_route(**german, parakeet_mlx_model=v2)
+
+
+@pytest.mark.parametrize(
+    ("model", "speaks_german"),
+    [
+        ("/missing/models-v3/parakeet-v2", False),
+        ("mlx-community/Parakeet-TDT-0.6B-V3", True),
+    ],
+)
+def test_without_a_readable_config_only_the_model_name_counts(
+    model, speaks_german
+) -> None:
+    route = resolve_batch_stt_route(
+        provider="default",
+        language="de",
+        default_provider="parakeet-mlx",
+        parakeet_mlx_model=model,
+    )
+    assert (route.provider == "parakeet-mlx") is speaks_german
+
+
+@pytest.mark.parametrize("model", [3, ["x"]])
+def test_a_damaged_parakeet_mlx_model_name_is_a_routing_error(model) -> None:
+    with pytest.raises(BatchSTTRoutingError, match="model"):
+        resolve_batch_stt_route(
+            provider="parakeet-mlx", language="en", parakeet_mlx_model=model
+        )
