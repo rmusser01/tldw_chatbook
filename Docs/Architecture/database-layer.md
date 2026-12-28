@@ -59,7 +59,9 @@ The native constructor checks the entire installed catalog before applying
 the absent history's files in a single transaction. The primary, supported
 shared Subscriptions and optional manual Notes graph catalogs qualify by exact
 declaration. The three graph objects must all be present with their installed
-definitions. The constructor checks the merged catalog before stamping 98.
+definitions. `SiteConfigManager` adds its one table, `site_configs`, to whatever
+file it is given, so the comparison with the primary catalog leaves out that
+table and its index. The constructor checks the merged catalog before stamping 98.
 Detached restore uses the same script selection and its restricted connection.
 [Installed history selection](../../tldw_chatbook/DB/chachanotes_history.py) ·
 [Original populated databases and reopen tests](../../Tests/DB/test_chachanotes_history_convergence.py)

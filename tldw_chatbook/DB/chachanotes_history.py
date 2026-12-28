@@ -73,7 +73,11 @@ def installed_history(conn: sqlite3.Connection, version: int) -> str:
             f"ChaChaNotes v{version} has an unsupported installed catalog"
         ) from exc
     catalog = tuple(row[3] for row in rows)
-    history = chachanotes_history(version, catalog)
+    # SiteConfigManager keeps its one table next to this schema on any file it gets.
+    site_configs = {"site_configs", "idx_site_configs_domain"}
+    history = chachanotes_history(
+        version, tuple(row[3] for row in rows if row[1] not in site_configs)
+    )
     if history is None:
         from .recovery_operations import (
             subscriptions_chachanotes_history,
