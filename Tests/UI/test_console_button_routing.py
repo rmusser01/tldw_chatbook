@@ -47,6 +47,7 @@ from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_workspace_context_rail import (
     _base_grouped_workspace_state,
     _browser_row,
+    _wait_for_console_startup_settled,
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -55,6 +56,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
+    message_dom_token,
 )
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueuePauseReason
 from tldw_chatbook.Chat.conversation_local_marks_service import (
@@ -63,6 +65,8 @@ from tldw_chatbook.Chat.conversation_local_marks_service import (
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Widgets.Console import ConsoleWorkspaceContextTray
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+pytestmark = pytest.mark.bootstrap_profile
 
 #: Terminal size every routing test mounts at. Deliberately file-local
 #: rather than shared: the Console shell is RESPONSIVE -- regions hide and
@@ -148,10 +152,22 @@ async def _await_session_closed(pilot, store, session_id: str) -> None:
 
 
 async def _sync_tray(console, pilot, state) -> ConsoleWorkspaceContextTray:
+    """Show ``state`` in the rail, and return once it has stayed there.
+
+    Any refresh of the Console's own puts its real rows back. The last one of
+    the start-up came about 0.1 s after the push, so the star test read the
+    wrong row in 19 of 24 fresh runs (TASK-49943). A later one can come at any
+    time, hence the check after the wait.
+    """
+
+    await _wait_for_console_startup_settled(console, pilot)
     tray = console.query_one("#console-workspace-context", ConsoleWorkspaceContextTray)
-    tray.sync_state(state)
-    await pilot.pause()
-    return tray
+    for _ in range(50):
+        tray.sync_state(state)
+        await pilot.pause()
+        if tray.state is state:
+            return tray
+    raise AssertionError("the Console kept putting its own rows back")
 
 
 def _section_collapsed(console, group_id: str) -> bool:
@@ -188,6 +204,17 @@ def _browser_config(app) -> dict:
 # --------------------------------------------------------------------------
 # console-conversation-star-  (65 lines -- the second-largest branch)
 # --------------------------------------------------------------------------
+
+
+async def _star_worker_done(console) -> None:
+    """Wait for the worker of the star just chosen, and for no other.
+
+    The star repaints the rail, which can replace a running worker there, and
+    `workers.wait_for_complete()` then raises `WorkerCancelled` (TASK-49943).
+    """
+
+    (star,) = [w for w in console.workers if w.group == "console-conversation-star"]
+    await star.wait()
 
 
 @pytest.mark.asyncio
@@ -231,10 +258,9 @@ async def test_star_button_writes_a_durable_local_mark_and_toggles_it_back(tmp_p
                 ),
             )
         )
-        await pilot.pause()
         # task-15471: the durable write runs on a worker now -- wait for it
         # rather than racing the pool thread with the assertion.
-        await console.workers.wait_for_complete()
+        await _star_worker_done(console)
         assert marks.is_starred("conv-star-1") is True
 
         # Choosing it again unstars: the branch reads current truth from the
@@ -250,8 +276,7 @@ async def test_star_button_writes_a_durable_local_mark_and_toggles_it_back(tmp_p
                 ),
             )
         )
-        await pilot.pause()
-        await console.workers.wait_for_complete()
+        await _star_worker_done(console)
         assert marks.is_starred("conv-star-1") is False
 
 
@@ -745,11 +770,64 @@ async def test_session_tab_button_activates_an_inactive_session():
         await console._sync_native_console_chat_ui()
         await pilot.pause()
 
-        console.query_one(f"#console-session-tab-{second.id}", Button).press()
+        # The strip mounts its buttons late: see `_close_tab_button`.
+        tab = f"#console-session-tab-{second.id}"
+        await _wait_for_selector(console, pilot, tab, timeout=10.0)
+        console.query_one(tab, Button).press()
         await pilot.pause()
         await pilot.pause()
 
         assert store.active_session_id == second.id
+
+
+# --------------------------------------------------------------------------
+# console-message-speech-action-  (the header of a reply being read aloud)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_header_stop_button_stops_the_reply_being_read_aloud(monkeypatch):
+    """An unselected reply has no other Stop: its action row is not there."""
+    app = _build_test_app()
+    host = ConsoleHarness(app)
+    asked = []
+
+    async def control(event):
+        asked.append((event.action, event.message_id))
+        event.report_outcome(True)
+
+    monkeypatch.setattr(app, "control_tts_playback", control, raising=False)
+
+    async with host.run_test(size=_ROUTING_SIZE) as pilot:
+        console = await _mounted_console(host, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+        reply = store.append_message(
+            store.active_session_id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="Welcome back.",
+        )
+        speech = console._message
+        turn = speech._begin_console_speech_presentation(reply.id)
+        assert speech._settle_console_speech_presentation(
+            reply.id, turn, state="playing"
+        )
+        token = message_dom_token(reply.id)
+        stop = f"#console-message-speech-action-{token}"
+        await _wait_for_selector(console, pilot, stop, timeout=10.0)
+        # A refresh of the start-up could repaint the header as well.
+        await _wait_for_console_startup_settled(console, pilot)
+
+        assert await pilot.click(stop)
+
+        # Nothing else happens in this chat, so the header must follow by itself.
+        status = f"#console-message-speech-status-{token}"
+        for _ in range(200):
+            shown = [str(label.content) for label in console.query(status)]
+            if shown == ["Stopped"]:
+                break
+            await pilot.pause(0.05)
+        assert asked == [("stop", reply.id)]
+        assert shown == ["Stopped"]
 
 
 # --------------------------------------------------------------------------

@@ -99,6 +99,23 @@ async def test_original_attempt_toggle_reopens_the_pipeline():
 
 
 @pytest.mark.asyncio
+async def test_speech_state_change_reopens_the_pipeline():
+    """A reply that starts or stops being read aloud changes no store token."""
+    store = SimpleNamespace(
+        active_session_id="s1", display_projection_revision=lambda sid: 7
+    )
+    screen, fetches = _screen(store)
+    screen._message._console_speech_states = {"m1": "playing"}
+
+    await _run(screen)
+    await _run(screen)
+    assert len(fetches) == 1, "an unchanged speech state must skip the pipeline"
+    screen._message._console_speech_states["m1"] = "stopped"
+    await _run(screen)
+    assert len(fetches) == 2, "a stopped reply must re-run it"
+
+
+@pytest.mark.asyncio
 async def test_image_view_change_reopens_the_pipeline():
     """A decoded image or a view-mode toggle changes no store token."""
     store = SimpleNamespace(
@@ -155,8 +172,8 @@ def test_delete_arm_shows_only_the_scope_of_the_pending_row():
         _console_original_attempt_previews={"b": "2", "a": "1"},
     )
 
-    assert transcript_gate_inputs(lagging) == ((None, 0), ())
-    assert transcript_gate_inputs(armed) == ((scope, 3), (("a", "1"), ("b", "2")))
+    assert transcript_gate_inputs(lagging) == ((None, 0), (), ())
+    assert transcript_gate_inputs(armed) == ((scope, 3), (("a", "1"), ("b", "2")), ())
 
 
 @pytest.mark.asyncio

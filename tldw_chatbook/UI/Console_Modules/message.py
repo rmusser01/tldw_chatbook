@@ -212,11 +212,11 @@ def _apply_console_message_attachments(
     )
 
 
-def transcript_gate_inputs(host: Any) -> tuple[Any, tuple[tuple[str, str], ...]]:
+def transcript_gate_inputs(host: Any) -> tuple[Any, ...]:
     """This cluster's inputs to the screen's transcript sync gate.
 
-    Both change the transcript WITHOUT touching the store, so the store's
-    display token cannot see them (TASK-47817 moved them here from
+    All change the transcript WITHOUT touching the store, so the store's
+    display token cannot see them (TASK-47817 moved the first two here from
     ``ChatScreen._sync_native_console_transcript``):
 
     * The armed row-scoped delete confirmation (task-33628.2). Arming,
@@ -229,9 +229,12 @@ def transcript_gate_inputs(host: Any) -> tuple[Any, tuple[tuple[str, str], ...]]
       id reopens the gate even when the scope object lags.
     * View original attempt toggles a preview this cluster owns: without it
       an idle Console never showed the original attempt.
+    * Reading a reply aloud changes its header. Without it an idle Console
+      kept "Playing" and Stop on a reply that had stopped (TASK-49943).
 
-    getattr defaults: the controller initializes the pending id, the scope
-    and the previews, so their defaults only serve partial test doubles.
+    getattr defaults: the controller initializes the pending id, the scope,
+    the previews and the speech states, so their defaults only serve partial
+    test doubles.
     ``_console_delete_arm_revision`` is created by ``message_delete`` on the
     first arm, so its ``0`` default is the real "never armed" value: keep it.
 
@@ -239,8 +242,9 @@ def transcript_gate_inputs(host: Any) -> tuple[Any, tuple[tuple[str, str], ...]]
         host: The Console message controller.
 
     Returns:
-        ``(delete_arm, original_attempts)``: frozen-dataclass and tuple
-        equality over a few attribute reads, O(1) apart from the previews.
+        ``(delete_arm, original_attempts, speech_states)``: frozen-dataclass
+        and tuple equality over a few attribute reads, O(1) apart from the
+        previews and the few spoken messages.
     """
     pending = getattr(host, "_pending_console_delete_message_id", None)
     scope = getattr(host, "_console_delete_scope", None)
@@ -248,7 +252,8 @@ def transcript_gate_inputs(host: Any) -> tuple[Any, tuple[tuple[str, str], ...]]
         scope = None
     delete_arm = scope, getattr(host, "_console_delete_arm_revision", 0)
     previews = getattr(host, "_console_original_attempt_previews", {})
-    return delete_arm, tuple(sorted(previews.items()))
+    speech = getattr(host, "_console_speech_states", {})
+    return delete_arm, tuple(sorted(previews.items())), tuple(sorted(speech.items()))
 
 
 class ConsoleMessageController:
