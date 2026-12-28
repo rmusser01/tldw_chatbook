@@ -9,6 +9,7 @@
 ## Lifecycle, Mount & MRO Dispatch
 
 - **Do not call `super().on_unmount()` (TASK-31418).** Just like `on_mount`, Textual walks the MRO for message handlers; calling `super()` runs the base teardown twice.
+- **`call_after_refresh` queues on the screen on top, not on the caller (TASK-54387).** Textual's `_on_invoke_later` hands the callback to `app.screen`. Asked for under another screen, it is lost when that screen closes before its next idle. The Console's control-bar run went with a closing Settings, its "scheduled" flag stayed set, and every later full sync waited for it. Work guarded by such a flag uses `call_later`, which stays with the caller.
 - **Base private `_on_*` handlers also run in the MRO walk — and run LAST (TASK-32251).** Inline state tweaks in a subclass handler can be undone by the base's `_on_*`.
 - **Overriding an `@on`-decorated handler by name does not replace the base's handler (TASK-40132).** Both run unless the base hook is designed for override; similarly, monkeypatching an `@on`-decorated method on a class does not intercept already-bound dispatch tables.
 - **Overriding `watch_<name>` replaces the base watcher.** Unlike message handlers, watchers are plain attribute dispatch — call `super().watch_<name>(...)` when extending one.

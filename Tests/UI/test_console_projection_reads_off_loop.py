@@ -2184,7 +2184,7 @@ async def test_a_full_sync_asked_for_during_a_pause_runs_once_after_resume(
                 config_sync, "sync_console_rail_visibility", observe_rail_visibility
             )
             replay = console._run_coalesced_control_bar_sync
-            after_refresh = console.call_after_refresh
+            call_later = console.call_later
 
             def record_resume():
                 run_worker = console.run_worker
@@ -2207,11 +2207,11 @@ async def test_a_full_sync_asked_for_during_a_pause_runs_once_after_resume(
             def observe_schedule(callback, *args, **kwargs):
                 if callback == replay:
                     callback = record_resume
-                return after_refresh(callback, *args, **kwargs)
+                return call_later(callback, *args, **kwargs)
 
             resumed = loop.time()
             with monkeypatch.context() as observer:
-                observer.setattr(console, "call_after_refresh", observe_schedule)
+                observer.setattr(console, "call_later", observe_schedule)
                 console._console_sync_maintenance_resume()
             await until(lambda: bool(launched), timeout=30)
             started_at, worker = launched[0]
@@ -2251,7 +2251,7 @@ def test_a_closing_console_arms_no_replay_and_counts_no_refusal():
         _closing=True,
         _console_warm_refusals=3,
         set_timer=lambda *args, **kwargs: scheduled.append(args),
-        call_after_refresh=lambda *args: scheduled.append(args),
+        call_later=lambda *args: scheduled.append(args),
         _run_coalesced_control_bar_sync=lambda: None,
     )
     assert asyncio.run(config_sync.prepare_console_presentation_sync(screen)) is False
