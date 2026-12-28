@@ -5,5 +5,5 @@
   },
   "request_id": "logs-cmd-bad",
   "type": "control.error",
-  "version": 2
+  "version": 3
 }

@@ -28,5 +28,5 @@
   },
   "request_id": "logs-snap-1",
   "type": "logs.snapshot.response",
-  "version": 2
+  "version": 3
 }

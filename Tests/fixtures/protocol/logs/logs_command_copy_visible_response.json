@@ -13,5 +13,5 @@
   },
   "request_id": "logs-cmd-5",
   "type": "logs.command.response",
-  "version": 2
+  "version": 3
 }

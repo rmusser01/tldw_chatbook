@@ -43,5 +43,5 @@
   },
   "request_id": "logs-cmd-3b",
   "type": "logs.command.response",
-  "version": 2
+  "version": 3
 }

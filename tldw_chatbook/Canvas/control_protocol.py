@@ -835,6 +835,11 @@ class CanvasControlBroker:
 
         async def observe() -> ControlMessage:
             while True:
+                if state.coalesced_events:
+                    _key, coalesced = state.coalesced_events.popitem(last=False)
+                    if not state.coalesced_events:
+                        state.coalesced_ready.clear()
+                    return coalesced
                 batch = state.host_events.read(state.event_cursor)
                 if batch.reset_required and batch.sequence > state.event_cursor:
                     state.event_cursor = batch.sequence
@@ -855,11 +860,6 @@ class CanvasControlBroker:
                         None,
                         event["payload"],
                     )
-                if state.coalesced_events:
-                    _key, coalesced = state.coalesced_events.popitem(last=False)
-                    if not state.coalesced_events:
-                        state.coalesced_ready.clear()
-                    return coalesced
                 if state.host_events.closed:
                     raise ControlProtocolError("connection_closed")
                 state.coalesced_ready.clear()

@@ -9,5 +9,5 @@
   },
   "request_id": "logs-evt-1",
   "type": "logs.changed",
-  "version": 2
+  "version": 3
 }

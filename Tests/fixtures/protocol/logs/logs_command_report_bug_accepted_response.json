@@ -7,5 +7,5 @@
   },
   "request_id": "logs-cmd-7",
   "type": "logs.command.response",
-  "version": 2
+  "version": 3
 }

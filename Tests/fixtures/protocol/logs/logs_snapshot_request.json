@@ -3,5 +3,5 @@
   "payload": {},
   "request_id": "logs-snap-1",
   "type": "logs.snapshot.request",
-  "version": 2
+  "version": 3
 }
