@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 
 import pytest
+from textual.events import Resize
+from textual.geometry import Size
+from textual.screen import ModalScreen, Screen
 from textual.widget import Widget
 
 from Tests.UI.test_console_shell_regions import (
     click_inspect_rail_open,
     make_console_pilot,
 )
+from tldw_chatbook import config
+from tldw_chatbook.Chat.console_rail_state import console_rail_width_band
 
 # The real ChatScreen goes through config-participant admission, which the
 # per-test sandbox refuses (RecoveryRequired); keep the collection-time
@@ -273,6 +281,321 @@ async def test_live_resize_reasserts_edge_ownership_and_preserves_rail_intent() 
             await pilot.pause(0.01)
         assert pilot.app.focused is reveal
         assert checks == [(150, 30), (120, 30), (100, 30), (100, 24)]
+
+
+@contextmanager
+def _settings_save_in_progress():
+    """Hold the config lock in another thread, as a settings save does."""
+    held, release = threading.Event(), threading.Event()
+
+    def save_settings() -> None:
+        with config._config_file_lock():
+            held.set()
+            release.wait(60)
+
+    saving = threading.Thread(target=save_settings, daemon=True)
+    saving.start()
+    try:
+        assert held.wait(10)
+        yield
+    finally:
+        release.set()
+        saving.join(10)
+
+
+def _resize_handler_waits(screen) -> bool:
+    return "_adapt_console_workspace_to_width" in (
+        getattr(screen, "_console_config_retries", None) or {}
+    )
+
+
+async def _until(pilot, condition, message: str) -> None:
+    deadline = time.monotonic() + 15.0
+    while not condition():
+        assert time.monotonic() < deadline, message
+        await pilot.pause(0.01)
+
+
+async def _resize_and_leave_waiting(pilot, columns: int) -> None:
+    screen = pilot.app.screen
+    await pilot.resize_terminal(columns, 30)
+    await _until(
+        pilot,
+        lambda: screen.size.width == columns and _resize_handler_waits(screen),
+        "the resize handler never waited",
+    )
+
+
+def _sync_rails(screen) -> None:
+    """What the control bar's sync and the Terminal's do to the rails."""
+    screen._sync_console_rail_visibility_if_changed(
+        screen._current_console_rail_state()
+    )
+
+
+def _toggle_section(screen) -> None:
+    screen._set_console_rail_preference(section_updates={"details": True})
+
+
+def _ask_for_inspector(screen) -> None:
+    """Open Inspect by hand, which closes Context here; then reach its button."""
+    screen._set_console_rail_preference(right_open=True)
+    screen.query_one("#console-context-rail-open").focus()
+
+
+async def _resizes_settled(pilot) -> None:
+    await _until(
+        pilot,
+        lambda: not _resize_handler_waits(pilot.app.screen),
+        "the resize handler never ran",
+    )
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("start", "steps", "rebuilt"),
+    [
+        (150, [(100, _sync_rails)], False),
+        (100, [(150, _sync_rails)], False),
+        (150, [(100, _toggle_section)], False),
+        (150, [(100, _sync_rails)], True),
+        (150, [(100, _sync_rails), (150, _sync_rails)], False),
+        (150, [(100, _sync_rails), (150, None)], False),
+        (150, [(100, _ask_for_inspector), (150, None)], False),
+    ],
+    ids=[
+        "narrowing",
+        "widening",
+        "section-toggle",
+        "after-rebuild",
+        "out-and-back",
+        "back-without-a-sync",
+        "back-after-a-hand-swap",
+    ],
+)
+async def test_resize_during_a_settings_save_keeps_focus_on_the_rail(
+    start: int, steps: list, rebuilt: bool
+) -> None:
+    """Another sync may swap the rail before the held-off resize handler runs.
+
+    TASK-55301: a settings save holds the config lock when the window changes,
+    so the resize handler waits. Any other rail sync in that gap swapped the
+    rail and hid the focused control. The handler then found focus already
+    gone, left it at None, and saw nothing close, so it never named the
+    collapse either.
+    """
+    async with make_console_pilot(size=(start, 30)) as pilot:
+        screen = pilot.app.screen
+        await click_inspect_rail_open(pilot)
+        await _resizes_settled(pilot)
+        rail = screen.query_one("#console-left-rail")
+        shown_at_start = rail.display
+
+        def rail_button():
+            action = "collapse" if rail.display else "open"
+            return screen.query_one(f"#console-context-rail-{action}")
+
+        screen.set_focus(rail_button())
+        await pilot.pause()
+        assert pilot.app.focused is rail_button()
+        if rebuilt:
+            # What a screen rebuild leaves until the next resize is handled.
+            screen._last_console_workspace_width_band = None
+
+        # The Console's own refreshes would otherwise race this test's steps.
+        screen._console_sync_maintenance_paused = True
+        with _settings_save_in_progress():
+            for width, other_sync in steps:
+                shown = rail.display
+                await _resize_and_leave_waiting(pilot, width)
+                if other_sync is not None:
+                    other_sync(screen)
+                    assert rail.display is not shown
+                # Let a hidden control lose focus while the handler waits.
+                await pilot.pause()
+            assert _resize_handler_waits(screen)
+
+        await _resizes_settled(pilot)
+        assert rail.display is (steps[-1][0] == 150)
+        assert pilot.app.focused is rail_button()
+        assert ("left" in screen._console_rail_collapse_notified) is (
+            shown_at_start and steps[0][1] is not _ask_for_inspector
+        )
+        screen._console_sync_maintenance_paused = False
+        # A later sync finds nothing left to swap or to hide.
+        _sync_rails(screen)
+        await pilot.pause()
+        assert pilot.app.focused is rail_button()
+
+
+@pytest.mark.asyncio
+async def test_a_resize_event_older_than_the_screen_width_counts_for_itself() -> None:
+    """In a quick drag the screen already has the next width when one is handled."""
+    async with make_console_pilot(size=(150, 30)) as pilot:
+        screen = pilot.app.screen
+        await click_inspect_rail_open(pilot)
+        await _resizes_settled(pilot)
+        rail = screen.query_one("#console-left-rail")
+        screen.set_focus(screen.query_one("#console-context-rail-collapse"))
+        await pilot.pause()
+        screen._console_sync_maintenance_paused = True
+        handle = type(screen)._adapt_console_workspace_to_width.__wrapped__
+        for width, shown, action in ((100, False, "open"), (150, True, "collapse")):
+            handle(screen, Resize(Size(width, 30), Size(width, 30)))
+            assert screen.size.width == 150
+            assert screen._last_console_workspace_width_band == (
+                console_rail_width_band(width)
+            )
+            assert rail.display is shown
+            await pilot.pause()
+            assert pilot.app.focused is screen.query_one(
+                f"#console-context-rail-{action}"
+            )
+        screen._console_sync_maintenance_paused = False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("waiting", [False, True], ids=["settled", "resize-waiting"])
+async def test_toggling_a_rail_by_hand_leaves_focus_to_the_draft(waiting: bool) -> None:
+    """Only a resize hands focus over; after a toggle, typing reaches the draft."""
+    async with make_console_pilot(size=(150, 30)) as pilot:
+        screen = pilot.app.screen
+        await _resizes_settled(pilot)
+        rail = screen.query_one("#console-left-rail")
+        with _settings_save_in_progress() if waiting else nullcontext():
+            if waiting:
+                # Another width band, but one that closes nothing.
+                await _resize_and_leave_waiting(pilot, 140)
+                assert rail.display
+            for action, shown in (("collapse", False), ("open", True)):
+                assert await pilot.click(f"#console-context-rail-{action}")
+                await pilot.pause()
+                assert rail.display is shown
+                assert pilot.app.focused is None
+            assert _resize_handler_waits(screen) is waiting
+        await _resizes_settled(pilot)
+        assert pilot.app.focused is None
+        assert not screen._console_rail_collapse_notified
+
+
+@pytest.mark.asyncio
+async def test_returning_to_a_character_keeps_its_focus_while_a_resize_waits() -> None:
+    """The return opens the rail and places focus itself; nothing may move it."""
+    async with make_console_pilot(size=(150, 30)) as pilot:
+        screen = pilot.app.screen
+        await click_inspect_rail_open(pilot)
+        await pilot.resize_terminal(100, 30)
+        await _resizes_settled(pilot)
+        rail = screen.query_one("#console-left-rail")
+        assert not rail.display
+        screen.set_focus(screen.query_one("#console-context-rail-open"))
+        # Another band than the current width's: its resize is still on its way.
+        screen._last_console_workspace_width_band = "standard"
+        screen._pending_character_return_focus_id = "console-context-character"
+        screen._workspace._character_return_placed = False
+        screen._workspace.restore_character_navigation_focus()
+        assert rail.display
+        await pilot.pause()
+        await pilot.pause()
+        assert pilot.app.focused is screen.query_one("#console-character-search")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("covered_by", [None, "dialog", "tab"])
+@pytest.mark.parametrize("synced_first", [False, True])
+async def test_a_collapse_is_announced_only_on_a_console_in_view(
+    synced_first: bool, covered_by: str | None
+) -> None:
+    """Under a dialog it still is; over another tab the one notice is wasted."""
+    async with make_console_pilot(size=(150, 30)) as pilot:
+        screen = pilot.app.screen
+        await _resizes_settled(pilot)
+        rail = screen.query_one("#console-left-rail")
+        screen.set_focus(screen.query_one("#console-context-rail-collapse"))
+        # The Console's own refreshes would otherwise race this test's steps.
+        screen._console_sync_maintenance_paused = True
+        with _settings_save_in_progress():
+            await _resize_and_leave_waiting(pilot, 95)
+            assert rail.display
+            if covered_by == "dialog":
+                await pilot.app.push_screen(ModalScreen())
+            elif covered_by == "tab":
+                # As the app keeps the Console alive: installed, off the stack.
+                pilot.app.install_screen(screen, "console-kept-alive")
+                await pilot.app.switch_screen(Screen())
+            if synced_first:
+                _sync_rails(screen)
+                assert not rail.display
+        await _until(
+            pilot,
+            lambda: not _resize_handler_waits(screen),
+            "the resize handler never ran",
+        )
+        assert not rail.display
+        assert bool(screen._console_rail_collapse_notified) is (covered_by != "tab")
+        if covered_by != "tab":
+            # Under a dialog too: closing it gives the keyboard back to the Console.
+            reveal = screen.query_one("#console-context-rail-open")
+            await _until(
+                pilot, lambda: screen.focused is reveal, "focus did not follow the rail"
+            )
+            # The old button's blur arrives after the new one's focus.
+            await pilot.pause()
+            await pilot.pause()
+            handle = screen.query_one("#console-context-rail-handle")
+            assert handle.has_class("console-edge-region-focused")
+            assert reveal.styles.text_style.underline
+        screen._console_sync_maintenance_paused = False
+        if covered_by == "tab":
+            # Its timers would find no screen at all while the app closes.
+            await pilot.app.switch_screen(screen)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handled_band", "taller", "wanted", "announced"),
+    [
+        ("narrow", False, True, True),
+        ("narrow", False, False, False),
+        (None, False, True, False),
+        ("standard", True, True, False),
+    ],
+    ids=[
+        "resize-on-its-way",
+        "not-kept-open-by-the-user",
+        "no-resize-since-a-rebuild",
+        "only-the-height-changed",
+    ],
+)
+async def test_only_a_width_change_announces_a_collapse(
+    handled_band: str | None, taller: bool, wanted: bool, announced: bool
+) -> None:
+    """A rail may close for other reasons; the notice blames the width."""
+    async with make_console_pilot(size=(150, 30)) as pilot:
+        screen = pilot.app.screen
+        await _resizes_settled(pilot)
+        closed = screen._current_console_rail_state(available_columns=95)
+        assert not closed.left_open
+        if not wanted:
+            # Context is closed by choice; Inspect was opened by the app, not the user.
+            opened = replace(screen._last_console_rail_state, right_open=True)
+            screen._sync_console_rail_visibility_if_changed(opened, asked_for=True)
+            assert screen.query_one("#console-right-rail").display
+            assert not (closed.right_open or closed.preferred_right_open)
+            closed = replace(closed, preferred_left_open=False)
+        screen._last_console_workspace_width_band = handled_band
+        with _settings_save_in_progress() if taller else nullcontext():
+            if taller:
+                await pilot.resize_terminal(150, 36)
+                await _until(
+                    pilot,
+                    lambda: _resize_handler_waits(screen),
+                    "the resize handler never waited",
+                )
+            screen._sync_console_rail_visibility_if_changed(closed)
+        assert not screen.query_one("#console-left-rail").display
+        assert bool(screen._console_rail_collapse_notified) is announced
 
 
 @pytest.mark.asyncio

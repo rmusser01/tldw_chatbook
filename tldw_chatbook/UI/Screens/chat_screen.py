@@ -94,6 +94,8 @@ from ..Console_Modules.frame import (
     apply_scoped_breakpoints,
     frame_console_region,
     note_suspend_style_inputs,
+    rail_resize_pending,
+    rail_width_handoff,
     skip_unchanged_resume_restyle,
     sync_console_focus_paint,
 )
@@ -12532,8 +12534,15 @@ class ChatScreen(BaseAppScreen):
     def _sync_console_rail_visibility_if_changed(
         self,
         rail_state: ConsoleRailState,
+        *,
+        asked_for: bool = False,
     ) -> None:
-        """Apply rail visibility only when the visible rail state changes."""
+        """Apply rail visibility only when the visible rail state changes.
+
+        ``asked_for``: the user opened or closed a rail, or the caller places
+        focus or announces a collapse itself, as the resize handler does; this
+        method then does neither.
+        """
         if rail_state == self._last_console_rail_state:
             return
         try:
@@ -12549,7 +12558,20 @@ class ChatScreen(BaseAppScreen):
             return
         previous = self._last_console_rail_state
         handles_only = console_rail_handle_copy_only_changed(previous, rail_state)
-        self._sync_console_rail_visibility(rail_state, handles_only=handles_only)
+        # TASK-55301: swapping the rails before the resize handler could leaves it
+        # nothing to hand over, so do all of its work here.
+        pending = rail_resize_pending(self)
+        early = pending and not asked_for
+        with rail_width_handoff(self, rail_state) if early else contextlib.nullcontext():
+            self._sync_console_rail_visibility(rail_state, handles_only=handles_only)
+        if pending:
+            # None: rails swapped without a handover leave the resize to its handler.
+            self._last_console_workspace_width_band = (
+                console_rail_width_band(self._console_rail_available_columns())
+                if early
+                else None
+            )
+            self._request_console_control_bar_sync()
         self._last_console_rail_state = rail_state
         # task-13 (review M9): the ONE seam where the rail becomes visible: an
         # AUTO-opened one is refreshed now and shows running sub-agents
@@ -12735,7 +12757,9 @@ class ChatScreen(BaseAppScreen):
             # re-force the rail the caller just collapsed.
             self._note_console_fleet_surface_toggle(bool(right_open))
         rail_state = self._current_console_rail_state()
-        self._sync_console_rail_visibility_if_changed(rail_state)
+        self._sync_console_rail_visibility_if_changed(
+            rail_state, asked_for=left_open is not None or right_open is not None
+        )
         return rail_state
 
     def _toggle_console_rail_section(
@@ -21794,65 +21818,21 @@ class ChatScreen(BaseAppScreen):
         try:
             self.query_one("#console-workspace-grid")
             self.query_one("#console-main-column")
-            left_rail = self.query_one("#console-left-rail")
-            right_rail = self.query_one("#console-right-rail")
-            left_handle = self.query_one("#console-context-rail-handle")
-            right_handle = self.query_one("#console-inspector-rail-handle")
+            self.query_one("#console-left-rail")
+            self.query_one("#console-right-rail")
+            self.query_one("#console-context-rail-handle")
+            self.query_one("#console-inspector-rail-handle")
         except QueryError:
             # Resize may arrive between mounting the grid and its children.
             return
-        self._last_console_workspace_width_band = band
         self._request_console_control_bar_sync()  # The header word is band-sized.
-        focused = self.app.focused
-        focused_in_left_rail = self._is_descendant_or_self(focused, left_rail)
-        focused_in_right_rail = self._is_descendant_or_self(focused, right_rail)
-        focused_in_left_handle = self._is_descendant_or_self(focused, left_handle)
-        focused_in_right_handle = self._is_descendant_or_self(focused, right_handle)
         rail_state = self._current_console_rail_state(
             available_columns=event.size.width
         )
-        # TASK-32327: capture which rails the user could SEE before this
-        # band crossing, so a responsive force-close (not a user toggle --
-        # preferences are never rewritten here) can be named out loud
-        # instead of the rail silently vanishing.
-        left_was_open = bool(left_rail.display)
-        right_was_open = bool(right_rail.display)
-        self._sync_console_rail_visibility_if_changed(rail_state)
-        self._notify_console_responsive_rail_collapse(
-            rail_state=rail_state,
-            left_was_open=left_was_open,
-            right_was_open=right_was_open,
-        )
-        for focused_in_rail, focused_in_handle, rail_open, rail, handle, buttons in (
-            (
-                focused_in_left_rail,
-                focused_in_left_handle,
-                rail_state.left_open,
-                left_rail,
-                left_handle,
-                ("#console-context-rail-open", "#console-context-rail-collapse"),
-            ),
-            (
-                focused_in_right_rail,
-                focused_in_right_handle,
-                rail_state.right_open,
-                right_rail,
-                right_handle,
-                (
-                    "#console-inspector-rail-open",
-                    "#console-inspector-rail-collapse",
-                ),
-            ),
-        ):
-            if focused_in_rail and not rail_open:
-                target, button_selector = handle, buttons[0]
-            elif focused_in_handle and rail_open:
-                target, button_selector = rail, buttons[1]
-            else:
-                continue
-            button = self.query_one(button_selector, Button)
-            if target.display and button.display:
-                button.focus()
+        with rail_width_handoff(self, rail_state):
+            self._sync_console_rail_visibility_if_changed(rail_state, asked_for=True)
+        # Last, and from the event: the screen may already have a newer width.
+        self._last_console_workspace_width_band = band
 
     def _notify_console_responsive_rail_collapse(
         self,
@@ -21875,6 +21855,7 @@ class ChatScreen(BaseAppScreen):
         if (
             left_was_open
             and not rail_state.left_open
+            and rail_state.preferred_left_open
             and "left" not in self._console_rail_collapse_notified
         ):
             self._console_rail_collapse_notified.add("left")
@@ -21889,6 +21870,7 @@ class ChatScreen(BaseAppScreen):
         if (
             right_was_open
             and not rail_state.right_open
+            and rail_state.preferred_right_open
             and "right" not in self._console_rail_collapse_notified
         ):
             self._console_rail_collapse_notified.add("right")
@@ -21923,9 +21905,7 @@ class ChatScreen(BaseAppScreen):
         the only cue. The transcript owns neither divider; its class marks
         only the stable title row.
         """
-        focused = (
-            event.widget if isinstance(event, DescendantFocus) else self.app.focused
-        )
+        focused = event.widget if isinstance(event, DescendantFocus) else self.focused
         sync_console_focus_paint(self, focused)
         run_controls.sync_transcript_keys_footer(self, focused)
 

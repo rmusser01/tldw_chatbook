@@ -10,12 +10,16 @@ its top/bottom separators, Context owns its right divider, Inspect owns its
 left divider, and the transcript owns no frame edge.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from itertools import chain
 from typing import Any
 
 from textual.css.query import QueryError
 from textual.message_pump import NoActiveAppError
 from textual.widgets import Button
+
+from ...Chat.console_rail_state import console_rail_width_band
 
 #: Canonical home of the Console shell frame color/border constants (moved
 #: here from `chat_screen.py`, wave-1 console decomposition task 2, so this
@@ -181,6 +185,68 @@ def sync_console_focus_paint(screen: Any, focused: Any | None) -> None:
         except QueryError:
             focus_control = None
         _paint_edge_region_focus(framed, focused_within, focus_control)
+
+
+def rail_resize_pending(screen: Any) -> bool:
+    """Return whether a width change still waits for the Console's rail handler.
+
+    A settings save or a cold config postpones that handler, and Textual holds
+    the resize event itself for a moment. With no width band to compare with,
+    any postponed resize counts, as it does for the handler.
+
+    Args:
+        screen: The Console screen.
+    """
+    band = screen._last_console_workspace_width_band
+    if band is None:
+        # Nothing handled since a compose, or a swap that left it to the handler.
+        postponed = getattr(screen, "_console_config_retries", None) or {}
+        return "_adapt_console_workspace_to_width" in postponed
+    return band != console_rail_width_band(screen._console_rail_available_columns())
+
+
+@contextmanager
+def rail_width_handoff(screen: Any, rail_state: Any) -> Iterator[None]:
+    """Carry focus and the collapse notice across a width change's rail swap.
+
+    Wrap the visibility sync that swaps the rails: hiding a control drops its
+    focus, so what was focused and open has to be read first. Nothing is carried
+    or announced on a Console kept alive behind another tab: the keyboard is in
+    that tab, and the notice, given once per session, would show over it.
+
+    Args:
+        screen: The Console screen, with both rails and handles mounted.
+        rail_state: The rail state the wrapped sync applies.
+    """
+    if screen not in screen.app.screen_stack:
+        yield
+        return
+    focused = screen.focused  # Its own, kept also under a dialog.
+    sides = []
+    for rail_id, handle_id, name, is_open in (
+        ("console-left-rail", "console-context-rail-handle", "context", rail_state.left_open),
+        ("console-right-rail", "console-inspector-rail-handle", "inspector", rail_state.right_open),
+    ):
+        rail = screen.query_one(f"#{rail_id}")
+        handle = screen.query_one(f"#{handle_id}")
+        sides.append((rail, handle, name, is_open, bool(rail.display)))
+    yield
+    # TASK-32327: a rail the width closes is named, not silently gone.
+    screen._notify_console_responsive_rail_collapse(
+        rail_state=rail_state,
+        left_was_open=sides[0][-1],
+        right_was_open=sides[1][-1],
+    )
+    for rail, handle, name, is_open, _was_open in sides:
+        if not is_open and screen._is_descendant_or_self(focused, rail):
+            owner, action = handle, "open"
+        elif is_open and screen._is_descendant_or_self(focused, handle):
+            owner, action = rail, "collapse"
+        else:
+            continue
+        button = screen.query_one(f"#console-{name}-rail-{action}", Button)
+        if owner.display and button.display:
+            button.focus()
 
 
 def _app_style_inputs(app: Any) -> tuple:

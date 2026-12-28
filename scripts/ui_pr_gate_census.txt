@@ -5006,3 +5006,10 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryFormErgonomicsAndTryItPoli
 Tests/UI/test_personas_dictionaries.py::TestDictionaryFormErgonomicsAndTryItPolish::test_tryit_scrollable_collapsible_headers_and_unsaved_warning
 # TASK-61894: the first-chat handoff controller, 12 cases without a mounted app; never passed on dev, unseen.
 Tests/UI/test_console_first_chat_controller.py
+# TASK-55301: rail focus and the collapse notice while a resize waits.
+Tests/UI/test_console_edge_rail_geometry.py::test_resize_during_a_settings_save_keeps_focus_on_the_rail
+Tests/UI/test_console_edge_rail_geometry.py::test_a_resize_event_older_than_the_screen_width_counts_for_itself
+Tests/UI/test_console_edge_rail_geometry.py::test_toggling_a_rail_by_hand_leaves_focus_to_the_draft
+Tests/UI/test_console_edge_rail_geometry.py::test_returning_to_a_character_keeps_its_focus_while_a_resize_waits
+Tests/UI/test_console_edge_rail_geometry.py::test_a_collapse_is_announced_only_on_a_console_in_view
+Tests/UI/test_console_edge_rail_geometry.py::test_only_a_width_change_announces_a_collapse
