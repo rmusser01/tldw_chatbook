@@ -709,14 +709,6 @@ class PersonasLibraryPane(Vertical):
             load_through=load_through,
         )
 
-    def list_anchor(self) -> frame_state.ListAnchor:
-        """Where the list stands now: the cursor, the first row in view and the loaded count."""
-        rows = self.item_list
-        first, height = rows.scroll_offset.y, rows.scrollable_content_region.height
-        return frame_state.ListAnchor.of(
-            rows.loaded_ids(), rows.highlighted, rows.density, first, height
-        )
-
     def set_title(self, title: str, *, total: int | None = None) -> None:
         """The top border's kind-and-count title (literal ``Content``: a tag is untrusted).
 
@@ -816,10 +808,6 @@ class PersonasLibraryPane(Vertical):
         item_list = self.item_list
         if item_list.option_count:
             item_list.highlighted = 0
-
-    def highlight_row(self, kind: str, item_id: str) -> bool:
-        """Move only the cursor to one row (no loaded-marker change)."""
-        return self.item_list.highlight(option_id_for(kind, item_id))
 
     def set_sort_label(self, sort_key: str) -> None:
         """Name the list's sort on its button (the screen owns the sort cycle).

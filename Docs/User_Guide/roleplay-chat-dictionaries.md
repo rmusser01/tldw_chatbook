@@ -232,6 +232,11 @@ loading its list. Moving the cursor or opening another item while those
 rows load keeps the cursor where you put it. Personas lists every persona,
 not only the newest 100.
 
+Changing a lore book or dictionary (saving it, editing its entries, turning
+it on or off, deleting it) leaves the cursor and the rows in view where they
+are. If a new name moves the book under the cursor, the list follows it. A
+new or duplicated one opens, and the cursor goes to it.
+
 Highlighting a row doesn't open it: press **Enter** or click. With the list
 focused, **Space** turns the highlighted lore book or dictionary on or off
 (turning one off says "{name} turned off · space to undo"; press **Space**

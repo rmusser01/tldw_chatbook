@@ -1,4 +1,4 @@
-"""The Personas library's row reload after a delete (and the latch that spans it, TASK-47523) or an import."""
+"""The Personas library's row reload after a delete (and the latch that spans it, TASK-47523), an import or a dictionary save."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from tldw_chatbook.UI.Persona_Modules.roleplay_list_window_state import (
 from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
     PersonasLibraryPane,
 )
+from tldw_chatbook.Widgets.Persona_Widgets.roleplay_item_list import option_id_for
 
 
 async def _wait_unless_superseded(worker: Worker[Any]) -> None:
@@ -39,20 +40,18 @@ def _anchor_in_place(screen: Any) -> ListAnchor | None:
     """Where the user stands in the live list, for a reload that keeps it there.
 
     None when the rows on screen are another list's (a typed search or a new
-    sort is still on its way) or no list's (a server reload blanked them): a
-    place in those means nothing in the list that lands.
+    sort is still on its way) or no list's (a kind switch or a server reload
+    blanked them): a place in those means nothing in the list that lands.
     """
     if not screen._window_state.shows(screen._list_fence()):
         return None
     try:
-        return screen.query_one(PersonasLibraryPane).list_anchor()
+        return screen.query_one(PersonasLibraryPane).item_list.list_anchor()
     except QueryError:
         return None
 
 
-async def _refresh_kind_rows(
-    screen: Any, kind: str, *, keep_place: bool = False
-) -> None:
+async def _refresh_kind_rows(screen: Any, kind: str) -> None:
     """Reload ``screen``'s library rows for the deleted or imported items' ``kind`` (F-040).
 
     ``PersonasScreen._refresh_rows_after_delete`` is an alias of it.
@@ -60,10 +59,6 @@ async def _refresh_kind_rows(
     Args:
         screen: The Personas screen whose rows are reloaded.
         kind: "character", "persona", "dictionary" or "lore".
-        keep_place: Leave the user's view and cursor of a dictionary or lore
-            list where they are (a character write always does). Dictionaries
-            are then read through every loaded row and one more.
-            ponytail: their service caps a read at 1000 rows; past that, page it.
     """
     if kind == "character":
         await screen.character_handler.refresh_character_list()
@@ -74,13 +69,29 @@ async def _refresh_kind_rows(
         # (mode button, Retry) supersedes the wait and so releases the latch.
         await _wait_unless_superseded(screen._refresh_profile_rows_worker())
     elif kind == "dictionary":
-        await screen._render_dictionary_rows(
-            query=screen.state.search_query, keep_place=keep_place
-        )
+        await screen._render_dictionary_rows(query=screen.state.search_query)
     elif kind == "lore":
-        await screen._render_lore_rows(
-            query=screen.state.search_query, keep_place=keep_place
-        )
+        await screen._render_lore_rows(query=screen.state.search_query)
+
+
+async def _reload_saved_dictionary(screen: Any, entity_id: str) -> None:
+    """Reload the dictionary list after a write that can rename the open one.
+
+    A new name can sort past the rows a reload reads, and it finds the cursor's
+    row only among those. So a cursor in view on the dictionary is sent after
+    it (spec 1.5.6 "Load-through"); any other cursor stays where it is.
+
+    Args:
+        screen: The Personas screen whose rows are reloaded.
+        entity_id: The saved or reverted dictionary.
+    """
+    anchor, option_id = _anchor_in_place(screen), option_id_for("dictionary", entity_id)
+    await screen._render_dictionary_rows(query=screen.state.search_query)
+    if anchor is None or not anchor.cursor_shown or anchor.cursor_id != option_id:
+        return
+    for library in screen.query(PersonasLibraryPane):
+        if library.item_list.row(option_id) is None:
+            library.mark_active_row("dictionary", entity_id)
 
 
 async def _list_unselected_import(screen: Any, kind: str) -> None:
@@ -93,7 +104,7 @@ async def _list_unselected_import(screen: Any, kind: str) -> None:
         expected_mode=MODE_FOR_KIND[kind]
     )
     if listed and (kind != "character" or screen._local_character_actions_allowed()):
-        await _refresh_kind_rows(screen, kind, keep_place=True)
+        await _refresh_kind_rows(screen, kind)
 
 
 def _delete_still_finishing(screen: Any) -> bool:
