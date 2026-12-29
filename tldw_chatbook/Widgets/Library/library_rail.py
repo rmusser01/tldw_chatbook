@@ -538,6 +538,10 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
     #: on, and live it never appeared at all.
     _fold_cue_visible: bool = False
 
+    #: TASK-41716: a landing focuses a rail row, and evidence arriving later
+    #: rebuilds the rail; without this Textual moves focus to the nav bar.
+    RECOMPOSE_KEEPS_FOCUS = True
+
     def __init__(
         self,
         shell: LibraryShellState,

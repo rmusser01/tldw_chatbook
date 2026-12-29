@@ -401,7 +401,7 @@ LIBRARY_STUDY_HANDOFF_MODES = {
 # what carries over" -- six rows for three destinations. The promise belongs
 # on the staging canvas that keeps it, so it is stated here instead.
 LIBRARY_STUDY_HANDOFF_OWNERSHIP_COPY = (
-    "This page shows what carries over; generation and review run in Study."
+    "Study opens with the listed sources. A highlighted passage is not transferred."
 )
 
 # How many carried-forward source titles the handoff canvas names before

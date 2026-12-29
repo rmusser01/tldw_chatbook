@@ -136,7 +136,7 @@ def test_empty_selection_yields_landing_canvas():
     assert shell.canvas_kind == "empty"
     assert (
         shell.canvas_empty_copy
-        == "Search everything, pick a section, or add something new."
+        == "Search notes, media, conversations and prompts, or browse other sections."
     )
 
 
@@ -152,8 +152,8 @@ def test_jargon_rows_carry_plain_language_subtitles():
     assert subtitles["browse-media"] == "your files"
     assert subtitles[LIBRARY_ROW_BROWSE_PROMPTS] == "reuse"
     assert subtitles[LIBRARY_ROW_BROWSE_SKILLS] == "AI add-ons"
-    assert subtitles["browse-collections"] == "saved captures"
-    assert subtitles["browse-search"] == "find all"
+    assert subtitles["browse-collections"] == "saved pages"
+    assert subtitles["browse-search"] == "4 types"
     # Plain-language rows carry no gloss.
     assert subtitles["browse-conversations"] == ""
     assert subtitles["browse-notes"] == ""
@@ -194,7 +194,7 @@ def test_short_title_fallbacks_are_set_for_the_rows_that_need_them():
     shell = build_library_shell_state(LibraryShellInput())
     rows = {row.row_id: row for section in shell.sections for row in section.rows}
     assert rows["browse-conversations"].short_title == "Chats"
-    assert rows["browse-collections"].short_title == "Captures"
+    assert rows["browse-collections"].short_title == "Pages"
     assert rows["create-flashcards"].short_title == "Cards"
     no_short_title_ids = {
         "browse-media",

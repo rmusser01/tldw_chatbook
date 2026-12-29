@@ -22,6 +22,7 @@ from Tests.UI.test_library_shell import (
     _wait_for_condition,
     _wait_for_library_shell,
 )
+from tldw_chatbook.Widgets.Library.library_media_viewer import READER_EMPTY_COPY
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -139,9 +140,7 @@ async def test_zero_results_backspace_and_clear_keep_the_filter_control(size):
         if size == SIZE:
             empty = screen.query_one("#library-media-reader-empty")
             assert empty.region.width > 0 and empty.region.height > 0
-            assert "Select a media item to read it here." in _painted(
-                host, empty.region
-            )
+            assert READER_EMPTY_COPY in _painted(host, empty.region)
         assert screen.query_one("#library-media-filter", Input) is field
         assert screen.focused is field
         await pilot.press("backspace")

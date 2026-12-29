@@ -274,9 +274,10 @@ async def test_library_study_related_modes_explain_handoff_context_and_wip(
         assert "WIP:" not in visible
         assert purpose_copy in visible
         assert "Carries forward: Research Note, Transcript A, Planning Chat" in visible
-        # task-32069: the ownership line now also carries the carry-over
-        # promise the rail rows used to repeat three times.
-        assert "generation and review run in Study." in visible
+        # task-32069: the ownership line also says what carries over.
+        # TASK-46129: a highlighted passage does not.
+        assert "Study opens with the listed sources." in visible
+        assert "A highlighted passage is not transferred." in visible
         # TASK-34000.6 (S-05): local mode says what needs a server instead of
         # promising a generation it cannot run.
         assert "Generating a pack from sources needs a tldw server" in visible

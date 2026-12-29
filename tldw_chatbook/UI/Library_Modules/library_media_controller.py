@@ -2338,7 +2338,7 @@ class LibraryMediaController:
         outlives the detail it names. A rail press while the next row was
         still loading reset the Reader to its empty copy (``detail`` None)
         and left that id behind, so the previous row said "loaded" beside
-        "Select a media item to read it here.". The Reader is built from
+        ``READER_EMPTY_COPY``. The Reader is built from
         ``detail``; so is the marker. While another row loads, the old
         detail is still on screen under the pending banner, so its row
         keeps the marker. Only the marker reads this; TASK-34000.18's
@@ -6988,8 +6988,8 @@ class LibraryMediaController:
         (``_delete_library_media_item``): the session is rebuilt empty (its
         request generation bumped so any in-flight detail settle is rejected,
         the Reader mode preserved) and the selection anchor plus cached detail
-        are dropped, so the viewer repaints "Select a media item to read it
-        here." and the canvas returns to its list view.
+        are dropped, so the viewer repaints ``READER_EMPTY_COPY`` and the
+        canvas returns to its list view.
         """
         # TASK-34000.32 (L-07): no form focus target survives the Reader.
         self._media_state.form_focus_target = None
@@ -8487,7 +8487,7 @@ class LibraryMediaController:
         # task-31635 (critique #5 item 12): the EMPTY Reader's placeholder is
         # derived from this controller's failure state, and the canvas sync
         # below only rebuilds the Items pane -- so without this a failed page
-        # left "Select a media item to read it here." standing beside the
+        # left ``READER_EMPTY_COPY`` standing beside the
         # recovery callout that says nothing could be loaded. Patched in
         # place (never a recompose): a loaded Reader must not re-parse its
         # document because the list beside it failed.
