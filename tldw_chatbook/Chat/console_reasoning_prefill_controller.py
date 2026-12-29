@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from tldw_chatbook.Agents.agent_models import WorkOrigin
+from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 
-from .console_action_capture import saved_rows
-from .console_chat_models import ConsoleRunState
+from .console_action_capture import _fail_unsent, saved_rows
+from .console_chat_models import ConsoleRunState, ConsoleRunStatus
 from .console_chat_store import (
     ConsoleThinkingCompatibilityError,
     require_continuation_persistence_support,
@@ -42,6 +43,11 @@ if TYPE_CHECKING:
     )
     from .console_turn_preparation import ConsoleTurnPreparation
     from .reasoning_prefill import PrefillCapability, PrefillTarget
+
+#: A Retry that ended on an error of our own, most often a refused save.
+RETRY_NOT_SAVED_COPY = (
+    "The retried reply could not be finished and saved. Retry it again."
+)
 
 
 def reasoning_prefill_target(
@@ -682,32 +688,51 @@ async def retry_message_body(
         return refusal  # TASK-33621.4: no new attempt to fail
     if resend_cleanup is not None and (refusal := resend_cleanup()):
         return self._block(session_id, refusal)
-    return await stream_retry(
-        self,
-        capture=capture,
-        trace_source_messages=trace_source,
-        notes=skill_notes,  # shown once it is sent, never an abort
-        route=ConsoleRequestRoute.RETRY,
-        mixin_anchor_id=mixin_anchor_id,
-        resolution=resolution,
-        provider_messages=provider_messages,
-        assistant_message_id=message_id,
-        prepare_retry=True,
-        prefill=prefill,
-        prefill_from_one_shot=(
-            retained.reasoning_prefill_response_from_one_shot
-            if retained is not None and retained.reasoning_prefill is not None
-            else False
-        ),
-        one_shot_prefill_revision=(
-            retained.reasoning_prefill_response_revision
-            if retained is not None and retained.reasoning_prefill is not None
-            else None
-        ),
-        skill_bindings=skill_bindings,
-        skill_bundle_block=skill_bundle_block,
-        turn_context=turn_context,
-    )
+    try:
+        return await stream_retry(
+            self,
+            capture=capture,
+            trace_source_messages=trace_source,
+            notes=skill_notes,  # shown once it is sent, never an abort
+            route=ConsoleRequestRoute.RETRY,
+            mixin_anchor_id=mixin_anchor_id,
+            resolution=resolution,
+            provider_messages=provider_messages,
+            assistant_message_id=message_id,
+            prepare_retry=True,
+            prefill=prefill,
+            prefill_from_one_shot=(
+                retained.reasoning_prefill_response_from_one_shot
+                if retained is not None and retained.reasoning_prefill is not None
+                else False
+            ),
+            one_shot_prefill_revision=(
+                retained.reasoning_prefill_response_revision
+                if retained is not None and retained.reasoning_prefill is not None
+                else None
+            ),
+            skill_bindings=skill_bindings,
+            skill_bundle_block=skill_bundle_block,
+            turn_context=turn_context,
+        )
+    except Exception as exc:  # noqa: BLE001 -- no card owns a plain Retry's reply
+        # Nothing else would end this run, and the worker behind the button
+        # closes the app on an error (TASK-57043).
+        persist_failure("console", "retry_not_finished", exc)
+        try:
+            reply = self.store.get_message(message_id)
+        except KeyError:
+            return self._session_closed_result(session_id=session_id)
+        ended = {
+            "complete": ConsoleRunState(
+                ConsoleRunStatus.COMPLETED, "Response complete."
+            ),
+            "stopped": ConsoleRunState(ConsoleRunStatus.STOPPED, "Response stopped."),
+        }.get(reply.assistant_generation_state)
+        if ended is not None:  # saved; only a later step failed
+            self._set_run_state(ended, session_id=session_id)
+            return ConsoleSubmitResult(True, True, reply.content)
+        return _fail_unsent(self, session_id, message_id, RETRY_NOT_SAVED_COPY)
 
 
 async def stream_assistant_response(

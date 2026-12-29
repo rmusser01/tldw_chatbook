@@ -305,6 +305,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
 )
 from tldw_chatbook.Chat.console_trace_models import FrozenTracePolicy, new_opaque_id
 from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
+    fail_reply,
     freeze_action_capture,
     action_dropped,
     restore_original_attempts,
@@ -12354,11 +12355,10 @@ class ConsoleChatController:
                 try:
                     if explicit_cancellation:
                         self._mark_stream_stopped(
-                            assistant.id,
-                            visible_copy="Response stopped.",
+                            assistant.id, visible_copy="Response stopped."
                         )
                     else:
-                        self.store.mark_message_failed(assistant.id)
+                        fail_reply(self.store, assistant.id)
                         self._set_run_state(
                             ConsoleRunState(
                                 ConsoleRunStatus.FAILED,
