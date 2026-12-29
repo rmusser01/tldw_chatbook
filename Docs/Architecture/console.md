@@ -154,7 +154,18 @@ fresh layout. Foreground reconciliation and unmount cleanup retain their existin
 They wait the same way while updates are held (`App.batch_update`, TASK-47241):
 Textual then runs after-refresh callbacks at idle without any layout, so an immediate
 retry repeated forever. Textual also lays nothing out when a hold ends; the retry runs
-after whatever next refreshes the screen.
+after whatever next refreshes the screen. A waiting section stays scheduled, and the
+right rail's outer pass follows its sections, so the rail waits for the same layout
+(`ConsoleBoundedSection.reconcile_waits_for_layout`, TASK-55037). It also waits after
+showing or hiding its own fold hint: until that is laid out, the old geometry asks for
+the opposite when content is one row taller than the body. `layout_follows_refresh`
+answers for both whether the next refresh lays the screen out. So whoever ends a hold
+must refresh the screen; a bare `batch_update()` around a change to a rail section's
+height leaves the rail stale until something else does.
+`Tests/ProductionApp/test_hidden_host_routes.py --run-slow` enters every route while
+updates are held, tries four terminal sizes, and fails if one callback of one widget
+is asked for more than 100 times on entry, at any of them, or across the 10 s total
+(ADR-385 rule 3). Its docstring lists what it cannot see.
 
 CSS application retains upstream Textual style resolution. A bounded 1024-entry
 candidate LRU uses live subject/ancestor names and the parsed rules-map identity;
