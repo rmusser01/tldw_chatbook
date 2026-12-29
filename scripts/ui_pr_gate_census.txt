@@ -5001,3 +5001,7 @@ Tests/UI/test_library_media_trash.py::test_media_trash_type_chooser_keeps_long_t
 Tests/UI/test_console_turn_navigation_continuity.py::test_pre_durable_custody_does_not_publish_sensitive_inputs
 # TASK-57183: a quit landing while the start-up splash closes (4 cases, ~12 s).
 Tests/UI/test_screen_navigation.py::test_a_quit_landing_while_the_splash_closes_starts_nothing
+# TASK-57038: three Console files that failed on dev with no PR check to say so.
+Tests/UI/test_console_control_bar_coalescing.py
+Tests/UI/test_console_agent_fleet_sync_coalescing.py
+Tests/UI/test_console_headless_wake_fires.py

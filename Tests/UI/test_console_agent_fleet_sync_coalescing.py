@@ -12,9 +12,13 @@ from __future__ import annotations
 
 import pytest
 
+from Tests.UI.console_rail_section_helpers import _wait_for_console_quiet
+from Tests.UI.test_console_workspace_context_rail import (
+    _wait_for_production_chat_screen,
+)
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 @pytest.fixture()
@@ -38,11 +42,8 @@ async def test_a_burst_of_fleet_sync_requests_produces_exactly_one_run(sync_spy)
 
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
-        await pilot.pause()
-        screen = ChatScreen(app)
-        await app.push_screen(screen)
-        for _ in range(8):
-            await pilot.pause()
+        screen = await _wait_for_production_chat_screen(app, pilot, timeout=30)
+        await _wait_for_console_quiet(pilot, screen)
 
         settled = len(sync_spy)
         # N = 5: a burst standing in for e.g. five near-simultaneous
@@ -68,11 +69,8 @@ async def test_requests_landing_before_the_trailing_run_still_all_fold_in(sync_s
 
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
-        await pilot.pause()
-        screen = ChatScreen(app)
-        await app.push_screen(screen)
-        for _ in range(8):
-            await pilot.pause()
+        screen = await _wait_for_production_chat_screen(app, pilot, timeout=30)
+        await _wait_for_console_quiet(pilot, screen)
 
         settled = len(sync_spy)
         screen._request_console_agent_fleet_sync()
@@ -85,6 +83,9 @@ async def test_requests_landing_before_the_trailing_run_still_all_fold_in(sync_s
         screen._request_console_agent_fleet_sync()
         assert screen._console_agent_fleet_sync_scheduled is True
         assert len(sync_spy) == settled  # not yet run
+        await pilot.pause()
+
+    assert len(sync_spy) == settled + 1  # both requests, one run (TASK-57038)
 
 
 async def test_the_coalesced_request_still_actually_runs_the_sync(sync_spy):
@@ -94,11 +95,8 @@ async def test_the_coalesced_request_still_actually_runs_the_sync(sync_spy):
 
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
-        await pilot.pause()
-        screen = ChatScreen(app)
-        await app.push_screen(screen)
-        for _ in range(8):
-            await pilot.pause()
+        screen = await _wait_for_production_chat_screen(app, pilot, timeout=30)
+        await _wait_for_console_quiet(pilot, screen)
 
         settled = len(sync_spy)
         screen._request_console_agent_fleet_sync()
