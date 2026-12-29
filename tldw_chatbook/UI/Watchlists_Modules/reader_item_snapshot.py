@@ -129,6 +129,7 @@ class ReaderItemSnapshot:
     has_more: bool
     pending_items: tuple[Mapping[str, Any], ...] = ()
     pending_arrivals: int = 0
+    snapshot_unread: int | None = None
 
     @classmethod
     def start(
@@ -153,6 +154,7 @@ class ReaderItemSnapshot:
             query=query,
             watermark=page.snapshot_max_item_id,
             snapshot_count=page.snapshot_count,
+            snapshot_unread=page.snapshot_unread,
             pages=(_frozen_rows(items),),
             seen_ids=seen,
             cursor=page.next_cursor,
@@ -219,6 +221,7 @@ class ReaderItemSnapshot:
         return replace(
             self,
             snapshot_count=sum(len(page) for page in self.pages),
+            snapshot_unread=None,
             cursor=None,
             has_more=False,
             pending_items=(),
@@ -363,16 +366,18 @@ class ReaderItemSnapshot:
 
 
 def _normalize_items_status_filter(value: Any) -> str:
-    """Map any stored items-filter value onto the reader's Unread/All pair.
+    """Map any stored items-filter value onto the reader's own filters.
 
-    TASK-3072. `ArticleListPane`'s Select only offers `unread`/`all`, but the
+    TASK-3072. `ArticleListPane`'s Select offers four views, but the
     screen mirrors the filter across workbench rebuilds and the pre-reader
     `ItemsPane` used per-status values (`new`, `reviewed`, `ignored`, ...).
-    Seeding one of those into the two-option Select would raise, so every
+    Seeding one of those into the Select would raise, so every
     read of the mirrored value goes through here: legacy `new` is exactly
     the reader's `unread`; everything else falls back to `all`.
     """
     text = str(value or "").strip().lower()
+    if text in {"dismissed", "arrivals"}:
+        return text
     return "unread" if text in {"unread", "new"} else "all"
 
 

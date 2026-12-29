@@ -58,10 +58,11 @@ async def test_short_feed_form_walk_resize_and_validation():
             "New Watchlist",
             "Tags",
             "Feed checks",
+            "Add and check",
             "Create",
             "Cancel",
         ]
-        for direction, indices in (("tab", range(10)), ("shift+tab", range(8, -1, -1))):
+        for direction, indices in (("tab", range(11)), ("shift+tab", range(9, -1, -1))):
             for i in indices:
                 if i or direction != "tab":
                     await pilot.press(direction)
@@ -84,7 +85,7 @@ async def test_short_feed_form_walk_resize_and_validation():
                     )
                 if i >= 8:
                     assert "Create" in painted and "Cancel" in painted
-        await pilot.press(*(["tab"] * 8), "enter")
+        await pilot.press(*(["tab"] * 9), "enter")
         await _wait(
             pilot,
             lambda: getattr(screen.focused, "id", None) == "sources-create-url",
@@ -374,7 +375,8 @@ async def test_parked_read_lease_does_not_expand_compact_sources():
 
     app = _build_test_app()
     host = full_app_destination_context(app, "watchlists_collections")
-    async with host.run_test(size=(100, 30)) as pilot:
+    # Below 101 columns Read shows one pane and has no grips to open a rail with.
+    async with host.run_test(size=(102, 30)) as pilot:
         screen = host.context_screen
         nav = Region.LEFT_RAIL
         assert screen.active_section == "items"
@@ -383,6 +385,7 @@ async def test_parked_read_lease_does_not_expand_compact_sources():
         await pilot.pause()
         assert not screen._effective_region_layout.is_collapsed(nav)
         screen.active_section = "sources"
+        await pilot.resize_terminal(100, 30)
         await pilot.pause()
         assert screen._responsive_priority_lease.read_mode
         assert screen._effective_region_layout.is_collapsed(nav)

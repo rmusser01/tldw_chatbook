@@ -253,6 +253,89 @@ async def test_keyboard_first_briefing_from_feed_to_saved_text(monkeypatch, size
         assert len(chat.calls) == 1
 
 
+async def test_add_and_check_updates_a_guide_that_was_still_loading(monkeypatch):
+    import asyncio
+    import threading
+    from datetime import datetime, timezone
+
+    from tldw_chatbook.UI.Watchlists_Modules import briefing_reader
+
+    app = _build_test_app()
+    wid = app.watchlist_bundle_service.create("Daily")["id"]
+    db = app.watchlist_bundle_service.db
+    read_state = briefing_reader.read_watchlist_briefing_state
+    hold, reading, release = (threading.Event() for _ in range(3))
+    before_refresh = []
+
+    def slow_read(*args, **kwargs):
+        state = read_state(*args, **kwargs)
+        if hold.is_set():
+            hold.clear()
+            reading.set()
+            release.wait(30)
+        return state
+
+    async def check(*, runtime_backend, source_id):
+        # Finish only after the guide has read its inputs from before the check.
+        while not reading.is_set():
+            await asyncio.sleep(0.01)
+        db.record_check_result(source_id)
+        with db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO subscription_items(subscription_id, title, url, created_at) VALUES (?, ?, ?, ?)",
+                (
+                    source_id,
+                    "Morning news",
+                    "https://example.org/a",
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+        # The refresh after the check may publish before the test looks again.
+        before_refresh.append(screen._briefing_inputs)
+        return {"status": "completed", "found_count": 1, "processed_count": 1}
+
+    monkeypatch.setattr(briefing_reader, "read_watchlist_briefing_state", slow_read)
+    monkeypatch.setattr(app, "watchlists_operation_coordinator", None, raising=False)
+    try:
+        async with _open_artifacts(app, wid, visual=True) as (screen, pilot, _host):
+            monkeypatch.setattr(screen._controller, "check_now", check)
+            said = []
+            monkeypatch.setattr(
+                screen, "_notify_watchlists", lambda text, **_: said.append(text)
+            )
+            await _activate(pilot, screen, "#artifacts-start-setup")
+            await _wait(pilot, lambda: screen.query("#artifacts-input-add"), "guide")
+            await _activate(pilot, screen, "#artifacts-input-add")
+            await _wait(
+                pilot,
+                lambda: getattr(screen.focused, "id", None) == "sources-create-name",
+                "new feed",
+            )
+            await pilot.press(*"News", "tab", *"https://example.org/feed.xml")
+            hold.set()
+            await _activate(pilot, screen, "#sources-create-check")
+            await _wait(
+                pilot,
+                lambda: reading.is_set() and not screen._checks_in_flight,
+                "check finished during the read",
+            )
+            assert before_refresh == [None]
+            release.set()
+            await _wait(
+                pilot,
+                lambda: (
+                    screen.query("#artifacts-input-preview")
+                    and "Morning news"
+                    in str(screen.query_one("#artifacts-input-preview").content)
+                ),
+                "collected headline",
+            )
+            assert "The briefing guide updates when the check finishes." in said
+            assert not any(text.startswith("Open 3 Runs") for text in said)
+    finally:
+        release.set()
+
+
 async def test_pick_existing_link_feed_and_restore_guided_settings(monkeypatch):
     from Tests.UI.test_destination_shells import DestinationHarness
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
@@ -371,7 +454,7 @@ async def test_no_clipped_first_actions_or_fictitious_reader_at_compact_size():
             )
 
         assert "Set up a daily briefing" in paint()
-        assert "Select a feed to display it here" not in paint()
+        assert "Choose an article to read" not in paint()
         assert "No matching items" not in paint()
         assert await pilot.click("#wc-setup-briefing")
         await _wait(pilot, lambda: host.screen.query("#watchlist-name-input"), "name")

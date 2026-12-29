@@ -86,9 +86,20 @@ class NewDestinationRequested(Message):
 class CreateSourceRequested(Message):
     """Posted when the user submits the new-source form."""
 
-    def __init__(self, runtime_backend: str, payload: dict[str, Any]) -> None:
+    def __init__(
+        self, runtime_backend: str, payload: dict[str, Any], *, check: bool = False
+    ) -> None:
+        self.check = check
         self.runtime_backend = runtime_backend
         self.payload = payload
+        super().__init__()
+
+
+class EditSourceRequested(Message):
+    """Edit the focused row, independent of the checked set."""
+
+    def __init__(self, source: dict[str, Any]) -> None:
+        self.source = source
         super().__init__()
 
 
@@ -307,6 +318,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         "sources-create-tags",
         "sources-create-frequency",
         "sources-create-ignore-selectors",
+        "sources-create-check",
         "sources-create-submit",
         "sources-create-cancel",
     )
@@ -565,11 +577,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             create_selected = self.query_one(
                 "#sources-create-watchlist-selected", Button
             )
-            create_selected.label = (
-                "Create Watchlist from selected…"
-                if local_backend
-                else "Create Watchlist from selected (Local only)"
-            )
+            create_selected.label = self._group_label()
             create_selected.disabled = (
                 not local_backend
                 or not 1 <= len(self._multi_selection.selected_ids) <= 100
@@ -592,6 +600,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self.query_one("#sources-create-frequency").display = local_backend
             self.query_one("#sources-create-frequency-label").display = local_backend
             self.query_one("#sources-create-check-help").display = local_backend
+            self.query_one("#sources-create-check").display = local_backend
         except NoMatches:
             pass
         self._sync_source_type_fields()
@@ -749,25 +758,31 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # cannot repaint a widget that does not exist yet.
                 check_now_busy = self._is_check_now_busy(self.selected_source)
                 yield Button(
-                    "Checking..." if check_now_busy else "Check now",
+                    self._check_label(check_now_busy),
                     id="sources-check-now-button",
                     disabled=self.selected_source is None or check_now_busy,
                 )
-                yield Button("Import OPML", id="sources-import-opml-button")
-                yield Button("Export OPML", id="sources-export-opml-button")
+                yield Button(
+                    "Edit row",
+                    id="sources-edit-button",
+                    compact=True,
+                    disabled=self.selected_source is None,
+                )
+                yield Button(
+                    "Import OPML", id="sources-import-opml-button", compact=True
+                )
+                yield Button(
+                    "Export OPML", id="sources-export-opml-button", compact=True
+                )
 
             if not self.show_create_form:
                 with Horizontal(id="sources-selection-actions"):
                     yield Static(
-                        self._selection_status_text(),
+                        Text(self._selection_status_text()),
                         id="sources-selection-status",
                     )
                     yield Button(
-                        (
-                            "Create Watchlist from selected…"
-                            if self.create_runtime_backend == "local"
-                            else "Create Watchlist from selected (Local only)"
-                        ),
+                        self._group_label(),
                         id="sources-create-watchlist-selected",
                         disabled=(
                             self.create_runtime_backend != "local"
@@ -937,12 +952,21 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # alignment is overridden for this inline form -- see
                 # `features/_watchlists.tcss`.
                 with Horizontal(classes="dialog-buttons sources-create-buttons"):
+                    missing = self._resolved_destination() == self.MISSING_DESTINATION
+                    check = Button(
+                        "Add and check",
+                        id="sources-create-check",
+                        variant="primary",
+                        disabled=missing,
+                        tooltip="Save, then contact this source to fetch items.",
+                    )
+                    check.display = self.create_runtime_backend == "local"
+                    yield check
                     yield Button(
                         "Create",
                         id="sources-create-submit",
                         variant="success",
-                        disabled=self._resolved_destination()
-                        == self.MISSING_DESTINATION,
+                        disabled=missing,
                     )
                     yield Button(
                         "Cancel", id="sources-create-cancel", variant="default"
@@ -1009,7 +1033,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 table.move_cursor(row=table.get_row_index(key), animate=False)
         try:
             self.query_one("#sources-selection-status", Static).update(
-                self._selection_status_text()
+                Text(self._selection_status_text())
             )
         except NoMatches:
             pass
@@ -1059,7 +1083,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         return self.MISSING_DESTINATION
 
     def _sync_submit_destination(self, value: Any) -> None:
-        for button in self.query("#sources-create-submit").results(Button):
+        for button in self.query(
+            "#sources-create-submit, #sources-create-check"
+        ).results(Button):
             button.disabled = value == self.MISSING_DESTINATION
 
     def _ignore_selectors_field(self) -> TextArea:
@@ -1840,7 +1866,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self._cancel_create_form()
         elif button_id == "sources-create-new-watchlist":
             self.post_message(NewDestinationRequested())
-        elif button_id == "sources-create-submit":
+        elif button_id in ("sources-create-submit", "sources-create-check"):
             if event.button.has_focus and (
                 not self.query_one(
                     "#sources-create-form", VerticalScroll
@@ -1850,7 +1876,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             ):
                 self._reveal_editor_target()
                 return
-            self._submit_create_form()
+            self._submit_create_form(check=button_id == "sources-create-check")
+        elif button_id == "sources-edit-button" and self.selected_source is not None:
+            self.post_message(EditSourceRequested(self.selected_source))
         elif button_id == "sources-preview-button" and self.selected_source is not None:
             self.post_message(PreviewRequested(self.selected_source))
         elif (
@@ -1863,7 +1891,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self.post_message(ExportOpmlRequested())
         event.stop()
 
-    def _submit_create_form(self) -> None:
+    def _submit_create_form(self, *, check: bool = False) -> None:
         name = sanitize_string(
             self.query_one("#sources-create-name", Input).value.strip(), max_length=255
         )
@@ -1871,6 +1899,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self.query_one("#sources-create-url", Input).value.strip(), max_length=2000
         )
         if not name:
+            self.query_one("#sources-create-name", Input).focus()
             self.app.notify("Source name is required.", severity="error")
             return
         if not validate_text_input(name, max_length=255):
@@ -1989,13 +2018,13 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             target = self.query_one("#sources-create-watchlist", Select)
             self.run_worker(
                 self._submit_checked(
-                    target, watchlist_id, payload, self._form_values()
+                    target, watchlist_id, payload, self._form_values(), check=check
                 ),
                 group="source-submit",
                 exclusive=True,
             )
         else:
-            self._post_submission(payload)
+            self._post_submission(payload, check=check)
 
     def _form_values(self) -> tuple[Any, ...]:
         """Read live edits even if the corresponding Changed event is still queued."""
@@ -2011,6 +2040,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         wid: int,
         payload: dict[str, Any],
         submitted: tuple[Any, ...],
+        *,
+        check: bool,
     ) -> None:
         """A stale choice or late check cannot submit another form."""
         if self.validate_destination is None or not await self.validate_destination(
@@ -2024,17 +2055,20 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             and self.create_runtime_backend == "local"
         ):
             if self._form_values() != submitted:
+                verb = "Add and check" if check else "Create"
                 self.app.notify(
-                    "Feed details changed. Review them and choose Create again."
+                    f"Feed details changed. Review them and choose {verb} again.",
+                    markup=False,
                 )
                 return
-            self._post_submission(payload)
+            self._post_submission(payload, check=check)
 
-    def _post_submission(self, payload: dict[str, Any]) -> None:
+    def _post_submission(self, payload: dict[str, Any], *, check: bool) -> None:
         self.post_message(
             CreateSourceRequested(
                 self.create_runtime_backend,
                 payload,
+                check=check,
             )
         )
         # ``show_create_form`` is ``recompose=True``. Closing it immediately
@@ -2227,6 +2261,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             return False
         if not table.has_focus:
             return False
+        # A filter can hide every checked source. Clearing needs no row cursor.
         if command == "x":
             self._multi_selection.clear()
             self._update_multi_selection_ui()
@@ -2285,9 +2320,12 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 )[0]
                 table.update_cell(source_id, name_column, name, update_width=False)
             self.query_one("#sources-selection-status", Static).update(
-                self._selection_status_text()
+                Text(self._selection_status_text())
             )
-            self.query_one("#sources-create-watchlist-selected", Button).disabled = (
+            self._update_action_buttons()
+            group_button = self.query_one("#sources-create-watchlist-selected", Button)
+            group_button.label = self._group_label()
+            group_button.disabled = (
                 self.create_runtime_backend != "local"
                 or not 1 <= len(self._multi_selection.selected_ids) <= 100
             )
@@ -2298,13 +2336,27 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 SourceSelectionChanged(self._ordered_selected_source_ids())
             )
 
+    def _group_label(self) -> str:
+        if self.create_runtime_backend != "local":
+            return "Create Watchlist from selected (Local only)"
+        count = len(self._multi_selection.selected_ids)
+        return (
+            f"Group {count} selected…" if count else "Create Watchlist from selected…"
+        )
+
     def _selection_status_text(self) -> str:
         count = len(self._multi_selection.selected_ids)
         if count > 100:
             return f"{self._multi_selection.status_text} · choose at most 100"
+        # The row verbs act on the focused row, not on the checked set. Its name
+        # goes last: a long one is what may be cut off, not the key hints.
+        row = self.selected_source or {}
+        title = row.get("title") or row.get("name")
+        name = " ".join(strip_control_characters(str(title or "")).split())
+        named = f" · Row: {name}" if name else ""
         if self._multi_selection.hidden_count:
-            return f"{self._multi_selection.status_text}  {SOURCE_HINT}"
-        return f"{count} selected, 0 hidden  {SOURCE_HINT}"
+            return f"{self._multi_selection.status_text}  {SOURCE_HINT}{named}"
+        return f"{count} selected, 0 hidden  {SOURCE_HINT}{named}"
 
     def _update_action_buttons(self) -> None:
         """Keep Preview/Check-now in step with this pane's own selection.
@@ -2325,6 +2377,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             return
         disabled = self.selected_source is None
         preview_button.disabled = disabled
+        self.query_one("#sources-edit-button", Button).disabled = disabled
+        if status := self.query("#sources-selection-status"):
+            status.first(Static).update(Text(self._selection_status_text()))
         # TASK-2309: Check now additionally disables, and relabels, while the
         # selected source has a check in flight -- the busy state a second,
         # confused click must see rather than silently queuing a duplicate
@@ -2332,4 +2387,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         # is no reason to block reading the same feed.
         check_now_busy = self._is_check_now_busy(self.selected_source)
         check_now_button.disabled = disabled or check_now_busy
-        check_now_button.label = "Checking..." if check_now_busy else "Check now"
+        check_now_button.label = self._check_label(check_now_busy)
+
+    def _check_label(self, busy: bool) -> str:
+        if busy:
+            return "Checking..."
+        return "Check row" if self._multi_selection.selected_ids else "Check now"

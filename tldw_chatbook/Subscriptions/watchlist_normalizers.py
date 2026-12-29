@@ -392,6 +392,7 @@ def normalize_local_subscription_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "group_ids": [],
         "settings": _local_source_settings(row),
         "status_summary": status_summary,
+        "last_successful_check": row.get("last_successful_check"),
         "last_checked_or_scraped_at": row.get("last_checked")
         or row.get("last_successful_check"),
         "created_at": row.get("created_at"),

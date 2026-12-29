@@ -567,6 +567,7 @@ class BriefingJobHandler:
                 title=notice.title,
                 message=message,
                 severity=notice.severity,
+                source_backend="local",
                 source_entity_kind="briefing",
                 source_entity_id=(
                     str(briefing_id) if briefing_id is not None else None

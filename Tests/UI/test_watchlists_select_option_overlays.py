@@ -22,6 +22,8 @@ the measured before/after.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 from textual.widgets import Button, Select
 from textual.widgets._select import SelectCurrent, SelectOverlay
@@ -36,10 +38,13 @@ from Tests.UI.test_settings_configuration_hub import (
     StyledSettingsDestinationHarness,
     _open_settings_category,
 )
+from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT
 from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 
-pytestmark = pytest.mark.asyncio
+# These tests mount real screens, whose config reads need the collection-time
+# profile (TASK-45911).
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 # The UAT's own terminal size, so the geometry asserted here is the geometry
 # it saw.
@@ -48,6 +53,8 @@ UAT_SIZE = (235, 52)
 
 def _watchlists_host():
     app = _build_test_app()
+    # An empty library shows the briefing invitation instead of the article list.
+    app.watchlist_bundle_service.create("Morning Brief")
     return _visual_destination_harness(app, "watchlists_collections")
 
 
@@ -209,15 +216,16 @@ async def test_items_status_filter_covers_the_reader_set_the_backend_produces():
     status to the backend without deciding whether a reader should see it
     fails here rather than silently making those items unreachable (which is
     TASK-2301's harm). The exclusions are named literally, not computed:
-    `ignored` was hidden by the user on purpose, `error` belongs to Runs.
+    `ignored` was hidden by the user on purpose and has its own Ignored view;
+    `error` belongs to Runs.
     """
     from tldw_chatbook.Subscriptions.local_watchlists_service import (
         LocalWatchlistsService,
     )
 
     filter_values = {value for _label, value in ArticleListPane._FILTER_OPTIONS}
-    assert filter_values == {"unread", "all"}, (
-        "the reader's filter is exactly the Unread/All pair"
+    assert filter_values == {"unread", "all", "dismissed", "arrivals"}, (
+        "the reader's filter is Unread/All plus the two recovery views"
     )
     assert ArticleListPane._READER_STATUSES == (
         set(LocalWatchlistsService.ITEM_STATUSES) - {"ignored", "error"}
@@ -241,6 +249,8 @@ async def test_picking_a_status_filters_the_items_list():
         await pilot.pause()
         assert len(pane.displayed_items()) == 2
 
+        # The choice also refetches; this test's rows are not in the service.
+        reload = screen._replace_items_snapshot = AsyncMock(return_value=True)
         select = screen.query_one("#items-status-select", Select)
         select.value = "unread"
         await pilot.pause()
@@ -250,6 +260,7 @@ async def test_picking_a_status_filters_the_items_list():
             "#watchlists-items-pane", ArticleListPane
         ).displayed_items()
         assert [row["id"] for row in displayed] == ["1"]
+        reload.assert_awaited_once_with(reason="filter")
 
 
 async def test_new_rule_condition_select_paints_the_real_vocabulary():
@@ -487,12 +498,11 @@ def _rendered_background(screen, region, row_offset: int = 0):
 
 #: The floor a focus cue has to clear to BE a cue. `core/_variables.tcss`
 #: (TASK-345) records ~1.1:1 as the measured value of the nullified-focus
-#: failure -- "an invisible-focus Tab+Enter activated 'Save as…'" -- and sets
-#: `$ds-focus-bg` to a steel blue that measures ~3:1 against the dark control
-#: surfaces. 2.0 sits between the two: comfortably above the failure, below
-#: the token's own value, so this fails on a regression rather than on a
-#: theme tweak.
-MIN_FOCUS_CONTRAST = 2.0
+#: failure -- "an invisible-focus Tab+Enter activated 'Save as…'". The focus
+#: token is now each theme's primary at 30%, which measures 1.70:1 on the header
+#: select in the default theme, so the floor is the one the themes guard uses
+#: for button focus fills (task-31284).
+MIN_FOCUS_CONTRAST = _FOCUS_SHIFT
 
 
 @pytest.mark.parametrize(

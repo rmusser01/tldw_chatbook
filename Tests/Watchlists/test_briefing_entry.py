@@ -127,7 +127,10 @@ async def test_retry_overview_reads_activity_without_checking_feeds():
     lookup = AsyncMock(side_effect=[ValueError("private"), {"total_sources": 0}])
     screen._controller.get_overview_data = lookup
     async with host.run_test(size=(160, 42)) as pilot:
-        await _wait(pilot, lambda: screen.query("#wl-tab-overview"), "Overview")
+        await _wait(pilot, lambda: screen.query("#wl-tab-activity"), "Activity")
+        assert await pilot.click("#wl-tab-activity")
+        overview = screen.query_one("#wl-tab-overview")
+        await _wait(pilot, lambda: overview.region.area, "Overview")
         assert await pilot.click("#wl-tab-overview")
         await _wait(pilot, lambda: screen.query("#overview-retry"), "retry")
         assert "private" not in frame(screen) and not screen.query(

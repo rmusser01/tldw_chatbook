@@ -137,7 +137,7 @@ for clock changes and custom intervals.
 |---|---|
 | Watchlists timed out before setup | Choose **Retry loading**. This reads your local lists again without checking feeds or calling a model. |
 | Feed checks off | In **Sources** select a feed and choose **Check now**. **Last checked** shows the attempt. Select the Watchlist and return to **Briefings** (**6**) for **Last successful check**. To restore automatic checks, see [feed monitoring](watchlists.md#stop-or-pause). |
-| No successful checks | Open **Runs** and [follow the recovery action](watchlists.md#recovering-a-failed-source-check). After fixing a problem, use **Check now**. |
+| No successful checks | Open **Activity**, then **Runs** (or press **3**), and [follow the recovery action](watchlists.md#recovering-a-failed-source-check). After fixing a problem, use **Check now**. |
 | Some feeds failed | Retry after fixing them. To schedule with partial coverage, choose **Back**, select the Watchlist, press **6** and choose **Schedule briefing**. Review the coverage before choosing **Schedule anyway**. |
 | Queued only | Queue items in **Read**, or choose **New arrivals**. |
 | Saved text won't load | **Reload history** reads saved results without another model call. After a generation failure, correct the cause before confirming **Generate again**. |

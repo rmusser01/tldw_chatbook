@@ -18,6 +18,7 @@ from Tests.UI.test_destination_shells import DestinationHarness
 from Tests.Watchlists.waits import wait_until as _until
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
     WatchlistsCollectionsScreen,
+    WatchlistsNavigationProvider,
     WatchlistsSourceSelectionCommandProvider,
 )
 from tldw_chatbook.UI.Watchlists_Modules.bulk_sources_modal import (
@@ -320,6 +321,22 @@ async def test_help_advertises_source_selection_keys_only_for_the_focused_table(
         assert "Space=toggle source" not in typing_copy
         assert "space=next-unread" in typing_copy.casefold()
         assert "v=visible" not in typing_copy
+
+
+def test_command_palette_opens_every_section_and_keeps_the_artifacts_name():
+    screen = Mock()
+    commands = WatchlistsNavigationProvider(screen).commands()
+    assert [label for label, _callback, _help in commands] == [
+        "Watchlists: Read",
+        "Watchlists: Sources",
+        "Watchlists: Runs",
+        "Watchlists: Rules",
+        "Watchlists: Notifications",
+        "Watchlists: Briefings (Artifacts)",
+        "Watchlists: Overview",
+    ]
+    commands[5][1]()
+    screen.action_switch_section.assert_called_once_with("artifacts")
 
 
 @pytest.mark.asyncio
