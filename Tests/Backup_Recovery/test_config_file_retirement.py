@@ -397,15 +397,17 @@ def test_created_config_file_live_witness_refuses_changed_authority(
     else:
         records = bootstrap._control_records
 
-        def changed(root):
-            pending, profiles, associations = deepcopy(records(root))
-            for row in profiles:
+        def changed(root, **options):
+            pending, profiles, associations = deepcopy(records(root, **options))
+            # Change both rows of the pair: a profile that differs from its
+            # association is refused with the same message.
+            for row in (*profiles, *associations):
                 if row["selector"] == str(case["selector"]):
                     row["activation"]["generation"] = "other-generation"
             return pending, profiles, associations
 
         monkeypatch.setattr(bootstrap, "_control_records", changed)
-    with pytest.raises((ValueError, bootstrap.RecoveryRequired)):
+    with pytest.raises(ValueError, match="local_snapshot_created_scope_unverified"):
         _created_config_file_targets(
             case["journal"],
             case["original"],

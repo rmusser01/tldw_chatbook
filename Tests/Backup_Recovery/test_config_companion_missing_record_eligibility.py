@@ -95,7 +95,7 @@ def test_control_reader_keyword_mutation_keeps_fresh_missing_route(
     _, selected, hold = missing._warm_missing(source)
     before, leases_before = selected.read_bytes(), set(storage._live_leases)
     keywords = bootstrap._control_records.__kwdefaults__
-    assert keywords == {"activation": True}
+    assert keywords["activation"] is True
     # _records explicitly passes activation=False, so this changes eligibility,
     # not the original reader result. The mutation is after actual engagement.
     monkeypatch.setitem(keywords, "activation", False)
