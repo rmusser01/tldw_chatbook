@@ -503,7 +503,7 @@ from ..Library_Modules.library_export_controller import LibraryExportController
 from ..Library_Modules.library_export_state import LibraryExportState
 from ..Library_Modules.library_ingest_state import LibraryIngestState
 from ..Library_Modules.library_media_state import LibraryMediaState
-from ..Library_Modules.library_notes_state import LibraryNotesState, notes_keys_region, open_notes_page, run_stale_filter_again, uses_server_notes_source
+from ..Library_Modules.library_notes_state import LibraryNotesState, notes_grip_pressed, notes_keys_region, open_notes_page, run_stale_filter_again, uses_server_notes_source
 from ..Library_Modules import library_notes_sync_attention as notes_sync_attention
 from ..Library_Modules.library_notes_work_session import (
     NotesWorkSessionEvent,
@@ -6406,12 +6406,10 @@ class LibraryScreen(BaseAppScreen):
             )
             if list_owns_workflow:
                 priority = "items"
-            elif self._notes_state.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
-                pass  # there the preferences below say whether the list stays
-            elif previous is not None and previous.priority_pane == "items":
-                # Work is the protected region. Drop an automatic list
-                # priority inherited from Navigator when Edit/Create opens;
-                # an explicit grip activation still supplies priority above.
+            elif previous is not None and previous.priority_pane == "items" and not self._notes_state.page_open:
+                # Work is the protected region. Drop an automatic list priority
+                # from Navigator when Edit/Create opens (a grip press supplies its
+                # own above). On a full-pane page the preferences say what stays.
                 previous = dataclasses.replace(previous, priority_pane=None)
         preferences = self._library_notes_work_first_preferences(
             self._notes_state.reader_preferences
@@ -7265,8 +7263,8 @@ class LibraryScreen(BaseAppScreen):
                 layout.library_open if event.pane == "library" else layout.items_open
             )
             key = "library_open" if event.pane == "library" else "items_open"
-            if event.pane == "items" or not opening:
-                self._notes_state.stage = "notes"  # Escape in the list had made it "rail"
+            if notes_grip_pressed(self, event.pane, opening):
+                return
             if (
                 event.pane == "library"
                 and opening
@@ -7284,11 +7282,6 @@ class LibraryScreen(BaseAppScreen):
                         manual_reopen="library",
                     )
                     return
-            if event.pane == "items" and self._notes_state.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
-                self._notes_state.page_list_open = opening
-                shown = "items" if opening else None
-                self._sync_library_notes_reader_layout_from_shell(shown, manual_reopen=shown)
-                return
             generation = self._claim_library_reader_persistence("notes", event.pane)
             self._replace_library_reader_preference("notes", key, opening)
             self._mirror_library_notes_reader_preference(key, opening)
@@ -21708,7 +21701,7 @@ class LibraryScreen(BaseAppScreen):
                             items_focus,
                             guard,
                         )
-            elif self._notes_state.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
+            elif self._notes_state.page_open:
                 # The page has its focus back. No repaint reached the list meanwhile.
                 _sync_library_canvas(self, "notes", sync_notes_work=False)
                 run_stale_filter_again(self)

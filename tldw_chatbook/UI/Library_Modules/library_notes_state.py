@@ -441,6 +441,29 @@ def open_notes_page(state: LibraryNotesState, view: str) -> None:
     state.page_list_open = False
 
 
+def notes_grip_pressed(screen: Any, pane: str, opening: bool) -> bool:
+    """Act on a press on a pane's grip, up to the saving of the choice.
+
+    Args:
+        screen: The Library screen.
+        pane: The pane whose grip it is, ``library`` or ``items``.
+        opening: Whether the press opens the pane.
+
+    Returns:
+        True if the caller has nothing left to do. That is so for the list
+        beside a full-pane page: whether it is open there is never saved.
+    """
+    state = screen._notes_state
+    if pane == "items" or not opening:
+        state.stage = "notes"  # Escape in the list had made it "rail"
+    if pane != "items" or not state.page_open:
+        return False
+    state.page_list_open = opening
+    shown = "items" if opening else None
+    screen._sync_library_notes_reader_layout_from_shell(shown, manual_reopen=shown)
+    return True
+
+
 @dataclass
 class LibraryNotesState:
     """Every field the Notes subsystem exclusively owns."""
@@ -799,6 +822,11 @@ class LibraryNotesState:
     # Sync now run. None = not edited this panel visit; fall back to the
     # persisted config value.
     sync_folder_text: str | None = None
+
+    @property
+    def page_open(self) -> bool:
+        """Whether ``view`` is one of the full-pane pages."""
+        return self.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS
 
     def mark_vetoed_field(self, field: str, message: str = "") -> None:
         """Record the field a validation veto named and its reason.

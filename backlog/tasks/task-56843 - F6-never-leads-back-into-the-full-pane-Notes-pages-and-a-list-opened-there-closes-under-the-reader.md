@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-28 13:30'
-updated_date: '2026-12-29 03:30'
+updated_date: '2026-12-29 04:52'
 labels:
   - library
   - notes
@@ -63,24 +63,24 @@ The Notes list closes when one of these pages opens. A reader who opens it there
 
 **What changed**
 - `LIBRARY_NOTES_PAGE_FOCUS_IDS` names, for every step, the control that the page itself focuses on arrival. A step without one, such as a running check, gets its text. While the list covers the page, its grip stands in for the page.
-- `LibraryNotesState.page_list_open` records that the reader opened the list beside a page. The layout reads it as a preference for the visit. `open_notes_page` clears it when a page opens anew, and so does leaving.
+- `LibraryNotesState.page_list_open` records that the reader opened the list beside a page (`notes_grip_pressed`). The layout reads it as a preference for the visit. `open_notes_page` clears it when a page opens anew, and so does leaving.
 - `keep_list_focus` lets the list put its focus back itself, on the same note or on the filter if the note is gone. The follow-up on the Work pane waits for that. `put_list_back` does the same for the place where the list was scrolled. Both apply beside these three pages only.
 - F6 and Shift+F6 count as the reader's own move, as a click or Tab does, so a repaint no longer undoes them. That holds on every Library canvas, not only here.
 - `notes_keys_region` is one rule for Escape and for the footer: beside a page, select mode and the Sort chooser take the key only while focus is in the list.
 - The way back from Folder files no longer sends the focus to a row of the list while one of these pages is open. The list closes on that way and took the focus with it. It is repainted there, because no repaint reaches it while Folder files is open, and `run_stale_filter_again` repeats its search if the notes were read anew meanwhile.
-- To stay within the line limits, one comment in `canvas_sync.py` (task-32539) and two in `library_notes_controller.py` (task-32250, task-32259) are shorter.
+- To stay within the line limits, one comment in `canvas_sync.py` (task-32539) and two in `library_notes_controller.py` (task-32250, task-32259) are shorter. `library_screen.py` has as many lines as on dev, because https://github.com/rmusser01/tldw_chatbook/pull/4537 lowers its limit to exactly the size it has then.
 
 **Evidence**
 
 - `Tests/UI/test_library_notes_pages_beside_the_list.py`: 90 tests with real keys and clicks on the full Library screen, at 235x52 and 80x24. On dev `36a1e9f84c` 65 of them fail, with the change all 90 pass. The result is the same with the task order that the real app sets and `run_test` does not. All 90 pass on the slow cores of the machine too.
 - 51 single rules of the change were switched off, one at a time. Each time at least one test fails.
 - 171 existing test files of the Library and around it: more than 4,000 tests pass, 37 fail. All 37 fail on dev too, one of them only at random in both.
-- Merged in a scratch tree with the open pull requests 4523, 4540, 4554, 4584 and 4575, and then 4534 too, the tests of these pull requests pass, except for ten that fail on dev as well.
+- Merged in one scratch tree with the open pull requests 4523, 4540, 4554, 4584, 4575 and 4534, the 90 tests and the tests of these pull requests pass, except for ten that fail on dev as well.
 - Real app with a scratch profile. On dev F6 never led back to the page. Now F6 and Shift+F6 go round through all three pages at 235x52 and at 80x24. An activation of 600 files, with the list opened by its grip meanwhile, three runs each: on dev the list closed every time, and nothing had focus after two of them (after the third, the grip of the closed list had it). Now the list is open every time and its filter has the focus. The same for an Apply on a conflict: on dev the list closed and nothing had focus, now it is open with the focus in its filter, and F6 leads on to the page.
 
 **Code review**
 
-Five rounds by a separate reviewer (Opus). They found ten points, then seven, then one important and a few small ones, then one minor and two about texts, then one about comments. All are fixed, with a failing test first where behaviour was wrong. The last verdict is "ready to merge".
+Five rounds by a separate reviewer (Opus). They found ten points, then seven, then one important and a few small ones, then one minor and two about texts, then one about comments. All are fixed, with a failing test first where behaviour was wrong. The verdict was "ready to merge". After that, code moved from `library_screen.py` to `library_notes_state.py`, for the line limit. A sixth round compared the methods before and after and found no change in behaviour, only three points about wording, which are fixed.
 
 **Behaviour that changed besides**
 - Escape in the Notes list puts the Library rail first in every later layout. A list or rail that the reader then opened or closed with its grip went back at the next repaint, in the plain Notes list too. Now a press on a grip ends that.
