@@ -2190,6 +2190,42 @@ def test_group_takes_every_review_call_its_stock_member_takes():
     }
 
 
+def test_plugin_provider_passes_the_one_way_door_flag_to_its_base(monkeypatch):
+    """TASK-58139: ``MCPToolProvider.invoke`` calls ``_apply_verdict`` with
+    ``one_way_door``. ``PluginMCPProvider``'s override did not take it, so
+    every reviewed call to a plugin's own MCP tool raised TypeError out of
+    ``invoke``, and the one-way-door verdict floor never ran for it.
+    """
+    import inspect
+
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
+    from tldw_chatbook.Plugins.mcp_provider import PluginMCPProvider
+
+    def parameters(cls):
+        return [
+            (p.name, p.kind, p.default)
+            for p in inspect.signature(cls._apply_verdict).parameters.values()
+        ]
+
+    assert parameters(PluginMCPProvider) == parameters(MCPToolProvider)
+
+    seen = []
+    monkeypatch.setattr(
+        MCPToolProvider,
+        "_apply_verdict",
+        lambda self, verdict, tool, args, *, unanswered=False, one_way_door=False: (
+            seen.append((verdict, unanswered, one_way_door)) or "applied"
+        ),
+    )
+    provider = object.__new__(PluginMCPProvider)
+    provider._check_permission = lambda tool, args: None
+    assert (
+        provider._apply_verdict("allow", None, {}, unanswered=True, one_way_door=True)
+        == "applied"
+    )
+    assert seen == [("allow", True, True)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("surface", ["light", "full"])
 async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
