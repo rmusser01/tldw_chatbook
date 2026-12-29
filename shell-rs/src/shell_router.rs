@@ -1,15 +1,16 @@
 //! Unified multi-destination Ratatui shell router (ADR-385 Rule 5 Step 4).
 //!
-//! Owns both migrated Ratatui destinations (`Console` / `"chat"` and `Logs` /
+//! Owns both migrated Ratatui destinations (`Console` / `"console"` and `Logs` /
 //! `"logs"`) over a single authenticated `ShellControlSession`:
 //! - Switches active views cleanly via generated `ShellContract` shortcuts
-//!   (`F2` Console, `F8` Logs, compatibility shortcuts) while preserving each
+//!   (`Ctrl+2` Console, `F3` Logs, compatibility shortcuts) while preserving each
 //!   view's transient client state (scroll, draft, selection, filter).
 //! - Keeps background `console.changed` and `logs.changed` push events coalesced
-//!   and reconciles the active destination immediately (and the newly activated
-//!   destination on switch) without cross-destination starvation.
+//!   and reconciles Console discovery in the background while viewing Logs so
+//!   pending approvals (even mid-stream or on another live chat) immediately
+//!   surface in the global nav bar (ADR-385 Rule 3).
 //! - Surfaces global attention badges (pending Console approvals take priority
-//!   even while viewing Logs; Logs error count surfaces when no approvals wait).
+//!   even while viewing Logs; live Logs error counts surface when no approvals wait).
 
 use std::time::Instant;
 
@@ -20,7 +21,7 @@ use crate::console_protocol::{
     ConsoleChangedEvent, ConsoleReceipt, ConsoleReplyTail, ConsoleReplyTailRequest,
     ConsoleSnapshot, ConsoleSnapshotRequest,
 };
-use crate::console_view::{render_console_view, ConsoleUiIntent, ConsoleViewState};
+use crate::console_view::{render_console_view_with_attention, ConsoleUiIntent, ConsoleViewState};
 use crate::contract::{ResolvedPalette, ShellContract};
 use crate::logs_view::{
     render_logs_view_with_attention, LogsUiIntent, LogsViewState, TransientNotice,
@@ -45,8 +46,8 @@ impl NativeDestination {
     }
 
     pub fn from_destination_id(id: &str) -> Option<Self> {
-        match id {
-            "console" | "chat" => Some(Self::Console),
+        match id.trim().to_ascii_lowercase().as_str() {
+            "console" | "chat" | "coding" => Some(Self::Console),
             "logs" => Some(Self::Logs),
             _ => None,
         }
@@ -79,6 +80,9 @@ pub struct ShellAppState {
     pub active: NativeDestination,
     pub console: ConsoleViewState,
     pub logs: LogsViewState,
+    /// Set when a background discovery refresh updated Console while viewing another
+    /// destination so returning to Console immediately re-hydrates the selected chat.
+    pub console_needs_hydration: bool,
 }
 
 impl Default for ShellAppState {
@@ -93,6 +97,7 @@ impl ShellAppState {
             active: start,
             console: ConsoleViewState::new(),
             logs: LogsViewState::new(),
+            console_needs_hydration: false,
         }
     }
 
@@ -100,15 +105,16 @@ impl ShellAppState {
     ///
     /// Pending Console approvals (ADR-385 Rule 3 / ADR-236) take precedence over
     /// Logs error counts so an approval raised while viewing Logs is never hidden.
+    /// Logs error counts stay current via `LogsViewState::latest_error_count`
+    /// updated directly from `logs.changed` pushes (zero extra RPCs).
     pub fn global_attention_badge(&self) -> Option<String> {
         if let Some(badge) = &self.console.attention_badge {
             return Some(badge.clone());
         }
-        self.logs
-            .snapshot
-            .as_ref()
-            .filter(|s| s.error_count > 0)
-            .map(|s| format!("{} err", s.error_count))
+        if self.logs.latest_error_count > 0 {
+            return Some(format!("{} err", self.logs.latest_error_count));
+        }
+        None
     }
 
     /// Expire transient notices on both views and return `true` if either cleared.
@@ -126,8 +132,18 @@ impl ShellAppState {
     }
 
     /// Record a `console.changed` push event even when Logs is active.
+    ///
+    /// When viewing Logs, any advancing `console.changed` (including mid-stream
+    /// `reset_required: None` events) schedules a background discovery snapshot
+    /// so pending approvals on *any* live chat immediately surface in the nav bar
+    /// (ADR-385 Rule 3).
     pub fn note_console_changed(&mut self, event: &ConsoleChangedEvent) -> bool {
-        self.console.note_changed_event(event)
+        let changed = self.console.note_changed_event(event);
+        if changed && self.active != NativeDestination::Console {
+            self.console.pending_snapshot_refresh = true;
+            self.console.pending_discovery_refresh = true;
+        }
+        changed
     }
 
     /// Record a `logs.changed` push event even when Console is active.
@@ -136,7 +152,12 @@ impl ShellAppState {
     }
 
     pub fn apply_console_snapshot(&mut self, snapshot: ConsoleSnapshot) {
+        let was_background = self.active != NativeDestination::Console;
+        let is_discovery = snapshot.messages.is_empty()
+            && snapshot.latest_message.is_none()
+            && snapshot.chats.iter().any(|c| c.live);
         self.console.apply_snapshot(snapshot);
+        self.console_needs_hydration = was_background || is_discovery;
     }
 
     pub fn apply_console_reply_tail(&mut self, tail: ConsoleReplyTail) {
@@ -164,7 +185,13 @@ impl ShellAppState {
         self.active = dest;
         match dest {
             NativeDestination::Console => {
-                if self.console.snapshot.is_none() || self.console.pending_snapshot_refresh {
+                // When returning from Logs, hydrate the selected live chat (not discovery-only)
+                // unless no live chat is selected yet.
+                self.console.pending_discovery_refresh = false;
+                if self.console.snapshot.is_none()
+                    || self.console.pending_snapshot_refresh
+                    || self.console_needs_hydration
+                {
                     ShellUiIntent::ConsoleSnapshot(self.console.build_snapshot_request(50))
                 } else if let Some(tail_req) = self.console.next_reply_tail_request() {
                     ShellUiIntent::ConsoleReplyTail(tail_req)
@@ -184,20 +211,37 @@ impl ShellAppState {
         }
     }
 
-    /// Whether the active destination (or a background Console approval check) has
-    /// immediate reconcile work runnable right now.
-    pub fn has_immediate_work(&self) -> bool {
-        match self.active {
-            NativeDestination::Console => {
-                self.console.pending_snapshot_refresh
-                    || self.console.next_reply_tail_request().is_some()
+    /// Build the appropriate `ConsoleSnapshotRequest` for the current reconcile cycle:
+    /// discovery (`target: None`) when reconciling in the background while viewing Logs
+    /// (to capture pending decisions across *all* live chats), or targeted otherwise.
+    pub fn build_console_reconcile_request(&self, limit: u32) -> ConsoleSnapshotRequest {
+        if self.active != NativeDestination::Console {
+            ConsoleSnapshotRequest {
+                target: None,
+                cursor: None,
+                limit: Some(limit.clamp(1, 100)),
+                receipt_cursor: None,
             }
-            NativeDestination::Logs => {
-                // Keep Console snapshot reconciled in background when `console.changed`
-                // arrived while viewing Logs so approval badges stay live (Rule 3).
-                self.logs.pending_reconcile || self.console.pending_snapshot_refresh
-            }
+        } else {
+            self.console.build_snapshot_request(limit)
         }
+    }
+
+    /// Whether Console has immediate reconcile or Q6 reply-tail work runnable now.
+    pub fn has_runnable_console_work(&self) -> bool {
+        self.console.pending_snapshot_refresh
+            || (self.active == NativeDestination::Console
+                && self.console.next_reply_tail_request().is_some())
+    }
+
+    /// Whether Logs has immediate reconcile work runnable now.
+    pub fn has_runnable_logs_work(&self) -> bool {
+        self.active == NativeDestination::Logs && self.logs.pending_reconcile
+    }
+
+    /// Whether any destination has immediate reconcile work runnable right now.
+    pub fn has_immediate_work(&self) -> bool {
+        self.has_runnable_console_work() || self.has_runnable_logs_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -266,7 +310,7 @@ impl ShellAppState {
 }
 
 /// Render the active destination of `ShellAppState` using shared `ShellContract` tokens
-/// and unified global attention badge.
+/// and unified global attention badge (without mutating stored view badges).
 pub fn render_shell_app(
     state: &mut ShellAppState,
     contract: &ShellContract,
@@ -276,13 +320,13 @@ pub fn render_shell_app(
     let global_badge = state.global_attention_badge();
     match state.active {
         NativeDestination::Console => {
-            // Temporarily surface Logs error badge in nav bar if Console has no pending approvals.
-            let saved = state.console.attention_badge.clone();
-            if saved.is_none() {
-                state.console.attention_badge = global_badge;
-            }
-            render_console_view(&mut state.console, contract, palette, frame);
-            state.console.attention_badge = saved;
+            render_console_view_with_attention(
+                &mut state.console,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
         }
         NativeDestination::Logs => {
             render_logs_view_with_attention(

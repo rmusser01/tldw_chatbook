@@ -85,6 +85,8 @@ pub struct LogsViewState {
     pub follow_tail: bool,
     pub selected_error_pos: Option<usize>,
     pub latest_known_revision: u64,
+    /// Latest known error count from snapshots or `logs.changed` pushes (keeps global badge live).
+    pub latest_error_count: usize,
     pub pending_reconcile: bool,
     pub notice: Option<TransientNotice>,
     pub pending_clipboard_text: Option<String>,
@@ -101,6 +103,7 @@ impl Default for LogsViewState {
             follow_tail: true,
             selected_error_pos: None,
             latest_known_revision: 0,
+            latest_error_count: 0,
             pending_reconcile: false,
             notice: None,
             pending_clipboard_text: None,
@@ -151,6 +154,9 @@ impl LogsViewState {
                 self.pending_reconcile = self.latest_known_revision > current.revision;
                 return;
             }
+        }
+        if snapshot.revision >= self.latest_known_revision {
+            self.latest_error_count = snapshot.error_count;
         }
         if !self.filter_focused {
             self.filter_draft = snapshot.filter_text.clone();
@@ -215,8 +221,9 @@ impl LogsViewState {
     /// Returns `true` when the client should fetch a reconciling snapshot.
     pub fn note_changed_event(&mut self, event: &LogsChangedEvent) -> bool {
         let current_rev = self.snapshot.as_ref().map_or(0, |s| s.revision);
-        if event.revision > self.latest_known_revision {
+        if event.revision >= self.latest_known_revision {
             self.latest_known_revision = event.revision;
+            self.latest_error_count = event.error_count;
         }
         if event.revision > current_rev {
             self.pending_reconcile = true;
@@ -301,7 +308,7 @@ impl LogsViewState {
             return LogsUiIntent::Quit;
         }
 
-        // Global destination shortcuts (e.g. F2 Console, F8 Logs) switch destinations
+        // Global destination shortcuts (e.g. Ctrl+2 Console, F3 Logs) switch destinations
         // even when filter input is focused (matching Console view behavior).
         if let Some(dest_id) = crate::chrome::resolve_destination_shortcut(key, contract) {
             if dest_id != "logs" {

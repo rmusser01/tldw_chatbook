@@ -15,10 +15,11 @@ import argparse
 import asyncio
 import contextlib
 import hashlib
+import math
 import os
 import sqlite3
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, MutableMapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -366,6 +367,15 @@ class DemoConsoleHost:
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"chat", "logs"})
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
+_MISSING = object()
+
+
+def _canonicalize_route(route_id: str) -> str:
+    """Normalize route/destination aliases to canonical ADR-385 route ids."""
+    normalized = str(route_id).strip().lower()
+    if normalized in {"console", "coding"}:
+        return "chat"
+    return normalized
 
 
 class ConsoleShellRouteGuard:
@@ -382,18 +392,19 @@ class ConsoleShellRouteGuard:
     """
 
     def __init__(self, flipped_routes: frozenset[str] = frozenset()) -> None:
-        self._flipped_routes: set[str] = set(flipped_routes & _SUPPORTED_FLIPPED_ROUTES)
+        canonical = {_canonicalize_route(route) for route in flipped_routes}
+        self._flipped_routes: set[str] = set(canonical & _SUPPORTED_FLIPPED_ROUTES)
 
     @classmethod
     def from_environment(
         cls, environment: Mapping[str, str]
     ) -> ConsoleShellRouteGuard:
-        """Parse ``CHATBOOK_SHELL_FLIPPED_ROUTES`` (comma-separated canonical route ids)."""
+        """Parse ``CHATBOOK_SHELL_FLIPPED_ROUTES`` (comma-separated route or destination ids)."""
         raw = str(environment.get(_ENV_FLIPPED_ROUTES, "")).strip()
         if not raw:
             return cls()
         tokens = {
-            part.strip().lower()
+            _canonicalize_route(part)
             for part in raw.split(",")
             if part.strip()
         }
@@ -405,8 +416,7 @@ class ConsoleShellRouteGuard:
 
     def owns_route(self, route_id: str) -> bool:
         """Return ``True`` when the Ratatui shell currently owns ``route_id``."""
-        canonical = "chat" if route_id == "console" else route_id
-        return canonical in self._flipped_routes
+        return _canonicalize_route(route_id) in self._flipped_routes
 
     def should_suppress_textual_screen_poll(self, route_id: str) -> bool:
         """Return ``True`` when the hidden Textual screen for ``route_id`` must stop polling."""
@@ -414,7 +424,7 @@ class ConsoleShellRouteGuard:
 
     def flip_route(self, route_id: str) -> bool:
         """Flip a supported route to the Ratatui shell; returns ``False`` if unsupported."""
-        canonical = "chat" if route_id == "console" else route_id
+        canonical = _canonicalize_route(route_id)
         if canonical not in _SUPPORTED_FLIPPED_ROUTES:
             return False
         self._flipped_routes.add(canonical)
@@ -422,8 +432,7 @@ class ConsoleShellRouteGuard:
 
     def rollback_route(self, route_id: str) -> None:
         """Hand ``route_id`` back to Textual immediately."""
-        canonical = "chat" if route_id == "console" else route_id
-        self._flipped_routes.discard(canonical)
+        self._flipped_routes.discard(_canonicalize_route(route_id))
 
     def release_all(self) -> None:
         """Release all shell-owned routes (used on shell disconnect / rollback)."""
@@ -433,9 +442,11 @@ class ConsoleShellRouteGuard:
 class AppConsoleShellBridge:
     """Opt-in unified host adapter exposing ``logs.*`` + ``console.*`` from a real app.
 
-    Attaches to ``app.console_runtime`` and ``logs_service`` over one
-    :class:`LogsShellHostBridge` + :class:`ServedRelayPublisher` while enforcing
-    :class:`ConsoleShellRouteGuard` (ADR-385 Rule 5). Does not import Textual.
+    Attaches to ``app.console_runtime``, ``logs_service``, and an optional
+    ``LogsBufferHandler`` over one :class:`LogsShellHostBridge` +
+    :class:`ServedRelayPublisher` while enforcing :class:`ConsoleShellRouteGuard`
+    (ADR-385 Rule 5) and single control-channel ownership (ADR-385 Rule 8).
+    Does not import Textual.
     """
 
     def __init__(
@@ -444,17 +455,26 @@ class AppConsoleShellBridge:
         bridge: LogsShellHostBridge,
         route_guard: ConsoleShellRouteGuard,
         *,
+        buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
         from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
 
+        if isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float)):
+            raise ValueError("poll_interval must be a positive finite number")
+        if not math.isfinite(poll_interval) or poll_interval <= 0:
+            raise ValueError("poll_interval must be a positive finite number")
+
         self._app = app
         self._bridge = bridge
         self._route_guard = route_guard
+        self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
-            bridge.client, poll_interval=poll_interval
+            bridge.client, poll_interval=float(poll_interval)
         )
         self._started = False
+        self._previous_route_guard: Any = _MISSING
+        self._installed_route_guard = False
 
     @classmethod
     def from_environment(
@@ -464,6 +484,7 @@ class AppConsoleShellBridge:
         *,
         logs_service: Any,
         runtime_snapshot_id: str,
+        buffer_handler: Any = None,
         on_report_bug: Any = None,
         on_shutdown: Any = None,
         poll_interval: float = 0.5,
@@ -490,10 +511,13 @@ class AppConsoleShellBridge:
         )
         if bridge is None:
             return None
+        if scrub_environment and isinstance(environment, MutableMapping):
+            environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
             app,
             bridge,
             route_guard,
+            buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
 
@@ -506,16 +530,26 @@ class AppConsoleShellBridge:
         return self._route_guard
 
     async def start(self) -> None:
-        """Authenticate against the parent shell and attach Q6 Console event publishing."""
+        """Authenticate against the parent shell and attach Q6 Console + Logs push publishing."""
         if self._started:
             return
-        await self._bridge.start()
+        existing_control = getattr(self._app, "served_canvas_control", None)
+        if existing_control is not None and existing_control is not self._bridge.client:
+            raise RuntimeError(
+                "served_canvas_control is already attached to another client"
+            )
         try:
-            # Expose bridge.client on `app.served_canvas_control` only when unset so
-            # `_handle_served_control_request` reads the authenticated `host_identity`.
-            if getattr(self._app, "served_canvas_control", None) is None:
-                self._app.served_canvas_control = self._bridge.client
+            await self._bridge.start()
+            self._app.served_canvas_control = self._bridge.client
+            if not self._installed_route_guard:
+                self._previous_route_guard = getattr(
+                    self._app, "_shell_route_guard", _MISSING
+                )
+                self._installed_route_guard = True
             self._app._shell_route_guard = self._route_guard
+
+            if self._buffer_handler is not None:
+                self._bridge.bind_buffer_handler(self._buffer_handler)
 
             def _projection_source() -> Any:
                 runtime = getattr(self._app, "console_runtime", None)
@@ -533,13 +567,26 @@ class AppConsoleShellBridge:
             raise
 
     async def close(self) -> None:
-        """Detach Q6 relay publishing, release flipped routes, and close the bridge."""
+        """Detach Q6 relay publishing, restore app state, release flipped routes, and close."""
         self._started = False
-        self._route_guard.release_all()
-        await self._publisher.aclose()
-        if getattr(self._app, "served_canvas_control", None) is self._bridge.client:
-            self._app.served_canvas_control = None
-        await self._bridge.close()
+        try:
+            self._route_guard.release_all()
+            if self._installed_route_guard:
+                self._installed_route_guard = False
+                if getattr(self._app, "_shell_route_guard", _MISSING) is self._route_guard:
+                    if self._previous_route_guard is _MISSING:
+                        with contextlib.suppress(AttributeError):
+                            delattr(self._app, "_shell_route_guard")
+                    else:
+                        self._app._shell_route_guard = self._previous_route_guard
+                self._previous_route_guard = _MISSING
+            try:
+                await self._publisher.aclose()
+            finally:
+                if getattr(self._app, "served_canvas_control", None) is self._bridge.client:
+                    self._app.served_canvas_control = None
+        finally:
+            await self._bridge.close()
 
 
 async def _run_standalone_console_host(

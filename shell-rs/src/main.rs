@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use tldw_shell::console_protocol::{
     ConsoleCommandRequest, ConsoleSnapshot, ConsoleSnapshotRequest,
@@ -1145,13 +1145,25 @@ fn execute_shell_intent(
     intent: ShellUiIntent,
     state: &mut ShellAppState,
     session: &tldw_shell::transport::ShellControlSession,
+    next_console_reconcile: &mut Instant,
+    next_logs_reconcile: &mut Instant,
 ) -> bool {
     match intent {
         ShellUiIntent::Quit => return true,
         ShellUiIntent::ConsoleSnapshot(snap_req) => {
+            let prev_seq = state.console.snapshot.as_ref().map_or(0, |s| s.sequence);
             match session.request_console_snapshot(&snap_req, HOST_RPC_TIMEOUT) {
-                Ok(snap) => state.apply_console_snapshot(snap),
-                Err(err) => state.set_active_error(format!("Console snapshot failed: {err}")),
+                Ok(snap) => {
+                    let new_seq = snap.sequence;
+                    state.apply_console_snapshot(snap);
+                    if state.console.pending_snapshot_refresh && new_seq <= prev_seq {
+                        *next_console_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    *next_console_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Console snapshot failed: {err}"));
+                }
             }
         }
         ShellUiIntent::ConsoleReplyTail(tail_req) => {
@@ -1159,6 +1171,7 @@ fn execute_shell_intent(
                 Ok(tail) => state.apply_console_reply_tail(tail),
                 Err(err) => {
                     state.console.clear_reply_tail_for_snapshot_recovery();
+                    *next_console_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
                     state.set_active_error(format!("Reply tail failed: {err}"));
                 }
             }
@@ -1199,9 +1212,19 @@ fn execute_shell_intent(
             }
         }
         ShellUiIntent::LogsSnapshot { reseed } => {
+            let prev_rev = state.logs.snapshot.as_ref().map_or(0, |s| s.revision);
             match session.request_logs_snapshot(reseed, HOST_RPC_TIMEOUT) {
-                Ok(snap) => state.apply_logs_snapshot(snap),
-                Err(err) => state.set_active_error(format!("Logs snapshot failed: {err}")),
+                Ok(snap) => {
+                    let new_rev = snap.revision;
+                    state.apply_logs_snapshot(snap);
+                    if state.logs.pending_reconcile && new_rev <= prev_rev {
+                        *next_logs_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    *next_logs_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Logs snapshot failed: {err}"));
+                }
             }
         }
         ShellUiIntent::LogsCommand(cmd_req) => {
@@ -1315,10 +1338,11 @@ fn run_live_shell(
         match event::poll(Duration::from_millis(20)) {
             Ok(true) => match event::read() {
                 Ok(Event::Key(key))
-                    if key.code == KeyCode::Char('q')
-                        || matches_binding_key(&key, quit_key)
-                        || (key.code == KeyCode::Char('c')
-                            && key.modifiers.contains(KeyModifiers::CONTROL)) =>
+                    if key.kind != KeyEventKind::Release
+                        && (key.code == KeyCode::Char('q')
+                            || matches_binding_key(&key, quit_key)
+                            || (key.code == KeyCode::Char('c')
+                                && key.modifiers.contains(KeyModifiers::CONTROL))) =>
                 {
                     early_exit_code = Some(0);
                     break;
@@ -1344,17 +1368,18 @@ fn run_live_shell(
         drop(broker);
         drop(term_guard);
         let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
-        let resolved_code = if term_sig != 0 {
-            Some(128 + term_sig)
-        } else {
-            early_exit_code
-        };
         if matches!(child.try_wait(), Ok(None)) {
             child.signal_graceful(term_sig == 0);
             let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
         }
+        let final_term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        let resolved_code = if final_term_sig != 0 {
+            Some(128 + final_term_sig)
+        } else {
+            early_exit_code
+        };
         if let Some(code) = resolved_code {
-            if term_sig == 0 {
+            if final_term_sig == 0 {
                 if let Some(err) = connect_error {
                     eprintln!("tldw-shell: {err}");
                 }
@@ -1363,6 +1388,7 @@ fn run_live_shell(
         }
         return Err(connect_error.unwrap_or_else(|| "host failed to attach".to_string()));
     };
+    drop(broker);
 
     if let Err(err) = session.send_health_check(HOST_RPC_TIMEOUT) {
         drop(term_guard);
@@ -1372,42 +1398,28 @@ fn run_live_shell(
         }
         drop(session);
         let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
-        if term_sig != 0 {
-            return Ok(128 + term_sig);
+        let final_term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        if final_term_sig != 0 {
+            return Ok(128 + final_term_sig);
         }
         return Err(format!("host health check failed: {err}"));
     }
 
-    // Hydrate initial active destination (and seed Logs attention count if available).
-    match session.request_logs_snapshot(true, HOST_RPC_TIMEOUT) {
-        Ok(snap) => state.apply_logs_snapshot(snap),
-        Err(err) => {
-            if start == NativeDestination::Logs {
-                drop(term_guard);
-                let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
-                if session.send_shutdown(Duration::from_secs(1)).is_err() {
-                    child.signal_graceful(term_sig == 0);
-                }
-                drop(session);
-                let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
-                if term_sig != 0 {
-                    return Ok(128 + term_sig);
-                }
-                return Err(format!("initial logs snapshot failed: {err}"));
-            }
-        }
-    }
-
-    let discovery_req = ConsoleSnapshotRequest {
-        target: None,
-        cursor: None,
-        limit: Some(50),
-        receipt_cursor: None,
-    };
-    match session.request_console_snapshot(&discovery_req, HOST_RPC_TIMEOUT) {
-        Ok(snap) => {
+    // Hydrate the active start destination FIRST so a slow/failing secondary destination
+    // never blocks initial startup; seed the secondary destination best-effort afterward.
+    let hydrate_console =
+        |state: &mut ShellAppState, hydrate_selected: bool| -> Result<(), String> {
+            let discovery_req = ConsoleSnapshotRequest {
+                target: None,
+                cursor: None,
+                limit: Some(50),
+                receipt_cursor: None,
+            };
+            let snap = session
+                .request_console_snapshot(&discovery_req, HOST_RPC_TIMEOUT)
+                .map_err(|err| format!("initial console snapshot failed: {err}"))?;
             state.apply_console_snapshot(snap);
-            if state.console.selected_live_target().is_some() {
+            if hydrate_selected && state.console.selected_live_target().is_some() {
                 match session.request_console_snapshot(
                     &state.console.build_snapshot_request(50),
                     HOST_RPC_TIMEOUT,
@@ -1421,22 +1433,47 @@ fn run_live_shell(
                     }
                 }
             }
-        }
-        Err(err) => {
-            if start == NativeDestination::Console {
-                drop(term_guard);
-                let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
-                if session.send_shutdown(Duration::from_secs(1)).is_err() {
-                    child.signal_graceful(term_sig == 0);
-                }
-                drop(session);
-                let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
-                if term_sig != 0 {
-                    return Ok(128 + term_sig);
-                }
-                return Err(format!("initial console snapshot failed: {err}"));
+            Ok(())
+        };
+
+    let hydrate_logs = |state: &mut ShellAppState| -> Result<(), String> {
+        let snap = session
+            .request_logs_snapshot(true, HOST_RPC_TIMEOUT)
+            .map_err(|err| format!("initial logs snapshot failed: {err}"))?;
+        state.apply_logs_snapshot(snap);
+        Ok(())
+    };
+
+    let primary_err = match start {
+        NativeDestination::Console => {
+            let res = hydrate_console(&mut state, true);
+            if res.is_ok() {
+                let _ = hydrate_logs(&mut state);
             }
+            res.err()
         }
+        NativeDestination::Logs => {
+            let res = hydrate_logs(&mut state);
+            if res.is_ok() {
+                let _ = hydrate_console(&mut state, false);
+            }
+            res.err()
+        }
+    };
+
+    if let Some(err_msg) = primary_err {
+        drop(term_guard);
+        let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        if session.send_shutdown(Duration::from_secs(1)).is_err() {
+            child.signal_graceful(term_sig == 0);
+        }
+        drop(session);
+        let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
+        let final_term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        if final_term_sig != 0 {
+            return Ok(128 + final_term_sig);
+        }
+        return Err(err_msg);
     }
     dirty = true;
 
@@ -1460,15 +1497,23 @@ fn run_live_shell(
                 state.note_console_changed(&evt);
             }
             if let Some(evt) = session.take_logs_changed() {
-                state.note_logs_changed(&evt);
+                if state.note_logs_changed(&evt) && state.active != NativeDestination::Logs {
+                    // Live Logs error badge updates immediately on Console nav bar.
+                    dirty = true;
+                }
             }
 
             if now >= next_console_reconcile {
                 if state.console.pending_snapshot_refresh {
-                    let snap_req = state.console.build_snapshot_request(50);
+                    let prev_seq = state.console.snapshot.as_ref().map_or(0, |s| s.sequence);
+                    let snap_req = state.build_console_reconcile_request(50);
                     match session.request_console_snapshot(&snap_req, HOST_RPC_TIMEOUT) {
                         Ok(snap) => {
+                            let new_seq = snap.sequence;
                             state.apply_console_snapshot(snap);
+                            if state.console.pending_snapshot_refresh && new_seq <= prev_seq {
+                                next_console_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                            }
                             dirty = true;
                         }
                         Err(err) => {
@@ -1501,13 +1546,15 @@ fn run_live_shell(
                 }
             }
 
-            if state.active == NativeDestination::Logs
-                && state.logs.pending_reconcile
-                && now >= next_logs_reconcile
-            {
+            if state.has_runnable_logs_work() && now >= next_logs_reconcile {
+                let prev_rev = state.logs.snapshot.as_ref().map_or(0, |s| s.revision);
                 match session.request_logs_snapshot(false, HOST_RPC_TIMEOUT) {
                     Ok(snap) => {
+                        let new_rev = snap.revision;
                         state.apply_logs_snapshot(snap);
+                        if state.logs.pending_reconcile && new_rev <= prev_rev {
+                            next_logs_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        }
                         dirty = true;
                     }
                     Err(err) => {
@@ -1539,13 +1586,9 @@ fn run_live_shell(
             }
 
             let now_after = Instant::now();
-            let runnable_console = (state.console.pending_snapshot_refresh
-                || (state.active == NativeDestination::Console
-                    && state.console.next_reply_tail_request().is_some()))
-                && now_after >= next_console_reconcile;
-            let runnable_logs = state.active == NativeDestination::Logs
-                && state.logs.pending_reconcile
-                && now_after >= next_logs_reconcile;
+            let runnable_console =
+                state.has_runnable_console_work() && now_after >= next_console_reconcile;
+            let runnable_logs = state.has_runnable_logs_work() && now_after >= next_logs_reconcile;
             let poll_budget = if runnable_console || runnable_logs {
                 Duration::ZERO
             } else {
@@ -1567,7 +1610,13 @@ fn run_live_shell(
                     Event::Key(key) => {
                         dirty = true;
                         let intent = state.handle_key_event(key, contract);
-                        if execute_shell_intent(intent, &mut state, &session) {
+                        if execute_shell_intent(
+                            intent,
+                            &mut state,
+                            &session,
+                            &mut next_console_reconcile,
+                            &mut next_logs_reconcile,
+                        ) {
                             break;
                         }
                     }
@@ -1586,8 +1635,9 @@ fn run_live_shell(
     }
     drop(session);
     let exit_code = child.wait_graceful(HOST_SHUTDOWN_GRACE)?;
-    if term_sig != 0 {
-        return Ok(128 + term_sig);
+    let final_term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if final_term_sig != 0 {
+        return Ok(128 + final_term_sig);
     }
     ui_result?;
     Ok(exit_code)
@@ -1597,23 +1647,31 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
     let mut start = NativeDestination::Console;
     let mut idx = 0;
     while idx < args.len() {
-        match args[idx].as_str() {
-            "--" => {
-                return Ok((start, &args[idx + 1..]));
-            }
-            "--start" => {
-                let val = args.get(idx + 1).ok_or_else(|| {
-                    "missing value after --start (expected chat|logs)".to_string()
-                })?;
-                start = NativeDestination::from_destination_id(val).ok_or_else(|| {
-                    format!("unsupported --start destination '{val}' (expected chat|logs)")
-                })?;
-                idx += 2;
-            }
-            _ => {
-                return Ok((start, &args[idx..]));
-            }
+        let arg = args[idx].as_str();
+        if arg == "--" {
+            return Ok((start, &args[idx + 1..]));
         }
+        if arg == "--start" {
+            let val = args.get(idx + 1).ok_or_else(|| {
+                "missing value after --start (expected console|chat|logs)".to_string()
+            })?;
+            start = NativeDestination::from_destination_id(val).ok_or_else(|| {
+                format!("unsupported --start destination '{val}' (expected console|chat|logs)")
+            })?;
+            idx += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--start=") {
+            start = NativeDestination::from_destination_id(val).ok_or_else(|| {
+                format!("unsupported --start destination '{val}' (expected console|chat|logs)")
+            })?;
+            idx += 1;
+            continue;
+        }
+        if arg.starts_with('-') {
+            return Err(format!("unknown option '{arg}' before '--'"));
+        }
+        return Ok((start, &args[idx..]));
     }
     Ok((start, &[]))
 }
@@ -1633,10 +1691,12 @@ fn main() {
         eprintln!("Usage:");
         eprintln!("  tldw-shell --demo");
         eprintln!("  tldw-shell --demo-console");
-        eprintln!("  tldw-shell --demo-shell [--start chat|logs]");
+        eprintln!("  tldw-shell --demo-shell [--start console|chat|logs]");
         eprintln!("  tldw-shell --live-logs -- <host-command> [args...]");
         eprintln!("  tldw-shell --live-console -- <host-command> [args...]");
-        eprintln!("  tldw-shell --live-shell [--start chat|logs] -- <host-command> [args...]");
+        eprintln!(
+            "  tldw-shell --live-shell [--start console|chat|logs] -- <host-command> [args...]"
+        );
         std::process::exit(0);
     }
 

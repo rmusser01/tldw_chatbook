@@ -1,14 +1,15 @@
 //! End-to-end Rust <-> Python unified multi-destination loopback test (ADR-385 Step 4).
 //!
 //! Spawns one Python `tldw_chatbook.Chat.console_shell_host` child under a single
-//! `ShellControlBroker`, hydrates both `Console` and `Logs`, switches live via `F8` /
-//! `F2`, receives concurrent `logs.changed` and `console.changed` push events without
+//! `ShellControlBroker`, hydrates both `Console` and `Logs`, switches live via `F3` /
+//! `Ctrl+2`, receives concurrent `logs.changed` and `console.changed` push events without
 //! cross-interference, renders both destinations through `render_shell_app`, and shuts
 //! down cleanly with exit code 0.
 
 use std::env;
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use ratatui::backend::TestBackend;
@@ -25,6 +26,37 @@ fn repo_root() -> PathBuf {
         .parent()
         .expect("shell-rs sits directly under repo root")
         .to_path_buf()
+}
+
+struct LoopbackChildGuard {
+    child: Child,
+}
+
+impl LoopbackChildGuard {
+    fn new(child: Child) -> Self {
+        Self { child }
+    }
+
+    fn take_stderr(&mut self) -> String {
+        let mut buf = String::new();
+        if let Some(mut stderr) = self.child.stderr.take() {
+            let _ = stderr.read_to_string(&mut buf);
+        }
+        buf
+    }
+}
+
+impl Drop for LoopbackChildGuard {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        let stderr = self.take_stderr();
+        if !stderr.trim().is_empty() && std::thread::panicking() {
+            eprintln!("python unified shell host stderr:\n{stderr}");
+        }
+    }
 }
 
 #[test]
@@ -60,7 +92,8 @@ fn real_python_host_and_rust_shell_router_switch_live_console_and_logs() {
     }
     cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "chat,logs");
 
-    let mut child = cmd.spawn().expect("spawn python unified shell host");
+    let mut child_guard =
+        LoopbackChildGuard::new(cmd.spawn().expect("spawn python unified shell host"));
     let session = broker
         .accept_authenticated(Duration::from_secs(15))
         .expect("Python host authenticates");
@@ -174,7 +207,7 @@ fn real_python_host_and_rust_shell_router_switch_live_console_and_logs() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
-        if let Some(st) = child.try_wait().expect("try_wait") {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
             break st;
         }
         assert!(
@@ -183,9 +216,10 @@ fn real_python_host_and_rust_shell_router_switch_live_console_and_logs() {
         );
         std::thread::sleep(Duration::from_millis(20));
     };
+    let stderr = child_guard.take_stderr();
     assert!(
         status.success(),
-        "expected host exit 0, got {:?}",
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
         status.code()
     );
 }

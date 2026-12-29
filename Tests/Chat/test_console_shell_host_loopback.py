@@ -53,9 +53,8 @@ def test_console_shell_host_runs_without_textual_app_and_touches_zero_profile_fi
         asyncio.run(host.aclose())
 
 
-@pytest.mark.loopback_network
-def test_rust_shell_and_python_console_host_q6_loopback_end_to_end() -> None:
-    """Execute the real cross-language Rust parent <-> Python Console host loopback test."""
+def _run_cargo_loopback_test(test_target: str) -> None:
+    """Run a cross-language Rust<->Python cargo integration test with CHATBOOK_LOOPBACK_PYTHON."""
     cargo_bin = shutil.which("cargo")
     if cargo_bin is None:
         candidate = Path.home() / ".cargo" / "bin" / "cargo"
@@ -81,7 +80,7 @@ def test_rust_shell_and_python_console_host_q6_loopback_end_to_end() -> None:
             "test",
             "--locked",
             "--test",
-            "python_rust_console_loopback",
+            test_target,
             "--",
             "--nocapture",
         ],
@@ -93,30 +92,37 @@ def test_rust_shell_and_python_console_host_q6_loopback_end_to_end() -> None:
         check=False,
     )
     assert proc.returncode == 0, (
-        f"Rust<->Python Console loopback failed (rc={proc.returncode}):\n"
+        f"Rust<->Python {test_target} failed (rc={proc.returncode}):\n"
         f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
-    assert "skipping python_rust_console_loopback" not in proc.stderr
+    assert f"skipping {test_target}" not in proc.stderr
+
+
+@pytest.mark.loopback_network
+def test_rust_shell_and_python_console_host_q6_loopback_end_to_end() -> None:
+    """Execute the real cross-language Rust parent <-> Python Console host loopback test."""
+    _run_cargo_loopback_test("python_rust_console_loopback")
 
 
 @pytest.mark.unit
 def test_console_shell_route_guard_enforces_one_owner_and_rollback() -> None:
-    """ADR-385 Rule 5: flipped routes have one owner and suppress hidden Textual polling."""
+    """ADR-385 Rule 5: flipped routes canonicalize aliases, have one owner, and roll back."""
     from tldw_chatbook.Chat.console_shell_host import ConsoleShellRouteGuard
 
     guard = ConsoleShellRouteGuard.from_environment(
-        {"CHATBOOK_SHELL_FLIPPED_ROUTES": "chat, logs, unknown_route"}
+        {"CHATBOOK_SHELL_FLIPPED_ROUTES": "console, LOGS, coding, unknown_route"}
     )
     assert guard.flipped_routes == frozenset({"chat", "logs"})
     assert guard.owns_route("chat") is True
-    assert guard.owns_route("console") is True
+    assert guard.owns_route("CONSOLE") is True
+    assert guard.owns_route("coding") is True
     assert guard.owns_route("logs") is True
     assert guard.owns_route("settings") is False
-    assert guard.should_suppress_textual_screen_poll("chat") is True
+    assert guard.should_suppress_textual_screen_poll("console") is True
     assert guard.should_suppress_textual_screen_poll("settings") is False
 
     # Instant rollback hands the route back to Textual.
-    guard.rollback_route("chat")
+    guard.rollback_route("CONSOLE")
     assert guard.owns_route("chat") is False
     assert guard.should_suppress_textual_screen_poll("chat") is False
 
@@ -131,7 +137,7 @@ def test_console_shell_route_guard_enforces_one_owner_and_rollback() -> None:
 @pytest.mark.loopback_network
 @pytest.mark.asyncio
 async def test_app_console_shell_bridge_wires_real_console_runtime_and_logs_over_one_channel() -> None:
-    """AppConsoleShellBridge serves both logs.* and console.* from an app object over one channel."""
+    """AppConsoleShellBridge serves logs.* + console.*, binds buffer_handler, scrubs env, and restores app."""
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
@@ -173,25 +179,76 @@ async def test_app_console_shell_bridge_wires_real_console_runtime_and_logs_over
     )
     logs_service, _records = _build_demo_logs_service()
 
+    class _FakeBufferHandler:
+        def __init__(self) -> None:
+            self.listeners: list = []
+
+        def add_record_listener(self, cb) -> None:
+            self.listeners.append(cb)
+
+        def remove_record_listener(self, cb) -> None:
+            if cb in self.listeners:
+                self.listeners.remove(cb)
+
+        def emit_live(self, level: str, name: str, formatted: str, sequence: int) -> None:
+            for cb in list(self.listeners):
+                cb(level, name, formatted, sequence)
+
+    fake_buffer_handler = _FakeBufferHandler()
+
     snapshot_id = "d" * 64
     broker = CanvasControlBroker(runtime_snapshot_id=snapshot_id)
     await broker.start()
     try:
         launch = broker.issue_child("app-shell-bridge-1")
         env = dict(launch.environment)
-        env["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "chat,logs"
+        env["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "console,logs"
+
+        # Invalid poll_interval is rejected up front.
+        with pytest.raises(ValueError, match="poll_interval"):
+            AppConsoleShellBridge.from_environment(
+                fake_app,
+                dict(env),
+                logs_service=logs_service,
+                runtime_snapshot_id=snapshot_id,
+                poll_interval=0.0,
+                scrub_environment=False,
+            )
 
         adapter = AppConsoleShellBridge.from_environment(
             fake_app,
             env,
             logs_service=logs_service,
             runtime_snapshot_id=snapshot_id,
+            buffer_handler=fake_buffer_handler,
         )
         assert adapter is not None
+        # Control secrets + flipped routes env var must be scrubbed from mutable env.
+        assert "CHATBOOK_CANVAS_CONTROL_SECRET" not in env
+        assert "CHATBOOK_SHELL_FLIPPED_ROUTES" not in env
         assert adapter.route_guard.owns_route("chat") is True
         await adapter.start()
         try:
             await broker.wait_connected("app-shell-bridge-1", timeout=5.0)
+            assert len(fake_buffer_handler.listeners) == 1
+            assert getattr(fake_app, "_shell_route_guard", None) is adapter.route_guard
+
+            # Live log record pushed via bound buffer_handler reaches broker as `logs.changed`.
+            fake_buffer_handler.emit_live(
+                "ERROR",
+                "tldw.app.bridge",
+                "2026-12-29 14:00:00 - tldw.app.bridge - ERROR - live bound record",
+                5,
+            )
+            logs_evt = None
+            for _ in range(5):
+                evt = await broker.next_event("app-shell-bridge-1", timeout=5.0)
+                if evt.message_type == "logs.changed":
+                    logs_evt = evt
+                    break
+            assert logs_evt is not None
+            assert logs_evt.payload["error_count"] >= 1
+
             logs_resp = await broker.request(
                 "app-shell-bridge-1", "logs.snapshot.request", {"reseed": True}, timeout=5.0
             )
@@ -217,10 +274,24 @@ async def test_app_console_shell_bridge_wires_real_console_runtime_and_logs_over
                 timeout=5.0,
             )
             assert tail_resp.payload["tail"]["delta"] == "Ready"
+
+            # ADR-385 Rule 8: second bridge cannot attach while `served_canvas_control` is occupied.
+            launch2 = broker.issue_child("app-shell-bridge-2")
+            adapter2 = AppConsoleShellBridge.from_environment(
+                fake_app,
+                dict(launch2.environment),
+                logs_service=logs_service,
+                runtime_snapshot_id=snapshot_id,
+            )
+            assert adapter2 is not None
+            with pytest.raises(RuntimeError, match="already attached"):
+                await adapter2.start()
         finally:
             await adapter.close()
             assert adapter.route_guard.flipped_routes == frozenset()
             assert fake_app.served_canvas_control is None
+            assert not hasattr(fake_app, "_shell_route_guard")
+            assert fake_buffer_handler.listeners == []
     finally:
         await broker.aclose()
 
@@ -228,53 +299,13 @@ async def test_app_console_shell_bridge_wires_real_console_runtime_and_logs_over
 @pytest.mark.loopback_network
 def test_rust_shell_router_and_python_unified_host_loopback_end_to_end() -> None:
     """Execute the real cross-language Rust ShellAppState <-> Python Console+Logs host test."""
-    cargo_bin = shutil.which("cargo")
-    if cargo_bin is None:
-        candidate = Path.home() / ".cargo" / "bin" / "cargo"
-        if candidate.is_file():
-            cargo_bin = str(candidate)
-    if cargo_bin is None or not (SHELL_RS_DIR / "Cargo.toml").is_file():
-        pytest.skip("Rust cargo toolchain or shell-rs crate not available in this environment")
-
-    env = dict(os.environ)
-    env["CHATBOOK_LOOPBACK_PYTHON"] = sys.executable
-    cargo_bin_dir = Path(cargo_bin).parent
-    env["PATH"] = f"{cargo_bin_dir}{os.pathsep}{env.get('PATH', '')}"
-    if not env.get("CARGO_HOME") and cargo_bin_dir.name == "bin":
-        cargo_home = cargo_bin_dir.parent
-        env["CARGO_HOME"] = str(cargo_home)
-        rustup_candidate = cargo_home.parent / ".rustup"
-        if not env.get("RUSTUP_HOME") and rustup_candidate.is_dir():
-            env["RUSTUP_HOME"] = str(rustup_candidate)
-
-    proc = subprocess.run(
-        [
-            cargo_bin,
-            "test",
-            "--locked",
-            "--test",
-            "python_rust_shell_router_loopback",
-            "--",
-            "--nocapture",
-        ],
-        cwd=str(SHELL_RS_DIR),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert proc.returncode == 0, (
-        f"Rust<->Python unified shell router loopback failed (rc={proc.returncode}):\n"
-        f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-    )
-    assert "skipping python_rust_shell_router_loopback" not in proc.stderr
+    _run_cargo_loopback_test("python_rust_shell_router_loopback")
 
 
 @pytest.mark.loopback_network
 @pytest.mark.asyncio
 async def test_q6_event_on_append_beats_timer_poll_latency_benchmark() -> None:
-    """ADR-385 Rule 9: Q6 event-on-append delivery latency is far below timer-poll baseline."""
+    """ADR-385 Rule 9: Q6 event-on-append delivery latency is far below unbiased timer-poll baseline."""
     import importlib.util
 
     bench_path = REPO_ROOT / "scripts" / "benchmark_console_q6_latency.py"
@@ -284,9 +315,9 @@ async def test_q6_event_on_append_beats_timer_poll_latency_benchmark() -> None:
     spec.loader.exec_module(mod)
 
     result = await mod.run_benchmark(
-        chunks=4,
+        chunks=6,
         chunk_interval_ms=5.0,
-        timer_poll_interval_s=0.15,
+        timer_poll_interval_s=0.25,
     )
     q6_ms = result["q6_event_on_append"]["median_ms"]
     timer_ms = result["timer_poll_baseline"]["median_ms"]

@@ -10,10 +10,12 @@ to client receipt of the appended delta over the real loopback
   ``attach_reply_append_stream()`` (immediate ``console.changed`` push ->
   ``console.reply_tail.request``).
 - **Timer-poll baseline arm:** ``ServedRelayPublisher`` with reply-append stream
-  disabled and ``poll_interval = 0.5 s`` (matching pre-Q6 ADR-244 cadence).
+  disabled and configurable ``poll_interval`` (default ``0.25 s``), using
+  stratified arrival phases across ``(0, poll_interval)`` so median latency is
+  an unbiased ``~poll_interval / 2`` rather than phase-locked to the poll tick.
 
-Prints a deterministic JSON summary (plus optional human table) so Rule 9
-before/after evidence is reproducible on any named machine with zero profile I/O.
+Prints a deterministic JSON summary so Rule 9 before/after evidence is
+reproducible on any named machine with zero profile I/O.
 """
 
 from __future__ import annotations
@@ -112,15 +114,8 @@ async def _measure_arm(
             )
             publisher.attach(projection_source=lambda: projection)
             try:
-                # Allow initial attach/poll to settle before timing chunks.
-                await asyncio.sleep(0.03)
-                # Drain any initial baseline console.changed event.
-                while True:
-                    try:
-                        await broker.next_event(child_id, timeout=0.02)
-                    except Exception:
-                        break
-
+                # Seed the assistant message BEFORE settling/draining so its initial
+                # creation never emits a late `console.changed` during timed chunks.
                 msg = store.append_message(
                     session.id, role=ConsoleMessageRole.ASSISTANT, content=""
                 )
@@ -131,41 +126,80 @@ async def _measure_arm(
                     incarnation_id=session.incarnation_id,
                 ).model_dump(exclude_none=True)
 
+                async def _drain_pending_events() -> None:
+                    while True:
+                        try:
+                            await broker.next_event(child_id, timeout=0.015)
+                        except TimeoutError:
+                            break
+
+                # Allow initial attach/poll to settle and drain baseline events.
+                await asyncio.sleep(0.03)
+                await _drain_pending_events()
+
                 latencies_ms: list[float] = []
                 offset = 0
                 prefix_sha: str | None = None
 
                 for idx in range(chunks):
+                    if not q6_event_on_append:
+                        # Stratify arrival phase across (0, timer_poll_interval_s) relative to
+                        # the previous poll delivery so chunks are not phase-locked to poll ticks.
+                        phase_s = ((idx + 0.5) / chunks) * timer_poll_interval_s
+                        await asyncio.sleep(phase_s)
+                    elif idx > 0 and chunk_interval_ms > 0:
+                        await asyncio.sleep(chunk_interval_ms / 1000.0)
+
+                    # Drain any stale periodic poll `console.changed` before timing this chunk.
+                    await _drain_pending_events()
+
                     token = f"w{idx} "
                     t0 = time.perf_counter()
                     store.append_stream_chunk(msg.id, token)
 
-                    # Wait for `console.changed` push then fetch delta via `console.reply_tail.request`.
-                    evt = await broker.next_event(child_id, timeout=5.0)
-                    assert evt.message_type == "console.changed"
-                    req_body: dict[str, Any] = {
-                        "target": target,
-                        "message_id": msg.id,
-                        "after_offset": offset,
-                        "max_chars": 2048,
-                    }
-                    if prefix_sha is not None:
-                        req_body["expected_prefix_sha256"] = prefix_sha
-                    resp = await broker.request(
-                        child_id,
-                        "console.reply_tail.request",
-                        {"request": req_body},
-                        timeout=5.0,
-                    )
-                    tail = resp.payload["tail"]
+                    # Wait for the `console.changed` push carrying our appended delta.
+                    deadline = time.perf_counter() + 5.0
+                    tail: dict[str, Any] | None = None
+                    while True:
+                        remaining = deadline - time.perf_counter()
+                        if remaining <= 0:
+                            raise RuntimeError(
+                                f"timed out waiting for chunk {idx!r} ({token!r})"
+                            )
+                        evt = await broker.next_event(child_id, timeout=remaining)
+                        if evt.message_type != "console.changed":
+                            raise RuntimeError(
+                                f"unexpected event {evt.message_type!r} during benchmark"
+                            )
+                        req_body: dict[str, Any] = {
+                            "target": target,
+                            "message_id": msg.id,
+                            "after_offset": offset,
+                            "max_chars": 2048,
+                        }
+                        if prefix_sha is not None:
+                            req_body["expected_prefix_sha256"] = prefix_sha
+                        resp = await broker.request(
+                            child_id,
+                            "console.reply_tail.request",
+                            {"request": req_body},
+                            timeout=5.0,
+                        )
+                        candidate = resp.payload["tail"]
+                        if candidate["delta"] == "":
+                            # Stale periodic poll event raced ahead of our append; keep waiting.
+                            continue
+                        tail = candidate
+                        break
+
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                    assert tail["delta"] == token
+                    if tail["delta"] != token:
+                        raise RuntimeError(
+                            f"unexpected reply tail delta {tail['delta']!r}, expected {token!r}"
+                        )
                     offset += len(tail["delta"])
                     prefix_sha = tail["prefix_sha256"]
                     latencies_ms.append(elapsed_ms)
-
-                    if chunk_interval_ms > 0:
-                        await asyncio.sleep(chunk_interval_ms / 1000.0)
 
                 return {
                     "arm": "q6_event_on_append" if q6_event_on_append else "timer_poll_baseline",

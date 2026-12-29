@@ -166,3 +166,113 @@ fn shell_router_surfaces_console_approval_attention_badge_while_viewing_logs() {
     let rendered = buffer_text(&terminal);
     assert!(rendered.contains("! 2 approval"));
 }
+
+#[test]
+fn shell_router_reconciles_midstream_console_changed_via_discovery_while_viewing_logs() {
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let mut console_snap = load_console_snapshot();
+    // Seed an active streaming reply tail on Console before switching to Logs.
+    if let Some(latest) = console_snap.latest_message.as_mut() {
+        latest.status = "streaming".to_string();
+    }
+
+    let mut app = ShellAppState::new(NativeDestination::Console);
+    app.apply_console_snapshot(console_snap);
+    assert_eq!(
+        app.console
+            .active_reply_tail
+            .as_ref()
+            .map(|t| t.status.as_str()),
+        Some("streaming")
+    );
+
+    // Switch to Logs and hydrate Logs.
+    let _ = app.handle_key_event(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE), &contract);
+    app.apply_logs_snapshot(load_logs_snapshot());
+    assert_eq!(app.active, NativeDestination::Logs);
+
+    // While viewing Logs, a mid-stream `console.changed` with `reset_required: None`
+    // MUST still schedule a background discovery snapshot (target: None) so pending
+    // approvals raised during streaming or on another live chat surface immediately.
+    assert!(app.note_console_changed(&ConsoleChangedEvent {
+        sequence: 500,
+        reset_required: None,
+    }));
+    assert!(app.console.pending_snapshot_refresh);
+    assert!(app.has_runnable_console_work());
+    let reconcile_req = app.build_console_reconcile_request(50);
+    assert!(
+        reconcile_req.target.is_none(),
+        "background reconcile while viewing Logs must use discovery (target: None)"
+    );
+
+    // Applying a background discovery snapshot marks Console for targeted hydration on return.
+    let mut disc_snap = load_console_snapshot();
+    disc_snap.sequence = 500;
+    disc_snap.messages.clear();
+    disc_snap.latest_message = None;
+    disc_snap.chats[0].pending_decision_count = Some(1);
+    app.apply_console_snapshot(disc_snap);
+    assert_eq!(
+        app.global_attention_badge().as_deref(),
+        Some("! 1 approval")
+    );
+    assert!(!app.console.pending_snapshot_refresh);
+    assert!(app.console_needs_hydration);
+
+    // Switching back to Console via Ctrl+2 must immediately request a targeted snapshot.
+    let back = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    match back {
+        ShellUiIntent::ConsoleSnapshot(req) => {
+            assert!(
+                req.target.is_some(),
+                "returning to Console after background discovery must re-hydrate selected chat"
+            );
+        }
+        other => panic!("expected targeted ConsoleSnapshot on return, got {other:?}"),
+    }
+}
+
+#[test]
+fn shell_router_updates_logs_error_badge_live_while_viewing_console_and_clears_reset_spin() {
+    let mut app = ShellAppState::new(NativeDestination::Console);
+    let mut console_snap = load_console_snapshot();
+    console_snap.decisions.clear();
+    for c in &mut console_snap.chats {
+        c.pending_decision_count = Some(0);
+    }
+    app.apply_console_snapshot(console_snap);
+    assert_eq!(app.global_attention_badge(), None);
+
+    // Live `logs.changed` push updates global nav bar error badge immediately while on Console.
+    assert!(app.note_logs_changed(&LogsChangedEvent {
+        revision: 42,
+        total_buffered: 25,
+        error_count: 5,
+        paused: false,
+        pending_while_paused: 0,
+    }));
+    assert_eq!(app.global_attention_badge().as_deref(), Some("5 err"));
+    assert!(
+        !app.has_runnable_logs_work(),
+        "Logs snapshot reconcile should stay deferred while Console is active"
+    );
+
+    // Reset snapshot with lower sequence than an upstream publisher counter must reset
+    // `latest_known_sequence` and clear `pending_snapshot_refresh` (no busy-spin).
+    assert!(app.note_console_changed(&ConsoleChangedEvent {
+        sequence: 9_999,
+        reset_required: Some(true),
+    }));
+    let mut reset_snap = load_console_snapshot();
+    reset_snap.sequence = 12;
+    reset_snap.reset_required = true;
+    reset_snap.latest_message = None;
+    app.apply_console_snapshot(reset_snap);
+    assert!(!app.console.pending_snapshot_refresh);
+    assert_eq!(app.console.latest_known_sequence, 12);
+    assert!(!app.has_runnable_console_work());
+}
