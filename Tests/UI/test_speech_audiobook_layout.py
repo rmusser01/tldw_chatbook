@@ -15,11 +15,11 @@ from __future__ import annotations
 import time
 
 import pytest
-from textual.widgets import Button, TextArea
+from textual.widgets import Button, Collapsible, TextArea
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
-from tldw_chatbook.TTS.audiobook_generator import Chapter
+from tldw_chatbook.TTS.audiobook_generator import Chapter, Character
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 from tldw_chatbook.UI.STTS_Window import AudioBookGenerationWidget
 
@@ -74,8 +74,6 @@ async def test_the_collapsible_structure_survives(request):
     app = _build_test_app()
     async with app.run_test(size=(200, 60)) as pilot:
         screen = await _open_audiobook(app, pilot)
-        from textual.widgets import Collapsible
-
         assert len(list(screen.query(Collapsible))) >= 5
 
 
@@ -165,6 +163,54 @@ async def test_text_and_chapters_have_rows_to_read(request):
         ):
             widget = screen.query_one(selector)
             await _wait_until_whole(pilot, screen, widget, column.scroll_to_widget)
+            assert widget.content_size.height >= rows, (selector, widget.content_size)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_voice_assignment_shows_all_its_parts(request):
+    """It took 100% of a group that is as tall as its content: 8 rows, with one
+    character in the table. Its parts open and its list grows, so nothing may
+    be cut with everything open and a voice for each of 20 characters."""
+    app = _build_test_app("stts")
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen = await _open_audiobook_as_start_screen(app, pilot)
+        voices = screen.query_one("#character-voice-widget")
+        for group in (*voices.ancestors, *voices.query(Collapsible)):
+            if isinstance(group, Collapsible):
+                group.collapsed = False
+        voices.characters = [
+            Character(name=f"Name{i}", voice="narrator") for i in range(1, 21)
+        ]
+        voices.query_one("#bulk-voice-select").value = "nova"
+        voices.query_one("#apply-all-btn", Button).press()
+        column = screen.query_one(".audiobook-container")
+        for selector, rows in (
+            ("#narrator-voice-select", 3),
+            ("#multi-voice-switch", 1),
+            ("#auto-detect-switch", 1),
+            ("#detect-characters-btn", 1),
+            ("#add-character-btn", 1),
+            ("#character-table", 16),  # The header takes one.
+            ("#remove-character-btn", 1),
+            ("#reset-voices-btn", 1),
+            ("#selected-character-name", 1),
+            ("#character-voice-select", 3),
+            ("#voice-speed-input", 1),
+            ("#voice-pitch-input", 1),
+            ("#voice-style-select", 3),
+            ("#sample-text-area", 5),
+            ("#preview-voice-btn", 1),
+            ("#save-assignment-btn", 1),
+            ("#bulk-voice-select", 3),
+            ("#apply-all-btn", 1),
+            ("#apply-selected-btn", 1),
+            ("#assignment-summary", 20),
+        ):
+            widget = screen.query_one(selector)
+            await _wait_until_whole(pilot, screen, widget, column.scroll_to_widget)
+            painted = screen.find_widget(widget)
+            assert painted.clip.contains_region(painted.region), (selector, painted)
             assert widget.content_size.height >= rows, (selector, widget.content_size)
 
 
