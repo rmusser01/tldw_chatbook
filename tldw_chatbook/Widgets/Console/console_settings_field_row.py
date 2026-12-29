@@ -1027,6 +1027,12 @@ class ConsoleSettingsFieldRowsMixin:
             options.append((label, str(value)))
         return options
 
+    def _relist_reasoning_effort(self) -> None:
+        """Re-list the effort levels for a typed Endpoint's server (TASK-47850)."""
+        effort_id = f"#{field_control_id('reasoning_effort')}"
+        for effort in self.query(effort_id).results(Select):
+            self._show_choice(effort, effort.value)
+
     def _show_choice(self, select: Select, value: object) -> None:
         """Show ``value`` in a choice Select, re-listing its options first.
 

@@ -4587,6 +4587,7 @@ class ConsoleSettingsModal(
         self._sync_model_discover_controls(self._active_provider)
         self._sync_readiness_display()
         self._sync_default_readiness()
+        self._relist_reasoning_effort()
 
     @on(Select.Changed, "#console-context-compaction-representation")
     def _compaction_representation_changed(self, _event: Select.Changed) -> None:
@@ -5695,16 +5696,15 @@ class ConsoleSettingsModal(
         return self.query_one("#console-settings-base-url", Input).value.strip() or None
 
     def _applied_endpoint(self, provider: str) -> str | None:
-        """The Endpoint Apply stores on the chat: the field, else its default.
+        """The Endpoint Apply stores on the chat: the field as it reads.
 
-        PR #4333 review round 3: it is stored even as a shown default, so the
-        applied chat sends there, override or not (TASK-56389).
+        PR #4333 review round 3: Apply stores it even as a shown default (TASK-56389);
+        a cleared field is stored blank, so the send reads the override.
         """
         try:
-            endpoint = self._discovery_endpoint_value(provider)
-        except (NoMatches, QueryError):  # composing: the field is not mounted
-            endpoint = None
-        return endpoint or self._base_url_for_provider(provider)
+            return self._discovery_endpoint_value(provider)
+        except (NoMatches, QueryError):  # composing: the field shows its default
+            return self._base_url_for_provider(provider)
 
     def _base_url_for_provider(self, provider: str) -> str | None:
         if not self._provider_uses_base_url(provider):

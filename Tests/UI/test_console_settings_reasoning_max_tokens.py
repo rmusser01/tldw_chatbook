@@ -218,6 +218,58 @@ async def test_chat_settings_reads_the_server_apply_stores(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("typed", "stored", "high", "source"),
+    [
+        ("", None, ("High (sent as xhigh)", "high"), "auto · 8,192"),
+        ("http://127.0.0.1:7070", "http://127.0.0.1:7070", None, "auto · 16,384"),
+    ],
+    ids=["cleared", "typed"],
+)
+async def test_an_edited_endpoint_is_the_server_chat_settings_reads(
+    monkeypatch, typed, stored, high, source
+):
+    """PR #4333 review round 3: a cleared Endpoint is stored blank, so the send
+    reads the override, while the rows read the configured URL; a typed one
+    updated the Max tokens row but not the effort list. Both now read the
+    server the field names, as Apply stores it."""
+    from textual.widgets import Select
+
+    override, configured = "http://127.0.0.1:9931", "http://127.0.0.1:8080"
+    monkeypatch.setenv("TLDW_CONSOLE_LLAMA_CPP_BASE_URL", override)
+    for url, levels, window in (
+        (override, ["low", "medium", "xhigh"], 16384),
+        (configured, ["low", "medium", "high"], 65536),
+        ("http://127.0.0.1:7070", ["low", "medium"], 32768),
+    ):
+        support.record_server_reasoning_caps(
+            url, {"reasoning_effort_levels": levels}, window, model="model-a"
+        )
+    app = _harness()
+    app.app_config["api_settings"]["llama_cpp"]["api_url"] = configured
+    modal = pick_modal(app, replace(_settings(max_tokens=4096), base_url=None))
+    async with app.run_test(size=(211, 44)) as pilot:
+        await app.push_screen(modal)
+        await settle(pilot, app)
+        field = modal.query_one("#console-settings-base-url", Input)
+        field.focus()
+        await pilot.press("end", *["backspace"] * len(field.value))
+        field.insert_text_at_cursor(typed)
+        await settle(pilot, app)
+        select = modal.query_one(f"#{field_control_id('reasoning_effort')}", Select)
+        offered = select._options
+        shown = _row(modal, "source")
+        draft = _apply_draft(modal).settings.base_url
+
+    assert draft == stored
+    if high:
+        assert high in offered
+    else:
+        assert not any(value == "high" for _label, value in offered)
+    assert shown == source
+
+
+@pytest.mark.asyncio
 async def test_an_unverified_window_bounds_the_named_budget_as_the_gateway_does():
     """PR #4333 review round 2: before the window is confirmed the gateway
     bounds the auto budget by it and applies the estimated cap; the row did not."""
