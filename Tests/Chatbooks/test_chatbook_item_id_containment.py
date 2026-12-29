@@ -20,9 +20,9 @@ file-backed SQLite. Each bundle also holds one legitimate item of the same
 type: only the crafted item may be refused.
 
 A path that stays inside the bundle can still be no file: a directory, or on
-Windows a device name such as ``CONIN$``, which
-``exists()`` in any directory (PR #4157's review). Every reader
-checks ``is_file()``; the tests use directories, so no test opens a device.
+Windows a device name such as ``CONIN$``, which ``exists()`` in any directory
+(PR #4157's review). Every reader checks ``is_file()``; the tests use
+directories, so no test opens a device.
 """
 
 from __future__ import annotations

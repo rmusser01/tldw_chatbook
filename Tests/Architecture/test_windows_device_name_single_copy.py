@@ -24,8 +24,11 @@ GENERATED = "Tools/remote_worker_bundle.py"
 _MARKER = re.compile(r"(?:(?<![a-z0-9])|(?<=\\b))prn(?![a-z0-9])", re.IGNORECASE)
 #: A list without PRN still spells at least two of the other names.
 _OTHER_STEMS = frozenset({"con", "aux", "nul", "conin$", "conout$"})
+_OTHER_WORD = re.compile(
+    r"(?:(?<![a-z0-9])|(?<=\\b))(con|aux|nul)(?![a-z0-9])", re.IGNORECASE
+)
 _WORTH_PARSING = re.compile(
-    rb"prn|isreserved|[\"'](?:con|aux|nul|conin\$|conout\$)[\"']",
+    rb"prn|isreserved|is_reserved\(|(?:con|aux|nul|conin\$|conout\$)(?![a-z0-9])",
     re.IGNORECASE,
 )
 
@@ -37,8 +40,9 @@ def device_list_lines(source: str) -> list[int]:
         source: Python source text.
 
     Returns:
-        Lines whose literals (docstrings aside) name PRN or are two or more
-        other device names, and lines that use ``ntpath.isreserved``.
+        Lines whose literals (docstrings aside) name PRN, or two or more
+        other device names in one string or as separate strings, and lines
+        that use ``ntpath.isreserved`` or call a path's ``is_reserved()``.
     """
     if _WORTH_PARSING.search(source.encode("utf-8")) is None:
         return []
@@ -53,13 +57,25 @@ def device_list_lines(source: str) -> list[int]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "isreserved":
             lines.add(node.lineno)
+        elif isinstance(node, ast.ImportFrom) and any(
+            alias.name == "isreserved" for alias in node.names
+        ):
+            lines.add(node.lineno)
+        elif (
+            # A call: ``ipaddress`` has an unrelated ``is_reserved`` property.
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "is_reserved"
+        ):
+            lines.add(node.lineno)
         elif isinstance(node, ast.Constant) and id(node) not in prose:
             value = node.value
             if isinstance(value, bytes):
                 value = value.decode("latin-1")
             if not isinstance(value, str):
                 continue
-            if _MARKER.search(value):
+            words = {word.casefold() for word in _OTHER_WORD.findall(value)}
+            if _MARKER.search(value) or len(words) > 1:
                 lines.add(node.lineno)
             elif value.casefold() in _OTHER_STEMS:
                 others.setdefault(value.casefold(), node.lineno)
@@ -93,6 +109,10 @@ def test_only_the_shared_rule_lists_the_device_names():
         'NAMES = {"CON", "AUX", "NUL"}',
         r'R = re.compile(r"\bprn\b")',
         "bad = ntpath.isreserved(name)",
+        "from ntpath import isreserved",
+        "bad = PureWindowsPath(name).is_reserved()",
+        'R = re.compile(r"con|aux|nul")',
+        'NAMES = "con aux nul".split()',
     ],
 )
 def test_the_guard_sees_each_shape_a_copy_has_taken(copy):
@@ -100,5 +120,5 @@ def test_the_guard_sees_each_shape_a_copy_has_taken(copy):
 
 
 def test_the_guard_ignores_prose_and_longer_words():
-    source = '"""CON, PRN and AUX are devices."""\n# PRN\nX = "uprn prnt"\nY = "con"\n'
+    source = '"""CON, PRN and AUX are devices."""\n# PRN\nX = "uprn prnt"\nY = "con"\nZ = ip.is_reserved\n'
     assert device_list_lines(source) == []
