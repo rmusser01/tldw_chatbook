@@ -163,6 +163,9 @@ async def test_delayed_review_cannot_outlive_its_initiating_visit(
             assert host.focused is expected_focus
             assert not any(call[0] in {"import", "publish"} for call in service.calls)
         finally:
+            # Released alone, the review would open its dialog while the app closes.
+            # Not `cancel_all()`: that can cut off a redraw, with the same effect.
+            host.workers.cancel_group(settings, f"settings-tool-pack-{operation}")
             release.set()
 
 
