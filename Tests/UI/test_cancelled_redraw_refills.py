@@ -118,9 +118,7 @@ async def test_refreshing_mcp_twice_keeps_the_selected_tool_current(area, availa
         inspector = app.query_one(MCPInspector)
         context = PermissionProfileContext("default", 1, "policy", 1)
         effective = EffectiveToolState(state="ask", origin="server_default")
-        await inspector.show_tool(
-            _tool(), effective=effective, profile_context=context
-        )
+        await inspector.show_tool(_tool(), effective=effective, profile_context=context)
         await pilot.pause()
         fresh = _tool(description="Changed") if available == "changed" else None
         workbench = SimpleNamespace(
@@ -354,8 +352,10 @@ async def test_a_link_to_a_missing_chat_during_another_link_shows_the_list():
         async with leaving(old.children[0], lambda: follow("chat-2")):
             follow("deleted-chat")
             await until(
-                lambda: screen._pending_library_source_open
-                == ("conversations", "deleted-chat"),
+                lambda: (
+                    screen._pending_library_source_open
+                    == ("conversations", "deleted-chat")
+                ),
                 "the second link never started",
             )
         await host.workers.wait_for_complete()
@@ -385,8 +385,8 @@ async def test_a_newer_link_drops_an_interrupted_character_link():
         await pilot.pause()
 
         requested = []
-        screen._start_library_conversation_page_request = (
-            lambda *args, **kwargs: requested.append(args)
+        screen._start_library_conversation_page_request = lambda *args, **kwargs: (
+            requested.append(args)
         )
         screen._refresh_library_visit_surfaces()
         assert requested
@@ -496,16 +496,17 @@ async def test_saving_another_character_keeps_the_open_ones_chats(
 ):
     from Tests.UI.roleplay_frame_harness import settle
 
-    async with _open_character(
-        mock_app_instance, tmp_path, tmp_path_factory
-    ) as (pilot, screen, opened, other):
+    async with _open_character(mock_app_instance, tmp_path, tmp_path_factory) as (
+        pilot,
+        screen,
+        opened,
+        other,
+    ):
         app = pilot.app
         chats = screen.query_one("#personas-conversations-list", ListView)
         before = [str(s.render()) for s in chats.query(Static)]
         assert before
-        async with leaving(
-            chats.children[0], lambda: _saved_from_console(app, opened)
-        ):
+        async with leaving(chats.children[0], lambda: _saved_from_console(app, opened)):
             _saved_from_console(app, other)
         await app.workers.wait_for_complete()
         await settle(pilot)
@@ -519,9 +520,12 @@ async def test_saving_the_open_character_twice_keeps_the_preview_chat(
 ):
     from Tests.UI.roleplay_frame_harness import settle
 
-    async with _open_character(
-        mock_app_instance, tmp_path, tmp_path_factory
-    ) as (pilot, screen, opened, _other):
+    async with _open_character(mock_app_instance, tmp_path, tmp_path_factory) as (
+        pilot,
+        screen,
+        opened,
+        _other,
+    ):
         app = pilot.app
         turns = [
             {"role": "user", "content": "hi"},

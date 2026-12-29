@@ -1962,7 +1962,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: from 33916/1321; the merged file measured 33952 lines at that merge. PR #3610 merged
     #: after it and the file now measures 33938 lines, 1323 methods.
     #: 2026-12-27, TASK-48346 (PR #4344): tightened to 33924 lines, 1322 methods.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33924, 1322),
+    #: 2026-12-29, TASK-56601 (owner rule: raise by the change's own lines): 33928 lines, a
+    #: link that opens nothing restores a canvas its predecessor had removed.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33928, 1322),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
