@@ -19361,6 +19361,8 @@ class ChatScreen(BaseAppScreen):
         session_id: str,
     ) -> str:
         """Return only synchronously known run/tip refusal guidance."""
+        from ...Chat.console_message_actions import is_refused_echo
+
         if not controller.run_state_for(session_id).is_send_allowed:
             return "A run is already running in this tab."
         held = controller._held_send_echo_id(session_id)  # TASK-33621.4
@@ -19374,7 +19376,7 @@ class ChatScreen(BaseAppScreen):
             tip = messages.get(path[-1]) if path else None
         except KeyError:
             tip = None
-        if tip is not None and (
+        if tip is not None and not is_refused_echo(tip) and (
             tip.role is ConsoleMessageRole.USER
             or (tip.role is ConsoleMessageRole.ASSISTANT and tip.status != "complete")
         ):
