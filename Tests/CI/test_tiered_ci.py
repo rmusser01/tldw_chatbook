@@ -919,6 +919,9 @@ def test_nightly_qualifies_every_smoke_selection(tmp_path, monkeypatch):
     assert summary.read_text().startswith(
         "## CI tier: full, plus every smoke selection (nightly)\n"
     )
+    # The full lanes alone, as for a PR into main, keep the plain title.
+    alone = {"full": True, "light": False, "reason": "", "ui": False, "ui_reason": ""}
+    assert policy.tier_summary(alone).startswith("## CI tier: full\n")
 
 
 def test_required_preflight_runs_the_same_pinned_lint_rules():
@@ -1046,6 +1049,8 @@ def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd, en
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(event))
     output = tmp_path / "output"
+    # main() appends: a second run must not pass on the first one's values.
+    output.unlink(missing_ok=True)
     for key, value in {
         "GITHUB_EVENT_PATH": str(event_path),
         "GITHUB_EVENT_NAME": kind,
@@ -3853,10 +3858,11 @@ def _run_main(tmp_path, monkeypatch, changes, labels=()):
 
 
 def test_the_full_label_keeps_the_test_file_pr_3345_broke(tmp_path, monkeypatch):
-    """The real tree. PR 3345 (`ci:full`, on dev since 2026-12-24) changed the
-    first file and broke the second, which imports it. No lane names the
-    second, so with the label it ran nowhere; it was still red on dev on
-    2026-12-29 (TASK-59377).
+    """The real tree. PR 3345 (`ci:full`, on dev since 2026-12-24) changed app
+    code and broke the second file. That one imports the first, which the PR
+    also changed, so a PR's own selection can reach it. No lane names it: with
+    the label it ran nowhere, and it was still red on dev on 2026-12-29
+    (PR 4606 repairs it).
 
     This is that one file's change, not the whole PR's: PR 3345 changed 637
     test files, and the 20-file cap leaves the second one out of a selection

@@ -2,10 +2,10 @@
 
 This policy is **active**: the owner set `CI_TIERED_ENABLED=true` on 2026-11-23
 (TASK-42521). Since 2026-11-29 (TASK-43230) a dev PR never runs the full lane
-set; it runs the UI Fast Lane on top of its sanity checks when it changes UI
-source. Unset the variable to restore broad dev PR gating. Execution uses GitHub-hosted
-runners. The owner canceled the entire self-hosted CI effort and benchmark on
-2026-11-17.
+set unless it carries `ci:full`; it runs the UI Fast Lane on top of its sanity
+checks when it changes UI source. Unset the variable to restore broad dev PR
+gating. Execution uses GitHub-hosted runners. The owner canceled the entire
+self-hosted CI effort and benchmark on 2026-11-17.
 
 | Event | Checks | Blocking result |
 | --- | --- | --- |
@@ -72,8 +72,8 @@ To compute a tested merge's plan locally, check that merge commit out and call
 A run from before TASK-42809 printed the plan of the recorded base instead, so
 its printed plan can differ.
 
-A dev PR never selects the broad run (TASK-43230). It used to, and now records a
-`broad input: <reason>` note, when it changes:
+Without `ci:full`, a dev PR never selects the broad run (TASK-43230). It used to,
+and now records a `broad input: <reason>` note, when it changes:
 
 - CI, build or pytest configuration: `.github/`, `scripts/ci/`, `packages/`,
   `pyproject.toml`, `requirements*.txt`, and `conftest.py` or `pytest.ini` at any
@@ -179,10 +179,19 @@ and for semantic high-risk changes whose filenames do not reveal their effect,
 apply `ci:full` before the next push or reopen the PR after applying it. The label
 adds the broad lanes when the next normal PR event runs; applying a label alone
 does not start another run. Do not dispatch a gate to satisfy PR protection.
-The lanes run fixed lists of tests. A changed test file that is on none of them
-and that the light job leaves out (past the 20-file cap, or one it cannot run)
-still does not run. The job summary names those files, at most five of the ones
-past the cap.
+
+The lanes run fixed lists of tests, so a labelled PR still does not run every test
+it could break. Unless a lane names them, it leaves out:
+
+- tests that only the PR's app changes affect: the selection follows changed files
+  under `Tests/`, and for app code adds only smoke tests and UI-gate files;
+- test files past the light job's 20-file cap (the PR's own come first), and those
+  it cannot run;
+- test files that depend on a changed file, when more than eight do;
+- a new test in a file that a lane lists test by test, until a lane lists it.
+
+The job summary names the first five of the PR's own files past the cap, whether
+or not a lane runs them.
 
 ## Nightly and immutable evidence
 
