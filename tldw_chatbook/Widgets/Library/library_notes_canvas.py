@@ -60,6 +60,7 @@ from tldw_chatbook.Widgets.Library.library_rail import LibraryRailSearchInput
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
     library_row_button,
+    repaint_if_notes_tree_moved,
 )
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
     compose_library_choice_strip,
@@ -4466,6 +4467,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             # Children are mounted; establish the action before the first frame
             # instead of leaving Textual's default focus on the scroll body.
             self._focus_initial_lasting_sync_control()
+        repaint_if_notes_tree_moved(self)
 
     def _focus_initial_lasting_sync_control(self) -> None:
         """Focus the safe first control once, after the wrapper initially mounts."""

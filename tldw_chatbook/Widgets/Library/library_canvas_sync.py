@@ -322,6 +322,27 @@ def key_waits_for_notes_repaint(screen: Any, event: Key) -> bool:
     return False
 
 
+def repaint_if_notes_tree_moved(canvas: Any) -> None:
+    """Repaint a just mounted Notes list if the tree changed after it was built.
+
+    TASK-59871: opening Notes starts the folder and note reads before the list
+    is mounted. A read that ends in between finds no list to repaint, so the
+    list kept painting "Loading folders…" until something else repainted it.
+    Checked here because every path that builds a list ends in its mount.
+
+    Args:
+        canvas: The Notes list, from its ``on_mount``. The work pane, which
+            shares that hook, shows no tree.
+    """
+    current = getattr(canvas.screen, "_library_notes_list_canvas_kwargs", None)
+    if (
+        canvas.id == "library-notes-canvas"
+        and current is not None
+        and current()["tree_projection"] != canvas.tree_projection
+    ):
+        canvas.screen._sync_library_notes_tree_canvas_if_present()
+
+
 def library_row_button(*args: Any, **kwargs: Any) -> Button:
     """Build a Library list ROW button with no press flash (task-31945).
 
