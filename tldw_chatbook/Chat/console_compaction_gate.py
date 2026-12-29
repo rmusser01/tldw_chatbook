@@ -44,6 +44,28 @@ if TYPE_CHECKING:
 
 
 async def refuse_turn_action(
+    controller: Any, session_id: str, *args: Any, **kwargs: Any
+) -> Any | None:
+    """Run ``_turn_action_refusal`` as the last await before a replay's first row.
+
+    Args:
+        controller: The Console chat controller.
+        session_id: The session the turn belongs to.
+        *args: Passed on.
+        **kwargs: Passed on.
+
+    Returns:
+        The blocked result to return, or None to go on.
+    """
+    from .console_store_first_persistence import wait_for_temporary_save
+
+    refusal = await _turn_action_refusal(controller, session_id, *args, **kwargs)
+    if refusal is None:
+        await wait_for_temporary_save(controller.store, session_id)  # TASK-58637
+    return refusal
+
+
+async def _turn_action_refusal(
     controller: Any,
     session_id: str,
     resolution: Any,
