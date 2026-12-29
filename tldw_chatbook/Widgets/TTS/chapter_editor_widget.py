@@ -9,6 +9,7 @@ from datetime import timedelta
 
 #
 # Third-party imports
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, Container
 from textual.widget import Widget
@@ -60,8 +61,10 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
     """Enhanced chapter editor with visual editing capabilities"""
 
     DEFAULT_CSS = """
+    /* Rows of its own: 100% of the group it sits in, which is as tall as its
+     * content, was no rows at all. */
     ChapterEditorWidget {
-        height: 100%;
+        height: 44;
         width: 100%;
     }
     
@@ -82,7 +85,7 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
     }
     
     .chapter-table {
-        height: 80%;
+        height: 1fr;
         margin: 1 0;
     }
     
@@ -97,13 +100,13 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
     }
     
     .chapter-preview {
-        height: 70%;
+        height: 1fr;
         border: solid $secondary;
         padding: 1;
     }
     
     .chapter-metadata {
-        height: 25%;
+        height: auto;
         padding: 1;
         background: $surface;
         border: solid $secondary;
@@ -281,7 +284,7 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
             table.add_row(
                 "≡",  # Drag handle
                 f"{chapter.number}",
-                chapter.title,
+                escape(chapter.title),  # The table reads strings as markup.
                 f"{word_count:,}",
                 duration_str,
                 key=str(i),
@@ -392,6 +395,8 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
             # Update chapter title
             self.chapters[self.selected_chapter_index].title = event.value
             self._refresh_chapter_table()
+            # The refresh puts the cursor on the first chapter.
+            self._sync_table_cursor()
 
     def _detect_chapters(self) -> None:
         """Run chapter detection with custom pattern"""
