@@ -1,0 +1,468 @@
+"""ADR-385 Step 4: Native host bridge wiring LogsProtocolHandler onto the shell control channel.
+
+Connects the app-free :class:`LogsViewService` and :class:`LogsProtocolHandler`
+to an external ``tldw-shell`` parent over the single ``Canvas/control_protocol.py``
+loopback channel (v3).
+
+Opt-in only (ADR-385 Rule 6): :meth:`LogsShellHostBridge.from_environment` returns
+``None`` unless the parent shell populated ``CHATBOOK_CANVAS_CONTROL_*``, and
+scrubs those keys from mutable environments (such as ``os.environ``) immediately
+so child processes (tools, hooks, MCP servers) never inherit the one-use secret
+(ADR-385 Rule 4).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import hashlib
+import os
+import sys
+from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
+from typing import Any
+
+from tldw_chatbook.Canvas.control_protocol import (
+    CONTROL_PROTOCOL_VERSION,
+    CanvasControlClient,
+    ControlMessage,
+    ControlProtocolError,
+    _ENV_CHILD_ID,
+    _ENV_HOST,
+    _ENV_PORT,
+    _ENV_SECRET,
+    _ENV_VERSION,
+)
+from tldw_chatbook.Logs.protocol import LogsChangedEvent, LogsProtocolHandler
+from tldw_chatbook.Utils.logs_service import LogsViewService
+
+_CONTROL_ENV_KEYS: tuple[str, ...] = (
+    _ENV_HOST,
+    _ENV_PORT,
+    _ENV_CHILD_ID,
+    _ENV_SECRET,
+    _ENV_VERSION,
+)
+
+
+class LogsShellHostBridge:
+    """Host-side bridge serving ``logs.*``, ``health``, and ``shutdown`` to ``tldw-shell``."""
+
+    def __init__(
+        self,
+        environment: Mapping[str, str],
+        *,
+        logs_service: LogsViewService,
+        runtime_snapshot_id: str,
+        on_report_bug: Callable[[], bool] | None = None,
+        on_shutdown: Callable[[], None] | None = None,
+    ) -> None:
+        self._service = logs_service
+        self._handler = LogsProtocolHandler(logs_service, on_report_bug=on_report_bug)
+        self._on_shutdown = on_shutdown
+        self._client = CanvasControlClient(
+            environment,
+            runtime_snapshot_id=runtime_snapshot_id,
+            handler=self._handle_control_message,
+        )
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._shutdown_requested = asyncio.Event()
+        self._pending_changed: LogsChangedEvent | None = None
+        self._flush_task: asyncio.Task[None] | None = None
+        self._bound_buffer_handler: Any | None = None
+
+    @classmethod
+    def from_environment(
+        cls,
+        environment: Mapping[str, str],
+        *,
+        logs_service: LogsViewService,
+        runtime_snapshot_id: str,
+        on_report_bug: Callable[[], bool] | None = None,
+        on_shutdown: Callable[[], None] | None = None,
+        scrub_environment: bool = True,
+    ) -> LogsShellHostBridge | None:
+        """Return a bridge only when launched with ``CHATBOOK_CANVAS_CONTROL_*`` env vars.
+
+        When ``environment`` is a ``MutableMapping`` (such as ``os.environ``) and
+        ``scrub_environment`` is ``True`` (the default), all five control env vars
+        are popped immediately so tools, hooks, and MCP servers never inherit the
+        one-use capability secret (ADR-385 Rule 4).
+        """
+        present = [key in environment for key in _CONTROL_ENV_KEYS]
+        if not any(present):
+            return None
+        snapshot = {key: environment[key] for key in _CONTROL_ENV_KEYS if key in environment}
+        if scrub_environment and isinstance(environment, MutableMapping):
+            for key in _CONTROL_ENV_KEYS:
+                environment.pop(key, None)
+        if not all(present):
+            raise ControlProtocolError("invalid_spawn_environment")
+        return cls(
+            snapshot,
+            logs_service=logs_service,
+            runtime_snapshot_id=runtime_snapshot_id,
+            on_report_bug=on_report_bug,
+            on_shutdown=on_shutdown,
+        )
+
+    @property
+    def protocol_handler(self) -> LogsProtocolHandler:
+        return self._handler
+
+    @property
+    def client(self) -> CanvasControlClient:
+        return self._client
+
+    @property
+    def shutdown_requested(self) -> bool:
+        return self._shutdown_requested.is_set()
+
+    def bind_buffer_handler(self, buffer_handler: Any) -> None:
+        """Subscribe to live redacted log records from ``LogsBufferHandler``."""
+        if self._bound_buffer_handler is buffer_handler:
+            return
+        self.unbind_buffer_handler()
+        add_fn = getattr(buffer_handler, "add_record_listener", None)
+        if callable(add_fn):
+            add_fn(self._on_buffer_record)
+            self._bound_buffer_handler = buffer_handler
+
+    def unbind_buffer_handler(self) -> None:
+        """Unsubscribe from any bound ``LogsBufferHandler``."""
+        handler = self._bound_buffer_handler
+        self._bound_buffer_handler = None
+        if handler is None:
+            return
+        remove_fn = getattr(handler, "remove_record_listener", None)
+        if callable(remove_fn):
+            remove_fn(self._on_buffer_record)
+
+    async def start(self) -> None:
+        """Connect and authenticate against the parent shell's loopback broker."""
+        self._loop = asyncio.get_running_loop()
+        await self._client.start()
+
+    async def wait_until_done(self) -> None:
+        """Wait until the shell requests shutdown (after reply drains) or closes the channel."""
+
+        async def _wait_disconnect() -> None:
+            while True:
+                try:
+                    await self._client.wait_disconnected(timeout=30.0)
+                    return
+                except ControlProtocolError as err:
+                    if err.code == "connection_deadline_exceeded":
+                        continue
+                    return
+
+        shutdown_task = asyncio.create_task(self._shutdown_requested.wait())
+        disconnect_task = asyncio.create_task(_wait_disconnect())
+        try:
+            await asyncio.wait(
+                {shutdown_task, disconnect_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            for task in (shutdown_task, disconnect_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(shutdown_task, disconnect_task, return_exceptions=True)
+
+    async def close(self) -> None:
+        """Unbind live log subscription, cancel pending pushes, and close the channel."""
+        self.unbind_buffer_handler()
+        self._loop = None
+        if self._flush_task is not None and not self._flush_task.done():
+            self._flush_task.cancel()
+            await asyncio.gather(self._flush_task, return_exceptions=True)
+        self._flush_task = None
+        self._pending_changed = None
+        await self._client.aclose()
+
+    def publish_record(
+        self,
+        level: str,
+        name: str,
+        message: str,
+        *,
+        sequence: int | None = None,
+    ) -> LogsChangedEvent | None:
+        """Ingest a log record and schedule a coalesced ``logs.changed`` push.
+
+        Safe to call from any thread once :meth:`start` has captured the running loop:
+        off-loop callers marshal both ingestion and push scheduling onto the event loop
+        so ``LogsProtocolHandler`` and ``LogsViewService`` stay strictly single-threaded.
+        """
+        loop = self._loop
+        if loop is not None:
+            if loop.is_closed():
+                return None
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is not loop:
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(
+                        self._ingest_and_schedule, level, name, message, sequence
+                    )
+                return None
+        return self._ingest_and_schedule(level, name, message, sequence)
+
+    def _ingest_and_schedule(
+        self,
+        level: str,
+        name: str,
+        message: str,
+        sequence: int | None,
+    ) -> LogsChangedEvent | None:
+        event = self._handler.ingest_record(level, name, message, sequence=sequence)
+        if event is not None and self._loop is not None and not self._loop.is_closed():
+            self._schedule_coalesced_push(event)
+        return event
+
+    def _on_buffer_record(
+        self, level: str, name: str, message: str, sequence: int
+    ) -> None:
+        self.publish_record(level, name, message, sequence=sequence)
+
+    def _schedule_coalesced_push(self, event: LogsChangedEvent) -> None:
+        if (
+            self._pending_changed is not None
+            and event.revision < self._pending_changed.revision
+        ):
+            return
+        self._pending_changed = event
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = asyncio.create_task(self._flush_pending_changed())
+
+    async def _flush_pending_changed(self) -> None:
+        while self._pending_changed is not None:
+            event = self._pending_changed
+            self._pending_changed = None
+            try:
+                await self._client.send_logs_changed_event(event.to_payload())
+            except ControlProtocolError:
+                return
+
+    async def _handle_control_message(self, message: ControlMessage) -> ControlMessage:
+        if message.message_type == "health.request":
+            return ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "health.response",
+                message.request_id,
+                None,
+                {"status": "ok"},
+            )
+        if message.message_type == "shutdown.request":
+            if self._on_shutdown is not None:
+                with contextlib.suppress(Exception):
+                    self._on_shutdown()
+            # Signal _shutdown_requested only AFTER CanvasControlClient._dispatch
+            # finishes writing & draining shutdown.response (Carbon I5).
+            dispatch_task = asyncio.current_task()
+            if dispatch_task is not None:
+                dispatch_task.add_done_callback(lambda _t: self._shutdown_requested.set())
+            else:
+                self._shutdown_requested.set()
+            return ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "shutdown.response",
+                message.request_id,
+                None,
+                {"status": "shutting_down"},
+            )
+        return await self._handler.handle_message_async(message)
+
+
+@contextlib.asynccontextmanager
+async def suspend_textual_host_for_shell(app: Any) -> AsyncIterator[None]:
+    """Guard Textual suspension while an external shell owns the terminal (ADR-385 Rule 3).
+
+    Enforces the exact visibility and driver-resume invariants:
+    1. Reject drivers that cannot suspend (e.g. served WebDriver) BEFORE toggling
+       ``presentation_hidden``.
+    2. Mark ``presentation_hidden = True`` before holding updates so no unseen
+       receipts, decision clocks, or notices slip through during teardown.
+    3. Hold both ``batch_update()`` and ``suspend()`` while preserving host
+       ``sys.stdout``/``sys.stderr`` redirections (Textual's ``suspend()``
+       redirects to ``sys.__stdout__``/``sys.__stderr__``).
+    4. Catch any body ``BaseException`` (including ``asyncio.CancelledError``)
+       inside the ``ExitStack`` so Textual's non-``try/finally`` ``App.suspend()``
+       always runs ``resume_application_mode()`` before ``batch_update()`` exits
+       and before ``set_presentation_hidden(False)`` runs, then re-raise.
+    """
+    driver = getattr(app, "_driver", None)
+    if driver is not None and not getattr(driver, "can_suspend", True):
+        raise RuntimeError("Textual driver does not support suspend for shell handoff")
+
+    saved_stdout, saved_stderr = sys.stdout, sys.stderr
+    set_hidden = getattr(app, "set_presentation_hidden", None)
+    hidden_entered = False
+    captured: BaseException | None = None
+    try:
+        with contextlib.ExitStack() as stack:
+            if callable(set_hidden):
+                set_hidden(True)
+                hidden_entered = True
+            batch_fn = getattr(app, "batch_update", None)
+            if callable(batch_fn):
+                stack.enter_context(batch_fn())
+            suspend_fn = getattr(app, "suspend", None)
+            if callable(suspend_fn):
+                stack.enter_context(suspend_fn())
+            # Keep quiet-start stream redirections active across App.suspend().
+            stack.enter_context(contextlib.redirect_stdout(saved_stdout))
+            stack.enter_context(contextlib.redirect_stderr(saved_stderr))
+            try:
+                yield
+            except BaseException as exc:
+                # Let ExitStack exit cleanly (None, None, None) so App.suspend()
+                # always executes resume_application_mode() before re-raising.
+                captured = exc
+    finally:
+        if hidden_entered and callable(set_hidden):
+            set_hidden(False)
+    if captured is not None:
+        raise captured
+
+
+def _build_demo_logs_service() -> tuple[LogsViewService, list[tuple[str, str, str]]]:
+    """Build an in-memory profile-free LogsViewService for loopback smoke/integration runs."""
+    records: list[tuple[str, str, str]] = [
+        (
+            "DEBUG",
+            "tldw.host.trace",
+            "2026-12-28 09:00:00 - tldw.host.trace - DEBUG - trace startup detail",
+        ),
+        (
+            "INFO",
+            "tldw.host.boot",
+            "2026-12-28 09:00:01 - tldw.host.boot - INFO - host bridge ready",
+        ),
+        (
+            "WARNING",
+            "tldw.host.sync",
+            "2026-12-28 09:00:02 - tldw.host.sync - WARNING - slow remote response",
+        ),
+        (
+            "ERROR",
+            "tldw.host.auth",
+            "2026-12-28 09:00:03 - tldw.host.auth - ERROR - provider request failed",
+        ),
+    ]
+    persisted: dict[str, Any] = {"last_level_chip": "info", "last_filter": ""}
+
+    def _read_buffer_snapshot() -> tuple[int, tuple[tuple[str, str, str], ...]]:
+        return len(records), tuple(records)
+
+    def _read_all_lines() -> tuple[str, ...]:
+        return tuple(msg for _lvl, _name, msg in records)
+
+    def _read_setting(_section: str, key: str, default: Any = None) -> Any:
+        return persisted.get(key, default)
+
+    def _save_settings(updates: dict[str, Any]) -> None:
+        persisted.update(updates.get("logs", {}))
+
+    service = LogsViewService(
+        read_buffer_snapshot=_read_buffer_snapshot,
+        read_all_lines=_read_all_lines,
+        read_setting=_read_setting,
+        save_settings=_save_settings,
+    )
+    return service, records
+
+
+async def _run_standalone_bridge(
+    *,
+    seed_demo: bool,
+    emit_after_ms: int | None,
+) -> int:
+    """Connect to a parent ``tldw-shell`` broker and serve Logs RPCs until shutdown."""
+    if seed_demo:
+        service, records = _build_demo_logs_service()
+    else:
+        records = []
+        service = LogsViewService(
+            read_buffer_snapshot=lambda: (len(records), tuple(records)),
+            read_all_lines=lambda: tuple(msg for _l, _n, msg in records),
+            read_setting=lambda _s, _k, default=None: default,
+            save_settings=lambda _u: None,
+        )
+
+    snapshot_id = hashlib.sha256(
+        f"logs-shell-host-{os.getpid()}".encode("utf-8")
+    ).hexdigest()
+    bridge = LogsShellHostBridge.from_environment(
+        os.environ,
+        logs_service=service,
+        runtime_snapshot_id=snapshot_id,
+    )
+    if bridge is None:
+        print(
+            "LogsShellHostBridge requires CHATBOOK_CANVAS_CONTROL_* environment variables.",
+            file=sys.stderr,
+        )
+        return 2
+
+    await bridge.start()
+    emitter_task: asyncio.Task[None] | None = None
+    if emit_after_ms is not None and emit_after_ms >= 0:
+
+        async def _emit_later() -> None:
+            await asyncio.sleep(emit_after_ms / 1000.0)
+            new_rec = (
+                "ERROR",
+                "tldw.host.live",
+                "2026-12-28 09:00:10 - tldw.host.live - ERROR - live push event from python host",
+            )
+            records.append(new_rec)
+            bridge.publish_record(*new_rec, sequence=len(records))
+
+        emitter_task = asyncio.create_task(_emit_later())
+
+    try:
+        await bridge.wait_until_done()
+    finally:
+        if emitter_task is not None and not emitter_task.done():
+            emitter_task.cancel()
+            await asyncio.gather(emitter_task, return_exceptions=True)
+        await bridge.close()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m tldw_chatbook.Logs.shell_host_bridge",
+        description="Run the opt-in ADR-385 Logs host bridge for tldw-shell.",
+    )
+    parser.add_argument(
+        "--seed-demo",
+        action="store_true",
+        help="Seed deterministic in-memory sample log records (zero profile I/O).",
+    )
+    parser.add_argument(
+        "--emit-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: emit one live ERROR log record after N milliseconds.",
+    )
+    args = parser.parse_args(argv)
+    try:
+        return asyncio.run(
+            _run_standalone_bridge(
+                seed_demo=bool(args.seed_demo),
+                emit_after_ms=args.emit_after_ms,
+            )
+        )
+    except ControlProtocolError as err:
+        print(f"logs host bridge protocol error: {err.code}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

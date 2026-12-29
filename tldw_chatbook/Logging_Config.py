@@ -13,6 +13,7 @@ import signal
 import sys
 import threading
 import traceback
+from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -470,10 +471,27 @@ class LogsBufferHandler(logging.Handler):
             app._logs_session_buffer = buf
         self._buffer = buf
         self._sequence = buf.sequence
+        self._record_listeners: list[Callable[[str, str, str, int], None]] = []
         app._log_buffer = buf.lines
         app._log_records = buf.records
         app._log_records_lock = buf.lock
         app._log_records_seq = buf.sequence
+
+    def add_record_listener(
+        self, listener: Callable[[str, str, str, int], None]
+    ) -> None:
+        """Register a callback ``(level, name, message, sequence)`` under the buffer lock."""
+        with self.app._log_records_lock:
+            if listener not in self._record_listeners:
+                self._record_listeners.append(listener)
+
+    def remove_record_listener(
+        self, listener: Callable[[str, str, str, int], None]
+    ) -> None:
+        """Unregister a previously registered record listener under the buffer lock."""
+        with self.app._log_records_lock:
+            if listener in self._record_listeners:
+                self._record_listeners.remove(listener)
 
     def snapshot_report_tail(
         self, limit: int = 500
@@ -517,6 +535,13 @@ class LogsBufferHandler(logging.Handler):
 
     def _display(self, level: str, name: str, message: str, sequence: int) -> None:
         app = self.app
+        with app._log_records_lock:
+            listeners = tuple(self._record_listeners)
+        for listener in listeners:
+            try:
+                listener(level, name, message, sequence)
+            except Exception:
+                pass
 
         # Preferred live path: the Logs screen's LogsWindow applies the user's
         # active filters as records arrive.
