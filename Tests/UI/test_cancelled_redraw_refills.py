@@ -581,7 +581,9 @@ async def test_saving_the_open_character_twice_keeps_the_preview_chat(
             {"role": "assistant", "content": "hello"},
         ]
         await screen.preview.restore_conversation(
-            greeting="", history=turns, seeded_for=opened  # The card has none.
+            greeting="",
+            history=turns,
+            seeded_for=opened,  # The card has none.
         )
         await settle(pilot)
         transcript = screen.query_one("#personas-preview-transcript")
