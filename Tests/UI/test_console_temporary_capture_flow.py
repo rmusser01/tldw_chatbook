@@ -241,6 +241,69 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         )
 
 
+@pytest.mark.parametrize("draft", ["Held question", "see @missing.txt"])
+async def test_save_and_send_works_with_a_note_under_the_held_question(
+    monkeypatch, draft
+):
+    """TASK-58463: a file note or a command's answer can follow the held question."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-save-send-note-{len(draft)}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, draft)
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        save = case.console.query_one("#console-trace-save-send", Button)
+        assert await _until(lambda: save.display and not save.disabled, 10)
+        if "@" not in draft:  # an "@" draft brings its own note
+            store.append_message(
+                session_id, role=ConsoleMessageRole.SYSTEM, content="Command answer"
+            )
+        question, note = store.messages_for_session(session_id)
+        assert (question.content, note.role) == (draft, ConsoleMessageRole.SYSTEM)
+
+        save.press()
+
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        assert len(case.provider_calls) == 1
+        saved_question = store.get_message(question.id).persisted_message_id
+        reply = store.messages_for_session(session_id)[-1]
+        assert saved_question and reply.persisted_message_id
+        row = store.persistence.db.get_message_by_id(reply.persisted_message_id)
+        assert row["parent_message_id"] == saved_question
+        assert store.get_message(note.id).persisted_message_id is None
+
+
+async def test_save_and_send_waits_while_its_question_is_not_shown(monkeypatch):
+    """TASK-58463: off the shown path, the question would miss from its request."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-send-rewound", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        preparation = store.preparation_for_session(session_id)
+        store.set_active_leaf(session_id, None)  # as /rewind to it does
+
+        result = await case.controller.save_and_send(preparation.preparation_id)
+
+        assert not result.accepted
+        assert store.session_is_ephemeral(session_id)
+        assert _paused_for_capture(case, session_id)
+        assert case.provider_calls == []
+        store.set_active_leaf(session_id, held.id)
+        save = case.console.query_one("#console-trace-save-send", Button)
+        assert await _until(lambda: save.display and not save.disabled, 10)
+        save.press()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+
+
 @pytest.mark.parametrize("choice", ["save-send", "send-without", "cancel"])
 async def test_the_held_question_is_answered_after_a_plain_save(monkeypatch, choice):
     """Save chat leaves out a question held on its card; the card still works."""

@@ -7903,14 +7903,15 @@ class ConsoleChatController:
             or preparation.pause_kind
             is not ConsolePreparationPauseKind.TEMPORARY_CAPTURE
             or not preparation.ephemeral
-            or not preparation.transient_user_message_id
+            # Off the shown path (a swipe, /rewind), the request would lack it.
+            or preparation.transient_user_message_id
+            not in self.store.active_path_message_ids(preparation.session_id)
         ):
             return self._prepared_action_refusal(preparation)
         try:
             await self._run_durable_db_call(
                 self.store.promote_ephemeral_session,
                 preparation.session_id,
-                preparation.transient_user_message_id,
             )
         except Exception:
             return self._prepared_action_refusal(
