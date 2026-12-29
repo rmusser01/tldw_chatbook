@@ -56,6 +56,7 @@ def warm_up_image_protocol() -> bool:
     # package, which never loads textual_image.renderable where the
     # protocol is chosen, so routing the whole thing through it would
     # silently reinstate the bug this function exists to fix.
+    from . import optional_deps
     from .optional_deps import check_dependency
 
     shell_hidden = os.environ.get("CHATBOOK_SHELL_START_HIDDEN") == "1"
@@ -63,40 +64,33 @@ def warm_up_image_protocol() -> bool:
     if shell_hidden or shell_term_answered:
         from .shell_quiet_start import seed_textual_image_capabilities
 
-        if shell_term_answered:
-            seeded, seed_reason = seed_textual_image_capabilities()
-            if not seeded:
-                if seed_reason == "missing_dependency":
-                    logger.debug(
-                        "textual_image not installed; images use mosaic/pixels rendering."
-                    )
-                    log_counter(
-                        "terminal_utils_image_protocol_warmup",
-                        labels={"result": "missing_dependency"},
-                    )
-                    return False
-                if shell_hidden:
-                    logger.warning(
-                        "Skipping textual_image protocol warm-up while hidden under shell "
-                        "(seed_reason={}); falling back to mosaic/pixels rendering.",
-                        seed_reason,
-                    )
-                    log_counter(
-                        "terminal_utils_image_protocol_warmup",
-                        labels={"result": "skipped_hidden_unseeded"},
-                    )
-                    return False
-        elif shell_hidden:
-            # ADR-385 Q8: never send a terminal escape query while the parent
-            # shell owns the terminal if the shell did not pass probed answers.
-            logger.debug(
-                "Skipping textual_image terminal query while hidden without shell capabilities."
-            )
-            log_counter(
-                "terminal_utils_image_protocol_warmup",
-                labels={"result": "skipped_hidden_unseeded"},
-            )
-            return False
+        seeded, seed_reason = seed_textual_image_capabilities(
+            fallback_when_missing=shell_hidden
+        )
+        if not seeded:
+            if seed_reason == "missing_dependency":
+                logger.debug(
+                    "textual_image not installed; images use mosaic/pixels rendering."
+                )
+                log_counter(
+                    "terminal_utils_image_protocol_warmup",
+                    labels={"result": "missing_dependency"},
+                )
+                return False
+            if shell_hidden:
+                # Neutralize lazy check_dependency("textual_image") callers so no
+                # later import can query the shell's terminal while hidden (Carbon C1).
+                optional_deps.DEPENDENCIES_AVAILABLE["textual_image"] = False
+                logger.warning(
+                    "Skipping textual_image protocol warm-up while hidden under shell "
+                    "(seed_reason={}); falling back to mosaic/pixels rendering.",
+                    seed_reason,
+                )
+                log_counter(
+                    "terminal_utils_image_protocol_warmup",
+                    labels={"result": "skipped_hidden_unseeded"},
+                )
+                return False
 
     try:
         if not check_dependency("textual_image"):

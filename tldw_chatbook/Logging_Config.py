@@ -1110,9 +1110,22 @@ def configure_application_logging(app_instance):
             if quiet_startup
             else initial_log_level
         )
-        console_formatter = logging.Formatter(
-            "%(asctime)s [%(levelname)-8s] %(name)s:%(lineno)d - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
+        _stderr_to_disk = (
+            "tldw_chatbook.Utils.shell_quiet_start" in sys.modules
+            and sys.modules[
+                "tldw_chatbook.Utils.shell_quiet_start"
+            ].is_stderr_redirected_to_start_log()
+        )
+        console_formatter: logging.Formatter = (
+            RedactingFileFormatter(
+                "%(asctime)s [%(levelname)-8s] %(name)s:%(lineno)d - %(message)s",
+                datefmt="%Y-%m-%d %H:%M:%S",
+            )
+            if _stderr_to_disk
+            else logging.Formatter(
+                "%(asctime)s [%(levelname)-8s] %(name)s:%(lineno)d - %(message)s",
+                datefmt="%Y-%m-%d %H:%M:%S",
+            )
         )
         textual_console_handler.setFormatter(console_formatter)
         root_logger.addHandler(textual_console_handler)

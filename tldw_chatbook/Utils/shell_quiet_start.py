@@ -15,12 +15,14 @@ from __future__ import annotations
 import _thread
 import contextlib
 import ctypes
+import io
 import os
 import signal
+import stat
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, TextIO
 
@@ -32,6 +34,7 @@ ENV_TERM_SIXEL = "CHATBOOK_SHELL_TERM_SIXEL"
 ENV_TERM_TGP = "CHATBOOK_SHELL_TERM_TGP"
 ENV_TERM_CELL = "CHATBOOK_SHELL_TERM_CELL"
 ENV_TERM_SIZE = "CHATBOOK_SHELL_TERM_SIZE"
+ENV_TERM_START_MODES = "CHATBOOK_SHELL_TERM_START_MODES"
 ENV_SHELL_PID = "CHATBOOK_SHELL_PID"
 ENV_SHELL_LOSS_EXIT_S = "CHATBOOK_SHELL_LOSS_EXIT_S"
 
@@ -85,10 +88,13 @@ class QuietStartState:
     start_hidden: bool = False
     log_path: str | None = None
     log_stream: TextIO | None = None
+    log_is_devnull: bool = False
+    log_open_error: str | None = None
     original_stdout: TextIO | None = None
     original_stderr: TextIO | None = None
     console_stream: HeldConsoleStream | None = None
     shell_pid: int | None = None
+    start_console_modes: tuple[int, int] | None = None
     watch_thread: threading.Thread | None = None
 
 
@@ -98,7 +104,8 @@ class HeldConsoleStream:
     Libraries such as ``textual_image`` write Kitty graphics escape sequences
     directly to ``sys.__stdout__`` outside Textual's driver. While the shell
     owns the terminal (``hidden=True``), those writes are held in order up to
-    ``_MAX_HELD_CONSOLE_CHARS`` and flushed only when Textual shows its screen.
+    ``_MAX_HELD_CONSOLE_CHARS`` (latching overflow so later chunks cannot tear
+    an escape sequence) and flushed atomically when Textual shows its screen.
     Writes from the registered ``driver_thread`` or while visible pass through.
     """
 
@@ -109,6 +116,7 @@ class HeldConsoleStream:
         self.hidden: bool = True
         self.driver_thread: int | None = None
         self._held: list[str] = []
+        self._overflowed: bool = False
         self.held_chars: int = 0
         self.held_writes: int = 0
         self.dropped_chars: int = 0
@@ -120,17 +128,28 @@ class HeldConsoleStream:
         """Underlying unwrapped console stream."""
         return self._real
 
+    def _write_locked(self, data: str) -> int:
+        if not self.hidden or threading.get_ident() == self.driver_thread:
+            return self._real.write(data)
+        self.held_writes += 1
+        if self._overflowed or self.held_chars + len(data) > self._max_chars:
+            # Latch overflow until next show so partial trailing escape chunks
+            # cannot form torn/unterminated APC sequences.
+            self._overflowed = True
+            self.dropped_chars += len(data)
+        else:
+            self._held.append(data)
+            self.held_chars += len(data)
+        return len(data)
+
     def write(self, data: str) -> int:
         with self._lock:
-            if not self.hidden or threading.get_ident() == self.driver_thread:
-                return self._real.write(data)
-            self.held_writes += 1
-            if self.held_chars + len(data) > self._max_chars:
-                self.dropped_chars += len(data)
-            else:
-                self._held.append(data)
-                self.held_chars += len(data)
-            return len(data)
+            return self._write_locked(data)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        with self._lock:
+            for line in lines:
+                self._write_locked(line)
 
     def flush(self) -> None:
         with self._lock:
@@ -142,11 +161,33 @@ class HeldConsoleStream:
         with self._lock:
             held = self._held
             self._held = []
+            self._overflowed = False
             self.released_writes += len(held)
             self.released_chars += self.held_chars
             self.held_chars = 0
             self.hidden = False
             return held
+
+    def release_and_flush_for_show(self) -> int:
+        """Atomically flush all held chunks to the real stream and mark visible.
+
+        Call after Textual switches to its alternate screen so no concurrent
+        write can race ahead of held chunks.
+        """
+        with self._lock:
+            held = self._held
+            self._held = []
+            self._overflowed = False
+            count = len(held)
+            self.released_writes += count
+            self.released_chars += self.held_chars
+            self.held_chars = 0
+            if held:
+                for chunk in held:
+                    self._real.write(chunk)
+                self._real.flush()
+            self.hidden = False
+            return count
 
     def flush_held_to_real(self, chunks: list[str]) -> None:
         """Write previously drained chunks to the real console stream."""
@@ -178,11 +219,14 @@ _APP_WATCH_HANDOFF = threading.Event()
 _PRE_SHOW_HANDOFF: PreShowTerminalHandoff | None = None
 _PRE_SHOW_DEPTH = 0
 _RECOVERY_RESTART_HANDLER: Callable[[Any], None] | None = None
+_WIN32_KERNEL32: Any = None
 
 
 def is_shell_start_requested(env: Mapping[str, str] | None = None) -> bool:
     """Return True if any shell quiet-start environment signal is present."""
     source = os.environ if env is None else env
+    if (source.get("CHATBOOK_SERVED_CHILD") or "").strip() == "1":
+        return False
     return (
         source.get(ENV_START_HIDDEN) == "1"
         or bool((source.get(ENV_START_LOG) or "").strip())
@@ -191,11 +235,18 @@ def is_shell_start_requested(env: Mapping[str, str] | None = None) -> bool:
 
 
 def is_shell_managed(env: Mapping[str, str] | None = None) -> bool:
-    """Return True when the process is running under a parent ratatui shell."""
+    """Return True when the process is running under a parent ratatui shell.
+
+    Explicitly excludes ``textual-serve`` web children (``CHATBOOK_SERVED_CHILD=1``)
+    and never keys on ``CHATBOOK_CANVAS_CONTROL_PORT`` alone because served mode
+    reuses that transport without a ratatui parent shell (ADR-385 Rules 3 & 8).
+    """
     source = os.environ if env is None else env
-    return is_shell_start_requested(source) or bool(
-        (source.get("CHATBOOK_CANVAS_CONTROL_PORT") or "").strip()
-    )
+    if (source.get("CHATBOOK_SERVED_CHILD") or "").strip() == "1":
+        return False
+    with _STATE_LOCK:
+        active = _STATE.active
+    return active or is_shell_start_requested(source)
 
 
 def parse_shell_pid(env: Mapping[str, str] | None = None) -> int | None:
@@ -236,6 +287,18 @@ def parse_shell_term_size(env: Mapping[str, str] | None = None) -> tuple[int, in
     return (cols, rows)
 
 
+def parse_shell_start_console_modes(
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, int] | None:
+    """Parse ``CHATBOOK_SHELL_TERM_START_MODES`` (``IN_MODE,OUT_MODE``) for Windows restore."""
+    source = os.environ if env is None else env
+    raw = (source.get(ENV_TERM_START_MODES) or "").strip()
+    in_s, sep, out_s = raw.partition(",")
+    if not sep or not in_s.strip().isdigit() or not out_s.strip().isdigit():
+        return None
+    return (int(in_s.strip()), int(out_s.strip()))
+
+
 def parse_shell_image_capabilities(
     env: Mapping[str, str] | None = None,
 ) -> ShellTerminalImageCapabilities | None:
@@ -264,38 +327,109 @@ def parse_shell_image_capabilities(
 
 
 def _open_owner_only_append(path: str) -> TextIO:
-    """Open ``path`` for UTF-8 line-buffered append with mode ``0o600`` on POSIX."""
+    """Open ``path`` for UTF-8 line-buffered append with strict owner-only guards.
+
+    Rejects NUL bytes, symlinks (``O_NOFOLLOW``), FIFOs/non-regular files,
+    hard-linked files (``st_nlink > 1``), and foreign-owned files, and tightens
+    pre-existing file permissions to ``0o600`` on POSIX (ADR-029).
+    """
     if "\x00" in path:
         raise ValueError("NUL byte in CHATBOOK_SHELL_START_LOG path")
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
+    for attr in ("O_CLOEXEC", "O_NOFOLLOW", "O_NONBLOCK", "O_NOCTTY"):
+        flag = getattr(os, attr, 0)
+        if flag:
+            flags |= flag
     fd = os.open(path, flags, 0o600)
-    return os.fdopen(fd, "a", encoding="utf-8", errors="replace", buffering=1)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("CHATBOOK_SHELL_START_LOG must be a regular file")
+        if hasattr(os, "geteuid"):
+            if st.st_uid != os.geteuid():
+                raise PermissionError("CHATBOOK_SHELL_START_LOG is not owned by current user")
+            if st.st_nlink != 1:
+                raise PermissionError("CHATBOOK_SHELL_START_LOG must not be hard-linked")
+            if stat.S_IMODE(st.st_mode) != 0o600 and hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "a", encoding="utf-8", errors="replace", buffering=1, newline="\n")
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
 
 
-def _is_parent_shell_alive(shell_pid: int, *, initial_ppid: int | None = None) -> bool:
+def _get_win32_kernel32() -> Any:
+    """Return a private typed ``kernel32`` WinDLL with 64-bit-safe HANDLE signatures."""
+    global _WIN32_KERNEL32
+    if _WIN32_KERNEL32 is not None:
+        return _WIN32_KERNEL32
+    win_dll_cls = getattr(ctypes, "WinDLL", None)
+    if win_dll_cls is None:
+        return None
+    from ctypes import wintypes
+
+    k32 = win_dll_cls("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+    k32.GetStdHandle.argtypes = [wintypes.DWORD]
+    k32.GetStdHandle.restype = wintypes.HANDLE
+    k32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.SetConsoleMode.restype = wintypes.BOOL
+    _WIN32_KERNEL32 = k32
+    return k32
+
+
+def _is_posix_zombie(pid: int) -> bool:
+    """On Linux, return True if ``/proc/<pid>/stat`` reports state ``Z`` (zombie)."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as fh:
+            data = fh.read()
+        rparen = data.rfind(")")
+        if rparen == -1:
+            return False
+        fields = data[rparen + 2 :].split()
+        return bool(fields) and fields[0] == "Z"
+    except OSError:
+        return False
+
+
+def _is_parent_shell_alive(
+    shell_pid: int,
+    *,
+    initial_ppid: int | None = None,
+    win32_kernel32: Any = None,
+) -> bool:
     """Return True if ``shell_pid`` still exists as our live parent/process."""
     if shell_pid <= 0:
         return False
-    if sys.platform == "win32":
-        kernel32 = getattr(ctypes, "windll", None)
-        if kernel32 is None:
+    if sys.platform == "win32" or win32_kernel32 is not None:
+        k32 = win32_kernel32 if win32_kernel32 is not None else _get_win32_kernel32()
+        if k32 is None:
             return True
         synchronize = 0x00100000
-        handle = kernel32.kernel32.OpenProcess(synchronize, False, int(shell_pid))
+        handle = k32.OpenProcess(synchronize, False, int(shell_pid))
         if not handle:
             return False
         try:
-            wait_result = kernel32.kernel32.WaitForSingleObject(handle, 0)
+            wait_result = k32.WaitForSingleObject(handle, 0)
             # WAIT_TIMEOUT (0x102) => still running; WAIT_OBJECT_0 (0) => exited.
             return wait_result == 0x00000102
         finally:
-            kernel32.kernel32.CloseHandle(handle)
+            k32.CloseHandle(handle)
 
-    # POSIX: if our parent PID was shell_pid and changed (reparented to PID 1 / subreaper),
-    # the shell has already exited even if the OS immediately recycled the PID.
-    if initial_ppid is not None and initial_ppid == shell_pid and os.getppid() != shell_pid:
+    # POSIX: detect reparenting to PID 1 / subreaper even if PID was recycled or
+    # parent exited just before initial_ppid was sampled.
+    current_ppid = os.getppid()
+    if initial_ppid is not None and initial_ppid == shell_pid and current_ppid != shell_pid:
+        return False
+    if current_ppid == 1 and shell_pid != 1:
         return False
     try:
         os.kill(shell_pid, 0)
@@ -305,23 +439,71 @@ def _is_parent_shell_alive(shell_pid: int, *, initial_ppid: int | None = None) -
         return True
     except OSError:
         return False
+    if _is_posix_zombie(shell_pid):
+        return False
     return True
 
 
+def _restore_windows_console_modes(modes: tuple[int, int]) -> bool:
+    """Restore saved Win32 input/output console modes (ADR-385 Rules 2 & 3)."""
+    k32 = _get_win32_kernel32()
+    if k32 is None:
+        return False
+    in_mode, out_mode = modes
+    ok = True
+    for std_id, mode in ((-10 & 0xFFFFFFFF, in_mode), (-11 & 0xFFFFFFFF, out_mode)):
+        handle = k32.GetStdHandle(std_id)
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            ok = False
+            continue
+        if not k32.SetConsoleMode(handle, mode):
+            ok = False
+    return ok
+
+
 def restore_terminal_modes_safely(stream: TextIO | None = None) -> bool:
-    """Best-effort terminal mode reset that never blocks on background SIGTTOU."""
+    """Best-effort terminal mode reset that never hangs on background ``SIGTTOU``.
+
+    Uses per-thread ``signal.pthread_sigmask`` on POSIX so it is safe to call from
+    background watchdog threads, and restores shell-supplied Windows console modes
+    when ``CHATBOOK_SHELL_TERM_START_MODES`` was provided (ADR-385 Rule 2).
+    """
+    with _STATE_LOCK:
+        start_modes = _STATE.start_console_modes
+
+    if sys.platform == "win32" and start_modes is not None:
+        with contextlib.suppress(Exception):
+            _restore_windows_console_modes(start_modes)
+
     target = stream
     if target is None:
-        raw = sys.__stdout__
-        target = raw.real_stream if isinstance(raw, HeldConsoleStream) else raw
+        candidates: list[Any] = [sys.__stdout__, sys.__stderr__]
+        for candidate in candidates:
+            raw = (
+                candidate.real_stream
+                if isinstance(candidate, HeldConsoleStream)
+                else candidate
+            )
+            if raw is None:
+                continue
+            try:
+                if raw.isatty():
+                    target = raw
+                    break
+            except Exception:  # noqa: BLE001 -- fall back to first non-None candidate
+                continue
+        if target is None:
+            raw0 = sys.__stdout__
+            target = raw0.real_stream if isinstance(raw0, HeldConsoleStream) else raw0
     if target is None:
         return False
 
-    prev_sigttou = None
-    has_sigttou = hasattr(signal, "SIGTTOU")
-    if has_sigttou and threading.current_thread() is threading.main_thread():
+    has_pthread_sigmask = hasattr(signal, "pthread_sigmask") and hasattr(signal, "SIGTTOU")
+    blocked_sigttou = False
+    if has_pthread_sigmask:
         with contextlib.suppress(OSError, ValueError):
-            prev_sigttou = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+            blocked_sigttou = True
     try:
         target.write(MODE_RESET)
         target.flush()
@@ -329,9 +511,9 @@ def restore_terminal_modes_safely(stream: TextIO | None = None) -> bool:
     except Exception:  # noqa: BLE001 -- best-effort terminal cleanup on shell loss
         return False
     finally:
-        if prev_sigttou is not None and has_sigttou:
+        if blocked_sigttou:
             with contextlib.suppress(OSError, ValueError):
-                signal.signal(signal.SIGTTOU, prev_sigttou)
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTTOU})
 
 
 def _watch_shell_from_start(
@@ -390,8 +572,9 @@ def activate_quiet_start(
     """Activate ADR-385 Rule 2 quiet start idempotently if shell env vars are set.
 
     - Redirects ``sys.stdout`` and ``sys.stderr`` to ``CHATBOOK_SHELL_START_LOG``
-      (owner-only ``0o600`` on POSIX), keeping ``sys.__stdout__``/``sys.__stderr__``
-      pointing at the real terminal for Textual on first show.
+      (owner-only ``0o600`` regular file on POSIX), or to ``os.devnull`` when
+      ``CHATBOOK_SHELL_START_HIDDEN=1`` has no log path or log open fails, so
+      nothing can ever write to the parent shell's terminal before first show.
     - Wraps ``sys.__stdout__`` in :class:`HeldConsoleStream` when
       ``CHATBOOK_SHELL_START_HIDDEN=1``.
     - Starts the early parent-shell watchdog daemon when ``CHATBOOK_SHELL_PID``
@@ -411,13 +594,27 @@ def activate_quiet_start(
         _STATE.original_stdout = sys.stdout
         _STATE.original_stderr = sys.stderr
         _STATE.start_hidden = start_hidden
+        _STATE.start_console_modes = parse_shell_start_console_modes(source)
 
+        redirect_stream: TextIO | None = None
         if log_path:
-            stream = _open_owner_only_append(log_path)
-            _STATE.log_path = log_path
-            _STATE.log_stream = stream
-            sys.stdout = stream
-            sys.stderr = stream
+            try:
+                redirect_stream = _open_owner_only_append(log_path)
+                _STATE.log_path = log_path
+                _STATE.log_is_devnull = False
+                _STATE.log_open_error = None
+            except Exception as exc:  # noqa: BLE001 -- fail-quiet to devnull when hidden
+                _STATE.log_open_error = type(exc).__name__
+                if not start_hidden:
+                    raise
+        if redirect_stream is None and start_hidden:
+            redirect_stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+            _STATE.log_is_devnull = True
+
+        if redirect_stream is not None:
+            _STATE.log_stream = redirect_stream
+            sys.stdout = redirect_stream
+            sys.stderr = redirect_stream
 
         if start_hidden and sys.__stdout__ is not None:
             if isinstance(sys.__stdout__, HeldConsoleStream):
@@ -455,22 +652,48 @@ def get_quiet_start_state() -> QuietStartState:
         return _STATE
 
 
+def is_stderr_redirected_to_start_log() -> bool:
+    """Return True when quiet start redirected ``sys.stderr`` to a disk start log."""
+    with _STATE_LOCK:
+        return (
+            _STATE.active
+            and _STATE.log_stream is not None
+            and not _STATE.log_is_devnull
+            and sys.stderr is _STATE.log_stream
+        )
+
+
 def seed_textual_image_capabilities(
     env: Mapping[str, str] | None = None,
+    *,
+    fallback_when_missing: bool = False,
 ) -> tuple[bool, str]:
-    """Seed ``textual_image._terminal`` from shell-probed capabilities (ADR-385 Q8).
+    """Seed ``textual_image`` from shell-probed capabilities (ADR-385 Q8).
 
-    Must run BEFORE ``textual_image.widget`` or ``textual_image.renderable`` is
-    imported so ``textual_image`` never writes an escape query to the terminal
-    or blocks reading stdin while the parent shell owns the terminal.
+    Supports both ``textual-image 0.9+`` (``_terminal.probe_terminal._result``)
+    and ``textual-image 0.6–0.8`` (``_terminal.get_cell_size._result`` + non-TTY
+    ``textual_image.renderable`` import followed by explicit ``renderable.Image``
+    selection). Must run BEFORE ``textual_image.widget`` is imported so no escape
+    query or stdin capture ever touches the shell's terminal.
 
     Returns:
-        ``(True, "seeded")`` on success, else ``(False, reason)`` where reason is
-        one of ``"not_provided"``, ``"missing_dependency"``, or ``"unsupported_seam"``.
+        ``(True, "seeded" | "seeded_v08")`` on success, else ``(False, reason)``
+        where reason is ``"not_provided"``, ``"missing_dependency"``, or
+        ``"unsupported_seam"``.
     """
     caps = parse_shell_image_capabilities(env)
     if caps is None:
-        return False, "not_provided"
+        if not fallback_when_missing:
+            return False, "not_provided"
+        caps = ShellTerminalImageCapabilities(
+            terminal_answered=False,
+            sixel=False,
+            tgp=False,
+            cell_width=10,
+            cell_height=20,
+            cell_from_terminal=False,
+        )
+
     try:
         from textual_image import _terminal  # type: ignore[import-not-found]
     except ImportError:
@@ -479,16 +702,44 @@ def seed_textual_image_capabilities(
     cell_cls = getattr(_terminal, "CellSize", None)
     caps_cls = getattr(_terminal, "TerminalCapabilities", None)
     probe_fn = getattr(_terminal, "probe_terminal", None)
-    if not (callable(cell_cls) and callable(caps_cls) and probe_fn is not None):
-        return False, "unsupported_seam"
+    if callable(cell_cls) and callable(caps_cls) and probe_fn is not None:
+        try:
+            cell = cell_cls(caps.cell_width, caps.cell_height)
+            answer = caps_cls(cell, sixel=caps.sixel, tgp=caps.tgp)
+            probe_fn._result = answer  # type: ignore[attr-defined]
+            return True, "seeded"
+        except Exception:  # noqa: BLE001 -- fail-safe if upstream changes private signature
+            return False, "unsupported_seam"
 
-    try:
-        cell = cell_cls(caps.cell_width, caps.cell_height)
-        answer = caps_cls(cell, sixel=caps.sixel, tgp=caps.tgp)
-        probe_fn._result = answer  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001 -- fail-safe if upstream changes private signature
-        return False, "unsupported_seam"
-    return True, "seeded"
+    # textual-image 0.6.x–0.8.x seam: seed get_cell_size._result and import
+    # textual_image.renderable with sys.__stdout__ temporarily non-TTY so neither
+    # sixel.query_terminal_support() nor tgp.query_terminal_support() runs.
+    get_cell_size_fn = getattr(_terminal, "get_cell_size", None)
+    if callable(cell_cls) and callable(get_cell_size_fn):
+        try:
+            get_cell_size_fn._result = cell_cls(caps.cell_width, caps.cell_height)  # type: ignore[attr-defined]
+            saved_dunder_stdout = sys.__stdout__
+            setattr(sys, "__stdout__", io.StringIO())
+            try:
+                import importlib
+
+                renderable = importlib.import_module("textual_image.renderable")
+            finally:
+                setattr(sys, "__stdout__", saved_dunder_stdout)
+
+            if caps.sixel and hasattr(renderable, "SixelImage"):
+                setattr(renderable, "Image", getattr(renderable, "SixelImage"))
+            elif caps.tgp and hasattr(renderable, "TGPImage"):
+                setattr(renderable, "Image", getattr(renderable, "TGPImage"))
+            elif hasattr(renderable, "HalfcellImage"):
+                setattr(renderable, "Image", getattr(renderable, "HalfcellImage"))
+            else:
+                return False, "unsupported_seam"
+            return True, "seeded_v08"
+        except Exception:  # noqa: BLE001 -- fail-safe if upstream changes private signature
+            return False, "unsupported_seam"
+
+    return False, "unsupported_seam"
 
 
 def register_pre_show_terminal_handoff(
@@ -509,23 +760,26 @@ def request_pre_show_terminal(reason: str) -> Iterator[None]:
     Outside shell mode (when neither quiet start nor a handoff handler is active),
     this context manager is a zero-overhead no-op.
 
-    Under shell mode:
-    1. Calls ``handoff.acquire(reason)`` (if registered) so the shell yields the
-       terminal.
-    2. Restores ``sys.stdout`` / ``sys.stderr`` to the real console streams and
-       unhides ``HeldConsoleStream`` so ``getpass`` / prompts / ``RecoveryApp``
-       talk directly to the user's terminal without exposing credentials to the shell.
-    3. Re-engages quiet-start redirection and calls ``handoff.release(reason)`` in
-       ``finally`` (even on ``KeyboardInterrupt`` or exception).
+    Under hidden shell mode (``start_hidden=True``), FAILS CLOSED with
+    ``RuntimeError("pre_show_terminal_handoff_unavailable")`` if no
+    :class:`PreShowTerminalHandoff` has been registered, so the host can never
+    race the parent ratatui shell for stdin or leak master-password keystrokes
+    (ADR-385 Rules 1–3).
     """
     global _PRE_SHOW_DEPTH
     with _STATE_LOCK:
         handoff = _PRE_SHOW_HANDOFF
         active = _STATE.active
+        start_hidden = _STATE.start_hidden
         if not active and handoff is None:
             noop = True
+            fail_closed = False
+        elif start_hidden and handoff is None:
+            noop = False
+            fail_closed = True
         else:
             noop = False
+            fail_closed = False
             nested = _PRE_SHOW_DEPTH > 0
             _PRE_SHOW_DEPTH += 1
             saved_stdout = sys.stdout
@@ -542,6 +796,8 @@ def request_pre_show_terminal(reason: str) -> Iterator[None]:
     if noop:
         yield
         return
+    if fail_closed:
+        raise RuntimeError("pre_show_terminal_handoff_unavailable")
 
     acquired = False
     toggled_console = False
@@ -565,6 +821,10 @@ def request_pre_show_terminal(reason: str) -> Iterator[None]:
             closing_outer = _PRE_SHOW_DEPTH == 0
         if closing_outer:
             if active and _STATE.log_stream is not None:
+                for stream in (real_stdout, real_stderr):
+                    if stream is not None:
+                        with contextlib.suppress(Exception):
+                            stream.flush()
                 sys.stdout = saved_stdout
                 sys.stderr = saved_stderr
             if toggled_console and console_stream is not None:
@@ -587,15 +847,20 @@ def register_shell_recovery_restart_handler(
 def dispatch_shell_recovery_restart(request: Any) -> bool:
     """Hand a validated ``RecoveryRestart`` to the parent shell if a handler is active.
 
+    Raises:
+        RuntimeError: When running under a parent shell (``is_shell_managed()``)
+            with no registered restart handler, failing closed rather than
+            spawning an unmanaged recovery TUI onto terminal fds ``0/1/2``.
+
     Returns:
         True when the shell handler accepted the restart request (caller should
-        exit with ``EXIT_RECOVERY_RESTART_REQUESTED`` so the shell launches the
-        fresh recovery process as its own child); False when no shell handler is
-        registered.
+        exit with ``EXIT_RECOVERY_RESTART_REQUESTED``); False outside shell mode.
     """
     with _STATE_LOCK:
         handler = _RECOVERY_RESTART_HANDLER
     if handler is None:
+        if is_shell_managed():
+            raise RuntimeError("shell_recovery_restart_handler_unavailable")
         return False
     handler(request)
     return True
@@ -619,10 +884,13 @@ def _reset_quiet_start_for_tests() -> None:
         _STATE.start_hidden = False
         _STATE.log_path = None
         _STATE.log_stream = None
+        _STATE.log_is_devnull = False
+        _STATE.log_open_error = None
         _STATE.original_stdout = None
         _STATE.original_stderr = None
         _STATE.console_stream = None
         _STATE.shell_pid = None
+        _STATE.start_console_modes = None
         _STATE.watch_thread = None
         _PRE_SHOW_HANDOFF = None
         _PRE_SHOW_DEPTH = 0

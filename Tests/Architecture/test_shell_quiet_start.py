@@ -32,6 +32,7 @@ def _clean_quiet_start_state():
 @pytest.mark.unit
 def test_quiet_start_is_zero_import_noop_outside_shell_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     """Outside shell mode, quiet_startup_stderr must not import shell_quiet_start."""
+    repo_root = Path(__file__).resolve().parents[2]
     probe = """
 import os, sys
 for k in list(os.environ):
@@ -41,8 +42,12 @@ from tldw_chatbook.Utils.startup_logging import quiet_startup_stderr
 quiet_startup_stderr()
 assert "tldw_chatbook.Utils.shell_quiet_start" not in sys.modules
 """
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo_root)
     proc = subprocess.run(
         [sys.executable, "-c", probe],
+        cwd=str(repo_root),
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -107,16 +112,24 @@ def test_quiet_start_redirects_streams_owner_only_and_holds_console_writes(
 
 
 @pytest.mark.unit
-def test_held_console_stream_enforces_byte_cap() -> None:
-    """HeldConsoleStream drops excess bytes past max_chars instead of growing unboundedly."""
+def test_held_console_stream_enforces_byte_cap_writelines_and_atomic_release() -> None:
+    """HeldConsoleStream intercepts writelines, latches overflow to prevent torn escapes, and flushes atomically."""
     real = io.StringIO()
     stream = qs.HeldConsoleStream(real, max_chars=8)
     assert stream.write("12345") == 5
+    # Exceeds cap -> latches overflow; even a smaller subsequent write is dropped until show.
     assert stream.write("67890") == 5
+    stream.writelines(["ab", "cd"])
     assert stream.held_chars == 5
-    assert stream.dropped_chars == 5
-    held = stream.release_for_show()
-    assert held == ["12345"]
+    assert stream.dropped_chars == 9
+    assert real.getvalue() == ""
+
+    flushed_count = stream.release_and_flush_for_show()
+    assert flushed_count == 1
+    assert real.getvalue() == "12345"
+    assert stream.hidden is False
+    stream.writelines(["X", "Y"])
+    assert real.getvalue() == "12345XY"
 
 
 @pytest.mark.unit
@@ -211,18 +224,105 @@ def test_warm_up_image_protocol_seeds_textual_image_without_terminal_query(
 
 
 @pytest.mark.unit
-def test_warm_up_image_protocol_skips_query_when_hidden_and_unseeded(
+def test_warm_up_image_protocol_seeds_real_installed_textual_image_without_query() -> None:
+    """Carbon C1/M3: real installed textual_image seeds cleanly with zero terminal writes/reads."""
+    repo_root = Path(__file__).resolve().parents[2]
+    probe = """
+import io, os, sys
+from pathlib import Path
+
+class _NoTouchTTY(io.StringIO):
+    def isatty(self):
+        return True
+    def write(self, s):
+        raise AssertionError(f"terminal write forbidden during hidden warm_up: {s!r}")
+
+os.environ["CHATBOOK_SHELL_START_HIDDEN"] = "1"
+os.environ["CHATBOOK_SHELL_TERM_ANSWERED"] = "1"
+os.environ["CHATBOOK_SHELL_TERM_TGP"] = "1"
+os.environ["CHATBOOK_SHELL_TERM_SIXEL"] = "0"
+os.environ["CHATBOOK_SHELL_TERM_CELL"] = "11x22"
+setattr(sys, "__stdout__", _NoTouchTTY())
+
+from tldw_chatbook.Utils.terminal_utils import warm_up_image_protocol
+ok = warm_up_image_protocol()
+assert ok is True, f"expected True, got {ok}"
+import textual_image.renderable as renderable
+import textual_image.widget as widget
+assert renderable.Image is renderable.TGPImage, f"got {renderable.Image}"
+assert widget.Image is widget.AutoImage
+"""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo_root)
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+@pytest.mark.unit
+def test_warm_up_image_protocol_hidden_without_caps_uses_halfcell_without_terminal_query() -> None:
+    """Carbon C1: CHATBOOK_SHELL_START_HIDDEN=1 without CHATBOOK_SHELL_TERM_ANSWERED seeds HalfcellImage safely."""
+    repo_root = Path(__file__).resolve().parents[2]
+    probe = """
+import io, os, sys
+
+class _NoTouchTTY(io.StringIO):
+    def isatty(self):
+        return True
+    def write(self, s):
+        raise AssertionError(f"terminal write forbidden during hidden warm_up: {s!r}")
+
+os.environ["CHATBOOK_SHELL_START_HIDDEN"] = "1"
+os.environ.pop("CHATBOOK_SHELL_TERM_ANSWERED", None)
+setattr(sys, "__stdout__", _NoTouchTTY())
+
+from tldw_chatbook.Utils.terminal_utils import warm_up_image_protocol
+ok = warm_up_image_protocol()
+assert ok is True
+import textual_image.renderable as renderable
+import textual_image.widget as widget
+assert renderable.Image is renderable.HalfcellImage
+assert widget.Image is widget.AutoImage
+"""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo_root)
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+@pytest.mark.unit
+def test_warm_up_image_protocol_neutralizes_optional_deps_on_unsupported_seam(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When CHATBOOK_SHELL_START_HIDDEN=1 without shell capabilities, never import textual_image.widget."""
+    """Carbon C1: if seeding fails with unsupported_seam while hidden, neutralize lazy check_dependency."""
+    from tldw_chatbook.Utils import optional_deps
+
     monkeypatch.setenv(qs.ENV_START_HIDDEN, "1")
-    monkeypatch.delenv(qs.ENV_TERM_ANSWERED, raising=False)
+    monkeypatch.setenv(qs.ENV_TERM_ANSWERED, "1")
+    monkeypatch.setattr(
+        qs, "seed_textual_image_capabilities", lambda **_kw: (False, "unsupported_seam")
+    )
+    monkeypatch.setitem(optional_deps.DEPENDENCIES_AVAILABLE, "textual_image", True)
     monkeypatch.setattr(
         terminal_utils.importlib,
         "import_module",
         lambda _name: (_ for _ in ()).throw(AssertionError("must not query terminal")),
     )
     assert terminal_utils.warm_up_image_protocol() is False
+    assert optional_deps.DEPENDENCIES_AVAILABLE["textual_image"] is False
 
 
 @pytest.mark.unit
@@ -362,3 +462,164 @@ def test_startup_unlock_interactive_borrows_terminal_and_never_passes_password_t
     ]
     # Shell handoff callbacks never received any credential string.
     assert all("top-secret-passphrase" not in str(evt) for evt in handoff_events)
+
+
+@pytest.mark.unit
+def test_request_pre_show_terminal_and_recovery_restart_fail_closed_without_handlers(
+    tmp_path: Path,
+) -> None:
+    """Carbon C2 + I4: hidden shell mode fails closed if no pre-show handoff or restart handler is registered."""
+    log_file = tmp_path / "quiet.log"
+    qs.activate_quiet_start(
+        {qs.ENV_START_HIDDEN: "1", qs.ENV_START_LOG: str(log_file)},
+        start_watch=False,
+    )
+    with pytest.raises(RuntimeError, match="pre_show_terminal_handoff_unavailable"):
+        with qs.request_pre_show_terminal("startup_unlock"):
+            pass
+
+    req = recovery_restart.RecoveryRestart(
+        archive=None,
+        target_config=tmp_path / "config.toml",
+        recovery_copies=False,
+    )
+    with pytest.raises(RuntimeError, match="shell_recovery_restart_handler_unavailable"):
+        recovery_restart.restart(req)
+
+
+@pytest.mark.unit
+def test_is_shell_managed_excludes_served_children() -> None:
+    """Carbon I4: CHATBOOK_CANVAS_CONTROL_PORT / CHATBOOK_SERVED_CHILD=1 must not trigger shell mode."""
+    assert qs.is_shell_managed({"CHATBOOK_CANVAS_CONTROL_PORT": "12345"}) is False
+    assert (
+        qs.is_shell_managed(
+            {"CHATBOOK_SERVED_CHILD": "1", qs.ENV_START_HIDDEN: "1"}
+        )
+        is False
+    )
+    assert qs.is_shell_managed({qs.ENV_START_HIDDEN: "1"}) is True
+
+
+@pytest.mark.unit
+def test_start_log_rejects_symlinks_hardens_permissions_and_falls_back_to_devnull_when_hidden(
+    tmp_path: Path,
+) -> None:
+    """Carbon C5 + I1: O_NOFOLLOW rejects symlinks, pre-existing 0o644 tightens to 0o600, hidden-without-log uses devnull."""
+    if os.name != "nt":
+        real_target = tmp_path / "real.log"
+        real_target.write_text("existing\n", encoding="utf-8")
+        os.chmod(real_target, 0o644)
+        symlink_log = tmp_path / "link.log"
+        symlink_log.symlink_to(real_target)
+
+        with pytest.raises(OSError):
+            qs._open_owner_only_append(str(symlink_log))
+
+        # Pre-existing 0o644 regular file is tightened to 0o600 on open.
+        stream = qs._open_owner_only_append(str(real_target))
+        stream.close()
+        assert stat.S_IMODE(real_target.stat().st_mode) == 0o600
+
+    # CHATBOOK_SHELL_START_HIDDEN=1 without CHATBOOK_SHELL_START_LOG redirects to devnull.
+    state = qs.activate_quiet_start({qs.ENV_START_HIDDEN: "1"}, start_watch=False)
+    assert state.active is True
+    assert state.log_is_devnull is True
+    assert state.log_stream is not None
+    assert sys.stdout is state.log_stream
+    assert sys.stderr is state.log_stream
+
+
+@pytest.mark.unit
+def test_win32_parent_shell_alive_preserves_64bit_handles() -> None:
+    """Carbon C3: 64-bit Win32 HANDLE values > 0x7FFFFFFF must pass through without truncation."""
+    big_handle = 0x0000000180000004
+    seen: list[tuple[str, object]] = []
+
+    class _FakeKernel32:
+        def OpenProcess(self, access: int, inherit: bool, pid: int) -> int:
+            seen.append(("open", (access, inherit, pid)))
+            return big_handle
+
+        def WaitForSingleObject(self, handle: int, timeout: int) -> int:
+            seen.append(("wait", (handle, timeout)))
+            return 0x00000102  # WAIT_TIMEOUT -> still alive
+
+        def CloseHandle(self, handle: int) -> bool:
+            seen.append(("close", handle))
+            return True
+
+    assert qs._is_parent_shell_alive(9999, win32_kernel32=_FakeKernel32()) is True
+    assert seen == [
+        ("open", (0x00100000, False, 9999)),
+        ("wait", (big_handle, 0)),
+        ("close", big_handle),
+    ]
+
+
+@pytest.mark.unit
+def test_restore_terminal_modes_safely_runs_on_background_thread() -> None:
+    """Carbon C4: restore_terminal_modes_safely succeeds from a non-main thread using pthread_sigmask."""
+    buf = io.StringIO()
+    results: list[bool] = []
+
+    def _worker() -> None:
+        results.append(qs.restore_terminal_modes_safely(buf))
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    t.join(timeout=5.0)
+    assert results == [True]
+    assert buf.getvalue() == qs.MODE_RESET
+
+
+@pytest.mark.unit
+def test_startup_unlock_reset_outcome_copy_reaches_borrowed_terminal_not_start_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Carbon I3: reset/re-key outcome _say() and _paused() run inside one borrowed terminal lease."""
+    log_file = tmp_path / "start.log"
+    real_stderr = io.StringIO()
+    orig_stderr = sys.stderr
+    orig_dunder_stderr = sys.__stderr__
+    sys.stderr = real_stderr
+    setattr(sys, "__stderr__", real_stderr)
+    handoff_events: list[tuple[str, str]] = []
+    try:
+        qs.activate_quiet_start(
+            {qs.ENV_START_HIDDEN: "1", qs.ENV_START_LOG: str(log_file)},
+            start_watch=False,
+        )
+        qs.register_pre_show_terminal_handoff(
+            qs.PreShowTerminalHandoff(
+                acquire=lambda reason: handoff_events.append(("acquire", reason)),
+                release=lambda reason: handoff_events.append(("release", reason)),
+            )
+        )
+        monkeypatch.setattr(
+            recovery_launcher,
+            "startup_preflight",
+            lambda: (recovery_launcher.UNLOCK_RESET_REASON, None),
+        )
+        monkeypatch.setattr(
+            "tldw_chatbook.Backup_Recovery.storage_admission.admit_startup",
+            lambda: None,
+        )
+        monkeypatch.setattr(
+            "tldw_chatbook.config.reset_encrypted_config_values",
+            lambda: True,
+        )
+        monkeypatch.setattr(recovery_launcher, "_choice", lambda _prompt: "")
+
+        result = recovery_launcher.startup_unlock()
+        assert result is None
+        assert recovery_launcher.UNLOCK_RESET_DONE in real_stderr.getvalue()
+        assert recovery_launcher.UNLOCK_RESET_DONE not in log_file.read_text(encoding="utf-8")
+        assert handoff_events == [
+            ("acquire", "startup_unlock"),
+            ("release", "startup_unlock"),
+        ]
+    finally:
+        qs._reset_quiet_start_for_tests()
+        sys.stderr = orig_stderr
+        setattr(sys, "__stderr__", orig_dunder_stderr)

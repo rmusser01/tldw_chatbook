@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
 import io
 import json
@@ -249,6 +250,25 @@ def _secret(prompt: str) -> str:
             ) from None
 
 
+@contextlib.contextmanager
+def _pre_show_terminal(reason: str):
+    """Borrow the shell's terminal only when shell quiet start is active (zero-import outside shell)."""
+    if "tldw_chatbook.Utils.shell_quiet_start" not in sys.modules and not any(
+        os.environ.get(k, "").strip()
+        for k in (
+            "CHATBOOK_SHELL_START_HIDDEN",
+            "CHATBOOK_SHELL_START_LOG",
+            "CHATBOOK_SHELL_PID",
+        )
+    ):
+        yield
+        return
+    from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
+
+    with request_pre_show_terminal(reason):
+        yield
+
+
 def startup_preflight() -> tuple[str | None, str | None]:
     """Read the selected input without defaults or normal runtime composition."""
     from tldw_chatbook.Utils.private_paths import PrivatePathError
@@ -311,9 +331,7 @@ def startup_preflight() -> tuple[str | None, str | None]:
             # Nothing is encrypted, so no password matters and the reset
             # loses nothing: offer it where someone can answer (review round
             # 1; the old copy sent the user to hand-edit config.toml).
-            from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
-
-            with request_pre_show_terminal("startup_unlock"):
+            with _pre_show_terminal("startup_unlock"):
                 if not _can_answer():
                     return "configuration_unlock_unavailable", None
                 _say(UNLOCK_VERIFIER_MISSING)
@@ -365,9 +383,7 @@ def _unlock_interactively(
     Raises:
         ValueError: No private terminal is available to ask for the password.
     """
-    from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
-
-    with request_pre_show_terminal("startup_unlock"):
+    with _pre_show_terminal("startup_unlock"):
         _say(intro)
         while True:
             try:
@@ -489,21 +505,23 @@ def startup_unlock() -> int | None:
         if reason == UNLOCK_RESET_REASON:
             from tldw_chatbook.config import reset_encrypted_config_values
 
-            if not reset_encrypted_config_values():
-                _say(UNLOCK_RESET_FAILED)
-                return 1
-            _say(UNLOCK_RESET_DONE)
-            return _paused()
+            with _pre_show_terminal("startup_unlock"):
+                if not reset_encrypted_config_values():
+                    _say(UNLOCK_RESET_FAILED)
+                    return 1
+                _say(UNLOCK_RESET_DONE)
+                return _paused()
         if reason == UNLOCK_REKEY_REASON:
             from tldw_chatbook.config import rekey_encryption_verifier
 
             # Re-encrypts under this password with a new verifier and
             # installs it for the session, through the normal config writer.
-            if not rekey_encryption_verifier(password):
-                _say(UNLOCK_REKEY_FAILED)
-                return 1
-            _say(UNLOCK_REKEYED)
-            return _paused()
+            with _pre_show_terminal("startup_unlock"):
+                if not rekey_encryption_verifier(password):
+                    _say(UNLOCK_REKEY_FAILED)
+                    return 1
+                _say(UNLOCK_REKEYED)
+                return _paused()
         from tldw_chatbook.config import (
             get_encryption_password,
             set_encryption_password,
@@ -525,9 +543,7 @@ def _paused() -> int | None:
     Returns:
         None to start the app, or 0 when the user quits here instead.
     """
-    from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
-
-    with request_pre_show_terminal("startup_unlock"):
+    with _pre_show_terminal("startup_unlock"):
         try:
             _choice(UNLOCK_CONTINUE_PROMPT)
         except EOFError:
@@ -670,9 +686,8 @@ def recovery_app(reason: str, *, restart_request=None):
 def minimal_recovery(reason: str, *, restart_request=None) -> int:
     """Run a recovery-only UI when ordinary startup cannot safely proceed."""
     from tldw_chatbook.app_services import resolve_app_exit_code
-    from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
 
-    with request_pre_show_terminal(f"minimal_recovery:{reason}"):
+    with _pre_show_terminal(f"minimal_recovery:{reason}"):
         app = recovery_app(reason, restart_request=restart_request)
         app.run()
         return resolve_app_exit_code(app, crashed=False)
