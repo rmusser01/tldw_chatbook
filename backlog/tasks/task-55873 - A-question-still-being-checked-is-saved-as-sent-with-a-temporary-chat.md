@@ -46,7 +46,7 @@ A question gets a session-only mark, `awaits_acceptance`, when its send starts. 
 - `_submit_draft_body` looks again right before the commit. If the chat was saved since, it takes the saved chat's authority under the same attempt and uses the durable commit. One place covers the provider check, every later step and every card.
 - The received turn, the message box and the agent turn accept that a temporary chat became a saved one. The other direction is still refused.
 
-**Continued questions.** Continue can answer a question while it is still held on its card. That question has a recorded attempt, so it was sent, and the save keeps it. Leaving it out made the save fail, because the attempt names it.
+**Continued questions.** Continue can answer a question while it is still held on its card. That question has a recorded attempt, so it was sent, and the save keeps it. Leaving it out made the save fail, because the attempt names it. Cancelling the card, stopping its send or closing the tab after that keeps the question and its reply; a cancel used to delete both.
 
 **Limits.**
 
@@ -54,6 +54,8 @@ A question gets a session-only mark, `awaits_acceptance`, when its send starts. 
 - If the app stops between the save and the acceptance, the question is lost, as it is in a saved chat whose send was never accepted.
 - A question accepted while the save is writing: if its own write then fails, only the log says so; if its reply is written first, a restart shows the reply without the question. A reply that starts and finishes during that write is not saved, as before this change.
 - A save that is still writing when the send reaches its commit is TASK-58637.
+- A temporary chat with a built-in write tool switched on (`write_file`, `create_note`, `update_note`) gets no reply. That fault was there before, also without a save.
+- Cancelling the card of a question that Continue answered still deletes the question with its reply, as before, in two cases: in a temporary chat that is not saved, and when the card says that a trace record failed.
 - A question that Continue answered, and whose card is used after the save, is stored a second time with its second reply: it was sent twice.
 - A held send that resumes after the save, fails to commit, and is retried after the chat's Library scope was changed is refused until the scope is changed back or the send is cancelled.
 

@@ -9126,6 +9126,8 @@ class ConsoleChatController:
         """Fail a live echo, tolerating only an exact close-time removal."""
 
         try:
+            if self.store.get_message(message_id).persisted_message_id is not None:
+                return  # TASK-55873: Continue sent it, and a save stored it.
             self.store.mark_message_send_blocked(message_id)
         except KeyError:
             try:
