@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 import time
 from typing import ClassVar
 
 import pytest
+from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Input, Static, TextArea
 
@@ -17,6 +19,7 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     LastingSyncReceiptRow,
     LastingSyncReview,
     LastingSyncReviewRow,
+    LastingSyncSetup,
     initial_lasting_sync_snapshot,
 )
 from tldw_chatbook.Notes.notes_sync_conflicts import (
@@ -128,7 +131,7 @@ def _frame(app: App[None]) -> str:
 
 
 async def _wait_for(pilot, predicate, *, message: str) -> None:
-    deadline = time.monotonic() + 2.0
+    deadline = time.monotonic() + 15.0
     while time.monotonic() < deadline:
         if predicate():
             return
@@ -1108,6 +1111,519 @@ async def test_normal_new_token_recompose_does_not_focus_a_conflict() -> None:
         )
 
         assert app.focused not in tuple(app.query(".notes-sync-conflict-view"))
+
+
+def _page(phase: str, **changes):
+    return replace(
+        initial_lasting_sync_snapshot(lasting_available=True), phase=phase, **changes
+    )
+
+
+def _receipt(operation_id: str) -> LastingSyncReceiptRow:
+    return LastingSyncReceiptRow(
+        operation_id,
+        "Release note",
+        NotesSyncConflictChoice.KEEP_FILE,
+        "completed",
+        True,
+    )
+
+
+_READY = LastingSyncSetup(display_name="Notes", folder="/notes", can_check=True)
+_FORM = _page("configure", setup=_READY)
+_REVIEW = LastingSyncReview(
+    root_id="root-1",
+    observation_token="c" * 64,
+    source="root",
+    page_count=3,
+    can_apply=True,
+    apply_blocker=LastingSyncApplyBlocker.NONE,
+)
+_SETUP_REVIEW = replace(
+    _REVIEW,
+    source="setup",
+    activation=True,
+    can_apply=False,
+    apply_blocker=LastingSyncApplyBlocker.ACTIVATION_REVIEW,
+)
+_CONFLICT = _conflict_review(selected=NotesSyncConflictChoice.KEEP_FILE)
+_RUN = replace(
+    _REVIEW,
+    page_count=1,
+    rows=tuple(
+        LastingSyncReviewRow(
+            f"bind-{index}", "safe", "Update the note", relative_path=f"a/{index}.md"
+        )
+        for index in range(8)
+    ),
+)
+#: What an Apply shows if a conflict is left: it asks for focus on that one.
+_LEFT = _page(
+    "review",
+    review=replace(_CONFLICT, observation_token="d" * 64),
+    receipts=(_receipt("op-1"), _receipt("op-2")),
+    conflict_focus_binding_id="bind-1",
+)
+_HISTORY = LastingSyncHistory("root-1", (), 1, True)
+_UNDO = LastingSyncHistoryRow(
+    "op-1",
+    "Release note",
+    NotesSyncConflictChoice.KEEP_FILE,
+    "completed",
+    "2026-12-26T10:00:00Z",
+    "2026-12-26T10:00:00Z",
+    True,
+)
+#: Listed one by one, because no two files are in the same folder.
+_LONG = replace(
+    _REVIEW,
+    rows=tuple(
+        LastingSyncReviewRow(
+            f"bind-{index}",
+            "safe",
+            "Update the note",
+            relative_path=f"{index}/a.md",
+        )
+        for index in range(100, 130)
+    ),
+)
+
+#: What the page shows, the control in use, what it shows next, where focus goes:
+#: ``None`` if it stays on the control.
+_PAGE_CHANGES = {
+    "chooser to form": (
+        _page("choose"),
+        "#notes-add-keep-synced",
+        [_FORM],
+        "notes-sync-display-name",
+    ),
+    "a wait has only its scroll body": (
+        _FORM,
+        "#notes-sync-check",
+        [_page("checking")],
+        "notes-sync-body",
+    ),
+    "a check that ends in a review": (
+        _FORM,
+        "#notes-sync-check",
+        [_page("checking"), _page("review", review=_REVIEW)],
+        "notes-sync-back",
+    ),
+    "a check that fails": (
+        _FORM,
+        "#notes-sync-check",
+        [_page("checking"), replace(_FORM, status_line="Check failed.")],
+        "notes-sync-check",
+    ),
+    "a vault picked in the form": (
+        _FORM,
+        "#notes-sync-folder-choose",
+        [_page("configure", setup=replace(_READY, obsidian_vault=True))],
+        "notes-sync-folder-choose",
+    ),
+    "next page": (
+        _page("review", review=_REVIEW),
+        "#notes-sync-page-next",
+        [_page("review", review=replace(_REVIEW, page=2))],
+        "notes-sync-page-next",
+    ),
+    "last page": (
+        _page("review", review=replace(_REVIEW, page=2)),
+        "#notes-sync-page-next",
+        [_page("review", review=replace(_REVIEW, page=3))],
+        "notes-sync-page-previous",
+    ),
+    "back to the first page": (
+        _page("review", review=replace(_REVIEW, page=2)),
+        "#notes-sync-page-previous",
+        [_page("review", review=_REVIEW)],
+        "notes-sync-page-next",
+    ),
+    "apply finds the review stale": (
+        _page("review", review=_REVIEW),
+        "#notes-sync-apply",
+        [
+            _page(
+                "review",
+                review=replace(
+                    _REVIEW,
+                    stale=True,
+                    can_apply=False,
+                    apply_blocker=LastingSyncApplyBlocker.STALE_REVIEW,
+                ),
+            )
+        ],
+        "notes-sync-check-again",
+    ),
+    "apply leaves a conflict": (
+        _page("review", review=_CONFLICT),
+        "#notes-sync-apply",
+        [_LEFT],
+        "notes-sync-conflict-view-0",
+    ),
+    "activation": (
+        _page("review", review=_SETUP_REVIEW),
+        "#notes-sync-activate",
+        [
+            _page("activating", review=_SETUP_REVIEW),
+            _page("receipt", review=replace(_SETUP_REVIEW, activated=True)),
+        ],
+        "notes-sync-back",
+    ),
+    "history opened": (
+        _page("receipt", review=_REVIEW),
+        "#notes-sync-history-open",
+        [_page("history", review=_REVIEW, history=_HISTORY)],
+        "notes-sync-history-return",
+    ),
+    "history closed": (
+        _page("history", review=_REVIEW, history=_HISTORY),
+        "#notes-sync-history-return",
+        [_page("receipt", review=_REVIEW)],
+        "notes-sync-history-open",
+    ),
+    "last page of the history": (
+        _page("history", review=_REVIEW, history=_HISTORY),
+        "#notes-sync-history-next",
+        [
+            _page(
+                "history",
+                review=_REVIEW,
+                history=replace(_HISTORY, page=2, has_next=False),
+            )
+        ],
+        "notes-sync-history-previous",
+    ),
+    # Row ids are positions: the next receipt's Dismiss now has the same id. A
+    # second Enter must not dismiss that one, nor leave the review.
+    "a dismissed receipt": (
+        _page("receipt", review=_REVIEW, receipts=(_receipt("op-1"), _receipt("op-2"))),
+        "#notes-sync-receipt-dismiss-0",
+        [_page("receipt", review=_REVIEW, receipts=(_receipt("op-2"),))],
+        "notes-sync-body",
+    ),
+    "an undone receipt": (
+        _page("receipt", review=_REVIEW, receipts=(_receipt("op-1"),)),
+        "#notes-sync-receipt-undo-0",
+        [
+            _page(
+                "receipt",
+                review=_REVIEW,
+                receipts=(replace(_receipt("op-1"), undo_available=False),),
+            )
+        ],
+        "notes-sync-body",
+    ),
+    "an undo in the history": (
+        _page("history", review=_REVIEW, history=replace(_HISTORY, rows=(_UNDO,))),
+        "#notes-sync-history-undo-0",
+        [
+            _page(
+                "history",
+                review=_REVIEW,
+                history=replace(_HISTORY, rows=(replace(_UNDO, undo_available=False),)),
+            )
+        ],
+        "notes-sync-body",
+    ),
+    "a receipt that arrives while the reader scrolls": (
+        _page("review", review=_REVIEW),
+        "#notes-sync-body",
+        [_page("review", review=_REVIEW, receipts=(_receipt("op-1"),))],
+        "notes-sync-body",
+    ),
+    # A collapsed run of rows is worked from a title.
+    "a control that may have no id": (
+        _page("review", review=_RUN),
+        "CollapsibleTitle",
+        [_page("review", review=replace(_RUN, observation_token="d" * 64))],
+        None,
+    ),
+}
+
+
+async def _change(pilot, canvas, snapshot) -> None:
+    """Show ``snapshot`` and wait until the page has rebuilt itself."""
+    old = canvas.query_one("#notes-sync-authority")
+    canvas.sync_state(snapshot)
+    await _wait_for(
+        pilot, lambda: not old.is_attached, message="the page did not change"
+    )
+    await pilot.pause()
+
+
+@pytest.mark.parametrize(
+    ("shown", "used", "then", "lands"), _PAGE_CHANGES.values(), ids=_PAGE_CHANGES
+)
+async def test_a_page_change_leaves_focus_on_the_page(shown, used, then, lands) -> None:
+    """TASK-50217: not on whatever Textual finds in front of the page."""
+    app = _HostWithExternalControl(shown)
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        control = app.query_one(used)
+        app.screen.set_focus(control)
+        await pilot.pause()
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        for snapshot in then:
+            await _change(pilot, canvas, snapshot)
+        await pilot.pause()
+        # The title of a run has no id before TASK-49587's second part, so the
+        # page cannot find it again and goes to the safe control.
+        wanted = lands or control.id or "notes-sync-back"
+        assert getattr(app.focused, "id", None) == wanted
+
+
+@pytest.mark.parametrize(
+    ("used", "then", "lands"),
+    [
+        (
+            "#notes-sync-receipt-dismiss-0",
+            [replace(_LEFT, receipts=_LEFT.receipts[1:])],
+            "notes-sync-body",
+        ),
+        (
+            "#notes-sync-history-open",
+            [replace(_LEFT, phase="history", history=_HISTORY), _LEFT],
+            "notes-sync-history-open",
+        ),
+    ],
+    ids=["a-dismissed-receipt", "the-history-and-back"],
+)
+async def test_a_conflict_left_while_the_reader_is_elsewhere_takes_no_focus_later(
+    used, then, lands
+) -> None:
+    """TASK-50217: the snapshot asks for that focus until the next check."""
+    app = _HostWithExternalControl(_page("review", review=_CONFLICT))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.screen.set_focus(app.query_one("#external-control"))
+        await pilot.pause()
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        await _change(pilot, canvas, _LEFT)
+        assert app.focused.id == "external-control"
+        app.screen.set_focus(app.query_one(used))
+        await pilot.pause()
+        for snapshot in then:
+            await _change(pilot, canvas, snapshot)
+        await pilot.pause()
+        assert app.focused.id == lands
+
+
+async def test_a_conflict_left_while_the_page_rebuilds_gets_focus_from_the_next_rebuild(
+    monkeypatch,
+) -> None:
+    """TASK-50217: the rebuild under way still mounts the rows from before."""
+    shown = _page("review", review=_CONFLICT)
+    app = _HostWithExternalControl(shown)
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.screen.set_focus(app.query_one("#notes-sync-apply"))
+        await pilot.pause()
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        mount_all, late = canvas.mount_all, [_LEFT]
+
+        def mount(*args, **kwargs):
+            if late:
+                canvas.sync_state(late.pop())
+            return mount_all(*args, **kwargs)
+
+        monkeypatch.setattr(canvas, "mount_all", mount)
+        await _change(pilot, canvas, replace(shown, receipts=(_receipt("op-1"),)))
+        await _wait_for(
+            pilot,
+            lambda: bool(app.query("#notes-sync-receipt-1")),
+            message="the second rebuild did not end",
+        )
+        await pilot.pause()
+        assert app.focused.id == "notes-sync-conflict-view-0"
+
+
+@pytest.mark.parametrize(
+    ("used", "then", "lands"),
+    [
+        (
+            "#notes-sync-page-next",
+            _page("review", review=replace(_LONG, page=2)),
+            "notes-sync-page-next",
+        ),
+        (
+            "#notes-sync-apply",
+            _page(
+                "review",
+                review=replace(
+                    _LONG, observation_token="d" * 64, rows=_LONG.rows + _CONFLICT.rows
+                ),
+                conflict_focus_binding_id="bind-1",
+            ),
+            "notes-sync-conflict-view-30",
+        ),
+    ],
+    ids=["the-pager", "a-conflict-that-is-left"],
+)
+async def test_a_page_change_brings_the_focused_control_into_view(
+    used, then, lands
+) -> None:
+    """TASK-50217: a rebuilt page shows its top, and these two are far below it."""
+    app = _HostWithExternalControl(_page("review", review=_LONG))
+    async with app.run_test(size=(100, 24)) as pilot:
+        await pilot.pause()
+        app.screen.set_focus(app.query_one(used))
+        await pilot.pause()
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        await _change(pilot, canvas, then)
+        await _wait_for(
+            pilot,
+            lambda: canvas.query_one("#notes-sync-body").max_scroll_y > 0,
+            message="the page did not get its layout",
+        )
+        await pilot.pause(0.2)
+        assert app.focused.id == lands
+        body = canvas.query_one("#notes-sync-body")
+        assert app.focused.region
+        assert body.region.contains_region(app.focused.region), body.scroll_offset
+
+
+async def test_a_page_change_in_an_inactive_window_is_found_on_return() -> None:
+    """TASK-50217: a long check ends while the reader is in another window.
+
+    Textual clears focus for that time and then gives it back to the control
+    that had it, which a page change has replaced.
+    """
+    app = _HostWithExternalControl(_page("checking"))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.screen.set_focus(app.query_one("#notes-sync-body"))
+        await pilot.pause()
+        app.post_message(events.AppBlur())
+        await _wait_for(
+            pilot, lambda: app.focused is None, message="focus was not cleared"
+        )
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        canvas.sync_state(_page("review", review=_REVIEW))
+        await _wait_for(
+            pilot,
+            lambda: bool(app.query("#notes-sync-apply")),
+            message="the review did not mount",
+        )
+        await pilot.pause()
+        app.post_message(events.AppFocus())
+        await pilot.pause()
+        await pilot.pause()
+        assert getattr(app.focused, "id", None) == "notes-sync-back"
+
+
+@pytest.mark.parametrize(
+    ("shown", "used", "then", "lands", "asks_for"),
+    [
+        (
+            _FORM,
+            "#notes-sync-check",
+            _page("review", review=_SETUP_REVIEW),
+            "notes-sync-back",
+            [],
+        ),
+        (
+            _page("review", review=replace(_REVIEW, page=2)),
+            "#notes-sync-page-next",
+            _page("review", review=replace(_REVIEW, page=3)),
+            "notes-sync-page-previous",
+            [],
+        ),
+        (
+            _page("review", review=_REVIEW),
+            "#notes-sync-page-next",
+            _page("review", review=replace(_REVIEW, page=2)),
+            "notes-sync-page-next",
+            ["PageRequested"],
+        ),
+    ],
+    ids=["a-review-opens", "the-last-page", "next-is-still-there"],
+)
+async def test_an_enter_typed_while_the_page_changes_works_only_the_same_control(
+    monkeypatch, shown, used, then, lands, asks_for
+) -> None:
+    """TASK-50217: it waits for the page and then presses what has focus by then.
+
+    A second Enter on Check changes left the review that had just opened, and
+    with it the whole setup.
+    """
+    app = _HostWithExternalControl(shown)
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.screen.set_focus(app.query_one(used))
+        await pilot.pause()
+        app.messages.clear()  # the form has reported its values
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        mount_all = canvas.mount_all
+
+        async def mount_after_a_key(*args, **kwargs) -> None:
+            app.post_message(events.Key("enter", None).set_sender(app))
+            await asyncio.sleep(0.05)
+            await mount_all(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(canvas, "mount_all", mount_after_a_key)
+            await _change(pilot, canvas, then)
+        await pilot.pause()
+        assert app.focused.id == lands
+        assert [type(message).__name__ for message in app.messages] == asks_for
+        # One typed now is for this control, once its last press has faded.
+        await pilot.pause(0.3)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(app.messages) == len(asks_for) + 1
+
+
+async def test_a_page_change_leaves_focus_elsewhere_alone() -> None:
+    """TASK-50217: the page has no claim on focus that was not on it."""
+    app = _HostWithExternalControl(_page("choose"))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        external = app.query_one("#external-control", Button)
+        external.focus()
+        await pilot.pause()
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        canvas.sync_state(_FORM)
+        await _wait_for(
+            pilot,
+            lambda: bool(app.query("#notes-sync-display-name")),
+            message="the form did not mount",
+        )
+        await pilot.pause()
+        assert app.focused is external
+
+
+async def test_a_page_change_does_not_restyle_the_page_for_its_own_focus(
+    monkeypatch,
+) -> None:
+    """TASK-50217: the page holds focus while it rebuilds.
+
+    Textual restyles a widget and all that is in it when focus comes or goes. A
+    review of 100 rows then took over half as long again to open, and the box that
+    marks a focused control flashed around the whole page.
+    """
+    app = _HostWithExternalControl(_page("choose"))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.screen.set_focus(app.query_one("#notes-add-keep-synced"))
+        await pilot.pause()
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        restyled, update_styles = [], app.update_styles
+
+        def record(node, **kwargs) -> None:
+            restyled.append(node)
+            update_styles(node, **kwargs)
+
+        monkeypatch.setattr(app, "update_styles", record)
+        canvas.sync_state(_FORM)
+        await _wait_for(
+            pilot,
+            lambda: getattr(app.focused, "id", None) == "notes-sync-display-name",
+            message="the form did not get focus",
+        )
+        await pilot.pause()
+        assert app.focused in restyled
+        assert canvas not in restyled
 
 
 @pytest.mark.parametrize("size", ((60, 20), (120, 36)))

@@ -8,6 +8,7 @@ from textual.app import ComposeResult
 from textual.message import Message
 from textual.widgets import Static
 
+from ..recompose_capture_guard import focus_owner, give_focus
 from .library_notes_canvas import LibraryNotesCanvas
 
 #: Modes whose child canvas paints its own header. The work pane adds no
@@ -61,3 +62,38 @@ class LibraryNoteWorkPane(LibraryNotesCanvas):
             and self.query("#library-note-body")
         ):
             self.post_message(self.EditorReady())
+
+    async def recompose(self) -> None:
+        """Rebuild, then focus the task shown if it replaced the control in use.
+
+        TASK-50217: a step can end on another task of this pane. A check from
+        Manage sync folders opens its review, a failed Apply ends on the folder
+        list, Import once opens its page. Their syncs restore no focus, and
+        Textual leaves it on a neighbour outside the pane, where the next key
+        acts. A follow-up, a click or a key that has moved it since wins.
+        """
+        used = focus_owner(self)
+        if used is None or self not in used.ancestors:
+            await super().recompose()
+            return
+        parked = self._predicted_reset_target(used)
+        await super().recompose()
+        if not self.is_attached or self._pruning:
+            return
+        if focus_owner(self) not in (None, used, parked):
+            return
+        self._focus_initial_lasting_sync_control()
+        controls = self.query(
+            "#notes-sync-roots-back, #note-import-body, #note-import-add-source"
+        )
+        if not controls:
+            return
+        for control in self.query(f"#{used.id}") if used.id else ():
+            if control.focusable:
+                # The folder list has only repainted. If another sync has come
+                # meanwhile, its restore runs after the next rebuild and takes any
+                # other control for a move by the reader.
+                give_focus(control)
+                return
+        # The import page always has the body, and the button in its first step.
+        give_focus(controls.last())

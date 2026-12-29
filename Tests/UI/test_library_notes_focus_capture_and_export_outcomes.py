@@ -310,17 +310,21 @@ async def test_a_failed_or_kept_export_returns_focus_and_keep_is_a_cancel(
         assert sorted(path.name for path in folder.iterdir()) == ["ideas.md"]
 
 
-async def test_the_list_refocus_yields_to_an_armed_entry_after_import_once() -> None:
+@pytest.mark.parametrize("on_the_grip", (False, True), ids=("page", "grip"))
+async def test_the_list_refocus_yields_to_an_armed_entry_after_import_once(
+    on_the_grip,
+) -> None:
     """Leaving Import once with no notes lands on New, never the filter.
 
-    Escape after a cancelled picker: focus sits on the items grip, so the
-    shell's reopen hands it to the filter, the Notes canvas then prunes the
-    filter, and the exit's ``then`` arms the list entry (TASK-41128). The
-    entry's first attempt runs after a refresh. The list-mode same-id refocus
-    ran before it and focused the new filter, whose focus event disarmed the
-    entry, so focus stayed in the filter (PR #3423, 6 runs in 10). Every attempt
-    the arm schedules is held until the queued focus events have run, the
-    losing order forced, and then released.
+    A cancelled picker leaves focus on the page (TASK-50217). If the reader
+    has moved to the items grip, the shell's reopen hands focus to the filter,
+    the Notes canvas then prunes the filter, and the exit's ``then`` arms the
+    list entry (TASK-41128). The entry's first attempt runs after a refresh.
+    The list-mode same-id refocus ran before it and focused the new filter,
+    whose focus event disarmed the entry, so focus stayed in the filter
+    (PR #3423, 6 runs in 10). Every attempt the arm schedules is held until
+    the queued focus events have run, the losing order forced, and then
+    released.
     """
 
     app = _build_test_app()
@@ -346,8 +350,14 @@ async def test_the_list_refocus_yields_to_an_armed_entry_after_import_once() -> 
             lambda: pilot.app.screen is screen and screen._notes_state.view == "import",
             message="Cancelling the picker did not return to Import once.",
         )
-        await pilot.pause()
-        assert screen.focused is screen.query_one("#library-browse-items-grip")
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == "note-import-add-source",
+            message=lambda: f"focus is on {screen.focused!r}, not the page.",
+        )
+        if on_the_grip:
+            screen.set_focus(screen.query_one("#library-browse-items-grip"))
+            await pilot.pause()
 
         held: list[int] = []
         screen._focus_library_list_entry_if_current = held.append

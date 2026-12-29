@@ -218,6 +218,42 @@ def resolve_focus_anchor(
     return scope if eligible(scope) else None
 
 
+def focus_owner(widget: Widget) -> Optional[Widget]:
+    """What has focus on this screen, or gets it back once the window is active.
+
+    Textual clears focus while the terminal window is inactive, and remembers the
+    control that had it.
+
+    Args:
+        widget: The widget that asks.
+
+    Returns:
+        The control, which a rebuild may have removed since. ``None`` if there is
+        none, or if ``widget`` itself is no longer on a screen.
+    """
+    if not widget.is_attached or widget._pruning:
+        return None
+    focused = widget.screen.focused
+    return focused if focused is not None else widget.app._last_focused_on_app_blur
+
+
+def give_focus(control: Widget, *, scroll_visible: bool = True) -> None:
+    """Focus ``control``, or let an inactive terminal window return to it.
+
+    Args:
+        control: The control. A rebuild may have mounted it only just now.
+        scroll_visible: Whether to bring it into view as well.
+    """
+    if control.screen.focused is None and not control.app.app_focus:
+        control.app._last_focused_on_app_blur = control
+    else:
+        control.screen.set_focus(control, scroll_visible=False)
+    if scroll_visible:
+        # Not left to ``set_focus``: it looks where the control is right away, and
+        # one that was mounted just now has no place yet.
+        control.scroll_visible(animate=False)
+
+
 class RecomposeCaptureGuard:
     """Mixin: release stale mouse capture around this widget's own recompose.
 

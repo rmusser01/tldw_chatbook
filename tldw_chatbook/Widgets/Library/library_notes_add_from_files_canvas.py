@@ -9,7 +9,8 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 from typing import Any
 
-from textual import on
+from textual import events, on
+from textual._time import get_time
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -51,6 +52,11 @@ from tldw_chatbook.Widgets.Library.library_note_import_canvas import (
     run_disclosure,
     uniform_runs,
 )
+from tldw_chatbook.Widgets.recompose_capture_guard import (
+    RecomposeCaptureGuard,
+    focus_owner,
+    give_focus,
+)
 
 
 _CHOICE_SLUGS = {
@@ -71,6 +77,29 @@ _CHOICE_LABELS = {
     NotesSyncConflictChoice.KEEP_BOTH: "Keep both",
     NotesSyncConflictChoice.SKIP: "Skip for now",
 }
+#: Where focus goes when the control that had it is gone from the next page, or
+#: disabled there: Next on the last page, Return once the history is closed. A
+#: row's control is listed without the row's number.
+_FOCUS_COUNTERPARTS = {
+    "notes-sync-page-next": "notes-sync-page-previous",
+    "notes-sync-page-previous": "notes-sync-page-next",
+    "notes-sync-history-next": "notes-sync-history-previous",
+    "notes-sync-history-previous": "notes-sync-history-next",
+    "notes-sync-history-return": "notes-sync-history-open",
+    # Nothing to press there: a second Enter must not undo or dismiss the next
+    # one, nor leave the review.
+    "notes-sync-receipt-dismiss-": "notes-sync-body",
+    "notes-sync-receipt-undo-": "notes-sync-body",
+    "notes-sync-history-undo-": "notes-sync-body",
+}
+
+
+def _acts_on(control: Widget | None) -> tuple[str | None, ...]:
+    """Which control it is, and for what: a row's id is only its position."""
+    return tuple(
+        getattr(control, key, None)
+        for key in ("id", "name", "review_observation_token")
+    )
 
 
 class ReviewActionButton(Button):
@@ -110,7 +139,7 @@ class ConflictChoiceButton(ReviewActionButton):
     BINDINGS = [*Button.BINDINGS, Binding("space", "press", show=False)]
 
 
-class LibraryNotesAddFromFilesCanvas(Vertical):
+class LibraryNotesAddFromFilesCanvas(RecomposeCaptureGuard, Vertical):
     """Render one message-only Add from files workflow."""
 
     class RelationshipRequested(Message):
@@ -262,6 +291,10 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         self.snapshot = snapshot
         self._handled_conflict_focus_request: tuple[str, str, str] | None = None
         self._scheduled_conflict_focus_request: tuple[str, str, str] | None = None
+        #: The control last used here, for the page that comes after it.
+        self._focus_left: Widget | None = None
+        #: When a rebuild last left focus on another control than before.
+        self._moved_on_at = 0.0
         self.add_class("library-notes-lasting-sync-canvas")
 
     def on_mount(self) -> None:
@@ -1333,6 +1366,80 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             self.refresh(recompose=True)
         self._schedule_conflict_focus_request()
 
+    def _hold_focus(self) -> None:
+        """Keep focus on the page itself until a rebuild has mounted its controls."""
+        self.can_focus = True
+        give_focus(self, scroll_visible=False)
+
+    def on_focus(self, event: events.Focus) -> None:
+        """Show nothing: the page only holds focus in passing.
+
+        Textual would restyle every row on it, twice, and draw a box around it all.
+        """
+        event.prevent_default()
+
+    on_blur = on_focus
+
+    def on_key(self, event: events.Key) -> None:
+        """Drop an Enter that was typed for a control the page no longer shows.
+
+        A key typed during a rebuild waits here, and then it works what has focus
+        by now: the way out of the review that has just opened, for example.
+        """
+        if event.key in ("enter", "space") and event.time < self._moved_on_at:
+            event.stop()
+
+    async def recompose(self) -> None:
+        """Rebuild the page and leave focus on it (TASK-50217).
+
+        The rebuild removes the focused control. Textual then moves focus to a
+        neighbour outside the page, and the next key acted there. So the page
+        holds focus meanwhile and then passes it on to one of its new controls,
+        unless a click or a key has moved it by then.
+        """
+        used = focus_owner(self)
+        if used is not None and self in used.ancestors:
+            if not self.query("#notes-sync-wait-status"):
+                # A wait has no controls: the page after it goes on from here.
+                self._focus_left = used
+            self._hold_focus()
+        await super().recompose()
+        if focus_owner(self) is self:
+            self._land_focus()
+        if _acts_on(focus_owner(self)) != _acts_on(used):
+            self._moved_on_at = get_time()
+        request = self._current_conflict_focus_request()
+        if request is not None and not self._recompose_required:
+            # Served now or never, unless another rebuild follows at once. The
+            # snapshot keeps it until the next check, and a later change must not
+            # send the reader there.
+            self._handled_conflict_focus_request = request
+        self.can_focus = False
+
+    def _land_focus(self) -> None:
+        """Focus the control that goes on from the one last used here."""
+        request = self._current_conflict_focus_request()
+        if request is not None and request != self._handled_conflict_focus_request:
+            view = self._requested_conflict_view(request)
+            if view is not None:
+                give_focus(view)
+                return
+        target = None
+        if (used := self._focus_left) is not None:
+            controls = {
+                control.id: control
+                for control in self.screen.focus_chain
+                if control.id and self in control.ancestors
+            }
+            target = controls.get(used.id)
+            if _acts_on(target) != _acts_on(used):
+                kind = (used.id or "").rstrip("0123456789")
+                target = controls.get(_FOCUS_COUNTERPARTS.get(kind))
+        if target is None:
+            target = self._first_safe_control()
+        if target is not None:
+            give_focus(target)
+
     def _sync_review(
         self,
         snapshot: LibraryNotesLastingSyncSnapshot,
@@ -1542,6 +1649,17 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
     def focus_first_safe_control(self) -> None:
         """Focus the first non-destructive control for the current phase."""
 
+        self._focus_left = None
+        if self._recompose_required or self.recompose_in_flight:
+            # The controls to choose from are not there yet; ``recompose`` goes on.
+            self._hold_focus()
+        elif (control := self._first_safe_control()) is not None:
+            # Callers already run after mount/recompose. Complete that focus
+            # handoff now rather than queueing it behind another app refresh.
+            give_focus(control)
+
+    def _first_safe_control(self) -> Widget | None:
+        """The control ``focus_first_safe_control`` means, if it is mounted."""
         selectors = {
             "choose": "#notes-add-import-once",
             "configure": "#notes-sync-display-name",
@@ -1555,15 +1673,13 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             # footer fell back to the rail tier with no Esc on a stranded page.
             "roots": "#notes-add-import-once",
             "history": "#notes-sync-history-return",
+            # A wait has nothing to press, only its body to scroll.
+            "checking": "#notes-sync-body",
+            "activating": "#notes-sync-body",
         }
         selector = selectors.get(self.snapshot.phase)
-        if selector is None:
-            return
-        controls = self.query(selector)
-        if controls:
-            # Callers already run after mount/recompose. Complete that focus
-            # handoff now rather than queueing it behind another app refresh.
-            self.screen.set_focus(controls.first())
+        controls = self.query(selector) if selector is not None else ()
+        return controls.first() if controls else None
 
     @on(Input.Changed)
     def _setup_changed(self, event: Input.Changed) -> None:
