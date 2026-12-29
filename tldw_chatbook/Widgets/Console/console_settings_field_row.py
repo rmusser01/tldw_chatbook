@@ -1011,9 +1011,9 @@ class ConsoleSettingsFieldRowsMixin:
         if control_id == field_control_id("reasoning_effort"):
             provider = self._active_provider
             model = self._current_model_value()
-            # TASK-47850: the levels of the server the send reads.
+            # TASK-47850: the levels of the server the applied chat reads.
             endpoint = console_send_endpoint(
-                self._app_config, provider, self._chat_endpoint(provider)
+                self._app_config, provider, self._applied_endpoint(provider)
             )
             offered = reasoning_effort_values_sent(
                 provider, domain, self._app_config, endpoint=endpoint, model=model
@@ -1239,7 +1239,7 @@ class ConsoleSettingsFieldRowsMixin:
             provider,
             self._current_model_value(),
             console_send_endpoint(
-                self._app_config, provider, self._chat_endpoint(provider)
+                self._app_config, provider, self._applied_endpoint(provider)
             ),
             value,
             window=None if verified is None else estimate.token_limit,

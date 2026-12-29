@@ -1303,7 +1303,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, stream A2 rebased onto P0 at dev b1fa51f79b (owner rule 2026-10-04: raise by
     # the change's own lines): 8,531 measured (pin 8,533); a live thinking body paints its tail
     # (TASK-47854, +3) and a long live block folds (TASK-47855, +2): +5, 8,536, exact.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8536,
+    # 2026-12-28, stream A2 rebased onto dev 51c7766b23 (same rule): dev measures
+    # 8,529, +5: 8,534, exact (PR #4333 review round 3).
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8534,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source

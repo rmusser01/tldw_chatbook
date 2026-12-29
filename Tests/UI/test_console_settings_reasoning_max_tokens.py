@@ -177,12 +177,15 @@ async def test_the_field_names_the_budget_a_known_window_bounds():
 
 
 @pytest.mark.asyncio
-async def test_an_endpoint_override_is_the_server_chat_settings_reads(monkeypatch):
-    """PR #4333 review round 2: the field shows the configured URL, which Chat
-    settings passed as the chat's own Endpoint, over the override the send reads."""
+async def test_chat_settings_reads_the_server_apply_stores(monkeypatch):
+    """PR #4333 review round 3: with a llama.cpp override set, a chat with no
+    Endpoint reaches the override, but Apply stores the field's configured URL
+    (TASK-56389), and the applied chat sends there. The effort list and the Max
+    tokens row read the override's server (round 2), so a level picked from its
+    list was filtered by the other server at send. They read Apply's server."""
     from textual.widgets import Select
 
-    override = "http://127.0.0.1:9931"
+    override, configured = "http://127.0.0.1:9931", "http://127.0.0.1:8080"
     monkeypatch.setenv("TLDW_CONSOLE_LLAMA_CPP_BASE_URL", override)
     support.record_server_reasoning_caps(
         override,
@@ -190,8 +193,14 @@ async def test_an_endpoint_override_is_the_server_chat_settings_reads(monkeypatc
         16384,
         model="model-a",
     )
+    support.record_server_reasoning_caps(
+        configured,
+        {"reasoning_effort_levels": ["low", "medium", "high"]},
+        65536,
+        model="model-a",
+    )
     app = _harness()
-    app.app_config["api_settings"]["llama_cpp"]["api_url"] = "http://127.0.0.1:8080"
+    app.app_config["api_settings"]["llama_cpp"]["api_url"] = configured
     chat = replace(_settings(max_tokens=4096), base_url=None)  # names no Endpoint
     modal = pick_modal(app, chat)
     async with app.run_test(size=(211, 44)) as pilot:
@@ -200,9 +209,12 @@ async def test_an_endpoint_override_is_the_server_chat_settings_reads(monkeypatc
         select = modal.query_one(f"#{field_control_id('reasoning_effort')}", Select)
         offered = select._options
         source = _row(modal, "source")
+        stored = _apply_draft(modal).settings.base_url
 
-    assert ("High (sent as xhigh)", "high") in offered
-    assert source == "auto · 8,192"
+    assert stored == configured  # TASK-56389; the reads below follow it
+    assert ("High", "high") in offered
+    assert not any("sent as" in label for label, _value in offered)
+    assert source == "auto · 32,768"
 
 
 @pytest.mark.asyncio

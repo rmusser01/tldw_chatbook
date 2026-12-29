@@ -5694,16 +5694,17 @@ class ConsoleSettingsModal(
             return None
         return self.query_one("#console-settings-base-url", Input).value.strip() or None
 
-    def _chat_endpoint(self, provider: str) -> str | None:
-        """The Endpoint this chat sets itself, None while the field shows a default.
+    def _applied_endpoint(self, provider: str) -> str | None:
+        """The Endpoint Apply stores on the chat: the field, else its default.
 
-        ``console_send_endpoint`` then applies the fallbacks the send applies.
+        PR #4333 review round 3: it is stored even as a shown default, so the
+        applied chat sends there, override or not (TASK-56389).
         """
-        draft = self._endpoint_draft
-        key = provider_config_key(provider)
-        if draft.dirty and draft.bound_provider_config_key == key:
-            return draft.value or None
-        return self._settings.base_url if provider == self._settings.provider else None
+        try:
+            endpoint = self._discovery_endpoint_value(provider)
+        except (NoMatches, QueryError):  # composing: the field is not mounted
+            endpoint = None
+        return endpoint or self._base_url_for_provider(provider)
 
     def _base_url_for_provider(self, provider: str) -> str | None:
         if not self._provider_uses_base_url(provider):

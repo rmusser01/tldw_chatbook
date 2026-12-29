@@ -1416,11 +1416,13 @@ async def test_a_blank_model_chats_send_reads_the_report_its_warm_resolved():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_window_probe_only")
 async def test_the_warm_keeps_no_raw_key_and_a_bounded_memory(monkeypatch):
     """PR #4319 review (Minor 4): the warm's memory of what each chat last
     resolved grew one entry per chat forever and held the targets themselves,
     raw API key included. It keeps only the window keys (credential digest,
-    never the key) for a bounded number of chats."""
+    never the key) for a bounded number of chats. (It counts window probes, so
+    the reasoning read's same ``/props`` request is taken out, as above.)"""
     import hashlib
 
     from tldw_chatbook.Chat import console_provider_support
