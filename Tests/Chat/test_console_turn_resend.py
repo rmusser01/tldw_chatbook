@@ -1839,11 +1839,20 @@ def test_turn_user_and_left_out_notice_handle_pending_and_refused_echoes(
     assert turn_user([sent, refused, pending]) is sent
 
     console = _console(tmp_path, databases, "ok")
-    console.store.append_message(
-        console.session_id, role=USER, content="refused", status="failed"
+    refused_row = console.store.append_message(
+        console.session_id,
+        role=USER,
+        content="refused",
+        persist=False,
+        awaits_acceptance=True,
     )
+    console.store.mark_message_send_blocked(refused_row.id)
     console.store.append_message(
-        console.session_id, role=USER, content="pending", awaits_acceptance=True
+        console.session_id,
+        role=USER,
+        content="pending",
+        persist=False,
+        awaits_acceptance=True,
     )
     notice = left_out_notice(console.store, console.session_id)
     assert "lost when you close the chat" in notice

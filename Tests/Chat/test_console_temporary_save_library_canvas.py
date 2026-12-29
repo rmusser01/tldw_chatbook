@@ -348,8 +348,9 @@ def test_save_keeps_canvas_rename_anchored_under_refused_or_pending_echo(chat):
     chat.say(USER, "one")
     reply, page = chat.canvas_reply("page")
     refused = chat.store.append_message(
-        chat.session_id, role=USER, content="refused", status="failed"
+        chat.session_id, role=USER, content="refused", awaits_acceptance=True
     )
+    chat.store.mark_message_send_blocked(refused.id)
     pending = chat.store.append_message(
         chat.session_id, role=USER, content="pending", awaits_acceptance=True
     )
