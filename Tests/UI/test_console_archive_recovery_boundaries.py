@@ -343,6 +343,7 @@ async def test_recovery_error_logs_bind_only_identity_context(monkeypatch, phase
                 _workspace=SimpleNamespace(
                     _invalidate_console_persisted_rows_cache=Mock()
                 ),
+                _sync_console_workspace_context=Mock(),
                 _sync_native_console_chat_ui=AsyncMock(),
             )
             if phase == "archive":

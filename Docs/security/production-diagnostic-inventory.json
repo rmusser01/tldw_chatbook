@@ -2067,7 +2067,7 @@
     },
     {
       "call_count": 285,
-      "diagnostic_digest": "fb6af095854d6e6e42ba",
+      "diagnostic_digest": "afece3f76c97322033fe",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/transcription_service.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3067,8 +3067,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 50,
-      "diagnostic_digest": "d94c1e60c6336217d182",
+      "call_count": 49,
+      "diagnostic_digest": "6059ab35ae2c6bd8d250",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/backends/kokoro.py",
       "reason": "remaining Chatbook production diagnostic owner"

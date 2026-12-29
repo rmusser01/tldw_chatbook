@@ -406,6 +406,100 @@ def observe_sinks(current: list, lock: Any) -> AbstractContextManager:
     return patch.object(audio_output_runs, "StreamingPcmSink", sink)
 
 
+def observe_file_players(
+    current: list, started: list, copies: Path
+) -> AbstractContextManager:
+    """Record the player of every file the app plays, and keep a copy of the file.
+
+    Args:
+        current: One-item list holding the running phase's record.
+        started: Receives (run, process, record) for each player that starts.
+        copies: Private folder for the copied files.
+
+    Returns:
+        A context manager that observes the app's file players while it is entered.
+
+    Raises:
+        ImportError: The app no longer has the class that plays a file.
+        AttributeError: That class no longer has `start`."""
+    from tldw_chatbook.TTS.audio_output_runs import FileOutputRun
+
+    original = FileOutputRun.start
+
+    async def start(run, lease):
+        row = current[0]
+        saved = copies / f"{row['id']}{run.path.suffix}"
+        shutil.copyfile(run.path, saved)
+        # Off the app's loop: an encoded clip is decoded by ffmpeg here.
+        row["audio"] = await asyncio.to_thread(inspect_audio, saved)
+        started_at = time.monotonic()
+        accepted = await original(run, lease)
+        current_info = getattr(getattr(run, "_player", None), "_current", None)
+        process = getattr(current_info, "process", None)
+        if not accepted or process is None:
+            raise ValueError("The real file player did not start")
+        row["playback"] = {
+            "kind": "file",
+            "pid": process.pid,
+            "player": run._player._player_name,
+            "started_at": started_at,
+        }
+        started.append((run, process, row))
+        return accepted
+
+    return patch.object(FileOutputRun, "start", start)
+
+
+def observe_output_streams(sd: Any, current: list, lock: Any) -> AbstractContextManager:
+    """Name the device of every output stream, and count what it renders.
+
+    Args:
+        sd: The loaded sounddevice module.
+        current: One-item list holding the running phase's record.
+        lock: Lock guarding that record against the audio threads.
+
+    Returns:
+        A context manager that observes new output streams while it is entered."""
+    import numpy as np
+
+    class ObservedOutputStream(sd.OutputStream):  # the app needs a real class here
+        def __init__(self, **keywords):
+            row = current[0]
+            callback = keywords["callback"]
+            counters = {
+                "name": None,
+                "frames": 0,
+                "audible_frames": 0,
+                "callbacks": 0,
+                "sample_rate": keywords["samplerate"],
+                "sha256": None,
+            }
+            row["devices"].append(counters)
+            digest = hashlib.sha256()
+
+            def observed(output, frames, callback_time, status):
+                try:
+                    return callback(output, frames, callback_time, status)
+                finally:
+                    # Only one callback-sized view and counters survive this call.
+                    with lock:
+                        digest.update(memoryview(output).cast("B"))
+                        counters["sha256"] = digest.hexdigest()
+                        counters["callbacks"] += 1
+                        counters["frames"] += frames
+                        counters["audible_frames"] += int(
+                            np.count_nonzero(np.any(output != 0, axis=1))
+                        )
+                        if status:
+                            counters["last_status"] = str(status)
+
+            keywords["callback"] = observed
+            super().__init__(**keywords)
+            counters["name"] = sd.query_devices(self.device)["name"]
+
+    return patch.object(sd, "OutputStream", ObservedOutputStream)
+
+
 def handler_resources(handler: Any) -> dict:
     """Count the work and outputs the Console speech handler still holds.
 
@@ -802,6 +896,7 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
     from textual.widgets import Button, Select, TextArea
 
     from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.app_service_wiring import ServiceWiringMixin
     from tldw_chatbook.Chat.console_auto_speak import (
         AutoSpeakContext,
         AutoSpeakDisposition,
@@ -824,7 +919,7 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         TTSPlaybackLifecycle,
     )
     from tldw_chatbook.TTS.adapter_bootstrap import build_default_tts_service
-    from tldw_chatbook.TTS.audio_player import PlaybackState, get_audio_player
+    from tldw_chatbook.TTS.audio_player import PlaybackState
     from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
     from tldw_chatbook.TTS.studio_preferences import StudioTTSPreferencesSnapshot
     from tldw_chatbook.TTS.TTS_Generation import (
@@ -888,6 +983,8 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         return task.result()
 
     class Host(App):
+        audio_output = ServiceWiringMixin.audio_output
+
         def __init__(self, service):
             super().__init__()
             self.loguru_logger = logger
@@ -984,7 +1081,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
     host = Host(service)
     handler = Handler(host, service)
     host._tts_handler = handler
-    player = get_audio_player()
 
     def resources():
         calls = [call for row in evidence["phases"] for call in row["native_calls"]]
@@ -1001,7 +1097,7 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
             ),
             "native_calls": sum("exit_at" not in call for call in calls),
             "player_processes": sum(
-                process.poll() is None for process, _ in file_processes
+                process.poll() is None for _, process, _ in file_processes
             ),
         }
 
@@ -1052,61 +1148,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         # Reject that path before its loader can visit any fallback checkpoint.
         check_backend_assets(backend, args)
         await original_pytorch_initialize(backend)
-
-    original_player = player.play
-
-    def play(audio_file):
-        row = current[0]
-        saved = root / "audio" / f"{row['id']}{Path(audio_file).suffix}"
-        shutil.copyfile(audio_file, saved)
-        row["audio"] = inspect_audio(saved)
-        started = time.monotonic()
-        result = original_player(audio_file)
-        process = player._current.process
-        if not result or process is None:
-            raise ValueError("The real file player did not start")
-        row["playback"] = {
-            "kind": "file",
-            "pid": process.pid,
-            "player": player._player_name,
-            "started_at": started,
-        }
-        file_processes.append((process, row))
-        return result
-
-    original_device = sd.OutputStream
-
-    def output_stream(*positional, **keywords):
-        row = current[0]
-        callback = keywords["callback"]
-        counters = {
-            "frames": 0,
-            "audible_frames": 0,
-            "callbacks": 0,
-            "sample_rate": keywords["samplerate"],
-            "sha256": None,
-        }
-        row["devices"].append(counters)
-        digest = hashlib.sha256()
-
-        def observed(output, frames, callback_time, status):
-            try:
-                return callback(output, frames, callback_time, status)
-            finally:
-                # Only one callback-sized view and counters survive this call.
-                with lock:
-                    digest.update(memoryview(output).cast("B"))
-                    counters["sha256"] = digest.hexdigest()
-                    counters["callbacks"] += 1
-                    counters["frames"] += frames
-                    counters["audible_frames"] += int(
-                        np.count_nonzero(np.any(output != 0, axis=1))
-                    )
-                    if status:
-                        counters["last_status"] = str(status)
-
-        keywords["callback"] = observed
-        return original_device(*positional, **keywords)
 
     store = ConsoleChatStore()
     session = store.create_session()
@@ -1162,8 +1203,14 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
     async def complete(row, *, lab=False):
         if lab:
             await wait_until(
-                lambda: "playback" in row, "Speech Lab started its real player"
+                lambda: (
+                    "playback" in row
+                    or any(item.get("severity") == "error" for item in host.notices)
+                ),
+                "Speech Lab started its real player",
             )
+            if "playback" not in row:
+                raise ValueError(f"Speech Lab playback failed: {host.notices}")
         else:
             await wait_until(
                 lambda: row["states"] and row["states"][-1] in {"stopped", "failed"},
@@ -1178,7 +1225,7 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         )
         playback = row["playback"]
         if playback["kind"] == "file":
-            process = next(process for process, owner in file_processes if owner is row)
+            run, process = next(item[:2] for item in file_processes if item[2] is row)
             await wait_until(
                 lambda: process.poll() is not None, "exact file-player process exit"
             )
@@ -1187,13 +1234,9 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
                 elapsed_seconds=time.monotonic() - playback["started_at"],
             )
             await wait_until(
-                lambda: (
-                    player.get_state() in {PlaybackState.FINISHED, PlaybackState.ERROR}
-                ),
-                "player terminal state",
-                10,
+                lambda: run.retirement_confirmed, "file output retirement", 10
             )
-            if player.get_state() is not PlaybackState.FINISHED:
+            if await run.get_state() is not PlaybackState.FINISHED:
                 raise ValueError("The owning file player reported an error")
         else:
             await wait_until(
@@ -1225,9 +1268,11 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         observers.enter_context(
             patch.object(KokoroTTSBackend, "_initialize_pytorch", initialize_pytorch)
         )
-        observers.enter_context(patch.object(player, "play", play))
+        observers.enter_context(
+            observe_file_players(current, file_processes, root / "audio")
+        )
         observers.enter_context(observe_sinks(current, lock))
-        observers.enter_context(patch.object(sd, "OutputStream", output_stream))
+        observers.enter_context(observe_output_streams(sd, current, lock))
         if args.engine == "pytorch":
             import spacy
 
@@ -1447,7 +1492,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
                             "message": str(error),
                         }
                     )
-            player.cleanup()
             reset_tts_service_binding(expected=service)
             evidence.update(
                 cleanup_errors=cleanup_errors,

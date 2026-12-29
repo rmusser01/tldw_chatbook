@@ -156,6 +156,7 @@ def _recovery_host(registry):
         _screen=screen,
         run_worker=app.run_worker,
         _invalidate_console_persisted_rows_cache=Mock(),
+        _sync_console_workspace_context=Mock(),
         _sync_native_console_chat_ui=Mock(),
         _open_console_workspace_switcher=Mock(),
         push_screen=Mock(),

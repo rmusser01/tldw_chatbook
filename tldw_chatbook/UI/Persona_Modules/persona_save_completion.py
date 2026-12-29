@@ -16,6 +16,7 @@ from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
 )
 from ...Widgets.Persona_Widgets.personas_library_pane import PersonasLibraryPane
 from ...Widgets.Persona_Widgets.personas_lore_detail import PersonasLoreDetailWidget
+from .persona_row_refresh import _reload_saved_dictionary
 
 if TYPE_CHECKING:
     from ..Screens.personas_screen import PersonasScreen
@@ -152,11 +153,9 @@ async def finish_dictionary_settings_save(
     await screen._refresh_dictionary_statistics(record)
     detail.set_status("Saved.")
     screen._update_title()
-    await screen._render_dictionary_rows(query=screen.state.search_query)
-    library = next(iter(screen.query(PersonasLibraryPane)), None)
-    if library is None:
+    await _reload_saved_dictionary(screen, entity_id)
+    if not screen.query(PersonasLibraryPane):
         return
-    library.mark_active_row("dictionary", entity_id)
     screen._sync_inspector_console_actions()
     await screen._refresh_dictionary_versions()
 

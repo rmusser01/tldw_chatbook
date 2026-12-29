@@ -5,9 +5,6 @@ cancellation and bounded repetition. They use the mounted Speech Lab pane and
 the trusted Console destination/admission/handler path. They do not navigate
 the complete Console shell or record acoustic loopback from a microphone.
 
-**A run of `validate_live_tts.py` cannot finish at the moment.** The app's audio
-output has changed, and the runner has not followed yet (TASK-50454).
-
 Run one invocation at a time, with other model/audio work paused. Ordinary
 pytest collection and either script's `--help` do not run speech or ASR.
 
@@ -18,9 +15,10 @@ does not install packages or download weights or language data. PyTorch needs
 the official checkpoint, adjacent `config.json`, and the selected local `.pt`
 voice pack. English also needs the installed `en_core_web_sm` package. Other
 languages need their Misaki language extras/resources. ONNX needs a model and
-voices binary. WAV uses the app's real sink and file player; MP3 also needs
-FFmpeg for independent complete-file decoding. The output directory must be
-new and its parent must exist.
+voices binary. WAV uses the app's real sink and file player. MP3 also needs
+FFmpeg and the `pydub` package (part of the `local_tts` extra): the app encodes
+with them, and the runner decodes the complete file independently. The output
+directory must be new and its parent must exist.
 
 Use an interpreter with the relevant runtime already installed. The supplied
 `--expected-package-root` is checked against the package actually imported by
@@ -138,7 +136,9 @@ run directory, so use synthetic text when publishing evidence.
 passed. Per-request records separate real inference, encoded/decoded audio,
 physical playback, lifecycle, and resource ownership. They include complete
 frame counts and hashes, file-player exit/elapsed time or real sink drain and
-device-frame counters. A zero player exit alone cannot pass a shortened clip.
+device-frame counters. Each reply names what played it: `playback` holds the
+file player and its process ID, and `devices` holds the output device that the
+stream opened. A zero player exit alone cannot pass a shortened clip.
 Device callback hashes include its padding/silence and describe rendered
 buffers, not an acoustic recording.
 
@@ -217,10 +217,11 @@ The targeted module uses synthetic records and small local WAVs. It checks
 inert imports/help, asset/opt-in admission, inference interval and cleanup
 negative controls, full-duration playback, complete WAV decoding, hash binding,
 and multilingual content coverage. It also checks that the runner still observes
-the sink the app builds and still counts what the app's speech handler holds.
-Run it after moving either: CI does not pick this file for a change to the app
-alone. No live model, audio device, ASR, download, or server is needed by these
-tests.
+the file players, the sink and the output device that the app starts, and still
+counts what the app's speech handler holds. Run it after changing any of them, or
+the scripts: the checks on a pull request do not pick this file for a change to the
+app or the scripts alone. No live model, audio device, ASR, download, or server is
+needed by these tests.
 
 CUDA controls use a fake runtime and bounded thread gates to check admission,
 fallback rejection, synchronization ordering on normal/error exits and

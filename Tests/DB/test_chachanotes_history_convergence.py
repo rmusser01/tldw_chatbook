@@ -15,6 +15,7 @@ from tldw_chatbook.DB.recovery_core_schema import (
     CHACHANOTES_V92_ADDITIONS,
     CHACHANOTES_V101_SCHEMAS,
 )
+from tldw_chatbook.DB.Subscriptions_DB import SITE_CONFIGS_DDL
 
 HISTORIES = [("dev", 91), ("dev", 92)] + [("checkpoint", v) for v in range(91, 98)]
 
@@ -210,6 +211,13 @@ def test_both_historical_constructors_preserve_receipts_fts_and_lineage(
             "UPDATE db_schema_version SET version=98 WHERE schema_name='rag_char_chat_schema'",
         ),
         ("dev", 92, "DROP TRIGGER console_trace_surface_replacements_lineage"),
+        # The site settings table may sit in this file, but nothing else on it.
+        (
+            "dev",
+            92,
+            f"{SITE_CONFIGS_DDL} CREATE TRIGGER unexpected_site_trigger"
+            " AFTER INSERT ON site_configs BEGIN SELECT 1; END;",
+        ),
     ],
 )
 def test_mixed_or_unknown_history_is_refused_before_mutation(
@@ -218,8 +226,7 @@ def test_mixed_or_unknown_history_is_refused_before_mutation(
     path = copy_history(tmp_path / "mixed.db", history, version)
     with closing(sqlite3.connect(path)) as c:
         c.execute("PRAGMA journal_mode=DELETE").fetchall()
-        c.execute(alteration)
-        c.commit()
+        c.executescript(alteration)
     original = path.read_bytes()
     with pytest.raises(SchemaError, match="unsupported installed catalog"):
         CharactersRAGDB(path, "must-refuse")
@@ -359,3 +366,40 @@ def test_analyzed_current_database_reopens_and_rejects_tampered_sqlite_stat1(tmp
 
     with pytest.raises(SchemaError, match="unsupported installed catalog"):
         CharactersRAGDB(path, "analyze-reject-tampered")
+
+
+def test_installed_history_strips_site_configs_on_subscriptions_fallback(
+    tmp_path, monkeypatch
+):
+    """installed_history strips site_configs before checking subscriptions fallback."""
+    from tldw_chatbook.DB import chachanotes_history as mod
+    from tldw_chatbook.DB import recovery_core_schema, recovery_operations
+
+    path = copy_history(tmp_path / "shared-site-configs.db", "dev", 92)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(
+            f"{SITE_CONFIGS_DDL}"
+            "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER);"
+            "INSERT INTO schema_version(version) VALUES (1);"
+        )
+        seen: list[tuple[str, ...]] = []
+
+        def fake_sub_history(_version, catalog):
+            seen.append(catalog)
+            return "subscriptions-fallback"
+
+        monkeypatch.setattr(
+            recovery_core_schema, "chachanotes_history", lambda _v, _c: None
+        )
+        monkeypatch.setattr(
+            recovery_operations, "subscriptions_chachanotes_history", fake_sub_history
+        )
+        monkeypatch.setattr(
+            recovery_operations,
+            "subscriptions_history_versions",
+            lambda catalog: (seen.append(catalog) or {1}),
+        )
+        assert mod.installed_history(connection, 92) == "subscriptions-fallback"
+        assert len(seen) == 2
+        for catalog in seen:
+            assert not any("site_configs" in sql for sql in catalog)

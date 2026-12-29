@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+import time
 import tomllib
 from pathlib import Path
 
@@ -16,11 +17,53 @@ from Tests.UI.test_settings_overview_search_journeys import _category, _painted
 from Tests.UI.test_settings_speech_tts_panel import _StyledDestinationHarness
 
 
+async def _join_saves(host):
+    """Join every worker but the page's prompt count, which each save restarts."""
+    from textual.worker import WorkerCancelled
+
+    async def _wait_one(worker):
+        try:
+            await worker.wait()
+        except WorkerCancelled:
+            return None
+
+    deadline = time.monotonic() + 10
+    while True:
+        saves = [
+            w
+            for w in host.workers
+            if w.group != "settings-prompt-summary" and not w.is_finished
+        ]
+        if not saves:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Timed out waiting for save workers")
+        await asyncio.wait_for(
+            asyncio.gather(*(_wait_one(w) for w in saves)),
+            timeout=remaining,
+        )
+
+
 async def _settle(host, pilot):
     """Deliver queued instant-apply changes before joining their writer."""
     await pilot.pause()
-    await asyncio.wait_for(host.workers.wait_for_complete(), timeout=10)
+    await _join_saves(host)
     await pilot.wait_for_scheduled_animations()
+
+
+async def _until_painted(host, pilot, widget):
+    """Textual only queues the scroll to a focused control, then animates it."""
+    deadline = time.monotonic() + 10
+    while True:
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        try:
+            return _assert_painted(host.screen, widget)
+        except AssertionError:
+            if time.monotonic() > deadline:
+                raise
+            await asyncio.sleep(0.01)
 
 
 def _setup(monkeypatch, writer=None):
@@ -151,9 +194,7 @@ async def test_permission_summary_failure_retains_values_and_keyboard_retry(
         )
         retry = host.screen.query_one("#settings-permission-summary-retry", Button)
         retry.focus()
-        await pilot.wait_for_scheduled_animations()
-        await pilot.pause()
-        _assert_painted(host.screen, retry)
+        await _until_painted(host, pilot, retry)
         assert "Retry" in _painted(host, retry)
         # TASK-33007.7 (review M6), rewritten on purpose: "Saved as" left the
         # guide for the "config key" disclosure, so "Applies" is row 2.
@@ -388,7 +429,7 @@ async def test_permission_summary_settlement_retains_queued_save_worker(
             release.set()
             if settling is not None:
                 await asyncio.wait_for(asyncio.shield(settling), timeout=10)
-            await asyncio.wait_for(host.workers.wait_for_complete(), timeout=10)
+            await _join_saves(host)
         assert (
             tomllib.loads(path.read_text())["permission_summary"]["provider"]
             == "anthropic"

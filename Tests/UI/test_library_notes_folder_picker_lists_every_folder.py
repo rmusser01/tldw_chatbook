@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import Callable
 
 import pytest
 from textual.widgets import Button, Input, TextArea
@@ -246,8 +247,14 @@ async def _open_picker(
     pilot,
     button_id: str,
     *,
-    expected_position: tuple[Button, int] | None = None,
+    expected_x: Callable[[Button], int] | None = None,
 ) -> LibraryNoteFolderTargetDialog:
+    """Click ``button_id`` once it is settled; return the picker it opens.
+
+    ``expected_x`` is asked last, on every pass that finds a settled button that
+    would take the click, so it must keep its answer for the same button. A
+    repaint can replace the button between passes; the new one is then asked for.
+    """
     # Pilot captures coordinates before yielding; a nonzero region may be stale.
     library = host.screen
     placed = None
@@ -270,17 +277,11 @@ async def _open_picker(
                     and not button.disabled
                     and not button.loading
                     and button.region.area > 0
-                    and (
-                        expected_position is None
-                        or (
-                            button is expected_position[0]
-                            and button.region.x == expected_position[1]
-                        )
-                    )
                     and library._selected_library_notes_tree_row() is not None
                     and button.region.offset in host.screen.size.region
                     and (host.mouse_captured is None or host.mouse_captured is button)
                     and host.screen.get_widget_at(*button.region.offset)[0] is button
+                    and (expected_x is None or button.region.x == expected_x(button))
                 )
                 # Pilot yields after reading the coordinates. Require the same
                 # actionable button in the same cells on consecutive refreshes.
@@ -396,24 +397,31 @@ async def test_move_note_picker_offers_nested_folders_on_a_fresh_visit_and_narro
                 ),
                 "the Move control before arming pending layout",
             )
-            button = screen.query_one("#library-notes-placement-move", Button)
-            previous_offset = button.styles.offset
-            previous_region = button.region
+            armed: dict[Button, int] = {}
+
+            def arm(button: Button) -> int:
+                """Queue one layout frame for ``button``; return the x it ends at."""
+                if button not in armed:
+                    # A nonzero region can still precede a queued layout frame.
+                    previous_region = button.region
+                    button.styles.offset = (2, 0)
+                    assert button.region == previous_region
+                    armed[button] = previous_region.x + 2
+                return armed[button]
+
             presses.clear()
-            # A nonzero region can still precede a queued layout frame.
-            button.styles.offset = (2, 0)
-            assert button.region == previous_region
             try:
+                # TASK-50078: armed inside the wait. A Notes list repaint can
+                # replace the button while the wait runs, and a button armed out
+                # here was then waited for after it had gone.
                 await _open_picker(
-                    host,
-                    pilot,
-                    "#library-notes-placement-move",
-                    expected_position=(button, previous_region.x + 2),
+                    host, pilot, "#library-notes-placement-move", expected_x=arm
                 )
                 # Read the originating press before the modal can retire the button.
-                assert list(presses.values()) == [(button, previous_region.x + 2)]
+                assert list(presses.values()) == list(armed.items())[-1:]
             finally:
-                button.styles.offset = previous_offset
+                for button in armed:
+                    button.styles.offset = None
         else:
             await _open_picker(host, pilot, "#library-notes-placement-move")
         # Nested under COLLAPSED parents the tree never loaded.

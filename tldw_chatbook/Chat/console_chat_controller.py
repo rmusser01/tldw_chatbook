@@ -281,8 +281,10 @@ from tldw_chatbook.Chat.console_prepared_request import (
     freeze_json as freeze_json,  # noqa: PLC0414 - retained live trace patch seam
     _is_current_user_text_transform,
     _reseal_archive_followup_trace_request,
+    join_plugin_rules,
     tagged_memory_message,
     tagged_visual_memory_message,
+    thaw_json,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
@@ -2512,7 +2514,7 @@ def _flatten_preflight_messages(
     """Return visible rows while preserving private owner association."""
     flattened: list[dict[str, Any]] = []
     for message in semantic.flattened_messages():
-        row = dict(message)
+        row = thaw_json(message)  # image parts too: agents copy and edit rows
         owner_id = row.pop(CONTINUATION_OWNER_KEY, None)
         thinking_owner_id = row.pop(THINKING_OWNER_KEY, None)
         if (
@@ -10615,7 +10617,8 @@ class ConsoleChatController:
                 candidates,
                 hook_read=_hook_read,
                 agent_eligible=self._agent_dispatch_is_eligible(
-                    session, prefill=selected_prefill[0], configuration=configuration
+                    session, prefill=selected_prefill[0], configuration=configuration,
+                    seed_owner=resumed_preparation.execution_context if resumed_preparation else custody,
                 ),
             )
         except CapacityRefused as refused:
@@ -11573,11 +11576,10 @@ class ConsoleChatController:
                     provider_messages,
                     citation_context,
                 )
-            provider_messages = await self._apply_chat_dictionaries(
-                provider_messages, session.id, turn_context
-            )
-            provider_messages = await self._apply_world_info(
-                provider_messages, session.id, turn_context
+            from .console_plugin_context import transform_user_text
+
+            provider_messages = await transform_user_text(
+                self, provider_messages, session.id, turn_context
             )
             evidence_instructions = (
                 CONSOLE_CITATION_INSTRUCTIONS
@@ -11682,7 +11684,8 @@ class ConsoleChatController:
         # PR3a-2 Task 5: the wake notice enters the MODEL PAYLOAD here, as
         # a payload-only trailing user-role entry -- appended AFTER every
         # per-send transform (substitution/dictionaries/world-info ran on
-        # the history above and must never rewrite the notice) and never
+        # the history above and must never rewrite the notice; an always-on
+        # plugin rule is only joined in front of it, below) and never
         # written to the store (the transcript's record is the SYSTEM
         # machine-origin row at the acceptance point below). Trailing
         # user-role is deliberate: SYSTEM transcript rows are dropped from
@@ -11701,6 +11704,7 @@ class ConsoleChatController:
                     "content": clean_draft,
                 },
             ]
+        provider_messages = join_plugin_rules(provider_messages)
         # TASK-33620.1.12: a stop that lands after the Console's send gate
         # refuses the turn here, before any UserPromptSubmit hook runs.
         # TASK-33620.1.1: every origin not yet accepted (manual, queued, an
@@ -12560,14 +12564,15 @@ class ConsoleChatController:
         if database is None or coordinator is None or repository is None:
             raise TraceProvenancePersistenceError()
         from .console_trace_row_sources import saved_message_id, unsaved_row_sources
+        from tldw_chatbook.Agents.agent_models import check_host_context
 
         def provider_row(row: Mapping[str, Any]) -> dict[str, Any]:
             # History annotations identify saved owners, but are not provider
             # values. Match and freeze the same visible shape that serialization
             # sends (plugin text as plain str), so the bridge reuses its descriptor.
             return {
-                key: str.__str__(value) if isinstance(value, str) else value
-                for key, value in row.items()
+                key: value
+                for key, value in check_host_context([dict(row)])[0].items()
                 if key
                 not in {
                     MIXIN_ATTEMPT_KEY,
@@ -18704,11 +18709,10 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = await self._apply_world_info(
-            provider_messages, session_id, turn_context
+        from .console_plugin_context import transform_user_text
+
+        provider_messages = join_plugin_rules(
+            await transform_user_text(self, provider_messages, session_id, turn_context)
         )
         provider_messages = [*provider_messages, *hook_rows]
         from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
@@ -18915,11 +18919,10 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = await self._apply_world_info(
-            provider_messages, session_id, turn_context
+        from .console_plugin_context import transform_user_text
+
+        provider_messages = join_plugin_rules(
+            await transform_user_text(self, provider_messages, session_id, turn_context)
         )
         from .console_compaction_gate import refuse_turn_action
         from .console_reasoning_prefill_controller import replacement_prefill
@@ -20058,11 +20061,10 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = await self._apply_world_info(
-            provider_messages, session_id, turn_context
+        from .console_plugin_context import transform_user_text
+
+        provider_messages = join_plugin_rules(
+            await transform_user_text(self, provider_messages, session_id, turn_context)
         )
         from .console_compaction_gate import refuse_turn_action
         from .console_reasoning_prefill_controller import replacement_prefill
@@ -20827,19 +20829,18 @@ class ConsoleChatController:
         prefill: str | None,
         turn_context: ConsoleTurnExecutionContext | None = None,
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
+        seed_owner: ConsoleTurnCustodyRequest | ConsoleTurnExecutionContext | None = None,
     ) -> bool:
-        """Use the frozen route for admission and dispatch, live slots for previews."""
-        if session is None or session.assistant_kind == "character":
-            return False
+        """Read live slots only for previews; with ``configuration`` alone the turn has no seed."""
         tools = getattr(turn_context or configuration, "tool_configuration", {})
         enabled = tools.get("agent_runtime_enabled", self._agent_runtime_enabled)
-        if not enabled or self._agent_bridge is None:
+        if session is None or session.assistant_kind == "character" or not enabled or self._agent_bridge is None:
             return False
         if not prefill:
             return True
-        if turn_context is not None:
-            return turn_context.reasoning_prefill is not None
-        return self.store.reasoning_prefill_state(session.id).preview_snapshot() is not None
+        if turn_context is None and configuration is None:
+            return self.store.reasoning_prefill_state(session.id).preview_snapshot() is not None
+        return getattr(turn_context or seed_owner, "reasoning_prefill", None) is not None
 
     def _remember_project_instruction_delivery(
         self, session_id: str, snapshot: InstructionSnapshot
@@ -22000,7 +22001,7 @@ class ConsoleChatController:
                         else ""
                     )
                     rendered_message = {
-                        "role": ConsoleMessageRole.USER.value,
+                        **provider_messages[final_index],  # its saved message's ids
                         "content": rendered,
                     }
                     execution_mode = (
@@ -22029,10 +22030,7 @@ class ConsoleChatController:
                         return leading + [rendered_message], None, (), bindings, block
 
                     new_messages = list(provider_messages)
-                    new_messages[final_index] = {
-                        **provider_messages[final_index],
-                        "content": rendered,
-                    }
+                    new_messages[final_index] = rendered_message
                     return new_messages, None, (), bindings, block
 
         # --- Embedded pass: no leading mention, or the leading word didn't

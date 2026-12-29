@@ -279,7 +279,8 @@ async def _allocation_child(root, phase, outcome):
             if outcome == "returned":
                 returned.append(original(*args, **kwargs))
                 raise OSError("failure after known native return")
-            return original(selected / "missing-native-leaf", args[1], **kwargs)
+            # Too long, not missing: the folder walk creates a missing folder.
+            return original("x" * 300, args[1], **kwargs)
         return original(*args, **kwargs)
 
     setattr(module_to_patch, name, opening)

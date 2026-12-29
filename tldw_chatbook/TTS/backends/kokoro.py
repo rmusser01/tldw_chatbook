@@ -678,6 +678,10 @@ class KokoroTTSBackend(LocalTTSBackend):
 
         Yields:
             Audio bytes in the requested format
+
+        Raises:
+            TTSOperationError: The speech could not be generated or encoded, or
+                holds no audio. An empty reply is never a success.
         """
         # Ensure we're initialized
         if not self.model_loaded:
@@ -688,9 +692,51 @@ class KokoroTTSBackend(LocalTTSBackend):
             if self.use_onnx and self.kokoro_instance
             else self._generate_pytorch_stream(request)
         )
+        has_audio = False
         async with aclosing(stream):
             async for chunk in stream:
-                yield chunk
+                if chunk:
+                    has_audio = True
+                    yield chunk
+        if not has_audio:
+            raise TTSOperationError(
+                code="generation_failed",
+                message="Kokoro returned no audio for this text.",
+                retryable=False,
+                operation_id="kokoro_audio",
+                recovery_action="edit_request",
+            )
+
+    async def _encode_audio(
+        self, samples: np.ndarray, response_format: str, sample_rate: int
+    ) -> bytes:
+        """Encode one complete utterance, or say how to get a clip instead."""
+        try:
+            return await self.audio_service.convert_audio(
+                samples,
+                response_format,
+                source_format="pcm",
+                sample_rate=sample_rate,
+            )
+        except (RuntimeError, ValueError) as error:
+            # Never pass on the converter's own message: it can hold private paths.
+            logger.error(
+                "KokoroTTSBackend: Audio conversion failed ({})",
+                type(error).__name__,
+            )
+            if response_format == "wav":  # "Choose WAV" would be no help here.
+                raise RuntimeError("Audio conversion failed") from None
+            raise TTSOperationError(
+                code="audio_response_invalid",
+                message=(
+                    f"Kokoro could not encode the audio as {response_format.upper()}. "
+                    "Install pydub and FFmpeg (plus audioop-lts on Python 3.13+), "
+                    "then restart, or choose WAV."
+                ),
+                retryable=False,
+                operation_id="kokoro_audio",
+                recovery_action="use_wav",
+            ) from None
 
     async def _create_onnx_stream(self, text: str, *args, **kwargs):
         """Join the upstream stream's native executor before releasing its owner.
@@ -832,6 +878,7 @@ class KokoroTTSBackend(LocalTTSBackend):
                 f"voice={request.voice}, lang={lang}, format={request.response_format}"
             )
 
+            sample_rate = 24000
             # For PCM output, we can stream directly
             if request.response_format == "pcm":
                 token_count = 0
@@ -899,7 +946,6 @@ class KokoroTTSBackend(LocalTTSBackend):
                 # headers describing only the first chunk (e.g. MP3 Xing or
                 # FLAC STREAMINFO), so decoders can silently truncate playback.
                 # Raw PCM above remains incremental.
-                sample_rate = 24000
                 token_count = 0
                 total_samples = 0
                 sample_buffer = bytearray()
@@ -935,23 +981,11 @@ class KokoroTTSBackend(LocalTTSBackend):
 
                 if not total_samples:
                     logger.warning("KokoroTTSBackend: No audio generated")
-                    yield b""
                     return
                 full_audio = np.frombuffer(sample_buffer, dtype=np.float32)
-                try:
-                    audio_bytes = await self.audio_service.convert_audio(
-                        full_audio,
-                        request.response_format,
-                        source_format="pcm",
-                        sample_rate=sample_rate,
-                    )
-                except (RuntimeError, ValueError) as error:
-                    logger.error(
-                        "KokoroTTSBackend: Audio conversion failed ({})",
-                        type(error).__name__,
-                    )
-                    yield b""
-                    return
+                audio_bytes = await self._encode_audio(
+                    full_audio, request.response_format, sample_rate
+                )
                 del full_audio, sample_buffer
                 yield audio_bytes
 
@@ -1330,23 +1364,11 @@ class KokoroTTSBackend(LocalTTSBackend):
 
             if request.response_format != "pcm":
                 if not sample_buffer:
-                    yield b""
                     return
                 audio_array = np.frombuffer(sample_buffer, dtype=np.float32)
-                try:
-                    audio_bytes = await self.audio_service.convert_audio(
-                        audio_array,
-                        request.response_format,
-                        source_format="pcm",
-                        sample_rate=24000,
-                    )
-                except (RuntimeError, ValueError) as exc:
-                    logger.error(
-                        "KokoroTTSBackend: PyTorch audio conversion failed ({})",
-                        type(exc).__name__,
-                    )
-                    yield b""
-                    return
+                audio_bytes = await self._encode_audio(
+                    audio_array, request.response_format, 24000
+                )
                 del audio_array, sample_buffer
                 yield audio_bytes
 

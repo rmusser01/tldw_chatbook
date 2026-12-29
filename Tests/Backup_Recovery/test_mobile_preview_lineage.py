@@ -219,7 +219,7 @@ assert owner_modules.isdisjoint(sys.modules), sorted(owner_modules & sys.modules
         assert result.returncode == 0, result.stderr
 
 
-def test_authoritative_snapshot_and_explicit_owner_paths(tmp_path, monkeypatch):
+def test_running_settings_and_explicit_owner_paths(tmp_path, monkeypatch):
     from tldw_chatbook import config
 
     selected = tmp_path / "custom"
@@ -228,16 +228,18 @@ def test_authoritative_snapshot_and_explicit_owner_paths(tmp_path, monkeypatch):
     _preview(paths[1], "workspaces", 9, "mobile_consolidation_batches").close()
     monkeypatch.setattr(
         config,
-        "get_atomic_config_snapshot",
-        lambda: SimpleNamespace(
-            values={
-                "database": {
-                    "chachanotes_db_path": str(paths[0]),
-                    "workspaces_db_path": str(paths[1]),
-                },
-                "Paths": {"data_dir": str(tmp_path / "wrong-default")},
-            }
-        ),
+        "load_cli_config_and_ensure_existence",
+        lambda: {
+            "database": {
+                "chachanotes_db_path": str(paths[0]),
+                "workspaces_db_path": str(paths[1]),
+            },
+            "Paths": {"data_dir": str(tmp_path / "wrong-default")},
+        },
+    )
+    # TASK-51637: the file may be saved broken while the app runs.
+    monkeypatch.setattr(
+        config, "get_atomic_config_snapshot", lambda: pytest.fail("the file was parsed")
     )
     monkeypatch.setattr(
         config, "load_settings", lambda: pytest.fail("lossy settings projection used")
@@ -351,9 +353,7 @@ def test_coordinator_path_memory_name_keeps_native_sibling_selection(
     from tldw_chatbook import config
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        config, "get_atomic_config_snapshot", lambda: SimpleNamespace(values={})
-    )
+    monkeypatch.setattr(config, "load_cli_config_and_ensure_existence", dict)
     _preview(tmp_path / "agent_runs.db", "runs", 25, "console_command_receipts").close()
     before = _main_wal(tmp_path / "agent_runs.db")
     with pytest.raises(IncompatiblePreviewError):

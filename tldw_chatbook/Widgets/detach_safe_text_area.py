@@ -16,6 +16,10 @@ class DetachSafeTextArea(TextArea):
     raises ``KeyError``. ``_detach()`` runs first, so ``is_attached`` is already
     False whenever the styles are gone -- and a detached widget is never visible,
     so blank lines are the correct render.
+
+    A plain ``TextArea`` is safe too since TASK-33162
+    (``tldw_chatbook._install_removed_widget_style_guard``), so new code does
+    not need this class.
     """
 
     def render_lines(self, crop: Region) -> list[Strip]:

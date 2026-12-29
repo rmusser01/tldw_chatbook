@@ -934,7 +934,10 @@ async def test_real_command_starts_when_approved_and_cannot_start_after_revoke(
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
 
 
-def test_unreadable_config_cannot_reuse_a_cached_master_disable(hook_file, monkeypatch):
+@pytest.mark.parametrize("cause", [OSError, ValueError])
+def test_unreadable_config_cannot_reuse_a_cached_master_disable(
+    hook_file, monkeypatch, cause
+):
     from contextlib import contextmanager
 
     _edit(hook_file, lambda section: section.update(enabled=False))
@@ -943,11 +946,76 @@ def test_unreadable_config_cannot_reuse_a_cached_master_disable(hook_file, monke
 
     @contextmanager
     def unavailable():
-        raise OSError("test config unavailable")
+        raise cause("test config unavailable")
         yield
 
     monkeypatch.setattr(config, "locked_hooks_config_snapshot", unavailable)
-    assert not owner.snapshot().ready
+    refused = owner.snapshot()
+    assert not refused.ready
+    # Only a file that does not parse is named (TASK-51871).
+    assert (
+        refused.blocked_reason
+        == "Hook configuration or permission state unavailable; retry."
+    )
+    with pytest.raises(cause, match="test config unavailable"):
+        owner.recover()
+
+
+@pytest.mark.parametrize(
+    ("broken", "wrong"),
+    [
+        (
+            b"[hoo",
+            "Expected ']' at the end of a table declaration (at end of document)",
+        ),
+        (b"[hooks]\n# caf\xc3", "not UTF-8 text at byte 13: unexpected end of data"),
+        (b'["[/]"]\n["[/]"]\n', "Cannot declare ('[/]',) twice (at line 2, column 7)"),
+    ],
+    ids=["cut-table-header", "cut-character", "markup-in-a-key"],
+)
+def test_a_config_that_does_not_parse_is_named_with_its_error(hook_file, broken, wrong):
+    """TASK-51871: the refusal says which file to repair and what is wrong.
+
+    The reason is read through markup, as the toasts that show it do.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        broken: What another program saved over that config.
+        wrong: What the reason says is wrong with it.
+    """
+    from textual.content import Content
+
+    owner = _owner()
+    assert _approve(owner).ready
+    hook_file.write_bytes(broken)
+    refused = owner.snapshot()
+
+    assert not refused.ready
+    assert Content.from_markup(refused.blocked_reason).plain == (
+        f"The saved {hook_file.name} is not valid TOML ({wrong}), so its hooks "
+        "could not be checked. Repair and save the file, then retry."
+    )
+
+
+def test_a_retry_names_the_error_a_broken_config_has_now(hook_file):
+    """TASK-51871: half a repair shows the next error, a whole one clears it.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+    """
+    owner = _owner()
+    assert _approve(owner).ready
+    saved = hook_file.read_bytes()
+    hook_file.write_bytes(b"[hoo")
+    assert "line 3" not in owner.snapshot().blocked_reason
+
+    hook_file.write_bytes(b"\n\nkey =\n")
+    refused = owner.recover()
+    assert not refused.ready
+    assert "(at line 3, " in refused.blocked_reason
+
+    hook_file.write_bytes(saved)
+    assert owner.recover().ready
 
 
 @pytest.mark.asyncio
@@ -1018,6 +1086,96 @@ def test_observed_removal_or_retarget_cannot_reuse_consent(
         monkeypatch.setattr(config, "get_user_data_dir", lambda: data)
     assert not owner.snapshot().ready
     assert not owner.notification_targets("PostToolUse", None)
+
+
+@pytest.mark.parametrize("profile", ["default_user", "alice"])
+@pytest.mark.parametrize(
+    "left", ["", "# only a comment\n", None], ids=["empty", "comment", "missing"]
+)
+def test_an_emptied_config_keeps_approved_hooks_in_force(hook_file, left, profile):
+    """TASK-52013: a config without settings is an unfinished save, not "no hooks".
+
+    An editor empties the file while it saves, a full disk leaves it that way, and
+    a save by delete-and-create removes it for a moment. "Retry refresh" must not
+    publish that file: the defaults would replace the running settings, and with
+    them the profile that holds the approval.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        left: What another program left of that config; ``None`` for no file.
+        profile: The running profile; the emptied file no longer names it.
+    """
+    from tldw_chatbook.Agents.run_hooks import HookLaunchRefused
+
+    raw = toml.loads(hook_file.read_text())
+    raw["hooks"]["hook"][0]["event"] = "PreToolUse"
+    raw.setdefault("general", {})["users_name"] = profile
+    hook_file.write_text(toml.dumps(raw))
+    config.refresh_runtime_config_from_cli_config()
+    owner = _owner()
+    approved = _approve(owner)
+    assert approved.ready and approved.store_path.parent.name == profile
+    saved, permissions = hook_file.read_bytes(), approved.store_path.read_bytes()
+    if left is None:
+        hook_file.unlink()
+    else:
+        hook_file.write_text(left)
+
+    for refused in (owner.snapshot(), owner.recover()):
+        assert not refused.ready
+        assert refused.blocked_reason.startswith(
+            f"The saved {hook_file.name} is missing or holds no settings"
+        )
+        with pytest.raises(HookLaunchRefused):
+            owner.targets("PreToolUse", "calculator")
+        with pytest.raises(ValueError):  # the window offers "Reset state"
+            owner.reset_invalid_state(refused)
+    assert Path(config.get_user_data_dir()).name == profile
+    assert approved.store_path.read_bytes() == permissions
+
+    hook_file.write_bytes(saved)
+    assert owner.recover().ready
+    assert len(owner.targets("PreToolUse", "calculator")) == 1
+    approved.store_path.unlink()  # the fixture cleans the default profile only
+
+
+def test_an_emptied_config_without_an_approved_hook_changes_nothing(hook_file):
+    """TASK-52013: a config kept empty on purpose does not stop a Send.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+    """
+    owner = _owner()
+    approved = _approve(owner)
+    owner.revoke(approved, approved.rows[0].entry.key)
+    hook_file.write_text("")
+    assert owner.snapshot().ready and owner.recover().ready
+    assert owner.targets("UserPromptSubmit", None) == ()
+
+
+@pytest.mark.parametrize("cause", ["contents", "lock"])
+def test_an_emptied_config_is_refused_while_approvals_cannot_be_read(
+    hook_file, monkeypatch, cause
+):
+    """TASK-52013: whether a hook was approved is then unknown, so nothing is sent.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        monkeypatch: Makes the permission store's lock fail.
+        cause: What is wrong with the permission store.
+    """
+    owner = _owner()
+    store = owner.snapshot().store_path
+    if cause == "contents":
+        store.write_text("broken json")
+    else:
+
+        def unavailable(path):
+            raise OSError("test store unavailable")
+
+        monkeypatch.setattr(owner, "_store_lock", unavailable)
+    hook_file.write_text("")
+    assert not owner.snapshot().ready
 
 
 def test_failure_after_visible_permission_replace_stays_locally_blocked(
@@ -1700,3 +1858,25 @@ async def test_v2_actual_process_creation_serializes_revoke_and_rejects_late_res
         await asyncio.gather(
             firing, *([revoking] if revoking else []), return_exceptions=True
         )
+
+
+def test_recover_returns_snapshot_when_config_emptied_after_precheck(
+    hook_file, monkeypatch
+):
+    """TOCTOU between recover()'s precheck and self._current() returns snapshot."""
+    owner = _owner()
+    assert _approve(owner).ready
+
+    original_refresh = config.refresh_runtime_config_from_cli_config
+
+    def refresh_then_empty():
+        result = original_refresh()
+        hook_file.write_text("", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(
+        config, "refresh_runtime_config_from_cli_config", refresh_then_empty
+    )
+    recovered = owner.recover()
+    assert not recovered.ready
+    assert "missing or holds no settings" in (recovered.blocked_reason or "")

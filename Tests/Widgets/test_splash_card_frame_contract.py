@@ -74,27 +74,34 @@ def test_grid_preserves_literal_brackets_and_backslash_next_to_styles():
     assert parsed.spans[0].start == 0 and parsed.spans[0].end >= 1
 
 
-def _frame(card_name, width, height, ticks=40):
-    """The card's frame after ``ticks`` intervals of its own clock."""
+def _play(card_name, width, height, ticks=None, seed=134, **overrides):
+    """Every frame of seven seconds at the card's speed, or of ``ticks`` at 0.05 s."""
     load_all_effects()
-    card = get_all_card_definitions()[card_name]
+    card = {**get_all_card_definitions()[card_name], **overrides}
+    interval = 0.05 if ticks else card["animation_speed"]
     host = SimpleNamespace(
         width=width, height=height, progress=0.25, progress_text="Loading"
     )
     previous_random = random.getstate()
     try:
-        random.seed(134)
+        random.seed(seed)
         with patch("time.time", return_value=100.0) as clock:
             effect = EFFECTS_REGISTRY[card["effect"]](
                 host, width=width, height=height, **card
             )
-            for tick in range(1, ticks + 1):
-                clock.return_value = 100.0 + tick * 0.05
+            frames = []
+            for tick in range(1, (ticks or round(7 / interval)) + 1):
+                clock.return_value = 100.0 + tick * interval
                 effect.start_time = 100.0
-                frame = effect.update()
-            return frame
+                frames.append(effect.update())
+            return frames
     finally:
         random.setstate(previous_random)
+
+
+def _frame(card_name, width, height, ticks=40):
+    """The card's frame after ``ticks`` intervals of 0.05 s."""
+    return _play(card_name, width, height, ticks)[-1]
 
 
 def _get_style(style):
@@ -145,6 +152,7 @@ def _cells(content, width, height):
         "binary_matrix",
         "data_stream",
         "doom_fire",
+        "starfield",
     ],
 )
 def test_dense_card_frame_is_cheap_to_paint(card_name, width, height):
@@ -222,3 +230,54 @@ def test_backslash_in_the_art_keeps_its_style_and_prints_no_markup():
         (1, 2, "blue"),
     ]
     assert "[/" not in _frame("spotlight_reveal", 100, 32).plain
+
+
+@pytest.mark.parametrize(("width", "height"), [(100, 32), (60, 18)])
+def test_starfield_streams_to_every_edge_for_seven_seconds(width, height):
+    """TASK-50183: stars stayed near the centre and all restarted together."""
+    frames = _play("starfield", width, height)
+    assert all(a != b for a, b in zip(frames, frames[1:]))
+    columns, rows = set(), set()
+    for frame in frames:
+        lines = Content.from_markup(frame).plain.split("\n")
+        stars = [
+            (x, y)
+            for y, line in enumerate(lines)
+            for x, char in enumerate(line)
+            if y != height // 2 and char != " "
+        ]
+        assert len(stars) >= 40, "the field emptied"
+        columns.update(x for x, _ in stars)
+        rows.update(y for _, y in stars)
+    assert {0, width - 1} <= columns
+    assert {0, height - 1} <= rows
+
+
+def test_level_up_fills_its_bar_before_every_level():
+    """TASK-50183: nothing changed until the hundredth frame."""
+    frames = [frame.plain for frame in _play("level_up", 100, 32)]
+    assert all(a != b for a, b in zip(frames, frames[1:]))
+    fill = [frame.count("#") for frame in frames]
+    assert fill[:99] == sorted(fill[:99]) and fill[98] > fill[0]
+    assert fill[99] == 0, "a new level starts with an empty bar"
+    # Not frame 100: the burst is drawn over the text for a moment.
+    assert "LEVEL 1" in frames[98] and "LEVEL 2" in frames[-1]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_chaotic_typewriter_parses_and_settles_on_its_text(seed):
+    """Every frame must parse, and the text must not fade out as it settles.
+
+    A two-word style was closed with its first word only, which is a
+    ``MarkupError``. A line that reached its place from the left or from above
+    was never counted as arrived, so it vanished instead.
+    """
+    # The shipped subtitle is a random message; brackets must print literally.
+    subtitle = "Loading [bold] words, one key at a time..."
+    frames = [
+        Content.from_markup(frame).plain
+        for frame in _play("chaotic_typewriter", 100, 32, seed=seed, subtitle=subtitle)
+    ]
+    lines = frames[-1].split("\n")
+    assert lines[15].strip() == "tldw chatbook"
+    assert lines[17].strip() == subtitle

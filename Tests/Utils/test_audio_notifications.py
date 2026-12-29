@@ -498,6 +498,23 @@ class TestSelectAudioPlayer:
             "C:\\ffmpeg\\ffplay.exe",
         )
 
+    def test_default_which_uses_find_path_program_and_ignores_cwd_and_relative_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tldw_chatbook.Utils.path_programs import find_path_program
+
+        planted = tmp_path / "ffplay"
+        planted.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        planted.chmod(0o755)
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("PATH", f".{os.pathsep}{tmp_path}{os.pathsep}")
+
+        assert select_audio_player("linux", ".mp3") is None
+        dispatcher = ConsoleAudioNotificationDispatcher(platform="linux")
+        assert dispatcher._which is find_path_program
+
+
 
 class TestBuildAudioArgv:
     def test_chime_mode_omits_volume_flags_across_all_players(self) -> None:
@@ -1179,7 +1196,7 @@ class TestNotifyShutdownSerialization:
         # Hook select_audio_player (runs after pre-lock is_set() check, before lock)
         orig_select = audio_notifications.select_audio_player
 
-        def _interleave_shutdown(platform, ext, *, which=audio_notifications.shutil.which):
+        def _interleave_shutdown(platform, ext, *, which=audio_notifications.find_path_program):
             result = orig_select(platform, ext, which=which)
             dispatcher.shutdown(timeout=1.0)
             return result

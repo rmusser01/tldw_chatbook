@@ -17203,9 +17203,9 @@ class ChatScreen(BaseAppScreen):
                     )
             except Exception:  # noqa: BLE001 - unknown controller: never gate
                 run_activity = object()
-            # The armed row-scoped delete and View original attempt change the
-            # transcript without touching the store (see the helper); so does
-            # a decoded image or an image view-mode toggle.
+            # The armed row-scoped delete, View original attempt and the speech
+            # state change the transcript without touching the store (see the
+            # helper); so does a decoded image or an image view-mode toggle.
             try:
                 message_inputs = transcript_gate_inputs(self._message)
             except Exception:  # noqa: BLE001 - no message controller: never gate
@@ -24492,10 +24492,10 @@ class ChatScreen(BaseAppScreen):
                 return
             await self._session._handle_console_session_tab_press(event)
             return
-        if button_id and button_id.startswith("console-message-action-"):
-            handled = await self.handle_console_message_action(event)
-            if handled:
-                return
+        if button_id and button_id.startswith(
+            ("console-message-action-", "console-message-speech-action-")
+        ):
+            await self.handle_console_message_action(event)
 
     def _restore_collapsible_states(self) -> None:
         """Restore collapsible states from saved state."""

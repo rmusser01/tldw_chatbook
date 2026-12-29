@@ -5694,7 +5694,7 @@ class HookConfigSnapshot:
     section_present: bool
     section: object = field(repr=False)
     section_stamp: str
-    profile_data_dir: Path | None = field(default=None, repr=False)
+    profile_data_dir: Path | None = field(default=None, repr=False)  # None: no settings
 
 
 def _hooks_config_snapshot(
@@ -5711,7 +5711,7 @@ def _hooks_config_snapshot(
         present,
         section,
         hashlib.sha256(encoded).hexdigest(),
-        profile_paths.user_data_dir(raw),
+        profile_paths.user_data_dir(raw) if raw else None,
     )
 
 
@@ -9303,10 +9303,10 @@ def preflight_selected_console_stores(
     chat_path: str | Path | None = None,
     workspace_path: str | Path | None = None,
 ) -> None:
-    """Check one authoritative selection, retaining explicit native owner paths."""
-    snapshot = get_atomic_config_snapshot()
+    """Check the stores the running settings select, retaining explicit owner paths."""
+    values = load_cli_config_and_ensure_existence()  # TASK-51637: the file may be saved broken
     profile_paths.preflight_selected_console_stores(
-        snapshot.values, chat_path=chat_path, workspace_path=workspace_path
+        values, chat_path=chat_path, workspace_path=workspace_path
     )
 
 

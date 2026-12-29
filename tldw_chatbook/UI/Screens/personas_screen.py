@@ -12,7 +12,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_identity_direction
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
-from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _anchor_in_place, _delete_still_finishing, _list_unselected_import, _refresh_kind_rows, _wait_unless_superseded
+from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _anchor_in_place, _delete_still_finishing, _list_unselected_import, _refresh_kind_rows, _reload_saved_dictionary, _wait_unless_superseded
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _character_duplicate_payload, _finish_shielded, _roleplay_import_filters
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
@@ -4267,8 +4267,8 @@ class PersonasScreen(BaseAppScreen):
             state=state,
         )
 
-    async def _render_dictionary_rows(self, query: str = "", *, keep_place: bool = False) -> None:
-        """Fetch and render dictionary rows (``keep_place``: see ``_refresh_kind_rows``); degrade to recovery copy on failure."""
+    async def _render_dictionary_rows(self, query: str = "") -> None:
+        """Fetch and render dictionary rows from the anchor (``_anchor_in_place``); degrade to recovery copy on failure."""
         expected_mode = "dictionaries"
         expected_query = query.strip()
         if not self._library_render_snapshot_is_current(
@@ -4278,7 +4278,7 @@ class PersonasScreen(BaseAppScreen):
             return
         self._window_state.reload_started()
         fence = self._list_fence()
-        anchor = _anchor_in_place(self) if keep_place else None
+        anchor = _anchor_in_place(self)
         self._dictionary_lore_request_generation += 1
         request_generation = self._dictionary_lore_request_generation
 
@@ -4296,6 +4296,7 @@ class PersonasScreen(BaseAppScreen):
                     mode="local",
                     include_inactive=True,
                     query=expected_query,
+                    # ponytail: the service caps a read at 1000 rows; past that, page it.
                     limit=max(PERSONAS_LIBRARY_PAGE_SIZE, anchor.loaded + 1 if anchor else 0),
                     with_counts=True,
                 )
@@ -4456,8 +4457,8 @@ class PersonasScreen(BaseAppScreen):
             book["entry_count"] = counts.get(str(book["id"]), 0)
         return books
 
-    async def _render_lore_rows(self, query: str = "", *, keep_place: bool = False) -> None:
-        """Fetch and render lore rows (``keep_place``: see ``_refresh_kind_rows``); degrade to recovery copy on failure."""
+    async def _render_lore_rows(self, query: str = "") -> None:
+        """Fetch and render lore rows from the anchor (``_anchor_in_place``); degrade to recovery copy on failure."""
         from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         expected_mode = "lore"
         expected_query = query.strip()
@@ -4504,7 +4505,7 @@ class PersonasScreen(BaseAppScreen):
                 )
             ):
                 return
-            anchor = _anchor_in_place(self) if keep_place else None
+            anchor = _anchor_in_place(self)
             if recovery_copy is None:
                 self._lore_books_cache = records
                 self._window_state.landing(fence)
@@ -5997,7 +5998,6 @@ class PersonasScreen(BaseAppScreen):
             list(record.get("entries") or []),
         )
         await self._render_dictionary_rows(query=self.state.search_query)
-        self.query_one(PersonasLibraryPane).mark_active_row("dictionary", entity_id)
         await self._refresh_dictionary_versions(record=record)
         return True
 
@@ -6624,8 +6624,7 @@ class PersonasScreen(BaseAppScreen):
             detail.load_dictionary(record)
             await self._refresh_dictionary_statistics(record)
             detail.set_status(f"Reverted to revision {revision}.")
-            await self._render_dictionary_rows(query=self.state.search_query)
-            self.query_one(PersonasLibraryPane).mark_active_row("dictionary", entity_id)
+            await _reload_saved_dictionary(self, entity_id)
             await self._refresh_dictionary_versions()
         except Exception as exc:
             # The revert call itself is already guarded above; this covers the
@@ -6789,7 +6788,6 @@ class PersonasScreen(BaseAppScreen):
         self._selected_lore_entries = entries
         detail.update_entries(entries)
         await self._render_lore_rows(query=self.state.search_query)
-        self.query_one(PersonasLibraryPane).mark_active_row("lore", entity_id)
         return True
 
     async def _run_lore_entry_op(
@@ -7085,7 +7083,6 @@ class PersonasScreen(BaseAppScreen):
         elif self._selected_lore_book is not None:
             self._selected_lore_book["enabled"] = bool(message.enabled)
         await self._render_lore_rows(query=self.state.search_query)
-        self.query_one(PersonasLibraryPane).mark_active_row("lore", entity_id)
 
     @on(LoreAttachRequested)
     async def _handle_lore_attach(self, message: LoreAttachRequested) -> None:
@@ -8766,13 +8763,6 @@ class PersonasScreen(BaseAppScreen):
                 bool(updated.get("enabled", updated.get("is_active", True)))
             )
         await self._render_dictionary_rows(query=self.state.search_query)
-        library = self.query_one(PersonasLibraryPane)
-        if self.state.selected_entity_id:
-            library.mark_active_row("dictionary", self.state.selected_entity_id)
-        if not is_selected:
-            # The user was browsing an unselected row; keep the cursor there
-            # instead of letting the selected-row re-mark above steal it.
-            library.highlight_row("dictionary", entity_id)
 
     async def _toggle_lore_enabled(self, entity_id: str) -> None:
         """Flip a lore book's enabled flag from the list (space on the row).
@@ -8834,14 +8824,6 @@ class PersonasScreen(BaseAppScreen):
                 return
             detail.apply_enabled(target)
         await self._render_lore_rows(query=self.state.search_query)
-        try:
-            library = self.query_one(PersonasLibraryPane)
-        except QueryError:
-            return
-        if self.state.selected_entity_kind == "lore" and self.state.selected_entity_id:
-            library.mark_active_row("lore", self.state.selected_entity_id)
-        if not is_selected:
-            library.highlight_row("lore", entity_id)
 
     @on(EditPersonaProfileRequested)
     async def _handle_persona_edit_requested(

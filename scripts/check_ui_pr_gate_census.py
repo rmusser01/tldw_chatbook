@@ -1737,6 +1737,10 @@ MINIMUM_FILES = 3479
 MINIMUM_FILES = 3480
 # TASK-47541 (PR #4486): nine Chunking Lab late-edit and shortcut nodes; 3480 + 9.
 MINIMUM_FILES = 3489
+# task-32293 (PR #4492): the three Trash type chooser nodes at the tail; 3489 + 3.
+MINIMUM_FILES = 3492
+# TASK-52147 (PR #4549): append the Console custody privacy test, one node; 3492 + 1.
+MINIMUM_FILES = 3493
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

@@ -101,7 +101,7 @@ Whole-phrase only, after the wake word (default "Console"):
 
 | Say | Effect |
 |---|---|
-| "Console, send." | Send the dictated text immediately (skips the countdown) |
+| "Console, send." | Send the dictated text immediately (skips the countdown). If the message cannot go out, for example because you cancel its hook review, it is not lost: the draft stays, or the shelf offers it back, with the reason. With `dictation.spoken_feedback` on, Console also says "Not sent." |
 | "Console, stop." | Stop the capture / exit the loop |
 | "Console, discard." | Throw away the dictated text |
 | "Console, new paragraph." / "new line" | Insert a line break |

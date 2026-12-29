@@ -40,6 +40,7 @@ from Tests.UI.test_library_media_editor_dirty_escape import (
     _type,
     _wait_for_text,
 )
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_shell import (
     _active_library_screen,
     _wait_for_condition,
@@ -85,6 +86,7 @@ async def _dirty_analysis(screen, pilot) -> TextArea:
 async def _trash_round_trip(screen, pilot) -> None:
     """Trash, then "‹ Media": the view comes back as "list" with the form
     still mounted beside it (fix round 1's audit)."""
+    await _wait_for_first_media_page(screen, pilot)
     screen.query_one("#library-media-trash-open", Button).press()
     await _wait_for_condition(
         pilot, lambda: screen._media_state.view == "trash", message="Trash never opened"
@@ -218,6 +220,7 @@ async def test_a_refusal_in_trash_leaves_trash_as_it_is(monkeypatch):
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         await _dirty_analysis(screen, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         await _wait_for_condition(
             pilot, lambda: screen._media_state.view == "trash", message="Trash never opened"

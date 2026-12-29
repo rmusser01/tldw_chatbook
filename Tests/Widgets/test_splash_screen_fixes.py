@@ -141,7 +141,6 @@ def test_world_map_renders_and_frame_count_advances(cards):
     assert len(frames) > 1
 
 
-@pytest.mark.xfail(strict=True, reason="TASK-50183: the first frames do not change")
 def test_starfield_stars_traverse_screen(cards):
     """Regression: radius scaling kept all stars within ~8 cells of center,
     making the warp look frozen."""
@@ -151,7 +150,6 @@ def test_starfield_stars_traverse_screen(cards):
     assert len(frames) > 1
 
 
-@pytest.mark.xfail(strict=True, reason="TASK-50183: the first frames do not change")
 def test_level_up_xp_bar_changes_every_frame(cards):
     """Regression: nothing visibly changed until the 100-frame level-up."""
     cls = get_effect_class("level_up")

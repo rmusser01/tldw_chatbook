@@ -313,8 +313,9 @@ so a restored profile without it reports `recovery_required`.
 ### Preflight and legacy observation
 
 `Backup_Recovery/profile_paths.py::preflight_selected_console_stores` owns
-full-cohort selection and read-only compatibility checks from one atomic config
-snapshot (retaining explicit owner overrides and `:memory:`). Known colliding
+full-cohort selection and read-only compatibility checks. It takes the paths
+from the running settings (retaining explicit owner overrides and `:memory:`), so
+a `config.toml` saved broken while the app runs does not stop Console. Known colliding
 unmerged preview stamps (receipt-bearing Chat v86–v92 previews) refuse before
 writer initialization via must-exist, nonimmutable read-only connections
 (`db.workspaces.preflight` plus existing Chat/Runs read roles). SQLite may

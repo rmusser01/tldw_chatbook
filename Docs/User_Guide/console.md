@@ -615,7 +615,10 @@ the end of the speech.
 
 Kokoro WAV, MP3 and other encoded files are limited to five minutes per request.
 For longer speech, shorten the text or choose PCM; an oversized encoded request
-fails without playing a truncated file.
+fails without playing a truncated file. For every format except WAV and PCM, also
+install `pydub` (part of `tldw_chatbook[local_tts]`) and FFmpeg. If Kokoro cannot
+encode the chosen format, the Console and Speech Lab say so and keep no empty clip:
+install both and restart, or choose WAV.
 
 ### Rails and handles
 
@@ -1808,7 +1811,10 @@ Physical phone/VPN reconnection has not yet been verified.
   back to its start when focus leaves.
 - **The status strip says "Config file can't be read: showing the last loaded
   settings".** Your `config.toml` has a syntax error, so the Console keeps
-  using the settings it last loaded. When repeated failed reads of the file
+  using the settings it last loaded. It refuses every Send until you fix the
+  file, because Send first checks the file's
+  [run hooks](console/agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points).
+  When repeated failed reads of the file
   keep the Console from refreshing your provider and model choice, it keeps
   trying for about three seconds, then stops trying and shows this notice
   once. Fix the file (a copy of the unreadable version is kept beside it).

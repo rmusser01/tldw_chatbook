@@ -690,6 +690,421 @@ async def test_plugin_attributed_text_keeps_its_saved_owner(
         assert rows[-1]["content"] == "RENDERED_SKILL"
 
 
+async def _say_and_read_capture(app, draft):
+    """Send ``draft``; return the messages the provider got and the trace holds."""
+    result = await app.controller.submit_draft(draft, session_id=app.session.id)
+    assert not app.reservation_errors
+    run = app.controller.run_state
+    assert run.status.value == "completed", (draft, run.visible_copy)
+    saved = app.store.get_message(result.user_message_id)
+    assert saved.content == draft
+    (call,) = ConsoleTraceNativeReader(app.db).read_calls(saved.persisted_message_id)
+    return app.http_payloads[-1]["messages"], call.capture.request["messages_payload"]
+
+
+_BOTH_LANES = pytest.mark.parametrize(
+    "agent_lane", [True, False], ids=["agent", "direct"]
+)
+
+
+def _use_lane(app, monkeypatch, agent_lane):
+    if not agent_lane:
+        monkeypatch.setattr(
+            app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
+        )
+
+
+def _use_plugin_rules(app, monkeypatch):
+    """Give the Console an always-on and a manual rule without the plugin service.
+
+    The service runs on macOS only. This stand-in hands out the rule texts; the
+    code that places them is real. The texts carry no origin, because the send
+    checks each origin against the service's own catalogue.
+    ``Tests/Plugins/test_native_skill_flow.py`` covers the real service.
+    """
+    from tldw_chatbook.Agents.agent_models import PluginContextText
+    from tldw_chatbook.Plugins.context import instruction_block
+
+    def block(name, body):
+        return PluginContextText(
+            str(instruction_block("install", f"rule:{name}", "revision", body)), ()
+        )
+
+    class Plugins:
+        async def admit(self, maximum, _run_id):
+            return maximum
+
+        async def execute_skill(self, _name, **_options):
+            return {"rendered_prompt": block("hand", "MANUAL_RULE_BODY")}
+
+        async def render_rules(self, _entries):
+            return ({"role": "user", "content": block("style", "ALWAYS_RULE_BODY")},)
+
+        async def check_entries(self, _entries):
+            return None
+
+    rows = [
+        {
+            "name": f"kit:rule:{name}",
+            "plugin_owned": True,
+            "plugin_kind": "rule",
+            "plugin_rule_mode": mode,
+            "plugin_admission": "admission",
+        }
+        for name, mode in (("style", "always"), ("hand", "manual"))
+    ]
+    context = SimpleNamespace(
+        disabled_tools=(),
+        skill_context_maximum={"plugin_run_id": "run", "available_skills": rows},
+    )
+    service = SimpleNamespace(local_service=SimpleNamespace(plugin_service=Plugins()))
+    original = app.controller._apply_skill_substitution
+    select = app.controller._native_selector
+
+    async def substitute(messages, _turn_context=None, **options):
+        with monkeypatch.context() as patch:
+            patch.setattr(app.controller, "_skills_service", service)
+            return await original(messages, context, **options)
+
+    monkeypatch.setattr(app.controller, "_apply_skill_substitution", substitute)
+    monkeypatch.setattr(
+        app.controller, "_native_selector", lambda source, _rows: select(source, rows)
+    )
+
+
+@_BOTH_LANES
+@pytest.mark.parametrize("source_name", ["NOTES.md", "AGENTS.md"])
+async def test_plugin_rules_are_captured_with_the_users_message(
+    tmp_path, monkeypatch, agent_lane, source_name
+):
+    """TASK-49394, TASK-49395: a rule is part of the message it goes with."""
+    async with _project_console(tmp_path, monkeypatch, source_name=source_name) as app:
+        _use_plugin_rules(app, monkeypatch)
+        _use_lane(app, monkeypatch, agent_lane)
+        for draft, own in (
+            ("plain one", ["plain one"]),
+            ("plain two", ["plain two"]),
+            ("@kit:hand", ["MANUAL_RULE_BODY"]),
+            ("@kit:hand with text", ["MANUAL_RULE_BODY", "with text"]),
+            ("plain five", ["plain five"]),
+        ):
+            for messages in await _say_and_read_capture(app, draft):
+                text = str(messages)
+                places = [text.index(part) for part in ["ALWAYS_RULE_BODY", *own]]
+                assert places == sorted(places)
+                assert text.count("ALWAYS_RULE_BODY") == 1
+
+
+async def test_personal_context_is_chosen_by_the_users_words_not_a_plugin_rule(
+    tmp_path, monkeypatch
+):
+    """TASK-49394: the query keeps 32 terms, and the rule leads the row."""
+    from tldw_chatbook.Personal_Context.context_service import ProfileContextSnapshot
+
+    queries = []
+
+    class Builder:
+        def build_snapshot(self, request):
+            queries.append(request.current_user_text)
+            return ProfileContextSnapshot.empty()
+
+    async def builder(*_):
+        return Builder()
+
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        _use_plugin_rules(app, monkeypatch)
+        monkeypatch.setattr(app.controller, "_personal_context_builder", builder)
+        for draft in ("which framework", "@kit:hand which language"):
+            await _say_and_read_capture(app, draft)
+    assert queries == ["which framework", "which language"]
+
+
+@_BOTH_LANES
+async def test_a_plugin_rule_is_captured_when_a_failed_reply_is_retried(
+    tmp_path, monkeypatch, agent_lane
+):
+    """TASK-49394: Retry rebuilds the message as the send did."""
+    async with _project_console(
+        tmp_path,
+        monkeypatch,
+        source_name="NOTES.md",
+        first_failure=_llama_failure("http400"),
+    ) as app:
+        _use_plugin_rules(app, monkeypatch)
+        _use_lane(app, monkeypatch, agent_lane)
+        sent = await app.controller.submit_draft("plain one", session_id=app.session.id)
+        assert app.controller.run_state.status.value == "failed"
+        (failed,) = (
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if row.role.value == "assistant"
+        )
+        await app.controller.retry_message(failed.id)
+        assert not app.reservation_errors
+        run = app.controller.run_state
+        assert run.status.value == "completed", run.visible_copy
+        saved = app.store.get_message(sent.user_message_id)
+        call = ConsoleTraceNativeReader(app.db).read_calls(saved.persisted_message_id)[
+            -1
+        ]
+        for messages in (
+            app.http_payloads[-1]["messages"],
+            call.capture.request["messages_payload"],
+        ):
+            assert "ALWAYS_RULE_BODY" in str(messages[-1])
+            assert "plain one" in str(messages[-1])
+        for messages in await _say_and_read_capture(app, "plain two"):
+            assert str(messages).count("ALWAYS_RULE_BODY") == 1
+
+
+@_BOTH_LANES
+@pytest.mark.parametrize("action", ["regenerate", "continue", "edit", "resend"])
+async def test_a_plugin_rule_is_captured_when_a_message_is_replayed(
+    tmp_path, monkeypatch, agent_lane, action
+):
+    """TASK-49394: each action rebuilds the message as the send did.
+
+    ``AGENTS.md`` adds a second new row behind the user's in the agent lane.
+    """
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    async with _project_console(tmp_path, monkeypatch) as app:
+        _use_plugin_rules(app, monkeypatch)
+        _use_lane(app, monkeypatch, agent_lane)
+        await _say_and_read_capture(app, "plain one")
+        await _say_and_read_capture(app, "plain two")
+        user, reply = app.store.messages_for_session(app.session.id)[-2:]
+        count = len(app.http_payloads)
+        if action == "regenerate":
+            await app.controller.regenerate_message(reply.id)
+        elif action == "continue":
+            await app.controller.continue_from_message(reply.id)
+        elif action == "edit":
+            await app.controller.edit_and_resend_message(user.id, "edited")
+        else:
+            app.store.delete_message(reply.id)
+            await resend_turn(app.controller, user.id)
+        assert not app.reservation_errors
+        run = app.controller.run_state
+        assert run.status.value == "completed", run.visible_copy
+        assert len(app.http_payloads) == count + 1
+        saved = [
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if row.role.value == "user"
+        ][-1]
+        call = ConsoleTraceNativeReader(app.db).read_calls(saved.persisted_message_id)[
+            -1
+        ]
+        for messages in (
+            app.http_payloads[-1]["messages"],
+            call.capture.request["messages_payload"],
+        ):
+            assert str(messages).count("ALWAYS_RULE_BODY") == 1
+        for messages in await _say_and_read_capture(app, "plain three"):
+            assert str(messages).count("ALWAYS_RULE_BODY") == 1
+
+
+@_BOTH_LANES
+@pytest.mark.parametrize("rule", [True, False], ids=["rule", "no-rule"])
+async def test_an_image_is_sent_and_captured_in_a_project_chat(
+    tmp_path, monkeypatch, agent_lane, rule
+):
+    """TASK-49394: an agent run was given frozen image parts it could not copy."""
+    from Tests.Chat.test_console_chat_controller import (
+        _patch_capability,
+        _pending_image,
+    )
+
+    _patch_capability(monkeypatch, "is_vision_capable", lambda *_: True)
+    async with _project_console(tmp_path, monkeypatch) as app:
+        if rule:
+            _use_plugin_rules(app, monkeypatch)
+        _use_lane(app, monkeypatch, agent_lane)
+        for draft in ("what is this?", ""):
+            app.store.set_pending_attachment(app.session.id, _pending_image())
+            sent, captured = await _say_and_read_capture(app, draft)
+            for messages in (sent, captured):
+                row = [
+                    row
+                    for row in messages
+                    if row["role"] == "user" and "image_url" in str(row)
+                ][-1]
+                assert ("ALWAYS_RULE_BODY" in str(row)) == rule
+                assert draft in str(row)
+        for messages in await _say_and_read_capture(app, "plain"):
+            assert str(messages).count("ALWAYS_RULE_BODY") == rule
+
+
+async def test_dictionaries_and_world_info_are_not_given_a_waiting_rule():
+    """TASK-49394: a rule's words must match no keyword and take no rewrite."""
+    from tldw_chatbook.Chat.console_plugin_context import transform_user_text
+    from tldw_chatbook.Chat.console_prepared_request import PluginRuleRow
+
+    seen = []
+
+    async def step(rows, _session_id, _turn_context):
+        seen.append(list(rows))
+        return rows
+
+    earlier = {"role": "assistant", "content": "earlier"}
+    rule = PluginRuleRow(role="user", content="RULE")
+    user = {"role": "user", "content": "mine"}
+    controller = SimpleNamespace(_apply_chat_dictionaries=step, _apply_world_info=step)
+    rows = await transform_user_text(controller, [earlier, rule, user], "s", None)
+    assert seen == [[earlier, user], [earlier, user]]
+    assert rows == [rule, earlier, user]
+    # A goal iteration has no user row yet: the rule must not stand in for one.
+    assert await transform_user_text(controller, [rule], "s", None) == [rule]
+    assert seen[2:] == [[], []]
+
+
+def test_only_the_rules_that_lead_a_message_are_left_out_of_its_text():
+    """TASK-49394: a skill named in a sentence, and what follows it, stays."""
+    from tldw_chatbook.Chat.console_prepared_request import without_plugin_rules
+    from tldw_chatbook.Plugins.context import instruction_block
+
+    def block(component, body="BODY"):
+        return str(instruction_block("install", component, "revision", body))
+
+    rules = "\n\n".join([block("rule:style"), block("rule:hand", 'a "rule:" }\n\nb')])
+    skill = f"compare rust using {block('skill:tidy')}\n\nBundled files: refs/a.md"
+    for text in (
+        "which framework",
+        skill,
+        block("skill:tidy") + "\n\nBundled files: refs/a.md",
+        block("skill:tidy", '"component_id": "rule:style"') + "\n\nmore",
+    ):
+        assert without_plugin_rules(text) == text
+        assert without_plugin_rules(f"{rules}\n\n{text}") == text
+        # A prompt mix-in placed before the message comes ahead of the rules.
+        assert without_plugin_rules(f"Be brief.\n\n{rules}\n\n{text}") == (
+            f"Be brief.\n\n{text}"
+        )
+
+
+def test_leaving_the_rules_out_takes_linear_time():
+    """TASK-49394: a hostile 440 KB paste took seconds, with the interpreter lock held."""
+    import time
+
+    from tldw_chatbook.Chat.console_prepared_request import without_plugin_rules
+
+    text = "<untrusted-plugin-context>\n{" + '"component_id": "rule:' * 20000
+    started = time.process_time()
+    assert without_plugin_rules(text) == text
+    assert time.process_time() - started < 1
+
+
+def test_the_last_user_words_are_the_users_own():
+    """TASK-49394: a rule, or an image without words, is not what the user said."""
+    from tldw_chatbook.Chat.console_prepared_request import last_user_words
+    from tldw_chatbook.Plugins.context import instruction_block
+
+    rule = str(instruction_block("install", "rule:style", "revision", "BODY"))
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+
+    def user(content):
+        return {"role": "user", "content": content}
+
+    before = [user("which framework"), {"role": "assistant", "content": "reply"}]
+    for content, words in (
+        ("and rust?", "and rust?"),
+        (f"{rule}\n\nand rust?", "and rust?"),
+        ([{"type": "text", "text": f"{rule}\n\nthis one?"}, image], "this one?"),
+        ([image], "which framework"),
+        ([{"type": "text", "text": rule}, image], "which framework"),
+        (f"{rule}\n\n{rule}", "which framework"),
+    ):
+        assert last_user_words([*before, user(content)]) == words
+    assert last_user_words([user(rule)]) == ""
+
+
+def test_a_plugin_rule_is_the_only_new_part_of_an_image_message():
+    """TASK-49394: joining a rule is a text transform; anything else is refused."""
+    from tldw_chatbook.Chat.console_prepared_request import (
+        PluginRuleRow,
+        _is_current_user_text_transform,
+        join_plugin_rules,
+    )
+
+    text = {"type": "text", "text": "what is this?"}
+    rule = {"type": "text", "text": "RULE"}
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+    other = {"type": "image_url", "image_url": {"url": "data:image/png;base64,BB=="}}
+
+    def row(*content, role="user"):
+        return {"role": role, "content": list(content), "_native_message_id": "m1"}
+
+    waiting = PluginRuleRow(role="user", content="RULE")
+    for source, joined in (
+        (row(image), row(rule, image)),
+        (row(text, image), row({**text, "text": "RULE\n\nwhat is this?"}, image)),
+    ):
+        assert join_plugin_rules([waiting, source]) == [joined]
+        assert _is_current_user_text_transform(source, joined)
+    for source, changed in (
+        (row(image), row(image, rule)),
+        (row(image), row(rule, other)),
+        (row(image), row(rule)),
+        (row(image), row(rule, rule, image)),
+        (row(image), row({**rule, "cache_control": {}}, image)),
+        (row(image), row(rule, image, role="system")),
+        (row(image), {**row(rule, image), "_native_message_id": "m2"}),
+        (row(text, image), row(rule, text, image)),
+        (row(text, image), row(text)),
+    ):
+        assert not _is_current_user_text_transform(source, changed), changed
+
+
+@pytest.mark.parametrize(
+    ("agent_lane", "source_name"),
+    [
+        (True, "NOTES.md"),
+        (False, "NOTES.md"),
+        (False, "AGENTS.md"),
+        pytest.param(
+            True,
+            "AGENTS.md",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="TASK-49610: the history is left out and a second row is new",
+            ),
+        ),
+    ],
+)
+async def test_an_own_fork_skill_is_sent_and_captured(
+    tmp_path, monkeypatch, agent_lane, source_name
+):
+    """TASK-49395: a fork skill sends its own text without the chat's history."""
+    from Tests.Chat.console_controller_factory import update_app
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+    from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
+
+    local = LocalSkillsService(
+        store_dir=tmp_path / "skills", allow_untrusted_without_trust_service=True
+    )
+    await local.create_skill(
+        name="own-fork",
+        content="---\nname: own-fork\ndescription: Fork\ncontext: fork\n---\nFORK_BODY",
+    )
+    skills = SkillsScopeService(local_service=local)
+    async with _project_console(tmp_path, monkeypatch, source_name=source_name) as app:
+        app.controller._skills_service = skills
+        app.controller._agent_bridge._skills_service = skills
+        update_app(
+            app.controller, local_skills_service=local, skills_scope_service=skills
+        )
+        _use_lane(app, monkeypatch, agent_lane)
+        for draft in ("$own-fork first", "plain one", "$own-fork again", "plain two"):
+            for messages in await _say_and_read_capture(app, draft):
+                if draft.startswith("$"):
+                    assert "FORK_BODY" in str(messages)
+                    assert "plain one" not in str(messages)
+                else:
+                    assert "FORK_BODY" not in str(messages)
+                    assert "$own-fork first" in str(messages)
+
+
 def _llama_failure(kind):
     def fail(request: httpx.Request) -> httpx.Response:
         if kind.startswith("http"):

@@ -198,6 +198,13 @@ class RoleplayItemList(OptionList):
         self._prompts[option_id] = prompt
         return _prompt_content(prompt)
 
+    def list_anchor(self) -> frame_state.ListAnchor:
+        """Where the list stands now: the cursor, the first row in view and the loaded count."""
+        first, height = self.scroll_offset.y, self.scrollable_content_region.height
+        return frame_state.ListAnchor.of(
+            self.loaded_ids(), self.highlighted, self._density, first, height
+        )
+
     def _top_index(self) -> int:
         return int(self.scroll_y) // max(1, self._density)
 
@@ -268,18 +275,20 @@ class RoleplayItemList(OptionList):
     def _restore(self, anchor: frame_state.ListAnchor) -> None:
         if not self._rows:
             return
-        first_line = anchor.first_line_in(tuple(self._rows), self._density)
+        ids = self.loaded_ids()
+        first_line = anchor.first_line_in(ids, self._density)
         self.scroll_to(y=first_line, animate=False, immediate=True)
-        if anchor.cursor_id is not None and anchor.cursor_id in self._rows:
-            self.highlighted = self.get_option_index(anchor.cursor_id)
-        elif anchor.cursor_index is not None:
-            self.highlighted = min(anchor.cursor_index, self.option_count - 1)
+        cursor = anchor.cursor_in(ids)
+        if cursor is not None:
+            self.highlighted = cursor
         if not anchor.cursor_shown:
             # Setting the cursor scrolled to it: go back to where the user looked.
             self.scroll_to(y=first_line, animate=False, immediate=True)
 
     def _rebuild(
-        self, needs: Callable[[str, frame_state.ItemPrompt], bool], *, top: int
+        self,
+        needs: Callable[[str, frame_state.ItemPrompt], bool],
+        anchor: frame_state.ListAnchor,
     ) -> int:
         """One ``set_options`` with new prompts for the rows ``needs`` picks.
 
@@ -296,9 +305,8 @@ class RoleplayItemList(OptionList):
             else:
                 options.append(self.get_option(option_id))
         if changed:
-            cursor = self.highlighted_id()
             self.set_options(options)
-            self._restore(frame_state.ListAnchor(cursor, top_index=top))
+            self._restore(anchor)
         return changed
 
     def _refresh_rows(self, option_ids: Sequence[str]) -> None:
@@ -309,7 +317,7 @@ class RoleplayItemList(OptionList):
         elif targets:
             wanted = set(targets)
             self._rebuild(
-                lambda option_id, _prompt: option_id in wanted, top=self._top_index()
+                lambda option_id, _prompt: option_id in wanted, self.list_anchor()
             )
 
     # ---- the loaded row and the cursor ----
@@ -372,13 +380,6 @@ class RoleplayItemList(OptionList):
         arrived = self._window.arrived(self._rows)
         if arrived is not None:
             self.set_active(arrived)
-
-    def highlight(self, option_id: str) -> bool:
-        """Move only the cursor to ``option_id`` (False when it is not loaded)."""
-        if option_id not in self._rows:
-            return False
-        self.highlighted = self.get_option_index(option_id)
-        return True
 
     def move_to_end(self) -> None:
         """The cursor to the last loaded row (after End loaded every window)."""
@@ -498,13 +499,15 @@ class RoleplayItemList(OptionList):
         )
         if width == self._width and density == self._density:
             return
-        top = self._top_index()
+        anchor = frame_state.ListAnchor(
+            self.highlighted_id(), top_index=self._top_index()
+        )
         self._width, self._density = width, density
         self._rebuild(
             lambda _option_id, prompt: prompt.needs_rebuild(
                 width=width, density=density
             ),
-            top=top,
+            anchor,
         )
 
     # ---- marks ----

@@ -84,11 +84,14 @@ parakeet_auto_chunk_threshold = 600.0  # Lower it below the chunk duration to sp
 ## Library Batch Routing
 
 For local audio and video ingestion, the Library's **Transcription provider**
-menu exposes `default`, `parakeet-onnx`, and `faster-whisper`. The visible
-`default` value is a semantic default, not an alias for Parakeet. While the
-Parakeet promotion gate is closed, compatible requests resolve to
-faster-whisper; translation targets other than `en` fail. `en` remains the
-default requested language.
+menu exposes `default`, `parakeet-mlx`, `parakeet-onnx`, `faster-whisper`, and
+`transcribe-cpp`. The visible `default` value is a semantic default: it uses the
+configured `[transcription].default_provider` when that is `parakeet-mlx` or
+`parakeet-onnx` and the engine can do the work, and faster-whisper otherwise.
+For `parakeet-mlx` that also means that its package and model are installed and
+the VAD filter is off; an explicit `parakeet-mlx` choice never changes engine.
+Translation targets other than `en` fail. `en` remains the default requested
+language.
 
 The current Library audio/video form has no translation-target control. The
 translation rows below describe stored or programmatic job options, not
@@ -96,8 +99,12 @@ controls offered by the form.
 
 | Selected provider | Request | Current batch result |
 |---|---|---|
-| `default` | Transcription, `auto`, unsupported language, or translation to `en` | faster-whisper INT8 while the promotion gate is closed |
+| `default` | Language supported by the configured Parakeet engine | That engine: `parakeet-mlx` or `parakeet-onnx` |
+| `default` | `auto`, unsupported language, translation to `en`, or any other configured engine | faster-whisper INT8 |
+| `default` | `parakeet-mlx` configured, but not installed or with the VAD filter on | faster-whisper INT8 |
 | `default` | Translation to any target other than `en` | Fails; faster-whisper translates only to English |
+| `parakeet-mlx` | `en`, or a supported v3 code with a configured v3 model | `[transcription].parakeet_model` |
+| `parakeet-mlx` | `auto`, an unsupported language, or any translation | Fails with `Retry with faster-whisper` guidance |
 | `parakeet-onnx` | Missing language or `en` | `nemo-parakeet-tdt-0.6b-v2`, INT8 |
 | `parakeet-onnx` | Supported non-English code | `nemo-parakeet-tdt-0.6b-v3`, INT8 |
 | `parakeet-onnx` | `auto`, an unsupported language, or any translation | Fails with `Retry with faster-whisper` guidance |
@@ -128,19 +135,22 @@ or v3 eligibility. faster-whisper is also loaded with `local_files_only=True`,
 so a missing cache fails clearly instead of starting a worker download.
 
 This Parakeet ONNX batch path is distinct from the legacy NeMo `parakeet`
-provider and the macOS-only `parakeet-mlx` provider described below. Full
-managed v3 artifacts and the interactive **Retry with faster-whisper** action
-remain deferred.
+provider, which the Library does not offer, and the macOS-only `parakeet-mlx`
+provider described below. Full
+managed v3 artifacts remain deferred.
 
 ### Prepare Models Before Starting Ingest
 
 Library ingestion workers are local-only and never download a transcription
 model.
 
-- For semantic `default`, the closed promotion gate selects local-only
-  faster-whisper. The model picker stays disabled, so cache the model configured
-  as `[transcription].default_model` (normally `base`) before choosing
-  **Start ingest**.
+- For `parakeet-mlx`, install the model in **Lab > Models** before choosing
+  **Start ingest**. Lab offers the English models only; put any other model in
+  the Hugging Face cache, or set `parakeet_model` to its local folder.
+- When semantic `default` selects faster-whisper, the model picker stays
+  disabled, so cache the model configured as `[transcription].default_model`
+  (normally `base`, also when that setting names another engine's model) before
+  choosing **Start ingest**.
 - For exact `faster-whisper`, cache the exact model selected in the Library
   model picker before choosing **Start ingest**.
 

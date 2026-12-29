@@ -9,9 +9,10 @@ import os
 import re
 import threading
 import time
+import tomllib
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -32,6 +33,7 @@ from tldw_chatbook.Agents.run_hooks import (
     inspect_hooks_config,
 )
 from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 from tldw_chatbook.Utils.private_paths import (
     PrivateFileWritePrecondition,
@@ -53,10 +55,17 @@ _LOCK_STREAM_SELECTOR_BINDING = (
 
 _STORE_MAX_BYTES = 4 * 1024 * 1024
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+#: What reading a config file that is not valid TOML raises; the second when it
+#: is cut inside a multi-byte character (TASK-51871).
+_UNPARSED_CONFIG = (tomllib.TOMLDecodeError, UnicodeDecodeError)
 
 
 class HookReviewConflict(ValueError):
     """The saved definition or consent revision changed after review."""
+
+
+class _ConfigWithoutSettings(ValueError):
+    """The saved config is empty or missing, yet hooks were approved for it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -525,10 +534,16 @@ class HookPermissions:
             ExitStack() as stack,
         ):
             path = cfg.config_path.parent / "hook_permissions.json"
+            # TASK-52013: a file without settings names no hooks and no profile.
+            # While the running profile holds an approval for it, or that cannot
+            # be read, it is an unfinished save and refused like a broken file.
+            emptied = cfg.profile_data_dir is None
             try:
-                if cfg.profile_data_dir is None:
-                    raise RecoveryRequired("raw_source_selection_changed")
-                path = cfg.profile_data_dir / "hook_permissions.json"
+                path = (
+                    default_hook_permissions_path()
+                    if cfg.profile_data_dir is None
+                    else cfg.profile_data_dir / "hook_permissions.json"
+                )
                 # Raw admission also checks this exact selected_read against the
                 # bound cache; a throttled previous profile must never supply grants.
                 # Not derivable from ``cfg``: ``profile_data_dir`` comes from the
@@ -539,6 +554,8 @@ class HookPermissions:
                     raise RecoveryRequired("raw_source_selection_changed")
                 stack.enter_context(self._store_lock(path))
             except (OSError, ValueError, TypeError, RecoveryRequired):
+                if emptied:
+                    raise _ConfigWithoutSettings from None
                 yield (
                     self._make_snapshot(
                         cfg, path, None, "Hook permission state unavailable; retry."
@@ -548,6 +565,11 @@ class HookPermissions:
                 )
                 return
             state, precondition, error = self._read_state(path)
+            if emptied and (
+                state is None
+                or state["configs"].get(str(cfg.config_path), {}).get("grants")
+            ):
+                raise _ConfigWithoutSettings
             if state is not None and reconcile and self._reconcile(state, cfg):
                 try:
                     self._write_state(path, state, precondition)
@@ -733,7 +755,7 @@ class HookPermissions:
         try:
             with self._current() as (snapshot, _state, _precondition):
                 return snapshot
-        except (OSError, ValueError, RecoveryRequired):
+        except (OSError, ValueError, RecoveryRequired) as error:
             with self._cache_lock:
                 previous = self._published
             cfg = config.HookConfigSnapshot(
@@ -749,12 +771,27 @@ class HookPermissions:
                 if previous
                 else Path(config.get_cli_config_path()).parent / "hook_permissions.json"
             )
-            return self._make_snapshot(
-                cfg,
-                path,
-                None,
-                "Hook configuration or permission state unavailable; retry.",
-            )
+            reason = "Hook configuration or permission state unavailable; retry."
+            if isinstance(error, _UNPARSED_CONFIG):
+                # From the error itself: this read records nothing for
+                # config.get_config_load_failure(). Escaped: toasts render markup.
+                wrong = (
+                    f"not UTF-8 text at byte {error.start}: {error.reason}"
+                    if isinstance(error, UnicodeDecodeError)
+                    else error
+                )
+                reason = escape_markup(
+                    f"The saved {cfg.config_path.name} is not valid TOML ({wrong}), so its "
+                    "hooks could not be checked. Repair and save the file, then retry."
+                )
+            elif isinstance(error, _ConfigWithoutSettings):
+                # Escaped: toasts render markup.
+                reason = escape_markup(
+                    f"The saved {cfg.config_path.name} is missing or holds no settings, "
+                    "so its hooks could not be checked. Restore the file, then retry. "
+                    "If you emptied it on purpose, save any setting first."
+                )
+            return self._make_snapshot(cfg, path, None, reason)
 
     def authority_read(self) -> HookAuthorityRead:
         """``snapshot()`` plus the exact grant targets published with it.
@@ -1129,8 +1166,18 @@ class HookPermissions:
 
     def recover(self) -> HookReviewSnapshot:
         """Refresh without replaying a failed write or silently undoing a revoke."""
+        with suppress(OSError, ValueError, RecoveryRequired):  # raised again below
+            if config.read_hooks_config_snapshot().profile_data_dir is None:
+                # Refreshing would replace the running settings with the defaults.
+                # ponytail: a file emptied between this read and the refresh gets
+                # through; the refresh itself would have to refuse it.
+                return self.snapshot()
         result = config.refresh_runtime_config_from_cli_config()
-        with self._current() as (current, state, _precondition):
+        with ExitStack() as stack:
+            try:
+                current, state, _precondition = stack.enter_context(self._current())
+            except (*_UNPARSED_CONFIG, _ConfigWithoutSettings):
+                return self.snapshot()  # Names the error the file has now.
             if result.caches_reloaded and state is not None:
                 with self._cache_lock:
                     self._refresh_pending.discard(

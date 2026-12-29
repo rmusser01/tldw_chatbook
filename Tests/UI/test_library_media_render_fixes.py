@@ -62,6 +62,7 @@ from Tests.UI.test_library_media_reader_flow import (
     _row_identity,
     _wait_for_detail_call,
 )
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_shell import (
     LibraryGlobalKeyProductionCSSHarness,
     LibraryProductionCSSHarness,
@@ -4399,6 +4400,7 @@ async def test_the_reader_says_its_item_is_not_in_the_open_trash_list(size):
         await _open_first_reader_row(screen, pilot)
         assert not screen.query("#library-media-reader-identity")
 
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-trash-canvas")
         for _ in range(3):

@@ -5,7 +5,9 @@ import random
 from typing import Optional, Any, List, Tuple, Dict
 from dataclasses import dataclass
 
-from ..base_effect import BaseEffect, register_effect, ESCAPED_OPEN_BRACKET
+from textual.content import Content
+
+from ..base_effect import BaseEffect, register_effect
 
 
 @register_effect("starfield")
@@ -55,7 +57,9 @@ class StarfieldEffect(BaseEffect):
         angle = random.uniform(0, 2 * math.pi)
         initial_speed_factor = random.uniform(0.2, 1.0)  # How fast it moves from center
 
-        z = self.max_depth  # Always spawn at max depth for this warp effect
+        # The first stars start at every depth, or they would all arrive, and
+        # all restart, together.
+        z = random.uniform(0, self.max_depth) if is_initial_spawn else self.max_depth
 
         return StarfieldEffect.Star(
             x=self.center_x,
@@ -65,7 +69,7 @@ class StarfieldEffect(BaseEffect):
             initial_speed_factor=initial_speed_factor,
         )
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         styled_chars_on_grid: Dict[Tuple[int, int], Tuple[str, str]] = {}
 
         for i in range(len(self.stars)):
@@ -76,10 +80,12 @@ class StarfieldEffect(BaseEffect):
                 self.stars[i] = self._spawn_star()
                 continue
 
+            # Perspective: a star speeds up as it nears the viewer, so at the
+            # shipped warp speed even the slowest one leaves the screen.
             radius_on_screen = (
                 star.initial_speed_factor
-                * (self.max_depth - star.z)
-                * (self.width / (self.max_depth * 10.0))
+                * (self.max_depth / star.z - 1)
+                * (self.width / 8.0)
             )
 
             star.x = self.center_x + math.cos(star.angle) * radius_on_screen
@@ -109,47 +115,12 @@ class StarfieldEffect(BaseEffect):
             if 0 <= ix < self.width and 0 <= iy < self.height:
                 styled_chars_on_grid[(ix, iy)] = (star_char, star_style)
 
-        output_lines = []
-        for r_idx in range(self.height):
-            line_segments = []
-            for c_idx in range(self.width):
-                if (c_idx, r_idx) in styled_chars_on_grid:
-                    char, style = styled_chars_on_grid[(c_idx, r_idx)]
-                    escaped_char = char.replace("[", ESCAPED_OPEN_BRACKET)
-                    line_segments.append(f"[{style}]{escaped_char}[/{style}]")
-                else:
-                    line_segments.append(" ")
-            output_lines.append("".join(line_segments))
-
-        if self.title:
-            title_y = self.height // 2
-            title_x_start = (self.width - len(self.title)) // 2
-
-            if 0 <= title_y < self.height:
-                title_segments = []
-                current_title_char_idx = 0
-                for c_idx in range(self.width):
-                    is_title_char = (
-                        title_x_start <= c_idx < title_x_start + len(self.title)
-                    )
-                    if is_title_char:
-                        char_to_draw = self.title[current_title_char_idx].replace(
-                            "[", r"\["
-                        )
-                        title_segments.append(
-                            f"[{self.title_style}]{char_to_draw}[/{self.title_style}]"
-                        )
-                        current_title_char_idx += 1
-                    else:
-                        if (
-                            c_idx,
-                            title_y,
-                        ) in styled_chars_on_grid:  # Star is behind title char
-                            char, style = styled_chars_on_grid[(c_idx, title_y)]
-                            escaped_char = char.replace("[", ESCAPED_OPEN_BRACKET)
-                            title_segments.append(f"[{style}]{escaped_char}[/{style}]")
-                        else:  # Empty space behind title char
-                            title_segments.append(" ")
-                output_lines[title_y] = "".join(title_segments)
-
-        return "\n".join(output_lines)
+        grid = [[" "] * self.width for _ in range(self.height)]
+        styles = [[None] * self.width for _ in range(self.height)]
+        for (x, y), (char, style) in styled_chars_on_grid.items():
+            grid[y][x] = char
+            styles[y][x] = style
+        self._add_centered_text(
+            grid, styles, self.title, self.height // 2, self.title_style
+        )
+        return self._grid_to_string(grid, styles)

@@ -453,6 +453,7 @@ async def _complete_conversation_archive(
                 )
                 screen._workspace._invalidate_console_persisted_rows_cache()
                 if _archive_screen_current(screen):
+                    screen._sync_console_workspace_context()
                     await screen._sync_native_console_chat_ui()
             except Exception:  # noqa: BLE001 - notify and retain recovery state at the UI boundary
                 logger.bind(
@@ -479,6 +480,9 @@ async def _complete_conversation_archive(
                 "Conversation archived. Open Archived chats to review or restore it."
             )
             return
+        # The full sync below can refuse; its replay is then held until the
+        # receipt closes.
+        screen._sync_console_workspace_context()
         await screen.app.push_screen(
             WorkspaceArchiveReceiptModal(
                 name=str(row.get("title") or "Conversation"),

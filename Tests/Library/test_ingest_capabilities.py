@@ -15,6 +15,7 @@ from tldw_chatbook.Library.ingest_capabilities import (
     _install_hint,
     _is_installed,
     _TYPE_GROUPS,
+    field_disabled_state,
     get_capabilities,
     get_tooling_warnings,
     get_type_group,
@@ -283,6 +284,7 @@ def test_get_capabilities_audio_video() -> None:
     provider_field = next(f for f in caps.fields if f.name == "transcription_provider")
     assert provider_field.options == (
         "default",
+        "parakeet-mlx",
         "parakeet-onnx",
         "faster-whisper",
         "transcribe-cpp",
@@ -1388,3 +1390,22 @@ def test_the_collapsed_generic_title_carries_the_analysis_state():
     on = build_type_group_title(generic, {"analyze": True}, is_installed=lambda _f: True)
     assert on.startswith("Import behavior · analysis on"), on
     assert "Analyze after import" not in on, on
+
+
+def test_the_vad_filter_says_when_parakeet_mlx_ignores_it() -> None:
+    caps = get_capabilities("audio_video")
+    vad = next(f for f in caps.fields if f.name == "vad_filter")
+
+    def state(provider):
+        return field_disabled_state(
+            vad,
+            caps,
+            {"transcription_provider": provider},
+            is_installed=lambda feature: True,
+        )
+
+    disabled, reason = state("parakeet-mlx")
+    assert disabled and "Parakeet MLX" in reason
+    providers = next(f for f in caps.fields if f.name == "transcription_provider")
+    for provider in set(providers.options) - {"parakeet-mlx"}:
+        assert state(provider) == (False, "")

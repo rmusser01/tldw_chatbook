@@ -124,6 +124,35 @@ def native_harness(tmp_path, streaming, reply, ordinary_call=None):
 pytestmark = pytest.mark.bootstrap_profile
 
 
+def record_routes(monkeypatch, controller):
+    """Record each turn's admitted route beside the route it is dispatched on."""
+    from tldw_chatbook.Chat import console_ordinary_tree
+
+    admitted, dispatched = [], []
+    admit = console_ordinary_tree.admit_ordinary_turn
+
+    async def recorded(*args, agent_eligible, **kwargs):
+        admitted.append("agent" if agent_eligible else "direct")
+        return await admit(*args, agent_eligible=agent_eligible, **kwargs)
+
+    def dispatching(route, run):
+        async def reply(**kwargs):
+            dispatched.append(route)
+            return await run(**kwargs)
+
+        return reply
+
+    monkeypatch.setattr(console_ordinary_tree, "admit_ordinary_turn", recorded)
+    for route, name in (
+        ("agent", "_run_agent_reply"),
+        ("direct", "_run_direct_provider_reply"),
+    ):
+        monkeypatch.setattr(
+            controller, name, dispatching(route, getattr(controller, name))
+        )
+    return admitted, dispatched
+
+
 def wire_reply(payload, message, usage=None):
     if payload["stream"]:
         body = {"choices": [{"delta": message}]}

@@ -365,7 +365,7 @@ transcript:
   start**, and **Send without capture** sends it. **Resend** of a broken turn
   that starts again from your message is captured the same way, also when the
   turn's last request may have been answered (you discarded it after a crash, or
-  stopped it). An action that
+  stopped it), but not for a skill with `context: fork` (see below). An action that
   follows the chat's Capture setting, captured or not, uses up the one-time
   **Next send** choice as a send does. After a Regenerate sent with Capture off
   (a one-time **Next send** choice, or the chat's Capture turned off for it),
@@ -433,9 +433,8 @@ transcript:
   response**, whether it rebuilds its request after you reopen the chat or
   sends the request Chatbook still holds: see [Recovering an interrupted
   response](chat-basics.md#recovering-an-interrupted-response)). That holds for
-  a failed reply with
-  later messages after it (yours, or an answered reply, such as a Continue of
-  it or a generated image) or with no message of yours before it, in a chat
+  a failed reply with later messages after it (yours, or an answered reply,
+  such as a Continue of it or a generated image), in a chat
   with a pinned response prefill (a **Retry response** that still holds its
   request is sent), when a plugin's hook adds its own input to the request (a
   run hook's context is sent and captured; see [Run
@@ -449,12 +448,28 @@ transcript:
   the chat or turn Capture off first. If the trace refuses a later call of the
   Retry's run, after a tool, the reply stops with "Trace capture could not be
   saved, so this reply stopped." and keeps its Retry.
+- A failed reply with no message of yours before it, such as a goal's first
+  reply, cannot be retried, with Capture on or off: "Nothing to retry: no
+  message of yours comes before this reply."
 - After a **Regenerate** of the latest reply sent with capture off (a one-time
   **Next send** choice), in a chat with project instructions (AGENTS.md, on the
   agent path) or a run hook's context, a new message stops at **Trace capture
   could not start**: the trace never saw the new reply, and it cannot replace
   that turn's context with it (TASK-33620.1.18.1.14). Choose **Send without
   capture**, or Regenerate with Capture on, which is captured.
+- The text a plugin's rule, command or skill adds to a message is recorded as
+  part of that message, as the provider received it. A rule that is always on,
+  a rule you name (`@plugin:rule`) and any text you typed after it are one user
+  message in the trace: the rules come first, then your words. A plugin command
+  and a skill are recorded as the text they stand for. The transcript still
+  shows what you typed.
+- A skill that runs on its own text (`context: fork` in its file) leaves the
+  earlier messages out of the request. It is captured, but not yet in every
+  case. In a chat that has earlier messages it still stops at **Trace capture
+  could not start** when the agent sends it with project instructions
+  (AGENTS.md), or when a run hook adds context, and so may the message after
+  it. Regenerate, Edit & resend and Resend of such a message are not sent
+  either. **Send without capture**, or Capture Off for that send, sends it.
 - **Impersonate** sends with capture off, so the trace has no call for it. A
   citation repair ("Citations repaired") is sent with capture off too; the
   reply it repairs keeps its own trace call. Your next send in the chat is

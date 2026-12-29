@@ -1651,3 +1651,77 @@ def test_unfold_ics_lines_exact_limit_with_trailing_crlf_not_truncated(
     _, truncated_over = caldav_protocol._unfold_ics_lines(over_ics, warnings_over)
     assert truncated_over is True
     assert any("line" in w.lower() for w in warnings_over)
+
+
+def test_client_scope_disables_trust_env_and_applies_tls_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ssl
+    from tldw_chatbook.Utils import tls_trust
+
+    sentinel_ctx = ssl.create_default_context()
+    monkeypatch.setattr(tls_trust, "httpx_verify", lambda: sentinel_ctx)
+    captured: list[dict[str, object]] = []
+    original_client = httpx.Client
+
+    def _recording_client(**kwargs):
+        captured.append(dict(kwargs))
+        return original_client(transport=httpx.MockTransport(lambda _r: httpx.Response(200)), **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _recording_client)
+    with caldav_protocol._client_scope(None):
+        pass
+
+    assert len(captured) == 1
+    assert captured[0].get("trust_env") is False
+    assert captured[0].get("follow_redirects") is False
+    assert captured[0].get("verify") is sentinel_ctx
+
+
+@pytest.mark.parametrize(
+    "raw_duration",
+    [
+        "P999999999999999W",
+        "P999999999999999D",
+        "P" + "9" * 5000 + "D",
+    ],
+)
+def test_parse_duration_overflow_raises_calendar_validation_error(raw_duration: str) -> None:
+    with pytest.raises(CalendarValidationError):
+        caldav_protocol._parse_duration(raw_duration)
+
+
+def test_parse_ics_vevents_skips_overflowing_duration_vevents_and_keeps_siblings() -> None:
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:bad-timedelta-overflow\r\n"
+        "DTSTART:20261220T100000Z\r\n"
+        "DURATION:P999999999999999W\r\n"
+        "SUMMARY:Huge Weeks\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:bad-allday-date-overflow\r\n"
+        "DTSTART;VALUE=DATE:20261220\r\n"
+        "DURATION:P9999999D\r\n"
+        "SUMMARY:Huge All Day\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:bad-timed-date-overflow\r\n"
+        "DTSTART:20261220T100000Z\r\n"
+        "DURATION:P9999999D\r\n"
+        "SUMMARY:Huge Timed\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:good-sibling\r\n"
+        "DTSTART:20261221T100000Z\r\n"
+        "DURATION:PT1H\r\n"
+        "SUMMARY:Valid Sibling\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    events, warnings = parse_ics_vevents(ics)
+    assert [ev.source_uid for ev in events] == ["good-sibling"]
+    assert len(warnings) >= 3
+

@@ -90,6 +90,7 @@ from tldw_chatbook.UI.Console_Modules.left_rail import (
     CONSOLE_RETRY_DEFAULT_SAVE_ID,
     ConsoleLeftRail,
 )
+from tldw_chatbook.UI.Console_Modules.wiring import _capture_console_configuration_async
 from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
 from tldw_chatbook.Widgets.Console.console_model_popover import ConsoleModelPopover
 from tldw_chatbook.Widgets.Console.console_settings_summary import (
@@ -165,12 +166,15 @@ class _RecordingProviderGateway:
 
     def __init__(self) -> None:
         self.selections = []
+        self.outage = False
 
     async def resolve_for_send(self, selection):
         self.selections.append(selection)
         return provider_resolution(base_url="http://127.0.0.1:9099")
 
     async def stream_chat(self, _resolution, _messages, **_kwargs):
+        if self.outage:
+            raise RuntimeError("provider outage")
         yield "completed"
 
 
@@ -193,7 +197,8 @@ def _restore_console_record(app, store, conversation_id: str, record):
     return resumed_store, resumed
 
 
-def _console_app():
+def _console_app(db_path=":memory:"):
+    """Build the app; the screen captures a turn only with a file as ``db_path``."""
     app = _build_test_app(
         config_overrides={
             "chat_defaults": {"provider": "llama_cpp", "model": "model-a"},
@@ -214,7 +219,7 @@ def _console_app():
     persist_seeded_config(
         app, "chat_defaults", "api_settings.llama_cpp", "api_settings.vllm"
     )
-    attach_chachanotes_db(app)
+    attach_chachanotes_db(app, db_path=db_path)
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "model-a"
     app.providers_models = {
@@ -401,10 +406,11 @@ def _apply_submission(
 @pytest.mark.asyncio
 async def test_apply_closes_and_changes_only_later_send_context(
     activation: str,
+    tmp_path,
 ) -> None:
     """Removing the live commit or modal callback makes this journey fail."""
 
-    app = _console_app()
+    app = _console_app(tmp_path / "chat.sqlite")
     notifications: list[str] = []
     app.notify = lambda message, **_kwargs: notifications.append(str(message))
     harness = _ConsoleFlowHarness(app)
@@ -434,8 +440,8 @@ async def test_apply_closes_and_changes_only_later_send_context(
             carry_forward_mode=ContextCarryForwardMode.MEMORY_WITH_LATEST_EXCHANGE,
         )
         store.set_session_context_policy_overrides(session.id, policy_before)
-        captured_before = console._session._build_console_turn_execution_context(
-            session.id
+        captured_before = await _capture_console_configuration_async(
+            console, session.id
         )
 
         modal = await _open_provider_popover(console, harness, pilot)
@@ -458,9 +464,7 @@ async def test_apply_closes_and_changes_only_later_send_context(
         )
         # Quick Apply submits the compaction override unchanged (ADR-095).
         assert store.session_context_policy_overrides(session.id) == policy_before
-        captured_after = console._session._build_console_turn_execution_context(
-            session.id
-        )
+        captured_after = await _capture_console_configuration_async(console, session.id)
 
         assert (
             captured_before.provider_selection.provider,
@@ -621,17 +625,20 @@ async def test_existing_chat_action_routes_ignore_later_new_chat_default() -> No
         gateway = _RecordingProviderGateway()
         controller.provider_gateway = gateway
 
-        user = store.append_message(
-            source_session.id,
-            role=ConsoleMessageRole.USER,
-            content="Keep this chat's provider.",
+        # Retry and Continue need what only a real send saves: both rows and
+        # their mix-in record.
+        gateway.outage = True
+        await controller.submit_draft(
+            "Keep this chat's provider.", session_id=source_session.id
         )
-        failed = store.append_message(
-            source_session.id,
-            role=ConsoleMessageRole.ASSISTANT,
-            content="",
+        gateway.outage = False
+        gateway.selections.clear()
+        user, failed = store.messages_for_session(source_session.id)[:2]
+        assert (user.role, failed.role, failed.status) == (
+            ConsoleMessageRole.USER,
+            ConsoleMessageRole.ASSISTANT,
+            "failed",
         )
-        store.mark_message_failed(failed.id)
 
         app.app_config["chat_defaults"] = {
             "provider": "vllm",
@@ -1422,6 +1429,7 @@ def _install_ready_vllm_target(app, *, generation: int = 7):
 async def test_vllm_console_handoff_replaces_only_active_session_without_config_write(
     request,
     monkeypatch,
+    tmp_path,
 ) -> None:
     """Verified adoption changes only the active session, preserving durable config."""
 
@@ -1430,7 +1438,7 @@ async def test_vllm_console_handoff_replaces_only_active_session_without_config_
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
     from tldw_chatbook.UI.Navigation.vllm_handoff import VllmConsoleIntent
 
-    app = _console_app()
+    app = _console_app(tmp_path / "chat.sqlite")
     _, target = _install_ready_vllm_target(app)
     app.pending_handoffs.stage(
         HandoffChannel.VLLM_CONSOLE,
@@ -1468,7 +1476,7 @@ async def test_vllm_console_handoff_replaces_only_active_session_without_config_
         assert effective.base_url == target.api_url
         assert session_store.ensure_session().has_user_work is True
         assert console._session._active_console_session_settings().provider == "vllm"
-        turn = console._session._build_console_turn_execution_context(session_id)
+        turn = await _capture_console_configuration_async(console, session_id)
         assert turn.provider_selection.base_url == target.api_url
         controller = console._ensure_console_chat_controller()
         controller._turn_context_provider = None

@@ -4,6 +4,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -64,7 +66,7 @@ class ChaoticTypewriterEffect(BaseEffect):
         self.convergence_start = 2.0  # Start converging after 2 seconds
         self.convergence_duration = 1.5
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         """Update chaotic typewriter effect."""
         elapsed = time.time() - self.start_time
         current_time = time.time()
@@ -109,8 +111,10 @@ class ChaoticTypewriterEffect(BaseEffect):
                 tw["y"] = tw["y"] + (target_y - tw["y"]) * convergence_progress * 0.1
 
             # Draw typewriter text
-            x = int(tw["x"])
-            y = int(tw["y"])
+            # Rounded: a line that nears its place from the left or from above
+            # never quite reaches it, and truncating kept it one cell short.
+            x = round(tw["x"])
+            y = round(tw["y"])
             text_to_show = tw["text"][: int(tw["progress"])]
 
             for i, char in enumerate(text_to_show):
@@ -152,16 +156,4 @@ class ChaoticTypewriterEffect(BaseEffect):
                     grid[y][cursor_x] = "▌"
                     style_grid[y][cursor_x] = tw["color"]
 
-        # Convert to string
-        lines = []
-        for y in range(self.height):
-            line = ""
-            for x in range(self.width):
-                char = grid[y][x]
-                style = style_grid[y][x]
-                if style:
-                    line += f"[{style}]{char}[/{style.split()[0]}]"
-                else:
-                    line += char
-            lines.append(line)
-        return "\n".join(lines)
+        return self._grid_to_string(grid, style_grid)

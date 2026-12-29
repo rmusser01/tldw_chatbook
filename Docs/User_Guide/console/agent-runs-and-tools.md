@@ -962,10 +962,29 @@ The command editor accepts a JSON array of arguments, never a shell string.
 Invalid originals and unknown configuration fields are retained. A malformed
 section or list can be repaired explicitly in Advanced Config.
 
+An emptied `config.toml` does not switch approved hooks off. If you approved
+any, Send is refused while the file is empty, holds only comments, or is
+missing, and review says that it holds no settings. An editor can leave it like
+that for a moment while it saves, and a full disk for good. Put the file back,
+then choose **Retry refresh**: your approvals and your draft are kept. Send the
+draft again if Console asks you to.
+
+Put the file back before you change anything in the app or quit it. Any setting
+it saves, even a collapsed rail, goes into the emptied file, and quitting writes
+a missing file anew. A file with settings but no hooks counts as hooks removed:
+the next Send goes out without them. If you emptied the file on purpose, saving
+a setting is the way to go on.
+
 If a save or permission write fails, review reports the failure. A saved file
 with failed runtime publication reports **refresh pending**; **Retry refresh**
 refreshes that file instead of replaying the write. Resetting invalid permission
 state requires confirmation and removes all grants.
+
+Every Send checks the hooks in the saved `config.toml`. While that file is
+broken, for example because another program saved it half-way through an edit,
+Send is refused, and review names the file, what is wrong with it, and where.
+Repair and save the file, then choose **Retry refresh**. Your draft is kept;
+send it again if Console asks you to.
 
 **The six events.** Each firing delivers one JSON document: a common
 envelope — `hook_event`, `session_id`, `run_id`, `timestamp`, `cwd` — plus

@@ -25,6 +25,7 @@ from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import (
     TTSRequestEvent,
     TTSStreamingEvent,
 )
+from tldw_chatbook.TTS import audio_output_runs
 from tldw_chatbook.TTS.adapter_registry import TTSAdapterRegistry
 from tldw_chatbook.TTS.adapter_types import (
     AudioCppCloneCapabilityAdmission,
@@ -42,6 +43,7 @@ from tldw_chatbook.TTS.adapter_types import (
     _AdmittedAudioCppCloneRequest,
     _new_audio_cpp_clone_capability,
 )
+from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
 from tldw_chatbook.TTS.effective_settings import (
     TTSCharacterProfileSelection,
     TTSEffectiveSelectionRevisions,
@@ -358,6 +360,8 @@ class _Handler(TTSEventHandler):
         profile_service_loader=None,
     ) -> None:
         super().__init__(profile_service_loader=profile_service_loader)
+        # The app always hands the handler its shared audio output.
+        self.app = SimpleNamespace(audio_output=AudioOutputOwnership())
         self.messages: list[object] = []
         self.completion_posted = asyncio.Event()
         self.timeline = timeline
@@ -1311,7 +1315,7 @@ async def test_a_sink_eligible_wav_response_streams_live_and_deletes_its_artifac
             super().__init__(**kwargs)
             sink_holder["sink"] = self
 
-    monkeypatch.setattr(tts_events_module, "StreamingPcmSink", _Sink)
+    monkeypatch.setattr(audio_output_runs, "StreamingPcmSink", _Sink)
 
     timeline: list[str] = []
     response = _Response(_RecordingStream(_WAV_CHUNKS, timeline))
@@ -1413,7 +1417,7 @@ async def test_a_wav_response_over_the_sink_upgrade_cap_skips_the_sink_entirely(
             super().__init__(**kwargs)
             sink_holder["sink"] = self
 
-    monkeypatch.setattr(tts_events_module, "StreamingPcmSink", _Sink)
+    monkeypatch.setattr(audio_output_runs, "StreamingPcmSink", _Sink)
 
     # data_size=200 -> body is well over the 64-byte cap above, but the wav
     # itself remains fully valid (and would be sink-eligible without the cap).

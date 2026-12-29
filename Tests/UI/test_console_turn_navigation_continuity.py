@@ -48,7 +48,10 @@ from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.Character_Chat.Character_Chat_Lib import (
     export_conversation_to_json,
 )
-from tldw_chatbook.UI.Console_Modules.wiring import _admit_console_turn_to_runtime
+from tldw_chatbook.UI.Console_Modules.wiring import (
+    _admit_console_turn_to_runtime,
+    _capture_console_configuration_async,
+)
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
 
@@ -312,6 +315,7 @@ async def _assert_hidden_turn_reconciles_all_four_layers(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # the app reads the config chosen at collection
 async def test_pre_durable_custody_does_not_publish_sensitive_inputs(
     tmp_path,
     monkeypatch,
@@ -320,16 +324,20 @@ async def test_pre_durable_custody_does_not_publish_sensitive_inputs(
     app, gateway = _build_navigation_app(tmp_path)
     notifications: list[str] = []
     log_records: list[str] = []
-    sink_id = logger.add(
-        lambda message: log_records.append(str(message)),
-        level="DEBUG",
-        format="{message} {extra}",
-    )
+    sink_ids: list[int] = []
 
     try:
         async with app.run_test(size=(160, 48), notifications=True) as pilot:
             chat, _controller, store, session_id, conversation_id = await _seed_console(
                 app, pilot, gateway
+            )
+            # The app removes every log sink while it starts; add this one after.
+            sink_ids.append(
+                logger.add(
+                    lambda message: log_records.append(str(message)),
+                    level="DEBUG",
+                    format="{message} {extra}",
+                )
             )
             runtime = chat._console_runtime()
             monkeypatch.setattr(
@@ -372,8 +380,8 @@ async def test_pre_durable_custody_does_not_publish_sensitive_inputs(
                 },
             )
             runtime.stage_console_staged_evidence(staged_evidence)
-            base_configuration = chat._session._build_console_turn_execution_context(
-                session_id
+            base_configuration = await _capture_console_configuration_async(
+                chat, session_id
             )
             configuration = replace(
                 base_configuration,
@@ -441,6 +449,7 @@ async def test_pre_durable_custody_does_not_publish_sensitive_inputs(
                 )
                 assert exported is not None
                 assert gateway.payloads == []
+                assert log_records, "the log check below would see nothing"
                 owner_surfaces = "\n".join(
                     (
                         repr(request),
@@ -461,7 +470,8 @@ async def test_pre_durable_custody_does_not_publish_sensitive_inputs(
                 release_custody.set()
                 await asyncio.wait_for(task, timeout=3)
     finally:
-        logger.remove(sink_id)
+        for sink_id in sink_ids:
+            logger.remove(sink_id)
 
 
 @pytest.mark.parametrize("origin", ["ordinary", "main_agent"])
