@@ -86,6 +86,14 @@ class LibraryNoteWorkPane(LibraryNotesCanvas):
         controls = self.query(
             "#notes-sync-roots-back, #note-import-body, #note-import-add-source"
         )
-        if controls:
-            # The import page always has the body, and the button in its first step.
-            give_focus(controls.last())
+        if not controls:
+            return
+        for control in self.query(f"#{used.id}") if used.id else ():
+            if control.focusable:
+                # The folder list has only repainted. If another sync has come
+                # meanwhile, its restore runs after the next rebuild and takes any
+                # other control for a move by the reader.
+                give_focus(control)
+                return
+        # The import page always has the body, and the button in its first step.
+        give_focus(controls.last())

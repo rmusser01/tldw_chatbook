@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from textual import events, on
+from textual._time import get_time
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -93,9 +94,12 @@ _FOCUS_COUNTERPARTS = {
 }
 
 
-def _acts_on(control: Widget) -> tuple[str | None, str | None]:
-    """What a control with the same id must also share; a row's id is its position."""
-    return control.name, getattr(control, "review_observation_token", None)
+def _acts_on(control: Widget | None) -> tuple[str | None, ...]:
+    """Which control it is, and for what: a row's id is only its position."""
+    return tuple(
+        getattr(control, key, None)
+        for key in ("id", "name", "review_observation_token")
+    )
 
 
 class ReviewActionButton(Button):
@@ -289,6 +293,8 @@ class LibraryNotesAddFromFilesCanvas(RecomposeCaptureGuard, Vertical):
         self._scheduled_conflict_focus_request: tuple[str, str, str] | None = None
         #: The control last used here, for the page that comes after it.
         self._focus_left: Widget | None = None
+        #: When a rebuild last left focus on another control than before.
+        self._moved_on_at = 0.0
         self.add_class("library-notes-lasting-sync-canvas")
 
     def on_mount(self) -> None:
@@ -1374,6 +1380,15 @@ class LibraryNotesAddFromFilesCanvas(RecomposeCaptureGuard, Vertical):
 
     on_blur = on_focus
 
+    def on_key(self, event: events.Key) -> None:
+        """Drop an Enter that was typed for a control the page no longer shows.
+
+        A key typed during a rebuild waits here, and then it works what has focus
+        by now: the way out of the review that has just opened, for example.
+        """
+        if event.key in ("enter", "space") and event.time < self._moved_on_at:
+            event.stop()
+
     async def recompose(self) -> None:
         """Rebuild the page and leave focus on it (TASK-50217).
 
@@ -1391,6 +1406,8 @@ class LibraryNotesAddFromFilesCanvas(RecomposeCaptureGuard, Vertical):
         await super().recompose()
         if focus_owner(self) is self:
             self._land_focus()
+        if _acts_on(focus_owner(self)) != _acts_on(used):
+            self._moved_on_at = get_time()
         request = self._current_conflict_focus_request()
         if request is not None and not self._recompose_required:
             # Served now or never, unless another rebuild follows at once. The
@@ -1415,7 +1432,7 @@ class LibraryNotesAddFromFilesCanvas(RecomposeCaptureGuard, Vertical):
                 if control.id and self in control.ancestors
             }
             target = controls.get(used.id)
-            if target is None or _acts_on(target) != _acts_on(used):
+            if _acts_on(target) != _acts_on(used):
                 kind = (used.id or "").rstrip("0123456789")
                 target = controls.get(_FOCUS_COUNTERPARTS.get(kind))
         if target is None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 import time
 from typing import ClassVar
@@ -1187,7 +1188,8 @@ _LONG = replace(
     ),
 )
 
-#: What the page shows, the control in use, what it shows next, where focus goes.
+#: What the page shows, the control in use, what it shows next, where focus goes:
+#: ``None`` if it stays on the control.
 _PAGE_CHANGES = {
     "chooser to form": (
         _page("choose"),
@@ -1330,13 +1332,12 @@ _PAGE_CHANGES = {
         [_page("review", review=_REVIEW, receipts=(_receipt("op-1"),))],
         "notes-sync-body",
     ),
-    # A collapsed run of rows is worked from a title that has no id. Once it has
-    # one (TASK-49587), it keeps focus.
-    "a control without an id": (
+    # A collapsed run of rows is worked from a title.
+    "a control that may have no id": (
         _page("review", review=_RUN),
         "CollapsibleTitle",
         [_page("review", review=replace(_RUN, observation_token="d" * 64))],
-        "notes-sync-back notes-sync-run-0-title",
+        None,
     ),
 }
 
@@ -1359,13 +1360,17 @@ async def test_a_page_change_leaves_focus_on_the_page(shown, used, then, lands) 
     app = _HostWithExternalControl(shown)
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause()
-        app.screen.set_focus(app.query_one(used))
+        control = app.query_one(used)
+        app.screen.set_focus(control)
         await pilot.pause()
         canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
         for snapshot in then:
             await _change(pilot, canvas, snapshot)
         await pilot.pause()
-        assert getattr(app.focused, "id", None) in lands.split()
+        # The title of a run has no id before TASK-49587's second part, so the
+        # page cannot find it again and goes to the safe control.
+        wanted = lands or control.id or "notes-sync-back"
+        assert getattr(app.focused, "id", None) == wanted
 
 
 @pytest.mark.parametrize(
@@ -1505,6 +1510,68 @@ async def test_a_page_change_in_an_inactive_window_is_found_on_return() -> None:
         await pilot.pause()
         await pilot.pause()
         assert getattr(app.focused, "id", None) == "notes-sync-back"
+
+
+@pytest.mark.parametrize(
+    ("shown", "used", "then", "lands", "asks_for"),
+    [
+        (
+            _FORM,
+            "#notes-sync-check",
+            _page("review", review=_SETUP_REVIEW),
+            "notes-sync-back",
+            [],
+        ),
+        (
+            _page("review", review=replace(_REVIEW, page=2)),
+            "#notes-sync-page-next",
+            _page("review", review=replace(_REVIEW, page=3)),
+            "notes-sync-page-previous",
+            [],
+        ),
+        (
+            _page("review", review=_REVIEW),
+            "#notes-sync-page-next",
+            _page("review", review=replace(_REVIEW, page=2)),
+            "notes-sync-page-next",
+            ["PageRequested"],
+        ),
+    ],
+    ids=["a-review-opens", "the-last-page", "next-is-still-there"],
+)
+async def test_an_enter_typed_while_the_page_changes_works_only_the_same_control(
+    monkeypatch, shown, used, then, lands, asks_for
+) -> None:
+    """TASK-50217: it waits for the page and then presses what has focus by then.
+
+    A second Enter on Check changes left the review that had just opened, and
+    with it the whole setup.
+    """
+    app = _HostWithExternalControl(shown)
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.screen.set_focus(app.query_one(used))
+        await pilot.pause()
+        app.messages.clear()  # the form has reported its values
+        canvas = app.query_one(LibraryNotesAddFromFilesCanvas)
+        mount_all = canvas.mount_all
+
+        async def mount_after_a_key(*args, **kwargs) -> None:
+            app.post_message(events.Key("enter", None).set_sender(app))
+            await asyncio.sleep(0.05)
+            await mount_all(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(canvas, "mount_all", mount_after_a_key)
+            await _change(pilot, canvas, then)
+        await pilot.pause()
+        assert app.focused.id == lands
+        assert [type(message).__name__ for message in app.messages] == asks_for
+        # One typed now is for this control, once its last press has faded.
+        await pilot.pause(0.3)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(app.messages) == len(asks_for) + 1
 
 
 async def test_a_page_change_leaves_focus_elsewhere_alone() -> None:

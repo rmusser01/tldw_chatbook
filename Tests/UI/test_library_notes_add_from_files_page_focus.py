@@ -139,6 +139,20 @@ class _LateRuntime(_Runtime):
         return await self.check_root(root_id)
 
 
+class _UnchangedRuntime(_LateRuntime):
+    """The folder and the notes are the same: a check finds nothing to review."""
+
+    def snapshot(self) -> NotesSyncRuntimeSnapshot:
+        return NotesSyncRuntimeSnapshot(
+            "active",
+            "sync_now",
+            (NotesSyncRootRuntimeSnapshot("root-1", "up_to_date", "sync_now"),),
+        )
+
+    async def request_sync_now(self, root_id: str) -> ReconciliationPlan:
+        return replace(await super().request_sync_now(root_id), safe_actions=())
+
+
 @pytest.fixture(autouse=True)
 def _rows_may_come_late(monkeypatch) -> None:
     """The list moves focus to its first row for 2 s only; a busy machine needs longer."""
@@ -302,6 +316,30 @@ async def test_a_check_answered_while_the_list_repaints_opens_with_the_keyboard(
         assert not await _landing(pilot, screen, check, "notes-sync-back")
 
 
+async def test_a_check_that_finds_nothing_keeps_the_keyboard_on_its_folder() -> None:
+    """Two repaints of the list in a row, and only the second restores focus.
+
+    It takes a control other than the one in use for a move by the reader. So the
+    first one must not go to "‹ Notes": a second Enter would then leave the list.
+    """
+    async with _in_notes(runtime=_UnchangedRuntime) as (host, pilot, screen):
+        await _use(pilot, screen, "#library-notes-manage-sync-folders")
+        check = await _wait_for_selector(screen, pilot, "#notes-sync-root-check-0")
+        await pilot.pause(0.3)
+        pane = screen.query_one(LibraryNoteWorkPane)
+        async with _held_repaint(LibraryNoteWorkPane, check):
+            host.app_instance.notes_sync_runtime_owner.answer.set()
+            await until(
+                lambda: pane._recompose_required, "the answer did not repaint the list"
+            )
+        await _wait_for_condition(
+            pilot,
+            lambda: not (pane._recompose_required or pane.recompose_in_flight),
+            message="the repaints did not end",
+        )
+        assert not await _landing(pilot, screen, check, "notes-sync-root-check-0")
+
+
 async def test_a_picker_closed_over_import_once_leaves_the_keyboard_there() -> None:
     """Import once opens its file picker over the page that has just changed."""
     async with _in_notes() as (host, pilot, screen):
@@ -420,6 +458,8 @@ async def test_a_move_made_during_the_repaint_is_kept(
         await pilot.pause(0.5)
         pane = screen.query_one("#library-note-work-pane")
         assert pane not in screen.focused.ancestors, _focus(screen)
+        if act == "click":
+            assert _focus(screen) == "library-search-input"
 
 
 async def test_a_tab_pressed_during_the_repaint_stays_on_the_page() -> None:
