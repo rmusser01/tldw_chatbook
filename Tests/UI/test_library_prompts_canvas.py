@@ -853,7 +853,7 @@ async def test_prompt_more_actions_is_inline_and_escape_restores_opener_focus():
             "Export…",
             "Copy Markdown",
             "Duplicate",
-            "Collections",
+            "Prompt collections",
             "History",
             "Delete",
         }
@@ -13551,9 +13551,10 @@ async def test_library_prompt_open_existing_button_shows_only_in_name_in_use_sta
             await pilot.pause(0.02)
         assert screen._prompts_state.selected_prompt_id == alpha_id
 
+        # Not the name: "Alpha" is already typed there, over Beta's details.
         for _ in range(150):
-            names = list(screen.query("#library-prompt-name"))
-            if names and names[0].value == "Alpha":
+            details = list(screen.query("#library-prompt-details"))
+            if details and details[0].value == "d-alpha":
                 break
             await pilot.pause(0.02)
         assert screen.query_one("#library-prompt-name", Input).value == "Alpha"

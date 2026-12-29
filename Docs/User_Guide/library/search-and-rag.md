@@ -42,13 +42,16 @@ Top to bottom on the main canvas:
   Library sources" in Search, "Ask a question about Library sources" in RAG
   Answer), and **Run** (reads
   "Searching…" while a search is in flight). A one-line status sits
-  underneath.
+  underneath. Once results land, **"N matches · Go to …"** appears beside
+  Run; it moves focus to the first evidence card, which can sit below the
+  fold in a short terminal. From the rail, **F6** goes straight to that card,
+  or to the query box when there is no evidence yet; **F6** again goes back.
 - **"Sources"** — the scope block: a "Scope: …" summary line (reads "Scope:
-  all local sources" when every available source is selected, otherwise the
+  all available search types" when every available source is selected, otherwise the
   selected sources followed by what's off, e.g. "Scope: Notes, Conversations
   (Media, Prompts off)") and one toggle per source type — ☐/☑ **Notes**,
   **Media**, **Conversations**, **Prompts**, each with its count, e.g.
-  "☑ Media (1)" — laid out two to a row, so the block stays short and the
+  "☑ Media (1)". The toggles are laid out two to a row, so the block stays short and the
   Answer or Evidence heading lands in view after a run, even at 100x30.
 - **"Answer"** (RAG Answer mode only) — the generated answer, its
   citations, or an honest abstention; sits between "Sources" and the
@@ -68,6 +71,8 @@ Top to bottom on the main canvas:
   instead), and it tracks whichever rows a source-scope toggle currently
   shows — unlike "Evidence · top N" above it, which stays fixed across a
   toggle.
+- A quiet line under the evidence names the types Search leaves out, or in
+  RAG Answer the retrieval your profile uses ("Retrieval profile · hybrid").
 - **"Recent searches"** — a collapsible fold of your recent queries.
 
 ## Features & controls
@@ -88,7 +93,7 @@ other mode and resets the current results. Its tooltip names which mode a
 press switches *to* and, for RAG Answer, that it's the paid one: "Next:
 RAG Answer — calls a paid provider." / "Next: Search — stays local." Once you're in RAG Answer
 mode with a provider configured, the query row's status line (silent in
-Search mode) names what Run will bill before you press it: "To openai ·
+Search mode) names the answer provider before you press it: "To openai ·
 gpt-4.1-mini: question + evidence" — the provider and the model from your
 saved defaults (Settings ▸ Providers & Models, the same `[chat_defaults]`
 pair First Run wrote; a model saved under the provider's own section is
@@ -423,7 +428,9 @@ Each hit is one block:
   what travels to Console when you stage the evidence.
 - **"Citations: …"** — the citation labels, when present.
 - **Actions** — **Open** (jumps to the item in its own Library surface: the
-  media viewer, notes editor, prompt editor, or that conversation) and
+  media viewer, notes editor, prompt editor, or that conversation; **Return
+  to results** at the top of Library then brings you back to the same card
+  without searching again) and
   **Select evidence**. On a selected row the button reads **"Selected
   evidence"** and an inline **"Use in Console"** button appears beside it.
   Selecting keeps keyboard focus on the control you pressed, and the panel
@@ -578,13 +585,19 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 
 ## Common tasks
 
-1. **Search everything, fast** — type your words into the rail's "Search
-   Library…" box and press Enter. You land here with results.
+1. **Search notes, media, conversations and prompts, fast** — type your words
+   into the rail's "Search Library…" box and press Enter. You land here with
+   results.
 2. **Narrow the scope to media only** — under "Sources", click **Notes**,
    **Conversations**, and **Prompts** so they show ☐, leaving "☑ Media";
    run again.
 3. **Open an evidence hit** — press **Open** on its row; you jump straight
-   to that item's editor or viewer in Library.
+   to that item's editor or viewer in Library. Focus lands on
+   **Return to results** at the top: press Enter to come back to the same card,
+   then open the next one to compare, or Shift+Tab to go on into the item.
+   **F6** stops on the button too, so you can get back to it from inside the
+   item. It goes away once you open another item from the list, choose
+   another section or leave Library.
 4. **Send evidence to Console** — press **Select evidence** on the best
    row, then the inline **Use in Console** (or press `u`). Console opens
    with "Review evidence in Console" staged.
@@ -613,10 +626,11 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 | Page Up / Page Down (with an evidence card focused) | Scroll the panel to read the generated answer, citation feedback and evidence |
 | Enter (on a focused evidence card) | Select that evidence — the same as clicking its select action |
 | `o` (on a focused evidence card) | Open that item in its own Library surface |
-| `u` | Use Library context in Console — only while the "Search / RAG" rail row is selected; the footer hint appears here and nowhere else in Library. With an evidence card focused it selects that card first, so one key stages what you're looking at |
+| `u` | Stage the evidence in Console — only while the "Search / RAG" rail row is selected, and not while you type in a text field; the footer shows it once there is evidence to stage. With an evidence card focused it selects that card first, so one key stages what you're looking at |
 | Esc (in the query box) | Leave the query box for the panel, so the panel's own keys work on the next keystroke. Nothing you typed is cleared |
 
-From the query box, Tab visits Run, each enabled source toggle, then the
+From the query box, Tab visits Run, **N matches · Go to …** once results
+land, each enabled source toggle, then the
 evidence cards. The number of stops depends on which sources are available.
 The card you are on draws a solid block down its left edge — a shape, not
 just a colour — so it stays visible in a monochrome terminal and next to a
@@ -660,8 +674,8 @@ model call. The rail's **Search Library…** box says the same while you are
 on this canvas, and "run search" on other canvases (its Enter there always
 runs Search), unless that canvas's own Enter hint is showing; "toggle
 Notes"/"toggle Media"/… on a source button, "switch mode" on the
-Search ⇄ RAG Answer toggle, and "select evidence" on a card. It used to
-read "select evidence" everywhere, including in the query box.
+Search ⇄ RAG Answer toggle, "focus evidence" on **N matches · Go to …**, and
+"select evidence" on a card. The **o** hint shows only on a card.
 
 ## Related settings & docs
 

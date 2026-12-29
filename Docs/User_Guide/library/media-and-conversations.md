@@ -31,8 +31,9 @@ Wide (Media)
 Narrow (Media)
 
 +--->+ Items ----------------------------------+--->+ Reader -------------+
-| ‹ Library                                  | Select a media item  |
-| filter · type · sort · item rows           | to read it here.     |
+| ‹ Library                                  | Press Enter on a     |
+| filter · type · sort · item rows           | media row to read it |
+|                                            | here.                |
 ```
 
 Every Library reader uses two full-height, five-column collapse controls.
@@ -66,7 +67,7 @@ closes Items, and selecting **Media** in the rail again keeps that choice.
   a 98-character title paints 46 characters at 235 columns (it painted 31
   before, in a fixed 40-cell column).
 - **With no item open, Items takes the empty Reader's width.** When the
-  Reader is only showing "Select a media item to read it here.", the columns
+  Reader is only showing "Press Enter on a media row to read it here.", the columns
   it would give a document go to the Items list instead — so on a wide
   terminal a long title reads in full rather than truncating beside empty
   space. Opening an item restores the Reader's width, and closing back to the
@@ -111,7 +112,7 @@ list-and-preview layout.
 **The Reader tracks the visible set.** When the item open in the Reader
 leaves the list — a filter that matches nothing, or deleting the loaded item
 (from the viewer or as the sole item in a bulk delete) — the Reader stops
-painting it and falls back to "Select a media item to read it here." rather
+painting it and falls back to "Press Enter on a media row to read it here." rather
 than showing a now-absent item. A filter that still has matches moves the
 Reader to its first result instead. Undoing a delete re-adds the row, which
 opens normally again.

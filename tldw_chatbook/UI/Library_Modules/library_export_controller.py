@@ -722,8 +722,7 @@ class LibraryExportController:
         # task-14902: a fresh visit never inherits a half-open quality strip.
         self._library_export_quality_choices_visible = False
         self._library_export_running = False
-        self._library_export_error = ""
-        self._library_export_status = ""
+        self._library_export_error = self._library_export_status = ""
         if self._library_export_cancel_event is not None:
             self._library_export_cancel_event.set()
         self._library_export_run_id += 1
@@ -771,6 +770,7 @@ class LibraryExportController:
         # (Export already selected) keeps the first press's origin.
         if self._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT:
             self._library_export_origin_row_id = self._library_selected_row_id
+        self._screen._acknowledge_library_destination_change()
         self._set_library_destination_with_conversation_fence(LIBRARY_ROW_INGEST_EXPORT)
         self._reset_library_export_transient_state(scope)
         # task-31249: schedule the projection after the press dispatch;

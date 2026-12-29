@@ -20,6 +20,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Button, Static
 
+from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 
 
@@ -343,6 +344,52 @@ async def test_a_rebuild_leaves_focus_on_the_child_it_keeps() -> None:
 
         assert rows.recompose_in_flight is False
         assert app.focused is kept, app.focused
+
+
+class _ParkedFocusScreen(BaseAppScreen):
+    def compose_content(self) -> ComposeResult:
+        yield Button("Outside", id="outside")
+        yield _KeepsFocusRows()
+        yield Button("Chosen", id="chosen")
+
+
+class _ParkedFocusHost(App[None]):
+    async def on_mount(self) -> None:
+        await self.push_screen(_ParkedFocusScreen(self, "home"))
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_does_not_turn_parked_focus_into_a_choice() -> None:
+    """Focus Textual parked on a row is not where the user put it (TASK-49587).
+
+    A Notes repaint reads ``focus_place`` to tell the two apart, so the rebuild
+    puts focus back on the row's replacement but leaves that alone.
+    """
+    app = _ParkedFocusHost()
+    async with app.run_test() as pilot:
+        screen = app.screen
+        chosen = screen.query_one("#chosen", Button)
+        chosen.focus()
+        await pilot.pause()
+        await chosen.remove()
+        row = screen.query_one("#rebuild-row", Button)
+        assert screen.focused is row, f"setup: focus parked on {screen.focused}"
+        assert screen.focus_place is chosen
+
+        screen.query_one(_KeepsFocusRows).refresh(recompose=True)
+        await pilot.pause(0.6)
+
+        assert screen.focused is not row, "setup: the rows were not rebuilt"
+        row = screen.query_one("#rebuild-row", Button)
+        assert screen.focused is row
+        assert screen.focus_place is chosen
+
+        row.focus()  # now it is a choice, and the rebuild moves it along
+        await pilot.pause()
+        screen.query_one(_KeepsFocusRows).refresh(recompose=True)
+        await pilot.pause(0.6)
+        assert screen.focused is not row
+        assert screen.focus_place is screen.focused
 
 
 # ---- A prompt opened from a list row (Qodo #2932, checkpoint review) --------

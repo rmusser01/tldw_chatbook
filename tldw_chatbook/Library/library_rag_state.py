@@ -199,7 +199,7 @@ LIBRARY_RAG_USE_IN_CONSOLE_LOCKED_NOTICE = (
 LIBRARY_RAG_SCOPE_SUMMARY_PREFIX = "Scope"
 _ALL_LOCAL_SOURCES_SUMMARY_TAIL = "all local sources"
 LIBRARY_RAG_SCOPE_ALL_LOCAL_COPY = (
-    f"{LIBRARY_RAG_SCOPE_SUMMARY_PREFIX}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
+    f"{LIBRARY_RAG_SCOPE_SUMMARY_PREFIX}: all available search types"
 )
 LIBRARY_RAG_QUERY_MAX_LENGTH = 2_000
 LIBRARY_RAG_DISPLAY_MAX_LENGTH = 1_000
@@ -1206,6 +1206,7 @@ def library_rag_scope_summary(scope: LibraryRagScopeState) -> str:
     """
     return library_rag_source_scope_summary(
         scope.selected_source_types,
+        all_selected_copy=LIBRARY_RAG_SCOPE_ALL_LOCAL_COPY,
         available_source_types=[
             source_type
             for source_type in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES
@@ -1219,6 +1220,7 @@ def library_rag_source_scope_summary(
     *,
     available_source_types: Sequence[str] = LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES,
     prefix: str = LIBRARY_RAG_SCOPE_SUMMARY_PREFIX,
+    all_selected_copy: str | None = None,
 ) -> str:
     """Return the source-scope summary line for a raw source-type selection.
 
@@ -1240,6 +1242,7 @@ def library_rag_source_scope_summary(
             the Console passes "Sources" because its own "Scope:" already
             names the retrieval ITEM scope (conversation ∩ workspace),
             which this line has nothing to do with.
+        all_selected_copy: Optional caller-specific wording for the full scope.
 
     Returns:
         The user-facing summary line, e.g. `Scope: Notes, Conversations
@@ -1254,7 +1257,7 @@ def library_rag_source_scope_summary(
         if source_type in available_values
     ]
     if not toggle_types:
-        return f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
+        return all_selected_copy or f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
     selected_values = {
         _clean_text(source_type).lower() for source_type in selected_source_types
     }
@@ -1262,7 +1265,7 @@ def library_rag_source_scope_summary(
         source_type for source_type in toggle_types if source_type in selected_values
     ]
     if len(selected_types) == len(toggle_types):
-        return f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
+        return all_selected_copy or f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
     if not selected_types:
         return f"{prefix}: no sources selected"
     off_types = [
@@ -1810,6 +1813,7 @@ class LibraryRagResultRow:
     #: equality/repr: it is a pure function of the same source data `snippet`
     #: is built from, never independently meaningful.
     _snippet_plain: str = field(default="", repr=False, compare=False)
+    _title_plain: str = field(default="", repr=False, compare=False)
     # Display scrubbing must never turn an invalid identity into a record key.
     _source_id_sanitized: bool = field(default=False, repr=False, compare=False)
 
@@ -1828,12 +1832,16 @@ class LibraryRagResultRow:
         values = result if isinstance(result, Mapping) else {}
         source_id = _sanitize_display_text(values.get("source_id"), "", escape=False)
         chunk_id = _sanitize_display_text(values.get("chunk_id"), "", escape=False)
-        title = _sanitize_display_text(
-            values.get("document_title")
-            or values.get("title")
-            or values.get("source_title"),
-            "Untitled source",
+        title_plain = _unescape_and_rescrub(
+            _sanitize_display_text(
+                values.get("document_title")
+                or values.get("title")
+                or values.get("source_title"),
+                "Untitled source",
+                escape=False,
+            )
         )
+        title = escape_markup(title_plain)
         # Collapsed-but-unescaped first (mirrors `_sanitize_display_text`'s
         # own `escape=True` path one step at a time, see `_unescape_and_rescrub`)
         # so `snippet_plain` -- what `display_snippet` strips Markdown syntax
@@ -1895,8 +1903,21 @@ class LibraryRagResultRow:
                 escape=False,
             ),
             _snippet_plain=snippet_plain,
+            _title_plain=title_plain,
             _source_id_sanitized=str(values.get("source_id") or "") != source_id,
         )
+
+    @property
+    def display_title(self) -> str:
+        """The title as markup that a Textual surface renders literally.
+
+        ``title`` keeps Rich's own escaping for the Console handoff. Textual
+        parses more than that covers: "Plan [Draft]" lost its last word, and
+        "files in [/etc" raised ``MarkupError``.
+        """
+        # One line: a decoded "&#10;" is a line break again by now.
+        plain = " ".join(self._title_plain.split())
+        return escape_every_bracket(plain) or self.title
 
     @property
     def citation_labels(self) -> tuple[str, ...]:

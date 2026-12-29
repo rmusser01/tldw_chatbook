@@ -46,6 +46,7 @@ from tldw_chatbook.Workspaces.conversation_browser_state import (
 )
 from tldw_chatbook.Library.library_ingest_state import (
     INGEST_CANCEL_BATCH_ID_PREFIX,
+    INGEST_STORAGE_RECEIPT,
     WEB_LOCAL_SINGLE_PAGE_NOTE,
     validate_ingest_option_value,
     IngestQueueGroup,
@@ -1032,6 +1033,15 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeyedQueueChildren, Vertic
                 if group.expanded:
                     yield from self._compose_queue_row(index, member, member_headers)
                 index += 1
+        # Below the rows: it appears mid-batch, and above them it would move
+        # "Cancel remaining" under the pointer.
+        if any(row.state == IngestJobState.DONE for row in state.queue_rows):
+            yield Static(
+                INGEST_STORAGE_RECEIPT,
+                id="library-ingest-ready",
+                classes="status-label",
+                markup=False,
+            )
         if state.queue_show_clear_finished:
             yield _kept_queue_button(Button(
                 state.queue_clear_finished_label,
