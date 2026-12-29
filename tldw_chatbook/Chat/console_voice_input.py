@@ -22,6 +22,7 @@ import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from typing import Any, Callable
 
 from loguru import logger
@@ -1122,7 +1123,20 @@ def acoustic_barge_in_enabled(config: dict | None = None) -> bool:
 DEFAULT_REALTIME_PROVIDER = "openai"
 
 #: Model default for `realtime_model()`, OpenAI's current realtime model id.
-DEFAULT_REALTIME_MODEL = "gpt-realtime"
+DEFAULT_REALTIME_MODEL = "gpt-realtime-2.1"
+
+#: Realtime models OpenAI has given an end date: model -> (date, replacement).
+#: https://developers.openai.com/api/docs/deprecations (2026-12-29)
+_ENDING_REALTIME_MODELS: dict[str, tuple[date, str]] = {
+    "gpt-realtime": (date(2027, 1, 20), "gpt-realtime-2.1"),
+    "gpt-realtime-2025-08-28": (date(2027, 1, 20), "gpt-realtime-2.1"),
+    "gpt-4o-realtime": (date(2027, 1, 20), "gpt-realtime-2.1"),
+    "gpt-realtime-2": (date(2027, 6, 1), "gpt-realtime-2.1"),
+    "gpt-realtime-mini": (date(2027, 1, 20), "gpt-realtime-2.1-mini"),
+    "gpt-realtime-mini-2025-12-15": (date(2027, 1, 20), "gpt-realtime-2.1-mini"),
+    "gpt-realtime-mini-2025-10-06": (date(2026, 7, 23), "gpt-realtime-2.1-mini"),
+    "gpt-4o-mini-realtime": (date(2027, 1, 20), "gpt-realtime-2.1-mini"),
+}
 
 #: Default idle-session timeout in *minutes* for `realtime_idle_timeout_
 #: seconds()` -- the raw config unit is minutes (human-facing), the reader's
@@ -1185,12 +1199,42 @@ def realtime_provider(config: dict | None = None) -> str:
 def realtime_model(config: dict | None = None) -> str:
     """Return the configured realtime voice model id.
 
-    `realtime.model`, default `"gpt-realtime"`.
+    `realtime.model`, default `DEFAULT_REALTIME_MODEL`.
 
     Returns:
         The model id.
     """
     return _realtime_read("realtime", "model", DEFAULT_REALTIME_MODEL, config=config)
+
+
+def _utc_today() -> date:
+    return datetime.now(UTC).date()
+
+
+def realtime_model_end_notice(model: str, *, ended_only: bool = False) -> str:
+    """Say when OpenAI ends a realtime model, and what to choose instead.
+
+    The saved model is only described, never replaced, and still requested:
+    OpenAI may move the date.
+
+    Args:
+        model: The configured model id.
+        ended_only: Stay quiet until the date has come.
+
+    Returns:
+        The sentence without a final period, or "" for a model that stays.
+    """
+    name = str(model).strip()
+    if name not in _ENDING_REALTIME_MODELS:
+        return ""
+    end, replacement = _ENDING_REALTIME_MODELS[name]
+    ended = _utc_today() >= end
+    if ended_only and not ended:
+        return ""
+    verb = "ended" if ended else "will end"
+    return (
+        f"OpenAI {verb} {name} on {end.day} {end:%B %Y}: choose {replacement} instead"
+    )
 
 
 def realtime_voice(config: dict | None = None) -> str | None:

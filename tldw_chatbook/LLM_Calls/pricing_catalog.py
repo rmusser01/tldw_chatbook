@@ -227,7 +227,7 @@ _OPENAI_MODEL_PRICING: Dict[str, Dict[str, Any]] = {
 # section carries the full source table). Realtime bills per 1M TOKENS like
 # every chat model above, NOT per audio minute -- the task's own Description
 # premise was wrong on that point; only *transcription* (below) is
-# per-minute. "openai:gpt-realtime" is the app's default (see
+# per-minute. "openai:gpt-realtime-2.1" is the app's default (see
 # Chat/console_voice_input.py's DEFAULT_REALTIME_MODEL).
 #
 # Cached AUDIO input is a SEPARATE rate from cached TEXT input
@@ -284,6 +284,19 @@ _OPENAI_REALTIME_MODEL_PRICING: Dict[str, Dict[str, Any]] = {
         audio_in=32.00,
         audio_out=64.00,
         cached_audio_in=0.40,
+        transcription_per_minute=_WHISPER_TRANSCRIPTION_PER_MINUTE,
+    ),
+    # Verified 2026-12-29 on the model's own page:
+    # https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini
+    "openai:gpt-realtime-2.1-mini": _entry(
+        0.60,
+        2.40,
+        0.06,
+        None,
+        as_of="2026-12-29",
+        audio_in=10.00,
+        audio_out=20.00,
+        cached_audio_in=0.30,
         transcription_per_minute=_WHISPER_TRANSCRIPTION_PER_MINUTE,
     ),
     "openai:gpt-realtime-2": _entry(
