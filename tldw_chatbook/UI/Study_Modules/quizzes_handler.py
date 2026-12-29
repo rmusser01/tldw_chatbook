@@ -331,7 +331,10 @@ class StudyQuizzesController:
         self.current_attempt_answers = []
         self.current_question_index = 0
         self.current_quiz_questions = []
-        self.window.query_one("#quiz-answer-input", Input).value = ""
+        try:
+            self.window.query_one("#quiz-answer-input", Input).value = ""
+        except Exception:
+            pass
         self._set_attempt_question("")
         self._set_attempt_status(message)
         self._set_attempt_history_summary("")
@@ -453,7 +456,8 @@ class StudyQuizzesController:
             if not self.has_quizzes:
                 self.reset_quiz_panel(self._scope_empty_message())
             else:
-                self.reset_quiz_panel("Select a quiz to manage its questions.")
+                # Not `reset_quiz_panel`: it empties the picker.
+                self.reset_attempt_panel("Select a quiz to manage its questions.")
             return
 
         questions = await service.list_questions(
