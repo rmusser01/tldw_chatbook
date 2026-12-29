@@ -100,7 +100,6 @@ def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
 @pytest.mark.parametrize(
     "path",
     [
-        "tldw_chatbook/Backup_Recovery/new.py",
         "tldw_chatbook/Utils/path_validation.py",
         "tldw_chatbook/MCP/permissions.py",
         "tldw_chatbook/Config_Files/default_config.toml",

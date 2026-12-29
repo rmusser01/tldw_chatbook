@@ -70,6 +70,11 @@ CTRL_S_BINDING_CONTRACT = "Tests/Architecture/test_ctrl_s_binding_contract.py"
 #: 27-32 s for the census file as its own process (44 s / 38.5 s before).
 #: Every product PR pays it.
 BARE_STORE_OFFLOAD_CENSUS = "Tests/Architecture/test_bare_store_offload_census.py"
+#: TASK-62387: opening three stores must not load config.py (PR 3345). Listed
+#: for the folders of the stores, of the converter the media store loads and of
+#: the recovery code they call; an eager import further away shows up in the
+#: nightly run. Three fresh processes; the file took 13 s on a busy laptop.
+COLD_OWNER_IMPORTS = "Tests/Backup_Recovery/test_cold_owner_imports.py"
 SUBSYSTEM_TESTS = {
     "tldw_chatbook/Chat/": [
         "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
@@ -95,6 +100,7 @@ SUBSYSTEM_TESTS = {
     "tldw_chatbook/Notes/": [
         "Tests/Notes/test_notes_library_unit.py",
         "Tests/Notes/test_notes_sync_models.py",
+        COLD_OWNER_IMPORTS,
         CTRL_S_BINDING_CONTRACT,
         BARE_STORE_OFFLOAD_CENSUS,
     ],
@@ -120,6 +126,21 @@ SUBSYSTEM_TESTS = {
         "Tests/Backup_Recovery/test_mobile_preview_lineage.py::test_running_settings_and_explicit_owner_paths",
         "Tests/test_config_external_edit_in_place.py::test_a_broken_save_while_running_keeps_the_running_config[cli-truncated]",
         "Tests/test_config_external_edit_in_place.py::test_a_broken_save_while_running_keeps_the_running_config[cli-renamed_user]",
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    "tldw_chatbook/Backup_Recovery/": [
+        COLD_OWNER_IMPORTS,
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    "tldw_chatbook/Chunking/": [
+        COLD_OWNER_IMPORTS,
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    "tldw_chatbook/DB/": [
+        COLD_OWNER_IMPORTS,
         CTRL_S_BINDING_CONTRACT,
         BARE_STORE_OFFLOAD_CENSUS,
     ],
@@ -175,6 +196,7 @@ LIGHT_FILE_CAP = 20
 # spare. 2026-12-23, 7 -> 9: PR #4220 and PR #4240 each added a file every
 # product PR runs. A UI, Widgets or Notes PR already selected 7, so it now
 # selects 9 before its own tests, and at 7 would always take a second runner.
+# Since TASK-62387 a Notes PR selects 10 and does take one.
 # ponytail: a file count, not recorded seconds; deal by UI_DURATIONS if a shard
 # nears the cap.
 LIGHT_SHARD_FILES = 9

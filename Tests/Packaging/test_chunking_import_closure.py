@@ -7,9 +7,10 @@ scan, and the Internal_Prompts package) used to execute at
 ``Local_Ingestion/local_file_ingestion.py`` importing ``ENGINE_VERSION`` --
 a string literal. The pin now lives in the stdlib-only
 ``tldw_chatbook/chunking_engine_version.py`` (outside the Chunking package,
-because importing ANY ``tldw_chatbook.Chunking.*`` submodule executes the
-package ``__init__`` and with it the whole engine), and every boot-path
-importer was converted to lazy/function-local access.
+because importing ANY ``tldw_chatbook.Chunking.*`` submodule then executed the
+package ``__init__`` and with it the whole engine; that ``__init__`` has loaded
+its exports on first use since PR 3345), and every boot-path importer was
+converted to lazy/function-local access.
 
 Subprocess-isolated for the same reason as
 ``test_extras_import_closure.py`` (TASK-21104), whose pattern this file

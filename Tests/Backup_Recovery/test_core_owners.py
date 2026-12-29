@@ -11,10 +11,6 @@ def test_core_owner_set_is_declared():
 from pathlib import Path
 import pytest
 
-# Load the actual migration conversion before the shared per-test HOME fixture
-# retargets config. Chunking's module defaults are bound on their first import.
-import tldw_chatbook.Chunking._template_conversion  # noqa: F401
-
 
 class _LegacyCollectionsFixture:
     """Seed retained historical rows; the shipped legacy writer is read-only."""
