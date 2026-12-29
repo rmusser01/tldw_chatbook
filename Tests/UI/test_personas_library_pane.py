@@ -634,13 +634,27 @@ async def test_finish_dictionary_settings_save_guards_current_and_preserves_curs
     from tldw_chatbook.UI.Persona_Modules.persona_save_completion import (
         finish_dictionary_settings_save,
     )
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
+        PersonasLibraryPane,
+    )
 
     mark_calls: list[tuple] = []
+    render_queries: list[str] = []
     notifications: list[tuple[str, str]] = []
     inspector_calls: list[tuple[str, str]] = []
     statuses: list[str] = []
 
+    class _FakeItemList:
+        def list_anchor(self):
+            # Cursor is parked on another dictionary row during search.
+            return SimpleNamespace(cursor_shown=True, cursor_id="dictionary:99")
+
+        def row(self, _option_id):
+            return object()
+
     class _FakeLibrary:
+        item_list = _FakeItemList()
+
         def mark_active_row(self, kind, item_id, *, move_cursor=True, load_through=True):
             mark_calls.append((kind, item_id, move_cursor, load_through))
             return True
@@ -674,18 +688,23 @@ async def test_finish_dictionary_settings_save_guards_current_and_preserves_curs
     async def _noop(*_a, **_k):
         return None
 
+    async def _render_rows(*, query=""):
+        render_queries.append(query)
+
     screen = SimpleNamespace(
         is_attached=True,
         _pruning=False,
         state=state,
         _selected_dictionary_version=1,
+        _window_state=SimpleNamespace(moves=0, shows=lambda _fence: True),
+        _list_fence=lambda: ("dictionaries", state.search_query),
         _ready_center_view=lambda key: detail if key == "dictionary-detail" else None,
         _notify=lambda msg, severity="information": notifications.append((msg, severity)),
-        query_one=lambda _cls: inspector,
+        query_one=lambda cls: library if cls is PersonasLibraryPane else inspector,
         query=lambda _cls: [library],
         _refresh_dictionary_statistics=_noop,
         _update_title=lambda: None,
-        _render_dictionary_rows=_noop,
+        _render_dictionary_rows=_render_rows,
         _sync_inspector_console_actions=lambda: None,
         _refresh_dictionary_versions=_noop,
     )
@@ -698,7 +717,8 @@ async def test_finish_dictionary_settings_save_guards_current_and_preserves_curs
         "42",
     )
     assert screen._selected_dictionary_version == 3
-    assert mark_calls == [("dictionary", "42", False, False)]
+    assert render_queries == ["term"]
+    assert mark_calls == []
     assert statuses == ["Saved."]
     assert inspector_calls == [("Glossary", "dictionary")]
 
@@ -712,5 +732,6 @@ async def test_finish_dictionary_settings_save_guards_current_and_preserves_curs
         "42",
     )
     assert screen._selected_dictionary_version == 3
-    assert len(mark_calls) == 1
+    assert render_queries == ["term"]
+    assert mark_calls == []
     assert notifications and "Glossary" in notifications[-1][0]
