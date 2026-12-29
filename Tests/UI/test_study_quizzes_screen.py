@@ -15,6 +15,10 @@ from tldw_chatbook.UI.Screens.study_scope_models import (
 )
 from tldw_chatbook.UI.Study_Window import StudyWindow
 
+# Without it the guarded config loader refuses the per-test config
+# (RecoveryRequired "raw_source_selection_changed", TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class FakeQuizScopeService:
     def __init__(self):

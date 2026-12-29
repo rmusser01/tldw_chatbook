@@ -66,6 +66,10 @@ from tldw_chatbook.UI.stts_playground_catalog import (
 )
 from tldw_chatbook.UI.stts_profile_library import TTSProfileNameModal
 
+# Without it the guarded config loader refuses the per-test config
+# (RecoveryRequired "raw_source_selection_changed", TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _PaneScreen(Screen):
     """Hosts the pane on its own, under the real app CSS.

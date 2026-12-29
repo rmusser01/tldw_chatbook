@@ -54,6 +54,10 @@ from tldw_chatbook.UI.stts_playground_catalog import (
     UNAVAILABLE_SELECT_VALUE,
 )
 
+# Without it the guarded config loader refuses the per-test config
+# (RecoveryRequired "raw_source_selection_changed", TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
 # Independent expected provider defaults, not values calculated by the resolver.
 DEFAULT_SELECTIONS = {
     "openai": ("tts-1", "alloy", "openai_official_tts-1"),
@@ -65,7 +69,8 @@ DEFAULT_SELECTIONS = {
     "kokoro": ("kokoro", "af_alloy", "local_kokoro_default_onnx"),
     "chatterbox": ("chatterbox", "default", "local_chatterbox_default"),
     "higgs": ("higgs-audio-v2", "professional_female", "local_higgs_v2"),
-    "alltalk": ("alltalk", "female_01.wav", "alltalk_default"),
+    # The OpenAI voice name its endpoint knows, not a file name (TASK-32152).
+    "alltalk": ("alltalk", "alloy", "alltalk_default"),
     "audio_cpp": ("native/model", None, None),
 }
 DEFAULT_OPTIONS = {

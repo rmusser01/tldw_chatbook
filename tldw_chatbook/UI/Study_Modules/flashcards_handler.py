@@ -41,7 +41,7 @@ FLASHCARD_DELETE_DECK_SERVER_TOOLTIP = "Server mode does not support deck deleti
 
 
 def _quiet_when_swapped_out(action):
-    """End a controller action quietly when Flashcards is swapped out under it.
+    """End a controller action quietly when its sub-view is swapped out under it.
 
     The Study window stays mounted while its sub-view goes, so any lookup an
     action makes after an await (its service call, the card-list rebuild) can
@@ -49,24 +49,24 @@ def _quiet_when_swapped_out(action):
     or button handler would end the app.
 
     Args:
-        action: An async controller method.
+        action: An async method of a controller that names its `SUB_VIEW`.
 
     Returns:
-        The method, ending on a `NoMatches` raised once Flashcards is no
-        longer the sub-view, has been swapped out and back (the new panel
-        is not composed yet) or the window is being removed (a tab switch);
-        one raised while the same panel is shown is a bug and raises. It
-        also ends on a `NoMatches` or `MountError` raised once the window
-        has left the app -- above all while the app quits (TASK-34751):
+        The method, with its result, ending on a `NoMatches` raised once
+        `SUB_VIEW` is no longer the sub-view, has been swapped out and back
+        (the new panel is not composed yet) or the window is being removed (a
+        tab switch); one raised while the same panel is shown is a bug and
+        raises. It also ends on a `NoMatches` or `MountError` raised once the
+        window has left the app -- above all while the app quits (TASK-34751):
         every widget reads as detached once `App._exit` is set, so a
         card-list rebuild resuming then raised `MountError` from its worker.
     """
 
     @functools.wraps(action)
-    async def guarded(self, *args: Any, **kwargs: Any) -> None:
+    async def guarded(self, *args: Any, **kwargs: Any) -> Any:
         swaps = getattr(self.window, "view_swaps", 0)
         try:
-            await action(self, *args, **kwargs)
+            return await action(self, *args, **kwargs)
         except (NoMatches, MountError) as error:
             if not self.window.is_attached:
                 return  # the app is quitting, or the window is gone
@@ -77,7 +77,7 @@ def _quiet_when_swapped_out(action):
             # switch removes the window and leaves `current_view` alone;
             # `display` is False once the window is being removed.
             if (
-                self.window.current_view == "flashcards"
+                self.window.current_view == self.SUB_VIEW
                 and self.window.display
                 and getattr(self.window, "view_swaps", 0) == swaps
             ):
@@ -88,6 +88,8 @@ def _quiet_when_swapped_out(action):
 
 class StudyFlashcardsController:
     """Own flashcards deck/card/review interactions inside the Study screen."""
+
+    SUB_VIEW = "flashcards"
 
     def __init__(self, window: "StudyWindow"):
         self.window = window
