@@ -22,15 +22,15 @@ Measured on 2026-12-11 (dev 2ea33145bc, Windows, real app on screen, 400 words s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 While a reply streams and only its text changes, the context reader re-reads about once a second and causes no rail and controls projection of its own
-- [ ] #2 While a re-read for a display-only change is pending, the reader keeps showing the value it last read for the same chat instead of the no-memory fallback
-- [ ] #3 A change to the chat's owner facts (a message appended, edited, completed, stopped, failed or deleted; settings, context epoch, summary, session or workspace) still gets the fallback and an immediate re-read
-- [ ] #4 A change that only the display token saw is never skipped: it is re-read at once unless the run poll is ticking with live work for the chat on screen; then it is re-read when the reader's one-second age limit is next due, and the tick that waited cannot be the poll's last
-- [ ] #5 Opening Chat settings keeps dev's rule that a repaint is not a new chat: its fence ignores the display token, and a read a repaint raced counts only for a Settings open that is still current
-- [ ] #6 Tests cover criteria 1 to 5; those for behaviour that changes fail without the change, and those for behaviour that must stay the same pass both ways
-- [ ] #7 CPU and wall-clock time per action are measured on screen before and after, with alternated arms and machine load recorded
-- [ ] #8 A read the display token moved under never replaces a held value it disagrees with: the held value is withdrawn and the next call re-reads; one with no held value to compare is refused and re-read at the next call; a re-read that fails after the token moved leaves no value
-- [ ] #9 A value the reader withdraws is announced to the screen like one it stores, so no surface keeps showing it
+- [x] #1 While a reply streams and only its text changes, the context reader re-reads about once a second and causes no rail and controls projection of its own
+- [x] #2 While a re-read for a display-only change is pending, the reader keeps showing the value it last read for the same chat instead of the no-memory fallback
+- [x] #3 A change to the chat's owner facts (a message appended, edited, completed, stopped, failed or deleted; settings, context epoch, summary, session or workspace) still gets the fallback and an immediate re-read
+- [x] #4 A change that only the display token saw is never skipped: it is re-read at once unless the run poll is ticking with live work for the chat on screen; then it is re-read when the reader's one-second age limit is next due, and the tick that waited cannot be the poll's last
+- [x] #5 Opening Chat settings keeps dev's rule that a repaint is not a new chat: its fence ignores the display token, and a read a repaint raced counts only for a Settings open that is still current
+- [x] #6 Tests cover criteria 1 to 5; those for behaviour that changes fail without the change, and those for behaviour that must stay the same pass both ways
+- [x] #7 CPU and wall-clock time per action are measured on screen before and after, with alternated arms and machine load recorded
+- [x] #8 A read the display token moved under never replaces a held value it disagrees with: the held value is withdrawn and the next call re-reads; one with no held value to compare is refused and re-read at the next call; a re-read that fails after the token moved leaves no value
+- [x] #9 A value the reader withdraws is announced to the screen like one it stores, so no surface keeps showing it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -67,14 +67,23 @@ Redo on dev fa318394fb (2026-12-28; the first version, on dev 87e7233194, confli
 
 **Verified (branch `perf/console-run-poll`, commits on dev fa318394fb, Windows, 2026-12-28; machine loaded by other sessions' test runs throughout).**
 - The two test files: 72 passed (32 new, 40 dev's). On dev's unchanged reader 29 of the 32 new ones fail (the behaviour that changes) and 3 pass (behaviour that must stay: a finished reply deleted, a message leaving the path, a re-read that fails only because the age limit ran out); dev's 40 pass on both.
-- 23 affected Console test files: 424 passed, 22 failed with the change; unchanged dev 408 passed, 11 failed. Sixteen failed only with the change, five only on dev. Re-run alternately on both trees under the same load, the same Character browser and compaction-hold tests fail on both (13 and 15 of the 21); they assert right after one `pilot.pause()` or wait 10 s, and none goes through this memo.
+- 23 affected Console test files: 424 passed, 22 failed with the change; unchanged dev 408 passed, 11 failed. Sixteen failed only with the change, five only on dev. Re-run four times alternating trees under the same load, the 21 failed 13 (with), 15 (dev), 5 (with) and 16 (dev) times; every one that failed with the change also failed on dev in at least one pass. They are Character browser, compaction-hold and tab-publication tests that assert right after one `pilot.pause()` or wait 10 s, and none goes through this memo.
 - `Tests/Architecture` and three CI contract files: 63 failed, 1,992 passed with the change; all 63 also fail on dev (dev's copy failed 16 more, which need git history it lacks).
 - `ruff check tldw_chatbook --select F` clean and `Tests/lint/ruff_gate.py` exit 0 (ruff 0.16.6). `./scripts/preflight.sh`: all pass except Canvas Mermaid (needs Python 3.12.11; this machine has 3.12.10); mypy not installed locally, and this file is not in its gate.
-- On screen: measurement of the redo still to run (first version's figures below).
+- On screen: see the next paragraph.
+
+**Redo on screen (2026-12-28, head `8ae66220c8`).** Windows, real app on screen in a terminal, one 400-word reply streamed over 20.3 s per turn, dev's key restored by the probe (`oldkey` arm) on the same build, arms alternated inside each launch, each launch started only after 15 s under 30% machine CPU. Five launches ran (a sixth never found a quiet machine in two hours): three without typing, two with 40 keys typed during each reply. Machine 23-29% busy during the turns, except one launch that rose to 57% after it started. Medians, dev's key then the change:
+- Enter to request sent: 0.87 s and 0.89 s (9 turns each, no typing); 0.90 s and 0.87 s with typing.
+- A streamed word reaches the screen: 0.25 s behind the provider both (p95 0.37 and 0.36 s).
+- Last line after the provider finished: 0.59 s and 0.58 s; 0.62 s and 0.63 s with typing.
+- Key echo while a reply streams: 16 ms both (turn medians 12-32 and 9-37 ms). The first turn of each typing launch has p95 40-55 ms in both arms; later turns show p95 0.3-1.2 s in both arms, also in the first version's runs. They are not trusted: this copy of the probe's key-echo reader still scans the screen from the top, the scan that read an earlier prompt in the transcript as the composer in the layout study.
+- UI-thread CPU per reply: 3.92 to 3.52 CPU-s without typing (ranges 3.27-5.98 and 2.91-5.61); 4.39 to 3.79 with typing (3.88-5.03 and 3.38-4.44); 3.52 to 3.30 in the two quietest launches alone. Launch medians, change minus dev's key: -0.52, +0.03, -0.39, -0.52 and -0.83 CPU-s, lower in four of five launches and even in one.
+- Per second while a reply streams (15 turns each): context re-reads 5.45 to 0.91, publications 4.3 to 0, rail and controls projections 4.2 to 0.91, poll ticks 5.0 both. None of the roughly 280 re-reads with the change read a different value.
+Only the CPU rows were expected to move; the others show nothing got slower. The figures are not comparable with the first version's absolute times (different dev, different load).
 
 **First version on screen (2026-12-12, dev 87e7233194, machine 26-66% busy, dev's key restored by the probe on the same build, six launches with alternated arms).** UI-thread CPU per reply 4.28 to 4.03 CPU-s median without typing and 6.88 to 5.62 with 40 keys typed. Per second: re-reads 5.3 to 0.87, publications 3.8 to 0, rail and controls projections 3.8 to 0.88. Streamed word to screen 0.36 s both; last line 1.11 and 1.05 s; key echo 34 and 32 ms; Enter to request 0.68 and 0.66 s.
 
-**Not verified.** A quiet machine; the memory banner on screen during a streamed reply in a chat with a memory; Linux and macOS; long chats on screen.
+**Not verified.** An idle machine (the redo's launches ran at 23-29%); the memory banner on screen during a streamed reply in a chat with a memory; Linux and macOS; long chats on screen.
 
 **Files.** `tldw_chatbook/UI/Console_Modules/console_spend_projection.py`, `Tests/Chat/test_console_context_presentation_reads.py`, `Tests/UI/test_console_settings_context_owner.py`. No User Guide page describes this reader, so none changed.
 <!-- SECTION:NOTES:END -->
