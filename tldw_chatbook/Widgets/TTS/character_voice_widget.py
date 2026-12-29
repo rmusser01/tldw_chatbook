@@ -9,8 +9,10 @@ import re
 
 #
 # Third-party imports
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, Container
+from textual.content import Content
 from textual.widget import Widget
 from textual.widgets import (
     DataTable,
@@ -64,13 +66,15 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
     """Widget for managing character voice assignments"""
 
     DEFAULT_CSS = """
+    /* As tall as its parts: 100% of the group it sits in, which is as tall as
+     * its content, was 8 rows. A fixed height would cut the parts that open. */
     CharacterVoiceWidget {
-        height: 100%;
+        height: auto;
         width: 100%;
     }
     
     .voice-widget-container {
-        height: 100%;
+        height: auto;
         layout: horizontal;
     }
     
@@ -82,11 +86,12 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
     
     .voice-assignment-section {
         width: 60%;
+        height: auto;
         padding: 1;
     }
     
     .character-table {
-        height: 70%;
+        height: 20;
         margin: 1 0;
     }
     
@@ -107,11 +112,12 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         width: 100%;
     }
     
-    .voice-select {
-        width: 100%;
+    .voice-assignment-section Input {
+        width: 1fr;
     }
     
     .detection-controls {
+        height: auto;
         margin: 1 0;
     }
     
@@ -202,7 +208,10 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                 # Selected character info
                 with Collapsible(title="Character Details", collapsed=False):
                     yield Label(
-                        "", id="selected-character-name", classes="character-name-label"
+                        "",
+                        id="selected-character-name",
+                        classes="character-name-label",
+                        markup=False,
                     )
 
                     # Voice selection
@@ -211,7 +220,6 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                         yield Select(
                             options=[],
                             id="character-voice-select",
-                            classes="voice-select",
                         )
 
                     # Voice settings (provider-specific)
@@ -288,7 +296,9 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                 # Voice assignment summary
                 yield Rule()
                 yield Label("Voice Assignments:")
-                yield Static("No assignments yet", id="assignment-summary")
+                yield Static(
+                    "No assignments yet", id="assignment-summary", markup=False
+                )
 
     def on_mount(self) -> None:
         """Initialize voice options when mounted"""
@@ -371,7 +381,26 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
             # Count dialogue lines (simplified)
             line_count = "N/A"  # Would need actual dialogue detection
 
-            table.add_row(character.name, line_count, voice_label, key=str(i))
+            # The table reads strings as markup.
+            table.add_row(
+                escape(character.name),
+                line_count,
+                escape(str(voice_label)),
+                key=str(i),
+            )
+
+        # The buttons act on the selected character, so keep it highlighted.
+        table.move_cursor(row=max(self.selected_character_index, 0))
+
+    def _refresh_voices(self) -> None:
+        """Bring the table, the details and the list of assignments up to date.
+
+        The watchers miss a change when the new characters equal the old ones,
+        or when another character gets the selected index.
+        """
+        self._refresh_character_table()
+        self._update_assignment_ui()
+        self._update_assignment_summary()
 
     def _get_voice_label(self, voice_id: str) -> str:
         """Get display label for voice ID"""
@@ -380,7 +409,8 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
 
         for label, vid in self.voice_options:
             if vid == voice_id:
-                return label
+                # The Voice lists read labels as markup.
+                return Content.from_markup(label).plain
 
         return voice_id
 
@@ -402,12 +432,6 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                 voice_select = self.query_one("#character-voice-select", Select)
                 assigned_voice = self.voice_assignments.get(character.name, "narrator")
                 voice_select.value = assigned_voice
-
-                # Update sample text
-                sample_text = self.query_one("#sample-text-area", TextArea)
-                sample_text.text = (
-                    f'"{character.name} speaking: {sample_text.text.strip()}"'
-                )
             except Exception as e:
                 logger.debug(f"Some UI elements not ready: {e}")
         else:
@@ -483,7 +507,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
             self.selected_character_index = min(
                 self.selected_character_index, len(self.characters) - 1
             )
-            self._update_assignment_summary()
+            self._refresh_voices()
 
     def _reset_all_voices(self) -> None:
         """Reset all voice assignments to narrator"""
@@ -492,12 +516,10 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         # AC #2 grep sweep). No `watch_voice_assignments` exists today, so
         # this was a pure no-op either way; `mutate_reactive` is the correct
         # idiom regardless, and keeps this reactive honest if a watcher is
-        # ever added later. The explicit `_refresh_character_table()` /
-        # `_update_assignment_summary()` calls right below are what actually
-        # keep the UI in sync today.
+        # ever added later. The explicit `_refresh_voices()` call right below
+        # is what actually keeps the UI in sync today.
         self.mutate_reactive(CharacterVoiceWidget.voice_assignments)
-        self._refresh_character_table()
-        self._update_assignment_summary()
+        self._refresh_voices()
         self.app.notify("All voices reset to narrator", severity="information")
 
     def _preview_character_voice(self) -> None:
@@ -526,6 +548,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         self.app.notify(
             f"Preview: {character.name} with voice {self._get_voice_label(voice_id)}",
             severity="information",
+            markup=False,
         )
 
     def _save_voice_assignment(self) -> None:
@@ -559,12 +582,12 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         )
 
         # Update UI
-        self._refresh_character_table()
-        self._update_assignment_summary()
+        self._refresh_voices()
 
         self.app.notify(
             f"Voice assigned: {character.name} → {self._get_voice_label(voice_id)}",
             severity="success",
+            markup=False,
         )
 
     def _get_current_voice_settings(self) -> Dict[str, Any]:
@@ -605,11 +628,11 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
             self.voice_assignments[character.name] = voice_id
             character.voice = voice_id
 
-        self._refresh_character_table()
-        self._update_assignment_summary()
+        self._refresh_voices()
         self.app.notify(
             f"Applied {self._get_voice_label(voice_id)} to all characters",
             severity="success",
+            markup=False,
         )
 
     def _apply_voice_to_selected(self) -> None:
@@ -671,7 +694,15 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                     character.voice = voice_id
                     self.voice_assignments[character.name] = voice_id
 
+        # Speakers that are no longer listed need no voice.
+        self.voice_assignments = {
+            name: voice
+            for name, voice in self.voice_assignments.items()
+            if name in detected_names
+        }
         self.characters = characters
+        self.selected_character_index = 0 if characters else -1
+        self._refresh_voices()
         return characters
 
     def get_voice_assignments(self) -> Dict[str, str]:
