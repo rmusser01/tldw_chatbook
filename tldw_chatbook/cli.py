@@ -27,6 +27,16 @@ def main_cli_runner() -> Any:
     import sys
     from pathlib import Path
 
+    # TASK-48314 (ADR-428): --version / -V prints semver cleanly without
+    # importing Textual or triggering recovery/storage startup.
+    if len(sys.argv) == 2 and sys.argv[1] in ("--version", "-V"):
+        from tldw_chatbook.Utils.fleet_version_and_updates import format_version_line
+        from tldw_chatbook.Utils.startup_logging import release_startup_hold
+
+        release_startup_hold()
+        print(format_version_line())
+        raise SystemExit(0)
+
     if sys.argv[1:2] == ["recovery"]:
         from tldw_chatbook.Backup_Recovery.launcher import recovery_main
         from tldw_chatbook.Utils.startup_logging import release_startup_hold
@@ -88,6 +98,15 @@ def main_cli_runner() -> Any:
         stopped = startup_unlock()
         if stopped is not None:
             return stopped
+
+        # TASK-48312 (ADR-428): real viewless ACP JSON-RPC stdio server runs
+        # AFTER startup_unlock() so ADR-126 profile recovery admission holds.
+        if remaining[:2] == ["acp", "serve"]:
+            from tldw_chatbook.ACP_Interop.acp_server import main as acp_serve_main
+            from tldw_chatbook.Utils.startup_logging import release_startup_hold
+
+            release_startup_hold()
+            raise SystemExit(acp_serve_main())
 
         # TASK-48310 (ADR-428): headless print/json/rpc modes execute over the
         # viewless runtime seam without importing Textual or tldw_chatbook.app.

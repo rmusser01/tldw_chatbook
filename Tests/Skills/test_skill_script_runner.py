@@ -26,13 +26,32 @@ def _script(tmp_path: Path, body: str, name: str = "s.py") -> Path:
 
 
 def _pid_is_dead(pid: int, timeout: float = 10.0) -> bool:
-    """Poll until ``pid`` no longer exists (it is reparented, so kill(0) is the probe)."""
+    """Poll until ``pid`` no longer exists on POSIX or Windows."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            return True
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not handle:
+                return True
+            try:
+                exit_code = wintypes.DWORD(0)
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return True
+                if int(exit_code.value) != STILL_ACTIVE:
+                    return True
+            finally:
+                kernel32.CloseHandle(handle)
+        else:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return True
         time.sleep(0.05)
     return False
 
@@ -75,14 +94,7 @@ def test_wall_clock_timeout_kills_whole_process_group(tmp_path):
     )
     assert result.timed_out is True
     grandchild_pid = int(marker.read_text())
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        try:
-            os.kill(grandchild_pid, 0)
-        except OSError:
-            break
-        time.sleep(0.05)
-    else:
+    if not _pid_is_dead(grandchild_pid, timeout=5.0):
         pytest.fail("grandchild survived the process-group kill")
 
 
@@ -154,7 +166,7 @@ def test_environment_is_scrubbed(tmp_path):
         os.environ.pop("TLDW_FAKE_API_KEY", None)
     assert "super-secret" not in result.stdout
     assert "ABSENT" in result.stdout
-    assert "/usr/bin:/bin" in result.stdout
+    assert skill_script_runner._scrubbed_path_for_platform() in result.stdout
 
 
 def test_cwd_is_the_supplied_scratch_dir(tmp_path):
@@ -167,6 +179,7 @@ def test_cwd_is_the_supplied_scratch_dir(tmp_path):
     assert str(scratch.resolve()) in result.stdout
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX RLIMIT_FSIZE / SIGXFSZ semantics")
 def test_file_size_limit_is_enforced(tmp_path):
     """Positive evidence: the script RAN, reached the write, and was refused."""
     script = _script(
@@ -214,6 +227,7 @@ def test_moderate_forking_is_not_blocked(tmp_path):
     assert "FORKED OK" in result.stdout
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX /bin/sh ulimit semantics")
 def test_limits_apply_to_a_non_python_target(tmp_path):
     """The trampoline must bound direct-exec/shell targets too, not just Python.
 
@@ -264,6 +278,7 @@ def test_binary_output_does_not_crash_the_runner(tmp_path):
     assert isinstance(result.stdout, str)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX /bin/sh + chmod executable bits")
 def test_resolve_interpreter_uses_scrubbed_path_only(tmp_path, monkeypatch):
     """A poisoned ambient PATH must be invisible to resolution.
 
@@ -290,6 +305,7 @@ def test_resolve_interpreter_uses_scrubbed_path_only(tmp_path, monkeypatch):
     assert resolve_interpreter("definitely-not-a-real-interpreter-xyz") is None
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX chmod executable bits")
 def test_resolve_interpreter_rejects_relative_name_with_separator(
     tmp_path, monkeypatch
 ):
@@ -316,8 +332,8 @@ def test_resolve_interpreter_rejects_relative_name_with_separator(
 
 
 @pytest.mark.skipif(
-    hasattr(os, "geteuid") and os.geteuid() == 0,
-    reason="root satisfies os.access(X_OK) regardless of the mode bits",
+    os.name != "posix" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="POSIX chmod X_OK semantics (and root satisfies X_OK regardless of mode bits)",
 )
 def test_resolve_interpreter_rejects_non_executable_absolute_paths(tmp_path):
     """An absolute path must still be an existing, regular, executable file."""
@@ -358,7 +374,10 @@ def test_sandbox_unsupported_raises_before_any_spawn(tmp_path, monkeypatch):
     real, runnable script) proves the platform check truly runs first, not
     merely that a later step also happens to fail.
     """
+    from tldw_chatbook.Utils import process_tree as _pt
+
     monkeypatch.setattr(skill_script_runner.os, "name", "nt")
+    monkeypatch.setattr(_pt, "windows_job_object_available", lambda: False)
     assert sandbox_supported() is False
 
     script = _script(tmp_path, "print('should never run')")

@@ -301,8 +301,12 @@ def test_default_headless_turn_runner_executes_real_fs_read_tool_loop_and_extrac
     assert outcome.status == "done"
     assert outcome.final_text == "File contains from-workspace-file."
     assert any(e.kind == "tool_call" and e.data["name"] == "fs_read" for e in events)
-    assert any(e.kind == "tool_result" and "from-workspace-file" in e.data["result"] for e in events)
-    assert outcome.usage["prompt_tokens"] == 90
+    assert any(
+        e.kind == "tool_result" and e.data.get("ok") is True and "from-workspace-file" in e.data["result"]
+        for e in events
+    )
+    assert outcome.usage["prompt_tokens"] == 140
+    assert outcome.usage["completion_tokens"] == 22
 
 
 def test_headless_rpc_rejects_notifications_reply_and_out_of_root_cwd(tmp_path: Path):
