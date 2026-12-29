@@ -1,0 +1,20 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "request": {
+      "after_offset": 5,
+      "expected_prefix_sha256": "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969",
+      "max_chars": 512,
+      "message_id": "00000000-0000-4000-8000-000000000004",
+      "target": {
+        "console_id": "console-fixture-1",
+        "incarnation_id": "inc-fixture-1",
+        "server_epoch": "epoch-fixture-1",
+        "session_id": "sess-fixture-1"
+      }
+    }
+  },
+  "request_id": "console-tail-1",
+  "type": "console.reply_tail.request",
+  "version": 3
+}

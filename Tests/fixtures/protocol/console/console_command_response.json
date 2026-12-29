@@ -1,0 +1,20 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "receipt": {
+      "action": "send",
+      "command_id": "cmd-fixture-1",
+      "payload_fingerprint": "ef73ae6a8b47cd3601ab3fad1fb8099eec54599cd43fc1b131df61bf50438a7e",
+      "status": "accepted",
+      "target": {
+        "console_id": "console-fixture-1",
+        "incarnation_id": "inc-fixture-1",
+        "server_epoch": "epoch-fixture-1",
+        "session_id": "sess-fixture-1"
+      }
+    }
+  },
+  "request_id": "console-cmd-1",
+  "type": "console.command.response",
+  "version": 3
+}

@@ -60,6 +60,7 @@ _REQUEST_REPLY = {
     "bridge.decision.request": "bridge.decision.response",
     "relay.decide.request": "relay.decide.response",
     "console.snapshot.request": "console.snapshot.response",
+    "console.reply_tail.request": "console.reply_tail.response",
     "console.events.request": "console.events.response",
     "console.ticket.request": "console.ticket.response",
     "console.command.request": "console.command.response",
@@ -159,6 +160,8 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "relay.decide.response": (frozenset({"round_id", "delivered"}), frozenset()),
     "console.snapshot.request": (frozenset({"request"}), frozenset()),
     "console.snapshot.response": (frozenset({"snapshot"}), frozenset()),
+    "console.reply_tail.request": (frozenset({"request"}), frozenset()),
+    "console.reply_tail.response": (frozenset({"tail"}), frozenset()),
     "console.events.request": (frozenset({"request"}), frozenset()),
     "console.events.response": (frozenset({"batch"}), frozenset()),
     "console.ticket.request": (frozenset({"request"}), frozenset()),
@@ -365,7 +368,7 @@ def _validate_payload(message_type: str, payload: object) -> Mapping[str, Any]:
     if message_type.startswith("console."):
         _console_json_budget(copied)
     _validate_typed_fields(copied)
-    for key in ("snapshot", "batch", "ticket", "receipt"):
+    for key in ("snapshot", "tail", "batch", "ticket", "receipt"):
         if (
             key in copied
             and not isinstance(copied[key], Mapping)
@@ -421,6 +424,7 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "decisions",
         "chip_counts",
         "snapshot",
+        "tail",
         "copy",
     }
     bool_fields = {
@@ -972,9 +976,16 @@ class CanvasControlBroker:
                         )
                         state.coalesced_ready.set()
                         continue
-                    sequence = state.host_events.publish(
-                        message.message_type, dict(message.payload)
-                    )
+                    if message.message_type == "console.changed":
+                        sequence = state.host_events.publish_coalesced(
+                            message.message_type,
+                            dict(message.payload),
+                            coalesce_key=("console.changed",),
+                        )
+                    else:
+                        sequence = state.host_events.publish(
+                            message.message_type, dict(message.payload)
+                        )
                     state.host_events.note_changed(sequence)
                     continue
                 if (

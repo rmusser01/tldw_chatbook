@@ -263,6 +263,30 @@ async def _handle_served_control_request(self: host.Any, request: host.Any) -> h
                     runtime._agent_runs_db._require_execution_owner()
                 snapshot["execution_admitted"] = admitted
                 return reply({"snapshot": snapshot})
+            if request.message_type == "console.reply_tail.request":
+                allowed_tail_fields = {
+                    "target",
+                    "message_id",
+                    "after_offset",
+                    "max_chars",
+                    "expected_prefix_sha256",
+                }
+                if set(data) - allowed_tail_fields or not {"target", "message_id"} <= set(data):
+                    raise ValueError("Unexpected reply tail fields.")
+                target = ConsoleTarget.model_validate(data["target"])
+                tail_kwargs = {}
+                if "after_offset" in data:
+                    tail_kwargs["after_offset"] = data["after_offset"]
+                if "max_chars" in data:
+                    tail_kwargs["max_chars"] = data["max_chars"]
+                if "expected_prefix_sha256" in data:
+                    tail_kwargs["expected_prefix_sha256"] = data[
+                        "expected_prefix_sha256"
+                    ]
+                tail = projection.read_reply_tail(
+                    target, data["message_id"], **tail_kwargs
+                )
+                return reply({"tail": tail})
             if request.message_type == "console.events.request":
                 operation = data.get("operation", "read")
                 if operation == "read" and set(data) <= {"operation", "after_sequence"}:

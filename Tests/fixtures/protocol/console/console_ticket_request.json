@@ -1,0 +1,20 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "request": {
+      "action": "send",
+      "payload": {
+        "text": "Hello"
+      },
+      "target": {
+        "console_id": "console-fixture-1",
+        "incarnation_id": "inc-fixture-1",
+        "server_epoch": "epoch-fixture-1",
+        "session_id": "sess-fixture-1"
+      }
+    }
+  },
+  "request_id": "console-ticket-1",
+  "type": "console.ticket.request",
+  "version": 3
+}

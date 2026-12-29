@@ -1,0 +1,137 @@
+{
+  "cases": [
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_missing_message_id",
+      "payload": {
+        "request": {
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_negative_offset",
+      "payload": {
+        "request": {
+          "after_offset": -1,
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_max_chars_zero",
+      "payload": {
+        "request": {
+          "max_chars": 0,
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_max_chars_too_large",
+      "payload": {
+        "request": {
+          "max_chars": 8193,
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_bad_prefix_digest",
+      "payload": {
+        "request": {
+          "expected_prefix_sha256": "not-a-sha256",
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_unknown_field",
+      "payload": {
+        "request": {
+          "extra": true,
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_bad_target_dotdot",
+      "payload": {
+        "request": {
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": ".."
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "unknown_payload_field",
+      "message_type": "console.changed",
+      "name": "console_changed_unknown_field",
+      "payload": {
+        "content": "leaked",
+        "sequence": 1
+      }
+    },
+    {
+      "expected_error": "invalid_payload_field",
+      "message_type": "console.changed",
+      "name": "console_changed_negative_sequence",
+      "payload": {
+        "sequence": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "tail": {
+      "console_id": "console-fixture-1",
+      "delta": "Hello, world!",
+      "has_more": false,
+      "incarnation_id": "inc-fixture-1",
+      "message_id": "00000000-0000-4000-8000-000000000004",
+      "offset": 0,
+      "prefix_sha256": "315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3",
+      "reset_required": true,
+      "role": "assistant",
+      "sequence": 1,
+      "server_epoch": "epoch-fixture-1",
+      "session_id": "sess-fixture-1",
+      "status": "streaming",
+      "total_chars": 13
+    }
+  },
+  "request_id": "console-tail-2",
+  "type": "console.reply_tail.response",
+  "version": 3
+}

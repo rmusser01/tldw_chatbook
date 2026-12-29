@@ -1,0 +1,11 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "request": {
+      "command_id": "cmd-fixture-1"
+    }
+  },
+  "request_id": "console-rcpt-1",
+  "type": "console.receipt.request",
+  "version": 3
+}

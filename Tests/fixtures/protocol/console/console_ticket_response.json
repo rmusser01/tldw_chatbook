@@ -1,0 +1,12 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "ticket": {
+      "command_id": "cmd-fixture-1",
+      "token": "ticket-fixture-token-0123456789abcdef"
+    }
+  },
+  "request_id": "console-ticket-1",
+  "type": "console.ticket.response",
+  "version": 3
+}

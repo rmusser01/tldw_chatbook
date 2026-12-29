@@ -6,6 +6,7 @@
 //! wire messages ride the single `Canvas/control_protocol.py` framing (Rule 4).
 
 pub mod chrome;
+pub mod console_protocol;
 pub mod contract;
 pub mod logs_view;
 pub mod protocol;
