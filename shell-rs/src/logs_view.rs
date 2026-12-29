@@ -602,6 +602,27 @@ pub fn render_logs_view(
         .fg(palette.text_primary);
     frame.render_widget(Block::default().style(root_bg), area);
 
+    let show_nav = area.height >= 12;
+    let body_area = if show_nav {
+        let outer = Layout::vertical([Constraint::Length(1), Constraint::Min(8)]).split(area);
+        let attention = state
+            .snapshot
+            .as_ref()
+            .filter(|s| s.error_count > 0)
+            .map(|s| format!("{} err", s.error_count));
+        crate::chrome::render_shell_nav_bar(
+            "logs",
+            attention.as_deref(),
+            contract,
+            palette,
+            frame,
+            outer[0],
+        );
+        outer[1]
+    } else {
+        area
+    };
+
     let chunks = Layout::vertical([
         Constraint::Length(3), // Destination header
         Constraint::Length(3), // Level chips + filter bar
@@ -609,7 +630,7 @@ pub fn render_logs_view(
         Constraint::Length(1), // Status + notice line
         Constraint::Length(1), // Footer shortcuts
     ])
-    .split(area);
+    .split(body_area);
 
     let inner_viewport_rows = chunks[2].height.saturating_sub(2).max(1) as usize;
     state.set_viewport_height(inner_viewport_rows);

@@ -14562,9 +14562,9 @@ class ConsoleChatStore(
         )
         if chunk:
             buffer.append(chunk)
-            if observers := self._stream_chunk_observers:  # TASK-34100.28 viewless probe
-                if observe := observers.get(self._message_session_index.get(message.id)):
-                    observe(message.id, chunk)  # console_setup_probe_observer isolates it
+            if observers := self._stream_chunk_observers:  # TASK-34100.28 / ADR-385 Q6
+                for key in (self._message_session_index.get(message.id), "*"):
+                    if observe := observers.get(key): observe(message.id, chunk)  # noqa: E701
         message.status = "streaming"
         if chunk:
             self._bump_message_speech_revision(message.id)
