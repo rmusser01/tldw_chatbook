@@ -122,7 +122,16 @@ def update_app(controller: Any, **attributes: Any) -> None:
         app = getattr(getattr(controller, "_hooks_v2_runtime", None), "_app", None)
     if app is None:
         raise AttributeError("controller holds no app")
-    if not isinstance(getattr(controller, "_host", None), _LiveHost):
+    host = getattr(controller, "_host", None)
+    if isinstance(host, _MarksHost):
+        controller.app = app
+        if not isinstance(host._base, _LiveHost):
+            host._base = _LiveHost(app)
+        try:
+            _BOUND[controller] = app
+        except TypeError:
+            pass
+    elif not isinstance(host, _LiveHost):
         bind_app(controller, app)
     for name, value in attributes.items():
         setattr(app, name, value)
@@ -148,11 +157,47 @@ def bind_runtime_app(controller: Any, runtime: Any) -> None:
         bind_app(controller, runtime._app)
 
 
+_FLEET_MARK_ATTRS = frozenset(
+    {
+        "set_fleet_unseen_completion",
+        "clear_fleet_unseen_completion",
+        "conversation_local_marks_service",
+    }
+)
+
+
+class _MarksHost:
+    """Delegate a controller's host while supplying fleet marks from ``app``."""
+
+    __slots__ = ("_base", "_marks_app")
+
+    def __init__(self, base: Any, app: Any) -> None:
+        self._base = base
+        self._marks_app = app
+
+    @property
+    def change_review_consent_service(self) -> Any:
+        return self._base.change_review_consent_service
+
+    def read_console_runtime_static(self) -> Any:
+        return self._base.read_console_runtime_static()
+
+    def __getattr__(self, name: str) -> Any:
+        if name in _FLEET_MARK_ATTRS:
+            return getattr(host_for_app(self._marks_app), name)
+        return getattr(self._base, name)
+
+
 def bind_fleet_marks(controller: Any, app: Any) -> None:
-    """Give the controller's fleet wake the app's durable marks, as ``wire(app=app)`` did.
+    """Give the controller's host the app's durable marks for its fleet wake.
 
     Args:
         controller: A controller whose ``fleet_wake`` is the wake to wire.
         app: The app that owns the durable completion marks.
     """
-    controller.fleet_wake.wire(app=app)
+    base = getattr(controller, "_host", NO_HOST)
+    host = _MarksHost(base, app) if app is not None else base
+    controller._host = host
+    if not isinstance(getattr(type(controller), "host", None), property):
+        controller.host = host
+    controller.fleet_wake.wire()

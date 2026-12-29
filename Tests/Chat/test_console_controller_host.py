@@ -304,3 +304,253 @@ async def test_standalone_controller_host_forwards_custody_and_refuses_swaps() -
     )
     with pytest.raises(RuntimeError):
         read.check_memory()
+
+
+def test_interrupt_rounds_refuse_without_host_and_when_app_cannot_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-36947.4.4 AC #1/#3: interrupt rounds refuse without a host or on an exited app."""
+    from tldw_chatbook.Chat.console_interrupt_rounds import InterruptRoundHost
+
+    monkeypatch.setattr(InterruptRoundHost, "POLL_SECONDS", 0.01)
+    store = ConsoleChatStore()
+    session = store.create_session()
+
+    no_host_controller = ConsoleChatController(store=store, provider_gateway=None)
+    assert not hasattr(no_host_controller._interrupt_host, "read_controller_app")
+    assert not hasattr(no_host_controller.fleet_wake, "_app")
+    assert no_host_controller.worktree_confirmation_enabled is False
+    assert (
+        no_host_controller.request_skill_install_confirm(
+            "https://example.invalid/skill.zip", session_id=session.id
+        )
+        is False
+    )
+    assert no_host_controller.request_skill_script_confirm(
+        {"skill_name": "demo", "script_path": "run.py"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+    assert no_host_controller.request_user_questions(
+        [{"question": "Continue?"}], session_id=session.id
+    ) == {"answered": False, "reason": "cancelled"}
+    assert no_host_controller.request_worktree_merge_confirm(
+        {"branch": "work"}, session_id=session.id
+    ) == {"allow": False}
+    assert no_host_controller.request_chat_create_confirm(
+        {"title": "Child"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+
+    # An app with is_running=False cannot answer (ADR-314 / TASK-41637 / TASK-41947).
+    cards: list[object] = []
+    exited_app = SimpleNamespace(
+        is_running=False,
+        call_from_thread=lambda fn, *args, **kwargs: fn(*args, **kwargs),
+    )
+    exited_controller = ConsoleChatController(
+        store=store,
+        provider_gateway=None,
+        host=console_controller_host(exited_app),
+    )
+    exited_controller.set_pending_chat_create = cards.append
+    exited_controller.set_pending_skill_install = cards.append
+    exited_controller.set_pending_skill_script = cards.append
+    exited_controller.set_pending_question = cards.append
+    exited_controller.set_pending_worktree_merge = cards.append
+
+    assert exited_controller.host.app_cannot_answer() is True
+    assert exited_controller.request_chat_create_confirm(
+        {"title": "Child"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+    assert (
+        exited_controller.request_skill_install_confirm(
+            "https://example.invalid/skill.zip", session_id=session.id
+        )
+        is False
+    )
+    assert exited_controller.request_skill_script_confirm(
+        {"skill_name": "demo", "script_path": "run.py"}, session_id=session.id
+    ) == {"allow": False, "remember": False}
+    assert exited_controller.request_user_questions(
+        [{"question": "Continue?"}], session_id=session.id
+    ) == {"answered": False, "reason": "cancelled"}
+    assert exited_controller.request_worktree_merge_confirm(
+        {"branch": "work"}, session_id=session.id
+    ) == {"allow": False}
+    assert all(item is None for item in cards)
+
+
+def test_interrupt_round_shows_and_resolves_through_answering_host() -> None:
+    """TASK-36947.4.4 AC #3: an answering host mounts the card and delivers the decision."""
+    store = ConsoleChatStore()
+    session = store.create_session()
+    shown: list[object] = []
+
+    live_app = SimpleNamespace(
+        is_running=True,
+        call_from_thread=lambda fn, *args, **kwargs: fn(*args, **kwargs),
+    )
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=None,
+        host=console_controller_host(live_app),
+    )
+
+    def _on_skill_install(payload: object) -> None:
+        shown.append(payload)
+        if isinstance(payload, dict):
+            controller.resolve_pending_skill_install(
+                True, request_id=payload.get("request_id")
+            )
+
+    controller.set_pending_skill_install = _on_skill_install
+    assert controller.host.app_cannot_answer() is False
+    assert (
+        controller.request_skill_install_confirm(
+            "https://example.invalid/skill.zip", session_id=session.id
+        )
+        is True
+    )
+    assert any(isinstance(item, dict) for item in shown)
+
+
+def test_mcp_approval_and_folder_review_refuse_without_host_or_when_relayed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-36947.4.4 AC #3: MCP approval and folder access rounds refuse without host / exited app."""
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
+    from tldw_chatbook.Chat.console_interrupt_rounds import InterruptRoundHost
+
+    monkeypatch.setattr(InterruptRoundHost, "POLL_SECONDS", 0.01)
+    store = ConsoleChatStore()
+    session = store.create_session()
+    req = MCPPendingCall(
+        call_id="c1",
+        llm_name="fs_write",
+        tool_name="fs_write",
+        server_key="local:__local__",
+        server_label="Local",
+        arguments={},
+        reason="ask",
+    )
+
+    def _should_not_open(_pin: object) -> bool:
+        raise AssertionError("request_folder_access should refuse before opening review")
+
+    folder_req = SimpleNamespace(
+        access=SimpleNamespace(
+            session_id=session.id,
+            workspace_id="ws-1",
+            _open_review=_should_not_open,
+        ),
+        pin=None,
+    )
+
+    no_host = ConsoleChatController(store=store, provider_gateway=None)
+    result = no_host.request_mcp_approvals([req], session_id=session.id)
+    assert dict(result) == {"c1": "deny"}
+    assert result.unresolved_keys == frozenset({"c1"})
+    assert no_host._interrupt_host.request_folder_access(folder_req) is None
+
+    exited = ConsoleChatController(
+        store=store,
+        provider_gateway=None,
+        host=console_controller_host(SimpleNamespace(is_running=False)),
+    )
+    exited_res = exited.request_mcp_approvals([req], session_id=session.id)
+    assert dict(exited_res) == {"c1": "deny"}
+    assert exited_res.unresolved_keys == frozenset({"c1"})
+
+    relayed_host = ConsoleControllerHost(
+        has_host=True,
+        has_served_relay_publisher=lambda: True,
+    )
+    relayed = ConsoleChatController(
+        store=store, provider_gateway=None, host=relayed_host
+    )
+    assert relayed._interrupt_host.request_folder_access(folder_req) is None
+
+
+def test_marks_host_protocol_and_attention_isolation_and_direct_has_notify() -> None:
+    """PR #4348 hardening: _MarksHost proxy protocol, attention isolation, and direct host.notify."""
+    from Tests.Chat.console_controller_factory import (
+        _MarksHost,
+        bind_app,
+        bind_fleet_marks,
+        update_app,
+    )
+    from tldw_chatbook.Chat.console_controller_host import (
+        _set_console_attention,
+        is_console_controller_host,
+        read_static_consent_service,
+        read_static_console_runtime,
+    )
+
+    consent = object()
+    runtime = object()
+    marks = object()
+    app = SimpleNamespace(
+        change_review_consent_service=consent,
+        console_runtime=runtime,
+    )
+    marks_app = SimpleNamespace(conversation_local_marks_service=marks)
+    store = ConsoleChatStore()
+    controller = ConsoleChatController(store=store, provider_gateway=None)
+    bind_app(controller, app)
+    bind_fleet_marks(controller, marks_app)
+
+    assert isinstance(controller.host, _MarksHost)
+    assert is_console_controller_host(controller.host)
+    assert read_static_consent_service(controller.host) is consent
+    assert read_static_console_runtime(controller.host) is runtime
+    assert controller.host.conversation_local_marks_service is marks
+
+    # update_app must preserve _MarksHost instead of clobbering it with _LiveHost.
+    update_app(controller, app_config={"ok": True})
+    assert isinstance(controller.host, _MarksHost)
+    assert controller.host.conversation_local_marks_service is marks
+    assert controller.host.read_app_config() == {"ok": True}
+
+    # _set_console_attention isolates failing screens/bars and slotted app doubles.
+    applied: list[str] = []
+
+    class _BadScreen:
+        def sync_console_attention(self, _needs: bool) -> None:
+            raise RuntimeError("tearing down")
+
+        def query(self, _sel: str):
+            raise RuntimeError("tearing down")
+
+    class _GoodBar:
+        def apply_console_attention(self) -> None:
+            applied.append("bar")
+
+    class _GoodScreen:
+        def sync_console_attention(self, needs: bool) -> None:
+            applied.append(f"screen:{needs}")
+
+        def query(self, _sel: str):
+            return [_GoodBar()]
+
+    class _SlottedApp:
+        __slots__ = ("screen_stack", "console_needs_attention")
+
+        def __init__(self) -> None:
+            self.screen_stack = [_BadScreen(), _GoodScreen()]
+            self.console_needs_attention = True
+
+    _set_console_attention(_SlottedApp(), 2)
+    assert applied == ["screen:True", "bar"]
+
+    # Directly constructed ConsoleControllerHost(has_host=True, notify=fn) delivers detached notices.
+    notices: list[str] = []
+    direct_host = ConsoleControllerHost(
+        has_host=True,
+        notify=lambda message, **kw: notices.append(message),
+    )
+    assert direct_host.has_notify is None
+    direct_controller = ConsoleChatController(
+        store=store, provider_gateway=None, host=direct_host
+    )
+    direct_controller._interrupt_host._announce_detached_approval(
+        store.create_session().id, kind="approval"
+    )
+    assert len(notices) == 1

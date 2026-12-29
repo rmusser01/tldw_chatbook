@@ -7,11 +7,11 @@ from textual.app import ComposeResult
 from textual.widgets import Button
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from tldw_chatbook.Chat.console_controller_host import console_controller_host
 from tldw_chatbook.UI.Navigation.main_navigation import (
     CONSOLE_ATTENTION_ATTR,
     CONSOLE_ATTENTION_GLYPH,
     MainNavigationBar,
-    set_console_attention,
 )
 
 
@@ -23,14 +23,18 @@ class _App(ConsolidatedCSSApp):
 @pytest.mark.asyncio
 async def test_badge_appears_on_a_mounted_bar_and_clears_at_zero():
     app = _App()
+    host = console_controller_host(app)
+    assert host.set_console_attention is not None
     async with app.run_test(size=(140, 24)) as pilot:
         await pilot.pause()
         button = app.query_one("#nav-console", Button)
         base = str(button.label).rstrip()
         assert CONSOLE_ATTENTION_GLYPH not in base
-        set_console_attention(app, 2)
+        host.set_console_attention(2)
+        assert getattr(app, CONSOLE_ATTENTION_ATTR) == 2
         assert str(button.label) == f"{base} {CONSOLE_ATTENTION_GLYPH}"
-        set_console_attention(app, 0)
+        host.set_console_attention(0)
+        assert getattr(app, CONSOLE_ATTENTION_ATTR) == 0
         assert str(button.label).rstrip() == base
 
 

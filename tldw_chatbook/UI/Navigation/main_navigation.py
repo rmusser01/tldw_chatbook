@@ -1,6 +1,6 @@
 """Main navigation bar for screen-based navigation."""
 
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Callable
 from loguru import logger
 
 from rich.text import Text
@@ -12,6 +12,7 @@ from textual.widgets import Button, Static
 from textual.message import Message
 from textual import on
 
+from tldw_chatbook.Constants import CONSOLE_ATTENTION_ATTR
 from .shell_destinations import (
     SHELL_DESTINATION_ORDER,
     SHELL_DESTINATION_SHORTCUTS,
@@ -91,32 +92,10 @@ def nav_button_label_text(destination_id: str, label: str) -> Text:
     return text
 
 
-#: task-31385: where the app remembers how many Console interrupt rounds
-#: are pending, so a navigation bar composed AFTER a round armed (every
-#: screen composes its own bar) still shows the badge on mount.
-CONSOLE_ATTENTION_ATTR = "_console_pending_interrupts"
 #: The pending-interrupt badge on the Console nav button; the same glyph
 #: the session tabs use for "needs approval".
-
-
-def set_console_attention(app: Any, pending: int) -> None:
-    """UI THREAD: remember ``pending`` on the app and repaint every mounted bar.
-
-    Args:
-        app: The running app (a test double is fine; it only needs to
-            accept the attribute).
-        pending: How many Console interrupt rounds are registered now.
-    """
-    setattr(app, CONSOLE_ATTENTION_ATTR, int(pending))
-    stack = getattr(app, "screen_stack", None)
-    if not isinstance(stack, (list, tuple)):
-        return
-    for screen in stack:
-        sync = getattr(screen, "sync_console_attention", None)
-        if callable(sync):
-            sync(bool(getattr(app, "console_needs_attention", False)))
-        for bar in screen.query(MainNavigationBar):
-            bar.apply_console_attention()
+#: ``CONSOLE_ATTENTION_ATTR`` lives in ``tldw_chatbook.Constants`` so
+#: ``Chat/console_controller_host`` and navigation chrome share one key.
 
 
 def navigation_destination_label(
