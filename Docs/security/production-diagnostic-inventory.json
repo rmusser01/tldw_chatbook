@@ -3922,7 +3922,7 @@
     },
     {
       "call_count": 2,
-      "diagnostic_digest": "4efd5908f3aa3c231091",
+      "diagnostic_digest": "9b2822ed87140c62a8a2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Navigation/surface_swap_guard.py",
       "reason": "remaining Chatbook production diagnostic owner"
