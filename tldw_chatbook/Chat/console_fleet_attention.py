@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Callable
 from contextlib import ExitStack, nullcontext
 from typing import Any
 
@@ -241,6 +242,28 @@ def fleet_completion_toast_copy(title: str, statuses: list[str]) -> tuple[str, s
     )
 
 
+def _notify_app(app: Any, message: str, *, severity: str) -> None:
+    notify = getattr(app, "notify", None)
+    if callable(notify):
+        notify(message, severity=severity)
+
+
+def _app_attention_callables(app: Any) -> dict[str, Callable[..., Any]]:
+    """Build the six narrow fleet-attention callables bound to ``app``."""
+    return {
+        "read_marks_service": lambda: getattr(
+            app, "conversation_local_marks_service", None
+        ),
+        "bump_revision": lambda: bump_fleet_unseen_revision(app),
+        "notify": lambda message, *, severity: _notify_app(
+            app, message, severity=severity
+        ),
+        "read_chachanotes_db": lambda: getattr(app, "chachanotes_db", None),
+        "read_screen": lambda: getattr(app, "screen", None),
+        "read_pending_handoffs": lambda: getattr(app, "pending_handoffs", None),
+    }
+
+
 class ConsoleFleetAttentionConsumer:
     """The ``FleetDrained`` consumer behind the mark, the toast, and the
     deep link (PR 3a-2 Task 4).
@@ -268,22 +291,63 @@ class ConsoleFleetAttentionConsumer:
 
     def __init__(
         self,
-        app: Any,
+        app: Any = None,
         *,
         loop: asyncio.AbstractEventLoop | None = None,
         receipt_service: Any | None = None,
+        read_marks_service: Callable[[], Any] | None = None,
+        bump_revision: Callable[[], None] | None = None,
+        notify: Callable[..., Any] | None = None,
+        read_chachanotes_db: Callable[[], Any] | None = None,
+        read_screen: Callable[[], Any] | None = None,
+        read_pending_handoffs: Callable[[], Any] | None = None,
     ):
-        """Capture the app object and the loop to hop the UI half onto.
+        """Capture narrow app callables and the loop to hop the UI half onto.
 
         Args:
             app: The application object (marks service, ``notify``,
-                ``pending_handoffs``). App-lifetime; never a screen.
+                ``pending_handoffs``). Converted into narrow callables rather
+                than stored on the consumer.
             loop: Explicit loop override for tests. When ``None``, the
                 running loop at construction time is captured -- in
                 production that is the app loop, because registration
                 happens during bridge construction on the UI thread.
         """
-        self._app = app
+        provided = {
+            "read_marks_service": read_marks_service,
+            "bump_revision": bump_revision,
+            "notify": notify,
+            "read_chachanotes_db": read_chachanotes_db,
+            "read_screen": read_screen,
+            "read_pending_handoffs": read_pending_handoffs,
+        }
+        if app is None and any(cb is None for cb in provided.values()):
+            raise TypeError(
+                "app is required unless all narrow attention callables are provided"
+            )
+        defaults = _app_attention_callables(app) if app is not None else {}
+        self._read_marks_service = (
+            read_marks_service
+            if read_marks_service is not None
+            else defaults["read_marks_service"]
+        )
+        self._bump_revision = (
+            bump_revision if bump_revision is not None else defaults["bump_revision"]
+        )
+        self._notify = notify if notify is not None else defaults["notify"]
+        self._read_chachanotes_db = (
+            read_chachanotes_db
+            if read_chachanotes_db is not None
+            else defaults["read_chachanotes_db"]
+        )
+        self._read_screen = (
+            read_screen if read_screen is not None else defaults["read_screen"]
+        )
+        self._read_pending_handoffs = (
+            read_pending_handoffs
+            if read_pending_handoffs is not None
+            else defaults["read_pending_handoffs"]
+        )
         self._receipt_service = receipt_service
         if loop is None:
             try:
@@ -291,6 +355,24 @@ class ConsoleFleetAttentionConsumer:
             except RuntimeError:
                 loop = None
         self._loop = loop
+
+    @classmethod
+    def for_app(
+        cls,
+        app: Any,
+        *,
+        loop: asyncio.AbstractEventLoop | None = None,
+        receipt_service: Any | None = None,
+    ) -> ConsoleFleetAttentionConsumer:
+        """Build an attention consumer wired to ``app`` via explicit narrow callables."""
+        if app is None:
+            raise TypeError("app is required")
+        return cls(
+            None,
+            loop=loop,
+            receipt_service=receipt_service,
+            **_app_attention_callables(app),
+        )
 
     def __call__(self, event: Any) -> None:
         """Handle one drain: mark durably, then hop for the toast.
@@ -383,7 +465,7 @@ class ConsoleFleetAttentionConsumer:
 
     def _write_mark(self, conversation_id: str) -> None:
         """Write the durable unseen mark; never raise into the fan-out."""
-        service = getattr(self._app, "conversation_local_marks_service", None)
+        service = self._read_marks_service()
         if service is None:
             return
         try:
@@ -416,13 +498,11 @@ class ConsoleFleetAttentionConsumer:
         would propagate into the fan-out's per-consumer catch.
         """
         try:
-            bump_fleet_unseen_revision(self._app)
+            self._bump_revision()
             message, severity = fleet_completion_toast_copy(
                 self._conversation_title(conversation_id), statuses
             )
-            notify = getattr(self._app, "notify", None)
-            if callable(notify):
-                notify(message, severity=severity)
+            self._notify(message, severity=severity)
             if not self._console_screen_active():
                 self._stage_deep_link(conversation_id, session_id)
         except Exception as exc:  # noqa: BLE001
@@ -433,7 +513,7 @@ class ConsoleFleetAttentionConsumer:
 
     def _conversation_title(self, conversation_id: str) -> str:
         """Best-effort display title: DB row, else an open session, else generic."""
-        db = getattr(self._app, "chachanotes_db", None)
+        db = self._read_chachanotes_db()
         get_conversation = getattr(db, "get_conversation_by_id", None)
         if callable(get_conversation):
             try:
@@ -453,7 +533,7 @@ class ConsoleFleetAttentionConsumer:
                 )
         # An unpersisted session has no DB row; if a Console screen is up,
         # its store still knows the tab title.
-        store = getattr(getattr(self._app, "screen", None), "_console_chat_store", None)
+        store = getattr(self._read_screen(), "_console_chat_store", None)
         sessions = getattr(store, "sessions", None)
         if callable(sessions):
             try:
@@ -478,7 +558,7 @@ class ConsoleFleetAttentionConsumer:
         Duck-typed on a Console-only seam rather than an import of
         ``ChatScreen`` (UI layer) from this Chat-layer module.
         """
-        screen = getattr(self._app, "screen", None)
+        screen = self._read_screen()
         return hasattr(screen, "_ensure_console_chat_controller")
 
     def _stage_deep_link(self, conversation_id: str, session_id: str) -> None:
@@ -489,7 +569,7 @@ class ConsoleFleetAttentionConsumer:
         and would also drag UI into every Chat-layer test that touches
         this module.
         """
-        store = getattr(self._app, "pending_handoffs", None)
+        store = self._read_pending_handoffs()
         if store is None:
             return
         from tldw_chatbook.Chat.console_chat_models import (
@@ -522,5 +602,5 @@ def register_fleet_attention(
     if callable(register):
         register(
             ConsoleFleetAttentionConsumer.NAME,
-            ConsoleFleetAttentionConsumer(app, receipt_service=receipt_service),
+            ConsoleFleetAttentionConsumer.for_app(app, receipt_service=receipt_service),
         )

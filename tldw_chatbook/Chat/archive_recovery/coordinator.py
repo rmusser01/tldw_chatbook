@@ -7,7 +7,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -61,12 +61,33 @@ class ArchiveRecoveryCoordinator:
 
     def __init__(
         self,
-        app: Any,
-        results: ArchiveResultStore,
+        app: Any = None,
+        results: ArchiveResultStore | None = None,
         *,
+        read_target: Callable[[str], Awaitable[ArchiveTarget]] | None = None,
+        run_restore: Callable[..., Awaitable[RecoveryOutcome]] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._app = app
+        if results is None:
+            raise TypeError("results is required")
+        if app is None and (read_target is None or run_restore is None):
+            raise TypeError(
+                "app is required unless read_target and run_restore are provided"
+            )
+        self._read_target = (
+            read_target
+            if read_target is not None
+            else (lambda conversation_id: read_recovery_target(app, conversation_id))
+        )
+        self._run_restore = (
+            run_restore
+            if run_restore is not None
+            else (
+                lambda target, scope, **kwargs: execute_restore(
+                    app, target, scope, **kwargs
+                )
+            )
+        )
         self._results = results
         self._monotonic = monotonic
         self._lock = asyncio.Lock()
@@ -85,6 +106,29 @@ class ArchiveRecoveryCoordinator:
         self._present: Callable[[RecoveryConfirmation], bool] | None = None
         self._is_answerable: Callable[[str], bool] | None = None
         self._on_settled: Callable[[RecoveryOperationSnapshot], None] | None = None
+
+    @classmethod
+    def for_app(
+        cls,
+        app: Any,
+        results: ArchiveResultStore,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> ArchiveRecoveryCoordinator:
+        """Build a coordinator wired to ``app`` through explicit narrow callables."""
+        if app is None:
+            raise TypeError("app is required")
+        return cls(
+            None,
+            results,
+            read_target=lambda conversation_id: read_recovery_target(
+                app, conversation_id
+            ),
+            run_restore=lambda target, scope, **kwargs: execute_restore(
+                app, target, scope, **kwargs
+            ),
+            monotonic=monotonic,
+        )
 
     def set_presenter(
         self,
@@ -371,7 +415,7 @@ class ArchiveRecoveryCoordinator:
 
     async def _prepare(self, op: _Operation, scope: RestoreScope | None) -> None:
         try:
-            current = await read_recovery_target(self._app, op.target.conversation_id)
+            current = await self._read_target(op.target.conversation_id)
             if op.result.done():
                 return
             if current != op.target:
@@ -474,8 +518,7 @@ class ArchiveRecoveryCoordinator:
             op.phase = value
 
         try:
-            result = await execute_restore(
-                self._app,
+            result = await self._run_restore(
                 op.target,
                 scope,
                 replacement_name=op.confirmation.replacement_name,
@@ -496,7 +539,7 @@ class ArchiveRecoveryCoordinator:
             target = old.target
         try:
             read_task = asyncio.create_task(
-                read_recovery_target(self._app, target.conversation_id)
+                self._read_target(target.conversation_id)
             )
             self._tasks[read_task] = old
             read_task.add_done_callback(self._forget_task)

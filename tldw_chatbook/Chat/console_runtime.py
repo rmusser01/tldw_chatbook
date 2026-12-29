@@ -4900,7 +4900,7 @@ class ConsoleRuntime:
             # turned on Full agent tools; read per send, so a switch flipped
             # in setup or the MCP hub applies on the next send.
             light_tool_surface=light_surface_configured,
-            tool_kill_switch=AppToolKillSwitch(self._app),
+            tool_kill_switch=AppToolKillSwitch.for_app(self._app),
             storage_provider=lambda: self._app.services.storage,  # ADR-250 s6
         )
         # PR3a-2 Task 4: the survivor-completion attention consumer (durable
@@ -5006,7 +5006,7 @@ class ConsoleRuntime:
                 ArchiveRecoveryRuntime,
             )
 
-            self._archive_recovery = ArchiveRecoveryRuntime(self._app)
+            self._archive_recovery = ArchiveRecoveryRuntime.for_app(self._app)
             if self._chat_controller is not None:
                 self._chat_controller._archive_recovery_runtime = self._archive_recovery
             self._bind_view_hooks()

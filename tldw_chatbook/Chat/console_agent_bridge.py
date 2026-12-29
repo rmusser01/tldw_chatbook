@@ -51,15 +51,16 @@ if TYPE_CHECKING:
 from loguru import logger
 from tldw_chatbook.Agents.plain_chat_tool_surface import (
     AppToolKillSwitch as _PreviewAppToolKillSwitch,
+    _KillSwitchServiceView as _PREVIEW_KILL_SERVICE_VIEW,  # noqa: F401 - stock preview kill-switch view
+    _is_stock_app_kill_switch as _preview_stock_app_kill_switch,  # noqa: F401 - stock preview kill-switch check
     light_fallback_flags as _light_fallback_flags,
     light_fallback_run_config as _light_fallback_run_config,
     tool_kill_switch_engaged as _preview_kill_reader,
 )
 
-from tldw_chatbook.app_services import read_mcp_service
-from tldw_chatbook.Agents.activation import guarded as agent_execution_guard
 from tldw_chatbook.Agents.activation import (
     async_worker_guard as agent_async_worker_guard,  # noqa: F401 - lazy request helper compatibility seam
+    guarded as agent_execution_guard,
 )
 
 if TYPE_CHECKING:
@@ -6007,9 +6008,8 @@ class ConsoleAgentBridge:
 
         switch = self._tool_kill_switch
         if (
-            type(self) is ConsoleAgentBridge
-            and type(switch) is AppToolKillSwitch
-            and read_mcp_service(switch.app) is service
+            type(self) is ConsoleAgentBridge and type(switch) is AppToolKillSwitch
+            and switch.is_registered_stock() and switch.read_service() is service
         ):
             return not engaged
         return None

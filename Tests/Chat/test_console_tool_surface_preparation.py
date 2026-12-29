@@ -122,7 +122,7 @@ async def preview_case(runtime_case, monkeypatch):
         native_tools_enabled=partial(_native_tools_enabled_for_app, case.app),
         light_tool_surface=light_surface_configured,
         # Exact stock construction in ConsoleRuntime.ensure_agent_bridge.
-        tool_kill_switch=AppToolKillSwitch(case.app),
+        tool_kill_switch=AppToolKillSwitch.for_app(case.app),
     )
     case.bridge = bridge
     case.resolution = _openai(ContextWindowResolution(1_047_576, "model catalog", True))
@@ -381,20 +381,22 @@ async def test_changed_runtime_switch_sources_keep_original_loop_affinity(
     from tldw_chatbook.Agents import plain_chat_tool_surface
 
     case = preview_case
-    case.app.preview_callback_threads = []
+    case.app.unified_mcp_service.preview_callback_threads = []
 
     def changed_call(self):
-        self.app.preview_callback_threads.append(
+        self.read_service().preview_callback_threads.append(
             __import__("threading").current_thread()
         )
         return True
 
-    def changed_reader(app):
-        app.preview_callback_threads.append(__import__("threading").current_thread())
+    def changed_reader(target):
+        target.unified_mcp_service.preview_callback_threads.append(
+            __import__("threading").current_thread()
+        )
         return True
 
     for changed in ("call-body", "reader-binding"):
-        case.app.preview_callback_threads.clear()
+        case.app.unified_mcp_service.preview_callback_threads.clear()
         with monkeypatch.context() as patch:
             if changed == "call-body":
                 patch.setattr(
@@ -406,7 +408,9 @@ async def test_changed_runtime_switch_sources_keep_original_loop_affinity(
                 )
             with pytest.raises(_Captured):
                 await _preflight(case)
-        assert case.app.preview_callback_threads == [threading.current_thread()]
+        assert case.app.unified_mcp_service.preview_callback_threads == [
+            threading.current_thread()
+        ]
         assert {row["function"]["name"] for row in case.prepared.pop()[1]} == LIGHT - {
             "ask_user"
         }
@@ -584,7 +588,15 @@ async def test_preflight_never_passes_its_surface_to_another_assessor(binding):
 
 @pytest.mark.parametrize(
     "changed",
-    ["assessor", "gateway", "prepare", "switch-owner", "switch-body", "switch-reader"],
+    [
+        "assessor",
+        "gateway",
+        "prepare",
+        "switch-owner",
+        "switch-service-reader",
+        "switch-body",
+        "switch-reader",
+    ],
 )
 async def test_preflight_refuses_callback_replacement_during_native_read(
     preview_case, changed, monkeypatch
@@ -598,6 +610,8 @@ async def test_preflight_refuses_callback_replacement_during_native_read(
     old_prepare = old_gateway.prepare_chat_request
     old_assessor = case.controller._assess_request_capacity_only
     switch = case.bridge._tool_kill_switch
+    old_owner_token = switch.owner_token
+    old_read_service = switch.read_service
 
     def unexpected(*args, **kwargs):
         raise AssertionError("changed callback was used")
@@ -616,7 +630,11 @@ async def test_preflight_refuses_callback_replacement_during_native_read(
             elif changed == "prepare":
                 old_gateway.prepare_chat_request = unexpected
             elif changed == "switch-owner":
-                object.__setattr__(switch, "app", SimpleNamespace())
+                object.__setattr__(switch, "owner_token", object())
+            elif changed == "switch-service-reader":
+                object.__setattr__(
+                    switch, "read_service", lambda: case.app.unified_mcp_service
+                )
             elif changed == "switch-body":
 
                 def changed_call(self):
@@ -641,7 +659,8 @@ async def test_preflight_refuses_callback_replacement_during_native_read(
             case.controller.provider_gateway = old_gateway
             old_gateway.prepare_chat_request = old_prepare
             case.controller._assess_request_capacity_only = old_assessor
-            object.__setattr__(switch, "app", case.app)
+            object.__setattr__(switch, "owner_token", old_owner_token)
+            object.__setattr__(switch, "read_service", old_read_service)
             if task is not None:
                 with contextlib.suppress(RecoveryRequired, _Captured):
                     await task
@@ -651,16 +670,20 @@ async def test_changed_switch_callback_body_stays_on_original_loop(
     preview_case, monkeypatch
 ):
     case = preview_case
-    case.app.preview_callback_threads = []
+    case.app.unified_mcp_service.preview_callback_threads = []
 
-    def changed(app):
-        app.preview_callback_threads.append(__import__("threading").current_thread())
+    def changed(target):
+        target.unified_mcp_service.preview_callback_threads.append(
+            __import__("threading").current_thread()
+        )
         return True
 
     monkeypatch.setattr(tool_kill_switch_engaged, "__code__", changed.__code__)
     with pytest.raises(_Captured):
         await _preflight(case)
-    assert case.app.preview_callback_threads == [threading.current_thread()]
+    assert case.app.unified_mcp_service.preview_callback_threads == [
+        threading.current_thread()
+    ]
     assert {row["function"]["name"] for row in case.prepared.pop()[1]} == LIGHT - {
         "ask_user"
     }
@@ -1005,3 +1028,127 @@ async def test_a_kept_switch_read_never_waits_for_a_contended_storage_lock(
     assert probe.thread is not threading.current_thread()
     assert max(gaps) < 0.5, f"the UI loop stalled {max(gaps) * 1000:.0f} ms"
     assert {row["function"]["name"] for row in case.prepared.pop()[1]} == LIGHT
+
+
+async def test_app_tool_kill_switch_refuses_foreign_handcrafted_and_slotted_apps() -> None:
+    """TASK-36947.4.5 AC #2: stock check refuses foreign apps, hand-crafted switches, and slotted apps."""
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        AppToolKillSwitch,
+        _is_stock_app_kill_switch,
+    )
+
+    app_a = SimpleNamespace(unified_mcp_service=SimpleNamespace())
+    app_b = SimpleNamespace(unified_mcp_service=SimpleNamespace())
+    switch = AppToolKillSwitch.for_app(app_a)
+
+    assert switch.is_registered_stock() is True
+    assert _is_stock_app_kill_switch(switch, app_a) is True
+    assert _is_stock_app_kill_switch(switch, app_b) is False
+
+    # Cloning vars(app_a) onto a distinct object must not spoof stock identity.
+    spoof = SimpleNamespace(**vars(app_a))
+    assert _is_stock_app_kill_switch(switch, spoof) is False
+
+    # Positional construction and non-callable readers must fail eagerly.
+    with pytest.raises(TypeError):
+        AppToolKillSwitch(switch.read_service)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        AppToolKillSwitch(read_service=None)  # type: ignore[arg-type]
+
+    hand_crafted = AppToolKillSwitch(
+        read_service=switch.read_service, owner_token=switch.owner_token
+    )
+    assert hand_crafted.is_registered_stock() is False
+    assert _is_stock_app_kill_switch(hand_crafted, app_a) is False
+
+    class _SlottedApp:
+        __slots__ = ()
+
+    slotted = _SlottedApp()
+    unregistered = AppToolKillSwitch.for_app(slotted)
+    assert unregistered.owner_token is None
+    assert unregistered.is_registered_stock() is False
+    assert _is_stock_app_kill_switch(unregistered, slotted) is False
+
+
+async def test_narrow_callable_collaborators_validate_and_isolate_app() -> None:
+    """PR #4349: ArchiveRecovery*, ConsoleFleetAttentionConsumer, and _NativeInitializationIssuer."""
+    from tldw_chatbook.Chat.archive_recovery.coordinator import ArchiveRecoveryCoordinator
+    from tldw_chatbook.Chat.archive_recovery.result_store import ArchiveResultStore
+    from tldw_chatbook.Chat.archive_recovery.runtime import ArchiveRecoveryRuntime
+    from tldw_chatbook.Chat.console_fleet_attention import ConsoleFleetAttentionConsumer
+    from tldw_chatbook.Workspaces.change_tracking import _NativeInitializationIssuer
+
+    # Zero-arg / missing-callable construction raises TypeError rather than failing lazily.
+    with pytest.raises(TypeError):
+        ArchiveRecoveryCoordinator(None, ArchiveResultStore())
+    with pytest.raises(TypeError):
+        ArchiveRecoveryRuntime()
+    with pytest.raises(TypeError):
+        ConsoleFleetAttentionConsumer()
+
+    # Direct narrow-callable construction succeeds without an app reference.
+    async def _read_target(_cid: str):
+        return None
+
+    async def _run_restore(*_args, **_kwargs):
+        return None
+
+    coord = ArchiveRecoveryCoordinator(
+        None,
+        ArchiveResultStore(),
+        read_target=_read_target,
+        run_restore=_run_restore,
+    )
+    assert coord._read_target is _read_target
+    assert coord._run_restore is _run_restore
+
+    rec_rt = ArchiveRecoveryRuntime(
+        None,
+        notify=lambda *_a, **_kw: None,
+        read_chat_service=lambda: None,
+        read_workspace_registry=lambda: None,
+        read_target=_read_target,
+        run_restore=_run_restore,
+    )
+    assert rec_rt.coordinator._read_target is _read_target
+
+    consumer = ConsoleFleetAttentionConsumer(
+        None,
+        read_marks_service=lambda: None,
+        bump_revision=lambda: None,
+        notify=lambda _msg, *, severity: None,
+        read_chachanotes_db=lambda: None,
+        read_screen=lambda: None,
+        read_pending_handoffs=lambda: None,
+    )
+    assert consumer._read_marks_service() is None
+
+    # _NativeInitializationIssuer preserves runtime/service/registry identity checks.
+    fake_app = SimpleNamespace()
+    fake_runtime = SimpleNamespace(
+        _app=fake_app,
+        _execution_capacity=object(),
+        _worktree_activity=object(),
+    )
+    fake_db = SimpleNamespace(db_path="/tmp/test.sqlite")
+    fake_registry = SimpleNamespace(db=fake_db)
+    fake_service = SimpleNamespace(
+        _registry=fake_registry,
+        _initialize_root=object(),
+        _capability_reader=object(),
+    )
+    fake_app.console_runtime = fake_runtime
+    fake_app.change_review_consent_service = fake_service
+    fake_app.workspace_registry_service = fake_registry
+    fake_runtime._change_review_consent_service = fake_service
+    fake_registry._change_review_binding_owner = fake_service
+    issuer = _NativeInitializationIssuer(fake_runtime, fake_service, fake_registry)
+    fake_service._native = issuer
+    assert issuer.identity_current() is True
+
+    # Replacing issuer.runtime / service / registry must fail identity_current().
+    issuer.service = SimpleNamespace()
+    assert issuer.identity_current() is False
+    issuer.service = fake_service
+    assert issuer.identity_current() is True

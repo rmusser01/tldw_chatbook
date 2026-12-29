@@ -117,15 +117,56 @@ class _RestoreRequest(BaseModel):
 class ArchiveRecoveryRuntime:
     """One application owner; every asynchronous method runs on its loop."""
 
-    def __init__(self, app: Any) -> None:
-        self.app = app
+    def __init__(
+        self,
+        app: Any = None,
+        *,
+        notify: Callable[..., Any] | None = None,
+        read_chat_service: Callable[[], Any] | None = None,
+        read_workspace_registry: Callable[[], Any] | None = None,
+        read_target: Callable[[str], Awaitable[Any]] | None = None,
+        run_restore: Callable[..., Awaitable[RecoveryOutcome]] | None = None,
+    ) -> None:
+        if app is None and any(
+            cb is None
+            for cb in (
+                notify,
+                read_chat_service,
+                read_workspace_registry,
+                read_target,
+                run_restore,
+            )
+        ):
+            raise TypeError(
+                "app is required unless all narrow recovery callables are provided"
+            )
+        self._notify = (
+            notify
+            if notify is not None
+            else (lambda *args, **kwargs: app.notify(*args, **kwargs))
+        )
+        self._read_chat_service = (
+            read_chat_service
+            if read_chat_service is not None
+            else (lambda: app.local_chat_conversation_service)
+        )
+        self._read_workspace_registry = (
+            read_workspace_registry
+            if read_workspace_registry is not None
+            else (lambda: app.workspace_registry_service)
+        )
         try:
             self.loop = asyncio.get_running_loop()
         except RuntimeError:
             self.loop = None
         self.owner_thread = get_ident()
         self.results = ArchiveResultStore()
-        self.coordinator = ArchiveRecoveryCoordinator(app, self.results)
+        self.coordinator = ArchiveRecoveryCoordinator(
+            app if read_target is None or run_restore is None else None,
+            self.results,
+            read_target=read_target,
+            run_restore=run_restore,
+        )
         self.prepare_view: Callable[[], Awaitable[None]] | None = None
         self.present_results: Callable[[ArchiveRecoveryPresentation], object] | None = (
             None
@@ -153,6 +194,26 @@ class ArchiveRecoveryRuntime:
         self._deliveries: dict[str, set[asyncio.Task]] = {}
         self._presentations: dict[str, deque[ArchiveRecoveryPresentation]] = {}
 
+    @classmethod
+    def for_app(cls, app: Any) -> ArchiveRecoveryRuntime:
+        """Build a recovery runtime wired to ``app`` via explicit narrow callables."""
+        if app is None:
+            raise TypeError("app is required")
+        from .operations import execute_restore, read_recovery_target
+
+        return cls(
+            None,
+            notify=lambda *args, **kwargs: app.notify(*args, **kwargs),
+            read_chat_service=lambda: app.local_chat_conversation_service,
+            read_workspace_registry=lambda: app.workspace_registry_service,
+            read_target=lambda conversation_id: read_recovery_target(
+                app, conversation_id
+            ),
+            run_restore=lambda target, scope, **kwargs: execute_restore(
+                app, target, scope, **kwargs
+            ),
+        )
+
     def _settled(self, receipt: RecoveryOperationSnapshot) -> None:
         """Retain one delivery per coordinator settlement, independently of views."""
         task = asyncio.create_task(self._deliver_completion(receipt))
@@ -179,7 +240,7 @@ class ArchiveRecoveryRuntime:
         if receipt.admitted and outcome:
             # These strings contain only app-generated outcome text, never stored
             # titles, transcript bodies or exception details. No navigation/send.
-            self.app.notify(
+            self._notify(
                 f"{outcome.message} Chat: {'restored' if outcome.chat_changed else 'unchanged'}. "
                 f"Workspace: {'restored' if outcome.workspace_changed else 'unchanged'}.",
                 markup=False,
@@ -388,8 +449,8 @@ class ArchiveRecoveryRuntime:
                 )
             request = original
         service = ArchiveSearchService(
-            self.app.local_chat_conversation_service,
-            self.app.workspace_registry_service,
+            self._read_chat_service(),
+            self._read_workspace_registry(),
         )
 
         async def read() -> Any:
