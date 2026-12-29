@@ -43,3 +43,6 @@ Docs/superpowers/qa/2026-11-06-console-approval-resync/browser-single-v1/** -tex
 
 # Unified-diff context prefixes preserve upstream Go tabs and empty lines.
 scripts/ci/self_hosted/controller-reclamation.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+
+# ADR-385 shared protocol and shell-contract fixtures verify exact LF bytes cross-platform.
+Tests/fixtures/protocol/** text eol=lf

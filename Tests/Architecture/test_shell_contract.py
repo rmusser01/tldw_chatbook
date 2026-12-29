@@ -10,10 +10,13 @@ from pathlib import Path
 
 import pytest
 from textual.color import Color
+from textual.css.parse import substitute_references
+from textual.css.tokenize import tokenize, tokenize_values
 
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Canvas.control_protocol import CONTROL_PROTOCOL_VERSION
 from tldw_chatbook.css.Themes.themes import (
+    _contrast_ratio as theme_contrast_ratio,
     _ink,
     agentic_terminal_theme,
     ensure_readable_text_hues,
@@ -23,6 +26,7 @@ from tldw_chatbook.Logs.protocol import (
     MAX_LOGS_FILTER_TEXT_CHARS,
 )
 from tldw_chatbook.UI.Logs_Window import LogsWindow
+from tldw_chatbook.UI.Screens.logs_screen import LogsScreen
 from tldw_chatbook.UI.Navigation.shell_destinations import (
     ARTIFACTS_COMPATIBILITY_SHORTCUT,
     MCP_COMPATIBILITY_SHORTCUT,
@@ -109,7 +113,8 @@ def test_shell_contract_matches_live_routes_keybindings_and_protocol() -> None:
     ]
     assert exported_global == live_global
 
-    # Logs bindings (including show/priority), footer hints, and level filters match live sources.
+    # Logs bindings (including show/priority), LogsScreen mirror, footer hints, and level filters.
+    assert list(LogsScreen.BINDINGS) == list(LogsWindow.BINDINGS)
     logs_kb = data["keybindings"]["logs"]
     assert [
         (b["key"], b["action"], b["description"], b["show"], b["priority"])
@@ -130,8 +135,7 @@ def test_shell_contract_matches_live_routes_keybindings_and_protocol() -> None:
 
 @pytest.mark.unit
 def test_shell_contract_theme_matches_live_textual_runtime_and_contrast_floors() -> None:
-    """Every exported color matches Textual's live runtime color system bit-for-bit."""
-    checker = _load_checker_module()
+    """Every exported color and all $ds-* tokens match Textual's live runtime engine."""
     data = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     theme = data["theme"]
 
@@ -142,69 +146,102 @@ def test_shell_contract_theme_matches_live_textual_runtime_and_contrast_floors()
     live_theme = ensure_readable_text_hues(copy.deepcopy(agentic_terminal_theme))
     generated = live_theme.to_color_system().generate()
     surface = Color.parse(generated["surface"])
+    panel = Color.parse(generated["panel"])
 
-    def _runtime_hex(var_name: str) -> str:
-        raw = generated.get(var_name)
-        if raw is None:
-            raw = live_theme.variables[var_name]
-        if raw.startswith("auto") or len(raw) == 9:
-            return _ink(raw, surface).hex.upper()
-        return Color.parse(raw).hex.upper()
+    # Resolve _variables.tcss through Textual's actual CSS tokenizer + reference substitutor
+    # using the live agentic_terminal non-ds-* variable table.
+    base_css_vars = {**generated, **live_theme.variables}
+    non_ds_vars = {k: v for k, v in base_css_vars.items() if not k.startswith("ds-")}
+    css_var_tokens = tokenize_values(non_ds_vars)
+    tcss_path = REPO_ROOT / "tldw_chatbook" / "css" / "core" / "_variables.tcss"
+    tcss_text = tcss_path.read_text(encoding="utf-8")
+    out_toks = list(
+        substitute_references(tokenize(tcss_text, (str(tcss_path), "")), css_var_tokens)
+    )
+
+    live_ds_raw: dict[str, str] = {}
+    current_name: str | None = None
+    current_parts: list[str] = []
+    for tok in out_toks:
+        if tok.name == "variable_name":
+            current_name = tok.value.lstrip("$").rstrip(":").strip()
+            current_parts = []
+        elif tok.name == "variable_value_end" and current_name is not None:
+            if current_name.startswith("ds-"):
+                live_ds_raw[current_name] = " ".join("".join(current_parts).split())
+            current_name = None
+            current_parts = []
+        elif current_name is not None:
+            current_parts.append(tok.value)
+
+    def _resolve_live_value(raw: str, bg: Color) -> str:
+        text = raw.strip()
+        if text.startswith("auto ") or (
+            text.startswith("#") and (len(text) == 9 or "%" in text)
+        ):
+            return _ink(text, bg).hex.upper()
+        if text.startswith("#") or text.startswith("rgb(") or text.startswith("rgba("):
+            return Color.parse(text).hex.upper()
+        return text
 
     # Palette matches Textual's generated base colors exactly.
     for key, exported_hex in theme["palette"].items():
-        assert exported_hex == _runtime_hex(key), (
-            f"palette.{key}: exported {exported_hex} != runtime {_runtime_hex(key)}"
+        expected_hex = _resolve_live_value(base_css_vars[key], surface)
+        assert exported_hex == expected_hex, (
+            f"palette.{key}: exported {exported_hex} != runtime {expected_hex}"
         )
 
-    # Every semantic color matches Textual's exact live composited color.
+    # Every $ds-* token in _variables.tcss is exported with exact Textual-resolved value.
+    tokens = theme["tokens"]
+    assert set(tokens.keys()) == set(live_ds_raw.keys())
+    for tok_name, live_raw in sorted(live_ds_raw.items()):
+        resolved = tokens[tok_name]["resolved"]
+        assert "$" not in resolved, f"Unresolved TCSS reference in ${tok_name}: {resolved!r}"
+        expected_val = _resolve_live_value(live_raw, surface)
+        assert resolved == expected_val, (
+            f"token ${tok_name}: exported {resolved!r} != Textual runtime {expected_val!r}"
+        )
+        if resolved.startswith("#"):
+            assert HEX_6_RE.fullmatch(resolved), f"Non-canonical hex in ${tok_name}: {resolved!r}"
+
+    # Every semantic color derives from Textual's live resolved $ds-* tokens (with
+    # focus_fg composited against focus_bg rather than surface).
+    focus_bg_hex = _resolve_live_value(live_ds_raw["ds-focus-bg"], surface)
+    focus_bg_color = Color.parse(focus_bg_hex)
     expected_semantic = {
-        "background": _runtime_hex("background"),
-        "surface": _runtime_hex("surface"),
-        "panel": _runtime_hex("panel"),
-        "surface_raised": _runtime_hex("surface"),
-        "surface_sunken": _runtime_hex("surface-darken-1"),
-        "border": _runtime_hex("tldw-boundary"),
-        "control_edge": _runtime_hex("tldw-boundary"),
-        "text_primary": _runtime_hex("text"),
-        "text_muted": _runtime_hex("text-muted"),
-        "text_disabled": _runtime_hex("text-disabled"),
-        "focus_bg": _runtime_hex("block-cursor-blurred-background"),
-        "focus_fg": _runtime_hex("text"),
-        "focus_accent": _runtime_hex("primary"),
-        "active_fg": _runtime_hex("text-primary"),
-        "value_fg": _runtime_hex("text-accent"),
-        "status_ready": _runtime_hex("success"),
-        "status_ready_readable": _runtime_hex("text-success"),
-        "status_running": _runtime_hex("primary"),
-        "status_info": _runtime_hex("accent"),
-        "status_warning": _runtime_hex("warning"),
-        "status_warning_readable": _runtime_hex("text-warning"),
-        "status_error": _runtime_hex("error"),
-        "status_error_readable": _runtime_hex("text-error"),
-        "status_paused": _runtime_hex("warning"),
-        "footer_key": _runtime_hex("footer-key-foreground"),
+        "background": _resolve_live_value(base_css_vars["background"], surface),
+        "surface": _resolve_live_value(base_css_vars["surface"], surface),
+        "panel": _resolve_live_value(live_ds_raw["ds-surface-panel"], surface),
+        "surface_raised": _resolve_live_value(live_ds_raw["ds-surface-raised"], surface),
+        "surface_sunken": _resolve_live_value(live_ds_raw["ds-surface-sunken"], surface),
+        "border": _resolve_live_value(live_ds_raw["ds-grid-line"], surface),
+        "control_edge": _resolve_live_value(live_ds_raw["ds-control-edge"], surface),
+        "text_primary": _resolve_live_value(live_ds_raw["ds-text-primary"], surface),
+        "text_muted": _resolve_live_value(live_ds_raw["ds-text-muted"], surface),
+        "text_disabled": _resolve_live_value(live_ds_raw["ds-text-disabled"], surface),
+        "focus_bg": focus_bg_hex,
+        "focus_fg": _resolve_live_value(live_ds_raw["ds-focus-fg"], focus_bg_color),
+        "focus_accent": _resolve_live_value(live_ds_raw["ds-focus-accent"], surface),
+        "active_fg": _resolve_live_value(live_ds_raw["ds-active-fg"], surface),
+        "value_fg": _resolve_live_value(live_ds_raw["ds-value-fg"], surface),
+        "status_ready": _resolve_live_value(live_ds_raw["ds-status-ready"], surface),
+        "status_ready_readable": _resolve_live_value(live_ds_raw["ds-status-ready-readable"], surface),
+        "status_running": _resolve_live_value(live_ds_raw["ds-status-running"], surface),
+        "status_info": _resolve_live_value(live_ds_raw["ds-status-info"], surface),
+        "status_warning": _resolve_live_value(live_ds_raw["ds-status-warning"], surface),
+        "status_warning_readable": _resolve_live_value(live_ds_raw["ds-status-warning-readable"], surface),
+        "status_error": _resolve_live_value(live_ds_raw["ds-status-error"], surface),
+        "status_error_readable": _resolve_live_value(live_ds_raw["ds-status-error-readable"], surface),
+        "status_paused": _resolve_live_value(live_ds_raw["ds-status-paused"], surface),
+        "footer_key": _resolve_live_value(base_css_vars["footer-key-foreground"], surface),
     }
     sem = theme["semantic_colors"]
     assert sem == expected_semantic
     for name, value in sem.items():
         assert HEX_6_RE.fullmatch(value), f"semantic_colors.{name} = {value!r} is not #RRGGBB"
 
-    # Every $ds-* token is fully resolved (no leaked '$' variable references) and hex uppercase.
-    tokens = theme["tokens"]
-    assert len(tokens) >= 150
-    for tok_name, tok_entry in tokens.items():
-        resolved = tok_entry["resolved"]
-        assert "$" not in resolved, f"Unresolved TCSS reference in ${tok_name}: {resolved!r}"
-        if resolved.startswith("#"):
-            assert HEX_6_RE.fullmatch(resolved), f"Non-canonical hex in ${tok_name}: {resolved!r}"
-
-    # Readable foregrounds clear WCAG AA (4.5:1) against both surface and panel;
-    # focus_fg clears AA on focus_bg; boundary clears WCAG 1.4.11 non-text 3:1.
-    surfaces = (
-        checker._hex_to_rgb(sem["surface"]),
-        checker._hex_to_rgb(sem["panel"]),
-    )
+    # Contrast verification uses themes.py::_contrast_ratio + Color.parse directly
+    # (never the generator's own helper) and includes footer_key.
     for role in (
         "text_primary",
         "text_muted",
@@ -213,37 +250,59 @@ def test_shell_contract_theme_matches_live_textual_runtime_and_contrast_floors()
         "status_ready_readable",
         "status_warning_readable",
         "status_error_readable",
+        "footer_key",
     ):
-        rgb = checker._hex_to_rgb(sem[role])
-        for s_rgb in surfaces:
-            assert checker._contrast_ratio(rgb, s_rgb) >= 4.5, (
+        fg = Color.parse(sem[role])
+        for surf in (surface, panel):
+            assert theme_contrast_ratio(fg, surf) >= 4.5, (
                 f"{role} ({sem[role]}) failed WCAG AA contrast"
             )
 
     assert (
-        checker._contrast_ratio(
-            checker._hex_to_rgb(sem["focus_fg"]),
-            checker._hex_to_rgb(sem["focus_bg"]),
-        )
+        theme_contrast_ratio(Color.parse(sem["focus_fg"]), Color.parse(sem["focus_bg"]))
         >= 4.5
     )
 
-    border_rgb = checker._hex_to_rgb(sem["border"])
-    for s_rgb in surfaces:
-        assert checker._contrast_ratio(border_rgb, s_rgb) >= 3.0
+    for role in ("border", "control_edge"):
+        edge = Color.parse(sem[role])
+        for surf in (surface, panel):
+            assert theme_contrast_ratio(edge, surf) >= 3.0
 
 
 @pytest.mark.unit
-def test_shell_contract_checker_detects_drift(tmp_path: Path) -> None:
-    """Negative control: tampering with the committed file makes check_shell_contract fail."""
+def test_shell_contract_checker_detects_drift_crlf_and_malformed_tcss(tmp_path: Path) -> None:
+    """Negative controls: tampered JSON, CRLF bytes, duplicate/malformed TCSS, and 3-digit hex."""
     checker = _load_checker_module()
     tampered = tmp_path / "shell_contract.json"
     data = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     data["theme"]["semantic_colors"]["status_error"] = "#000000"
-    tampered.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
-        encoding="utf-8",
+    tampered.write_bytes(
+        (json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
     )
     ok, msg = checker.check_shell_contract(REPO_ROOT, tampered)
     assert ok is False
     assert "drifted" in msg
+
+    # CRLF line endings must fail byte-exact check with a clear diagnostic.
+    crlf_copy = tmp_path / "shell_contract_crlf.json"
+    crlf_copy.write_bytes(CONTRACT_PATH.read_bytes().replace(b"\n", b"\r\n"))
+    ok_crlf, msg_crlf = checker.check_shell_contract(REPO_ROOT, crlf_copy)
+    assert ok_crlf is False
+    assert "CRLF" in msg_crlf
+
+    # TCSS parser fails closed on unrecognized statements, trailing garbage, and duplicates.
+    with pytest.raises(ValueError, match="Unrecognized TCSS declaration"):
+        checker._parse_tcss_tokens("$not-ds: 1;", Path("fake.tcss"))
+    with pytest.raises(ValueError, match="Unterminated"):
+        checker._parse_tcss_tokens("$ds-a: 1; trailing", Path("fake.tcss"))
+    with pytest.raises(ValueError, match="Duplicate TCSS token"):
+        checker._parse_tcss_tokens("$ds-a: 1;\n$ds-a: 2;", Path("fake.tcss"))
+    # Line comments with `# ` are stripped cleanly while hex colors stay intact.
+    parsed = checker._parse_tcss_tokens(
+        "# header comment\n$ds-a: #4cf; # trailing comment\n", Path("fake.tcss")
+    )
+    assert parsed == {"ds-a": "#4cf"}
+    # 3-digit hex expands to canonical 6-digit #RRGGBB; unrecognized color fails loudly.
+    assert checker._resolve_color_over_bg("#4cf", (16, 26, 42)) == "#44CCFF"
+    with pytest.raises(ValueError, match="Unsupported Textual color"):
+        checker._resolve_color_over_bg("not-a-color", (16, 26, 42))

@@ -52,9 +52,19 @@ SOURCE_PATHS: dict[str, str] = {
 }
 
 _COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-_TOKEN_LINE_RE = re.compile(r"^\s*\$(ds-[a-z0-9-]+)\s*:\s*([^;]+?)\s*;\s*$")
-_VAR_REF_RE = re.compile(r"^\$([a-z0-9-]+)$")
+_LINE_COMMENT_RE = re.compile(r"(?m)(^|[ \t])# .*$")
+_TOKEN_STMT_RE = re.compile(r"^\s*\$(ds-[a-zA-Z0-9_-]+)\s*:\s*(.+?)\s*$", re.DOTALL)
+_VAR_REF_RE = re.compile(r"^\$([a-zA-Z0-9_-]+)$")
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
+_HEX_6_RE = re.compile(r"^#[0-9A-F]{6}$")
+_HEX_8_RE = re.compile(r"^#[0-9a-fA-F]{8}$")
+_HEX_ALPHA_PCT_RE = re.compile(
+    r"^(#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3}))\s+(\d+(?:\.\d+)?)%$"
+)
+_AUTO_ALPHA_PCT_RE = re.compile(r"^auto(?:\s+(\d+(?:\.\d+)?)%)?$")
+_RGB_FUNC_RE = re.compile(
+    r"^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -67,37 +77,47 @@ def _parse_python(path: Path) -> ast.Module:
 
 
 def _find_module_assignment(tree: ast.Module, name: str) -> ast.expr:
+    matches: list[ast.expr] = []
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id == name:
-                    return node.value
+                    matches.append(node.value)
         elif isinstance(node, ast.AnnAssign):
             if (
                 isinstance(node.target, ast.Name)
                 and node.target.id == name
                 and node.value is not None
             ):
-                return node.value
-    raise ValueError(f"Missing top-level assignment {name!r}")
+                matches.append(node.value)
+    if len(matches) != 1:
+        raise ValueError(
+            f"Expected exactly 1 top-level assignment for {name!r}, found {len(matches)}"
+        )
+    return matches[0]
 
 
 def _find_class_assignment(tree: ast.Module, class_name: str, attr_name: str) -> ast.expr:
+    matches: list[ast.expr] = []
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
             for item in node.body:
                 if isinstance(item, ast.Assign):
                     for target in item.targets:
                         if isinstance(target, ast.Name) and target.id == attr_name:
-                            return item.value
+                            matches.append(item.value)
                 elif isinstance(item, ast.AnnAssign):
                     if (
                         isinstance(item.target, ast.Name)
                         and item.target.id == attr_name
                         and item.value is not None
                     ):
-                        return item.value
-    raise ValueError(f"Missing {class_name}.{attr_name}")
+                        matches.append(item.value)
+    if len(matches) != 1:
+        raise ValueError(
+            f"Expected exactly 1 assignment for {class_name}.{attr_name}, found {len(matches)}"
+        )
+    return matches[0]
 
 
 def _eval_expr(node: ast.expr, env: dict[str, Any] | None = None) -> Any:
@@ -176,7 +196,11 @@ def _parse_binding_call(
     ):
         raise ValueError(f"Expected Binding(...) call, got {ast.dump(node)}")
     positional = [_eval_expr(arg, env) for arg in node.args]
-    kw = {k.arg: _eval_expr(k.value, env) for k in node.keywords if k.arg is not None}
+    kw: dict[str, Any] = {}
+    for k in node.keywords:
+        if k.arg is None:
+            raise ValueError("Keyword unpacking (**kwargs) is not supported in Binding(...)")
+        kw[k.arg] = _eval_expr(k.value, env)
     # Textual Binding positional order: (key, action, description, show, key_display, priority, ...)
     key = kw.get("key", positional[0] if len(positional) > 0 else "")
     action = kw.get("action", positional[1] if len(positional) > 1 else "")
@@ -211,6 +235,52 @@ def _hex_to_rgb(value: str) -> tuple[int, int, int]:
 def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
     r, g, b = (max(0, min(255, int(c))) for c in rgb)
     return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _bt601_brightness(rgb: tuple[int, int, int]) -> float:
+    return (299 * rgb[0] + 587 * rgb[1] + 114 * rgb[2]) / 255000.0
+
+
+def _contrast_pole(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    return (255, 255, 255) if _bt601_brightness(rgb) < 0.5 else (0, 0, 0)
+
+
+def _resolve_color_over_bg(raw_value: str, bg: tuple[int, int, int]) -> str:
+    """Resolve a Textual color literal into canonical opaque #RRGGBB over ``bg``."""
+    raw = raw_value.strip()
+    if _HEX_COLOR_RE.fullmatch(raw):
+        return _rgb_to_hex(_hex_to_rgb(raw))
+    if _HEX_8_RE.fullmatch(raw):
+        digits = raw[1:]
+        fg = (int(digits[0:2], 16), int(digits[2:4], 16), int(digits[4:6], 16))
+        alpha = int(digits[6:8], 16) / 255.0
+        return _rgb_to_hex(_blend_rgb(bg, fg, alpha))
+    hex_pct = _HEX_ALPHA_PCT_RE.fullmatch(raw)
+    if hex_pct:
+        fg = _hex_to_rgb(hex_pct.group(1))
+        alpha = max(0.0, min(1.0, float(hex_pct.group(2)) / 100.0))
+        return _rgb_to_hex(_blend_rgb(bg, fg, alpha))
+    auto_pct = _AUTO_ALPHA_PCT_RE.fullmatch(raw)
+    if auto_pct:
+        pct = 100.0 if auto_pct.group(1) is None else float(auto_pct.group(1))
+        alpha = max(0.0, min(1.0, pct / 100.0))
+        return _rgb_to_hex(_blend_rgb(bg, _contrast_pole(bg), alpha))
+    rgb_fn = _RGB_FUNC_RE.fullmatch(raw)
+    if rgb_fn:
+        fg = (int(rgb_fn.group(1)), int(rgb_fn.group(2)), int(rgb_fn.group(3)))
+        alpha = 1.0 if rgb_fn.group(4) is None else max(0.0, min(1.0, float(rgb_fn.group(4))))
+        return _rgb_to_hex(_blend_rgb(bg, fg, alpha))
+    raise ValueError(f"Unsupported Textual color expression {raw_value!r}")
+
+
+def _looks_like_color_literal(value: str) -> bool:
+    raw = value.strip()
+    return bool(
+        raw.startswith("#")
+        or raw.startswith("rgb(")
+        or raw.startswith("rgba(")
+        or raw.startswith("auto ")
+    )
 
 
 def _blend_rgb(
@@ -386,13 +456,16 @@ def _extract_routes(repo_root: Path) -> dict[str, Any]:
         for idx, arg in enumerate(elt.args):
             fields[field_names[idx]] = _eval_expr(arg)
         for kw in elt.keywords:
-            if kw.arg is not None:
-                fields[kw.arg] = _eval_expr(kw.value)
+            if kw.arg is None:
+                raise ValueError(
+                    "Keyword unpacking (**kwargs) is not supported in ShellDestination(...)"
+                )
+            fields[kw.arg] = _eval_expr(kw.value)
 
         dest_id = str(fields["destination_id"])
         label = str(fields["label"])
         full_label = fields["full_label"]
-        accessible_label = str(full_label) if full_label is not None else label
+        accessible_label = str(full_label) if full_label else label
         primary_route = str(fields["primary_route"])
         legacy_routes = [str(r) for r in fields["legacy_routes"]]
         related_routes = [str(r) for r in fields["related_routes"]]
@@ -440,8 +513,32 @@ def _extract_routes(repo_root: Path) -> dict[str, Any]:
                 "canonical_route": canonical,
             }
 
-    # Explicit module-level _ROUTE_MAP["..."] = ResolvedShellRoute(...) assignments
+    expected_dest_ids = {d["destination_id"] for d in destinations}
+    if set(shortcuts) != expected_dest_ids:
+        raise ValueError(
+            "SHELL_DESTINATION_SHORTCUTS keys drifted from SHELL_DESTINATION_ORDER: "
+            f"extra={sorted(set(shortcuts) - expected_dest_ids)}, "
+            f"missing={sorted(expected_dest_ids - set(shortcuts))}"
+        )
+
+    # Explicit module-level _ROUTE_MAP statements (fail closed on unsupported mutations).
     for node in tree.body:
+        refs_route_map = any(
+            isinstance(sub, ast.Name) and sub.id == "_ROUTE_MAP"
+            for sub in ast.walk(node)
+        )
+        if not refs_route_map:
+            continue
+        # Allow initial empty _ROUTE_MAP declaration and the SHELL_DESTINATION_ORDER loop
+        # and function definitions that read _ROUTE_MAP.
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "_ROUTE_MAP":
+            if node.value is not None and _eval_expr(node.value) == {}:
+                continue
+            raise ValueError(f"Unsupported _ROUTE_MAP AnnAssign: {ast.dump(node)}")
+        if isinstance(node, ast.For) and isinstance(node.iter, ast.Name) and node.iter.id == "SHELL_DESTINATION_ORDER":
+            continue
         if (
             isinstance(node, ast.Assign)
             and len(node.targets) == 1
@@ -454,10 +551,21 @@ def _extract_routes(repo_root: Path) -> dict[str, Any]:
         ):
             key = str(_eval_expr(node.targets[0].slice))
             args = [_eval_expr(a) for a in node.value.args]
+            rkw: dict[str, Any] = {}
+            for k in node.value.keywords:
+                if k.arg is None:
+                    raise ValueError("Keyword unpacking is not supported in ResolvedShellRoute(...)")
+                rkw[k.arg] = _eval_expr(k.value)
+            dest = rkw.get("destination_id", args[0] if len(args) > 0 else None)
+            canon = rkw.get("canonical_route", args[1] if len(args) > 1 else None)
+            if dest is None or canon is None:
+                raise ValueError(f"Incomplete ResolvedShellRoute for {key!r}")
             route_aliases[key] = {
-                "destination_id": str(args[0]),
-                "canonical_route": str(args[1]),
+                "destination_id": str(dest),
+                "canonical_route": str(canon),
             }
+            continue
+        raise ValueError(f"Unsupported _ROUTE_MAP statement in shell_destinations.py: {ast.dump(node)}")
 
     return {
         "destinations": destinations,
@@ -488,16 +596,32 @@ def _extract_keybindings(repo_root: Path) -> dict[str, Any]:
         ),
     }
 
-    # TldwCli.BINDINGS is `[Binding(...), ...] + [Binding(...) for destination in ...]`
+    # TldwCli.BINDINGS is one or more `[Binding(...), ...]` lists combined with
+    # `[Binding(...) for destination in SHELL_DESTINATION_ORDER]`.
     app_bindings_expr = _find_class_assignment(app_tree, "TldwCli", "BINDINGS")
-    if isinstance(app_bindings_expr, ast.BinOp) and isinstance(app_bindings_expr.op, ast.Add):
-        global_list = app_bindings_expr.left
-    else:
-        global_list = app_bindings_expr
-    if not isinstance(global_list, ast.List):
-        raise ValueError("Expected list literal for TldwCli.BINDINGS global bindings")
 
-    global_bindings = [_parse_binding_call(elt, env) for elt in global_list.elts]
+    def _flatten_add(expr: ast.expr) -> list[ast.expr]:
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            return _flatten_add(expr.left) + _flatten_add(expr.right)
+        return [expr]
+
+    global_bindings: list[dict[str, Any]] = []
+    for term in _flatten_add(app_bindings_expr):
+        if isinstance(term, ast.List):
+            global_bindings.extend(_parse_binding_call(elt, env) for elt in term.elts)
+        elif isinstance(term, ast.ListComp):
+            if not (
+                len(term.generators) == 1
+                and isinstance(term.generators[0].iter, ast.Name)
+                and term.generators[0].iter.id == "SHELL_DESTINATION_ORDER"
+            ):
+                raise ValueError(
+                    f"Unsupported comprehension in TldwCli.BINDINGS: {ast.dump(term)}"
+                )
+        else:
+            raise ValueError(
+                f"Unsupported operand in TldwCli.BINDINGS: {ast.dump(term)}"
+            )
 
     logs_bindings_expr = _find_class_assignment(logs_win_tree, "LogsWindow", "BINDINGS")
     if not isinstance(logs_bindings_expr, ast.List):
@@ -543,8 +667,9 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
 
     theme_kw: dict[str, Any] = {}
     for kw in theme_call.keywords:
-        if kw.arg is not None:
-            theme_kw[kw.arg] = _eval_expr(kw.value)
+        if kw.arg is None:
+            raise ValueError("Keyword unpacking (**kwargs) is not supported in Theme(...)")
+        theme_kw[kw.arg] = _eval_expr(kw.value)
 
     theme_name = str(theme_kw["name"])
     is_dark = bool(theme_kw["dark"])
@@ -575,39 +700,54 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
 
     surface_rgb = _hex_to_rgb(palette["surface"])
     panel_rgb = _hex_to_rgb(palette["panel"])
+    background_rgb = _hex_to_rgb(palette["background"])
     primary_raw_rgb = raw_base_rgb["primary"]
-    contrast_text_rgb = (255, 255, 255) if is_dark else (0, 0, 0)
+    bg_contrast_pole = _contrast_pole(background_rgb)
+    mean_surface_brightness = (
+        _bt601_brightness(surface_rgb) + _bt601_brightness(panel_rgb)
+    ) / 2.0
+    contrast_text_rgb = (255, 255, 255) if mean_surface_brightness < 0.5 else (0, 0, 0)
     contrast_surfaces = (surface_rgb, panel_rgb)
 
     # Derived base variables matching Textual's ColorSystem._generate() +
-    # themes.py::ensure_readable_text_hues(), with translucent/auto values
-    # composited over `surface` into opaque #RRGGBB terminal cell colors.
-    derived_vars: dict[str, str] = dict(palette)
-    # `text` is "auto 87%" -> surface + contrast_text(alpha=0.87)
-    derived_vars["text"] = _rgb_to_hex(_blend_rgb(surface_rgb, contrast_text_rgb, 0.87))
-    derived_vars["text-muted"] = (
-        raw_vars["text-muted"].upper()
-        if "text-muted" in raw_vars and _HEX_COLOR_RE.fullmatch(raw_vars["text-muted"])
-        else _rgb_to_hex(_blend_rgb(surface_rgb, contrast_text_rgb, 0.60))
+    # themes.py::ensure_readable_text_hues(). Raw Textual expressions are kept in
+    # raw_derived_vars so compositing against a non-surface background (e.g.
+    # focus_fg on focus_bg) evaluates `auto NN%` / alpha over the true background.
+    raw_derived_vars: dict[str, str] = dict(palette)
+    raw_derived_vars["text"] = raw_vars["text"] if "text" in raw_vars else "auto 87%"
+    raw_derived_vars["text-muted"] = (
+        raw_vars["text-muted"] if "text-muted" in raw_vars else "auto 60%"
     )
-    # `text-disabled` is "auto 38%" -> surface + contrast_text(alpha=0.38)
-    derived_vars["text-disabled"] = _rgb_to_hex(
-        _blend_rgb(surface_rgb, contrast_text_rgb, 0.38)
+    raw_derived_vars["text-disabled"] = (
+        raw_vars["text-disabled"] if "text-disabled" in raw_vars else "auto 38%"
     )
-    derived_vars["footer-key-foreground"] = (
-        raw_vars["footer-key-foreground"].upper()
+    raw_derived_vars["footer-key-foreground"] = (
+        raw_vars["footer-key-foreground"]
         if "footer-key-foreground" in raw_vars
-        and _HEX_COLOR_RE.fullmatch(raw_vars["footer-key-foreground"])
         else palette["accent"]
     )
 
+    derived_vars: dict[str, str] = dict(palette)
+    for var_key in ("text", "text-muted", "text-disabled", "footer-key-foreground"):
+        derived_vars[var_key] = _resolve_color_over_bg(raw_derived_vars[var_key], surface_rgb)
+
     # Textual generates text-<hue> as contrast_text.tint(hue.with_alpha(0.66)),
     # i.e. contrast_text.blend(hue, 0.66) using int() truncation, then
-    # ensure_readable_text_hues lifts to WCAG AA (>= 4.5:1) if needed.
+    # ensure_readable_text_hues lifts to WCAG AA (>= 4.5:1) if needed (unless
+    # explicitly overridden in raw_vars, which themes.py preserves).
     for hue_key in ("primary", "accent", "success", "warning", "error"):
-        tinted = _blend_rgb(contrast_text_rgb, raw_base_rgb[hue_key], 0.66)
-        readable = _blend_to_contrast_floor(tinted, contrast_text_rgb, contrast_surfaces, 4.5)
-        derived_vars[f"text-{hue_key}"] = _rgb_to_hex(readable)
+        var_name = f"text-{hue_key}"
+        if var_name in raw_vars:
+            raw_derived_vars[var_name] = raw_vars[var_name]
+            derived_vars[var_name] = _resolve_color_over_bg(raw_vars[var_name], surface_rgb)
+        else:
+            tinted = _blend_rgb(bg_contrast_pole, raw_base_rgb[hue_key], 0.66)
+            readable = _blend_to_contrast_floor(
+                tinted, contrast_text_rgb, contrast_surfaces, 4.5
+            )
+            hex_val = _rgb_to_hex(readable)
+            raw_derived_vars[var_name] = hex_val
+            derived_vars[var_name] = hex_val
 
     # Textual ColorSystem luminosity_spread=0.15 => step=0.075 per shade.
     surface_raw_rgb = raw_base_rgb["surface"]
@@ -617,58 +757,79 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
     derived_vars["surface-lighten-1"] = _rgb_to_hex(surface_lighten_1)
     derived_vars["surface-lighten-2"] = _rgb_to_hex(surface_lighten_2)
     derived_vars["surface-darken-1"] = _rgb_to_hex(surface_darken_1)
+    raw_derived_vars["surface-lighten-1"] = derived_vars["surface-lighten-1"]
+    raw_derived_vars["surface-lighten-2"] = derived_vars["surface-lighten-2"]
+    raw_derived_vars["surface-darken-1"] = derived_vars["surface-darken-1"]
 
     # block-cursor-blurred-background = primary.with_alpha(0.3) -> hex #RRGGBB4C
     # (alpha byte int(0.3 * 255) = 76), composited over surface.
-    focus_alpha = int(0.3 * 255) / 255.0
-    derived_vars["block-cursor-blurred-background"] = _rgb_to_hex(
-        _blend_rgb(surface_rgb, primary_raw_rgb, focus_alpha)
-    )
+    if "block-cursor-blurred-background" in raw_vars:
+        raw_derived_vars["block-cursor-blurred-background"] = raw_vars[
+            "block-cursor-blurred-background"
+        ]
+        derived_vars["block-cursor-blurred-background"] = _resolve_color_over_bg(
+            raw_vars["block-cursor-blurred-background"], surface_rgb
+        )
+    else:
+        focus_alpha_byte = int(0.3 * 255)
+        raw_focus = (
+            f"#{primary_raw_rgb[0]:02X}{primary_raw_rgb[1]:02X}"
+            f"{primary_raw_rgb[2]:02X}{focus_alpha_byte:02X}"
+        )
+        raw_derived_vars["block-cursor-blurred-background"] = raw_focus
+        derived_vars["block-cursor-blurred-background"] = _resolve_color_over_bg(
+            raw_focus, surface_rgb
+        )
+    raw_derived_vars["tldw-focus-fill"] = raw_derived_vars[
+        "block-cursor-blurred-background"
+    ]
     derived_vars["tldw-focus-fill"] = derived_vars["block-cursor-blurred-background"]
 
     # themes.py:441-445: tldw-boundary starts from explicit tldw-boundary var or
-    # surface + surface-lighten-2, then blends toward pole to WCAG 3.0.
-    boundary_seed = (
-        _hex_to_rgb(raw_vars["tldw-boundary"])
-        if "tldw-boundary" in raw_vars and _HEX_COLOR_RE.fullmatch(raw_vars["tldw-boundary"])
-        else surface_lighten_2
-    )
+    # surface-lighten-2, then blends toward pole to WCAG 3.0.
+    if "tldw-boundary" in raw_vars:
+        boundary_seed = _hex_to_rgb(
+            _resolve_color_over_bg(raw_vars["tldw-boundary"], surface_rgb)
+        )
+    else:
+        boundary_seed = surface_lighten_2
     derived_vars["tldw-boundary"] = _rgb_to_hex(
         _blend_to_contrast_floor(boundary_seed, contrast_text_rgb, contrast_surfaces, 3.0)
     )
+    raw_derived_vars["tldw-boundary"] = derived_vars["tldw-boundary"]
 
-    # Parse every $ds-* declaration in tldw_chatbook/css/core/_variables.tcss
+    # Parse every $ds-* declaration in tldw_chatbook/css/core/_variables.tcss strictly.
     tcss_path = repo_root / SOURCE_PATHS["variables_tcss"]
-    stripped = _COMMENT_RE.sub("", tcss_path.read_text(encoding="utf-8"))
-    raw_tokens: dict[str, str] = {}
-    for line in stripped.splitlines():
-        match = _TOKEN_LINE_RE.match(line)
-        if match:
-            name, value = match.group(1), match.group(2).strip()
-            raw_tokens[name] = value
+    raw_tokens = _parse_tcss_tokens(tcss_path.read_text(encoding="utf-8"), tcss_path)
 
-    if not raw_tokens:
-        raise ValueError(f"No $ds-* tokens parsed from {tcss_path}")
-
-    def resolve_token(value: str, seen: frozenset[str] = frozenset()) -> str:
+    def resolve_token_raw(value: str, seen: frozenset[str] = frozenset()) -> str:
         ref = _VAR_REF_RE.match(value)
         if ref:
             target = ref.group(1)
             if target in seen:
                 raise ValueError(f"Cycle detected while resolving token ${target}")
             if target in raw_tokens:
-                return resolve_token(raw_tokens[target], seen | {target})
-            if target in derived_vars:
-                return derived_vars[target]
+                return resolve_token_raw(raw_tokens[target], seen | {target})
+            if target in raw_derived_vars:
+                return raw_derived_vars[target]
             raise ValueError(f"Unresolved TCSS variable reference ${target!r}")
         if "$" in value:
             raise ValueError(
                 f"Unsupported compound TCSS variable expression {value!r}; "
                 "extend check_shell_contract.py to resolve it explicitly"
             )
-        if _HEX_COLOR_RE.fullmatch(value):
-            return _rgb_to_hex(_hex_to_rgb(value))
         return value
+
+    def resolve_token(
+        value: str,
+        seen: frozenset[str] = frozenset(),
+        *,
+        bg: tuple[int, int, int] = surface_rgb,
+    ) -> str:
+        terminal = resolve_token_raw(value, seen)
+        if _looks_like_color_literal(terminal):
+            return _resolve_color_over_bg(terminal, bg)
+        return terminal
 
     tokens: dict[str, dict[str, str]] = {}
     for name in sorted(raw_tokens):
@@ -679,13 +840,19 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
         }
 
     # Semantic color map strictly derived from the parsed $ds-* tokens & base palette.
-    def _req_hex(token_name: str) -> str:
-        val = tokens[token_name]["resolved"]
-        if not _HEX_COLOR_RE.fullmatch(val):
+    def _req_hex(token_name: str, *, bg: tuple[int, int, int] | None = None) -> str:
+        if bg is not None:
+            val = resolve_token(raw_tokens[token_name], frozenset({token_name}), bg=bg)
+        else:
+            val = tokens[token_name]["resolved"]
+        if not _HEX_6_RE.fullmatch(val):
             raise ValueError(
-                f"Expected token ${token_name} to resolve to a hex color, got {val!r}"
+                f"Expected token ${token_name} to resolve to a #RRGGBB hex color, got {val!r}"
             )
-        return val.upper()
+        return val
+
+    focus_bg = _req_hex("ds-focus-bg")
+    focus_fg = _req_hex("ds-focus-fg", bg=_hex_to_rgb(focus_bg))
 
     semantic_colors = {
         "background": palette["background"],
@@ -698,8 +865,8 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
         "text_primary": _req_hex("ds-text-primary"),
         "text_muted": _req_hex("ds-text-muted"),
         "text_disabled": _req_hex("ds-text-disabled"),
-        "focus_bg": _req_hex("ds-focus-bg"),
-        "focus_fg": _req_hex("ds-focus-fg"),
+        "focus_bg": focus_bg,
+        "focus_fg": focus_fg,
         "focus_accent": _req_hex("ds-focus-accent"),
         "active_fg": _req_hex("ds-active-fg"),
         "value_fg": _req_hex("ds-value-fg"),
@@ -715,6 +882,41 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
         "footer_key": derived_vars["footer-key-foreground"],
     }
 
+    # Enforce WCAG AA (4.5:1) and WCAG 1.4.11 non-text (3.0:1) contrast floors inside preflight.
+    for role in (
+        "text_primary",
+        "text_muted",
+        "active_fg",
+        "value_fg",
+        "status_ready_readable",
+        "status_warning_readable",
+        "status_error_readable",
+        "footer_key",
+    ):
+        fg_rgb = _hex_to_rgb(semantic_colors[role])
+        for surf_name, surf_rgb in (("surface", surface_rgb), ("panel", panel_rgb)):
+            ratio = _contrast_ratio(fg_rgb, surf_rgb)
+            if ratio < 4.5:
+                raise ValueError(
+                    f"semantic_colors.{role} ({semantic_colors[role]}) failed WCAG AA "
+                    f"against {surf_name} ({ratio:.2f} < 4.5)"
+                )
+    focus_ratio = _contrast_ratio(_hex_to_rgb(focus_fg), _hex_to_rgb(focus_bg))
+    if focus_ratio < 4.5:
+        raise ValueError(
+            f"semantic_colors.focus_fg ({focus_fg}) failed WCAG AA against focus_bg "
+            f"({focus_bg}) ({focus_ratio:.2f} < 4.5)"
+        )
+    for role in ("border", "control_edge"):
+        edge_rgb = _hex_to_rgb(semantic_colors[role])
+        for surf_name, surf_rgb in (("surface", surface_rgb), ("panel", panel_rgb)):
+            ratio = _contrast_ratio(edge_rgb, surf_rgb)
+            if ratio < 3.0:
+                raise ValueError(
+                    f"semantic_colors.{role} ({semantic_colors[role]}) failed WCAG 3:1 "
+                    f"against {surf_name} ({ratio:.2f} < 3.0)"
+                )
+
     return {
         "default_theme": theme_name,
         "dark": is_dark,
@@ -722,6 +924,36 @@ def _extract_theme_and_tokens(repo_root: Path) -> dict[str, Any]:
         "semantic_colors": semantic_colors,
         "tokens": tokens,
     }
+
+
+def _parse_tcss_tokens(tcss_text: str, source_path: Path) -> dict[str, str]:
+    """Strictly parse all semicolon-delimited ``$ds-*`` declarations from TCSS."""
+    no_blocks = _COMMENT_RE.sub("", tcss_text)
+    stripped = _LINE_COMMENT_RE.sub(r"\1", no_blocks)
+    parts = stripped.split(";")
+    trailing = parts.pop()
+    if trailing.strip():
+        raise ValueError(
+            f"Unterminated or unexpected trailing TCSS content in {source_path}: {trailing.strip()!r}"
+        )
+    raw_tokens: dict[str, str] = {}
+    for stmt in parts:
+        cleaned = stmt.strip()
+        if not cleaned:
+            continue
+        match = _TOKEN_STMT_RE.match(cleaned)
+        if not match:
+            raise ValueError(
+                f"Unrecognized TCSS declaration in {source_path}: {cleaned!r}"
+            )
+        name = match.group(1)
+        value = " ".join(match.group(2).split())
+        if name in raw_tokens:
+            raise ValueError(f"Duplicate TCSS token definition ${name} in {source_path}")
+        raw_tokens[name] = value
+    if not raw_tokens:
+        raise ValueError(f"No $ds-* tokens parsed from {source_path}")
+    return raw_tokens
 
 
 def build_shell_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -755,8 +987,9 @@ def check_shell_contract(
             f"Missing generated shell contract at {target}; run: "
             "python scripts/check_shell_contract.py --write",
         )
-    actual = target.read_text(encoding="utf-8")
-    if actual == expected:
+    expected_bytes = expected.encode("utf-8")
+    actual_bytes = target.read_bytes()
+    if actual_bytes == expected_bytes:
         data = json.loads(expected)
         return (
             True,
@@ -768,6 +1001,13 @@ def check_shell_contract(
                 f"(theme={data['theme']['default_theme']})."
             ),
         )
+    if actual_bytes.replace(b"\r\n", b"\n") == expected_bytes:
+        return (
+            False,
+            f"Shell contract {target} has non-LF line endings (CRLF detected).\n"
+            "Regenerate with: python scripts/check_shell_contract.py --write",
+        )
+    actual = actual_bytes.decode("utf-8")
     diff_lines = list(
         difflib.unified_diff(
             actual.splitlines(),
@@ -801,7 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.write:
         rendered = render_shell_contract_json(REPO_ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(rendered, encoding="utf-8")
+        target.write_bytes(rendered.encode("utf-8"))
         data = json.loads(rendered)
         print(
             f"Wrote {target} "
