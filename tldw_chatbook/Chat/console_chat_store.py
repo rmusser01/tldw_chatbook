@@ -18809,24 +18809,21 @@ class ConsoleChatStore(
                 if self.canvas_promotion_participant is not None
                 else None
             )
-            combined_contributions: tuple[
-                ConsolePromotionTransactionContribution, ...
-            ] = tuple(contributions)
-            if canvas_contribution is not None:
-                combined_contributions = (
-                    *combined_contributions,
+            if canvas_contribution is not None and excluded_transient_message_id:
+                canvas_contribution = canvas_contribution.moved_origin(
+                    excluded_transient_message_id,
+                    self._native_parent_by_message.get(excluded_transient_message_id),
+                )
+            combined_contributions = tuple(
+                item
+                for item in (
+                    *contributions,
                     canvas_contribution,
-                )
-            if activity_contribution is not None:
-                combined_contributions = (
-                    *combined_contributions,
                     activity_contribution,
-                )
-            if progress_contribution is not None:
-                combined_contributions = (
-                    *combined_contributions,
                     progress_contribution,
                 )
+                if item is not None
+            )
             return self._promote_ephemeral_session_atomically(
                 session,
                 reservation=reservation,
@@ -18928,13 +18925,15 @@ class ConsoleChatStore(
         )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}
-
         def staged_id(native_id: str | None) -> str | None:
             """Return the staged id of a row, or of its nearest saved ancestor."""
             while native_id is not None and native_id not in staged_message_ids:
                 native_id = self._native_parent_by_message.get(native_id)
             return None if native_id is None else staged_message_ids[native_id]
 
+        # The staging store never renumbers, so it has no such method.
+        saved_sequences = getattr(canvas_contribution, "saved_sequences", None)
+        canvas_sequences = saved_sequences(staged_message_ids) if saved_sequences else {}
         prepared_messages: list[dict[str, object]] = []
         remapped_message_metadata: dict[str, MessageMetadata] = {}
         for message in messages:
@@ -19007,7 +19006,7 @@ class ConsoleChatStore(
                 create_kwargs["metadata_json"] = fork_metadata_json
             elif message.metadata is not None and not message.metadata.is_empty:
                 remapped_metadata = message.metadata.remap_canvas_origins(
-                    staged_message_ids
+                    staged_message_ids, canvas_sequences
                 )
                 # Promotion writes retained attempts in order. Their contribution
                 # publishes the newest marker only after every predecessor exists.

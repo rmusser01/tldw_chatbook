@@ -165,10 +165,17 @@ class ConsoleLibraryActivityBuffer:
             session_id: Native ephemeral Console session being promoted.
 
         Returns:
-            A contribution containing every pending event, or ``None``.
+            A contribution containing every pending event, or ``None``. It
+            leaves the events of deleted questions out of the write, and
+            confirming it releases those too: they could never be saved, and
+            pending they would block the session's later writes.
         """
         items = self.pending_events(session_id)
-        return LibraryActivityContribution(items) if items else None
+        return (
+            LibraryActivityContribution(items, skip_unsaved_turns=True)
+            if items
+            else None
+        )
 
     def confirm_contribution(
         self, session_id: str, contribution: LibraryActivityContribution
