@@ -264,7 +264,7 @@ The table's other rows charge an untimed entry 6 s, which understates them.
 - The selector plans the PR as it does any dev PR. `full` and `light` are then both true, as on the nightly, and the light job gets the same targets and shards as without the label.
 - `ui` stays false, because the full tier runs the UI lane itself. The behind-PR rule therefore defers nothing.
 - The required check already needs every lane and the light job to pass. Its tier check now accepts both outputs true on any event, not only on the nightly: it is the stricter combination.
-- The job summary calls the tier "full, plus the PR's own selection (ci:full)". It still lists the broad inputs, without suggesting the label. The cost report recognises a nightly by its dispatch input, and its warning budget for the full tier goes from 1,000 to 1,100 runner-minutes.
+- The job summary calls the tier "full, plus the PR's own selection (ci:full)". It also lists the broad inputs, without suggesting the label. The cost report recognises a nightly by its dispatch input, and its warning budget for the full tier goes from 1,000 to 1,100 runner-minutes.
 - Unchanged: PRs into main (labelled or not), the nightly run, dev pushes, manual dispatches, dev PRs while `CI_TIERED_ENABLED` is unset, every lane's test list, and every cap and time limit.
 
 **Expected cost.** In runner-minutes of a run's last attempt, without the two control jobs that the cost report leaves out too. The full runs are the 28 green ones of six labelled PRs, 2026-12-02 to 2026-12-24. The light jobs are those of 153 green dev PR runs, 2026-12-26 to 2026-12-29.
@@ -278,7 +278,7 @@ The table's other rows charge an untimed entry 6 s, which understates them.
 | Light job, 4 shards | 30 | 39.7 | 73.3 |
 | Light job, 5 shards | 1 | 58.4 | 58.4 |
 
-- Of the ten replayed PRs, one takes 1 shard, three take 2, one takes 3, four take 4, and PR 3345 takes 5. By the medians, a labelled run so costs about 7 to 40 runner-minutes more, 1 to 4%.
+- Of the ten replayed PRs, one takes 1 shard, three take 2, one takes 3, four take 4, and PR 3345 takes 5. By the medians, 1 to 4 shards add about 7 to 40 runner-minutes to a labelled run, 1 to 4%.
 - It asks for 1 to 5 more runners at once. ADR-103 counts 35 test runners for a full run (36 with perf-guard), and the account may use 40.
 - The run rarely gets longer. The light job's shards wait for runners in the same queue as the lanes, which finish a median 87 minutes after preflight. With each shard's wait drawn from the lanes' waits in the same full run, the light job ended after the last lane in at most 0.5% of the draws.
 - At the old budget of 1,000, 9 of the 28 full runs drew the cost warning. Four passed it in one attempt. The other five had failed jobs re-run, and the report then counts the jobs GitHub carries over a second time: it gave 1,573 to 1,993 where about 960 to 1,110 were used. This change leaves that alone. With a median light job of four shards, 12 of the 28 would pass 1,000 in their last attempt, and none 1,100.
@@ -286,7 +286,7 @@ The table's other rows charge an untimed entry 6 s, which understates them.
 **Cost accepted.**
 - A file both halves name runs twice. Over the ten replays that is 127 of the 223 selected files, and `Tests/CI` each time. Leaving them out would save about half of the light job, going by the number of files, and would free places under the 20-file cap. It would need a second selection mode.
 - The label is still not "every test this PR could break". Unless a lane names them, these do not run:
-  - Tests that only the PR's app changes affect. The selection follows changed files under `Tests/`; for app code it adds only smoke tests and UI-gate files.
+  - Tests that only the PR's app changes affect. The selection follows changed files under `Tests/`; for app code it adds only smoke tests, UI-gate files and, for a deleted module, a sample of the tests that still name it.
   - Test files past the light job's 20-file cap, and those it cannot run (see the 2026-11-29 amendment). On the nine replayed PRs other than PR 3345, 59 of the 131 unlaned test files the PRs changed now run. It would be 82 if files that a lane runs took no place under the cap.
   - Test files that depend on a changed file, when more than eight do. The light job then samples only files that a lane runs too. On the same nine PRs this leaves out at least 397, counting a file once for each changed file it depends on.
   - A new test in a file that a lane lists test by test, until a lane lists it.

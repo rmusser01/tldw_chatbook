@@ -184,7 +184,8 @@ The lanes run fixed lists of tests, so a labelled PR still does not run every te
 it could break. Unless a lane names them, it leaves out:
 
 - tests that only the PR's app changes affect: the selection follows changed files
-  under `Tests/`, and for app code adds only smoke tests and UI-gate files;
+  under `Tests/`, and for app code adds only smoke tests, UI-gate files and, for a
+  deleted module, a sample of the tests that still name it;
 - test files past the light job's 20-file cap (the PR's own come first), and those
   it cannot run;
 - test files that depend on a changed file, when more than eight do;
