@@ -36,6 +36,16 @@ METADATA_SUCCESS_TTL = 60
 # TASK-32923: a 5 s failure TTL re-probed an unreachable or slow endpoint on
 # nearly every send, each costing up to the 1 s timeout before the message left.
 METADATA_FAILURE_TTL = METADATA_SUCCESS_TTL
+#: TASK-47843 review: a server's last reported window is dropped after this
+#: many consecutive re-probes failed or reported no window; a report resets
+#: the count. Counted in probes, not time, so idle time never counts (PR #4319
+#: review round 2: one failed probe and an idle gap dropped it).
+STALE_WINDOW_PROBES = 3
+#: Families whose metadata endpoint reports the server's own window, so the
+#: probe needs no model id (llama.cpp and llamafile ``/props``).
+PER_SERVER_WINDOW_FAMILIES = frozenset(
+    {"llama_cpp", "local_llamacpp", "llamafile", "local_llamafile"}
+)
 #: The families whose server reports the loaded model's window to the probe
 #: below. Settings reads it too: it prints no assumed size for them
 #: (TASK-33007, review of #3057, R3 #4).
@@ -173,43 +183,63 @@ class ContextWindowCache:
         self.success_ttl = success_ttl
         self.failure_ttl = failure_ttl
         self._lock = threading.Lock()
-        self._cache: OrderedDict[tuple[str, ...], tuple[float, int | None]] = (
-            OrderedDict()
-        )
+        # (fresh until, window, consecutive re-probes that did not confirm it)
+        self._cache: OrderedDict[
+            tuple[str, ...], tuple[float, int | None, int]
+        ] = OrderedDict()
         self._pending: dict[tuple[str, ...], Future] = {}
 
-    def needs_refresh(self, target: ContextWindowTarget) -> bool:
+    def needs_refresh(self, target: ContextWindowTarget | tuple[str, ...]) -> bool:
         """Report whether this target has no unexpired cached record.
 
         task-33081: the send path checks this before scheduling a background
         refresh so steady-state sends spawn no probe work at all.
 
         Args:
-            target: Exact provider, endpoint, model, and credential identity.
+            target: Exact provider, endpoint, model, and credential identity,
+                or its ``key`` (the warm keeps only keys, PR #4319 review).
 
         Returns:
             True when no unexpired record exists for ``target`` and a
             background refresh would perform real work; False when the
-            cached record is still fresh.
+            cached record is still fresh, or a probe for it is in flight
+            (another refresh would only join it).
         """
+        key = target if isinstance(target, tuple) else target.key
         with self._lock:
-            record = self._cache.get(target.key)
+            record = self._cache.get(key)
+            if key in self._pending:
+                return False
             return not (record and record[0] > monotonic())
 
     def cached(self, target: ContextWindowTarget) -> ContextWindowResolution:
         """Read current cached capacity without starting network work.
 
+        TASK-47843: the last window this exact target's server reported stays
+        in effect after its freshness TTL; ``needs_refresh`` still asks for a
+        background re-probe. Dropping it at 60 s planned every later send of
+        a long agent run against the unverified fallback. It is dropped only
+        after ``STALE_WINDOW_PROBES`` consecutive re-probes failed or
+        reported no window: probes run only on sends and selection, so any
+        wall-clock bound dropped an idle chat's window (PR #4319 review).
+
         Args:
             target: Exact provider, endpoint, model, and credential identity.
 
         Returns:
-            The unexpired server capacity, or the model/API/system fallback
-            when no current serving metadata is available.
+            The last server-reported capacity, or the model/API/system
+            fallback when the server never reported one or too many re-probes
+            in a row have not confirmed it.
         """
         with self._lock:
-            record = self._cache.get(target.key)
-            value = record[1] if record and record[0] > monotonic() else None
+            value = self._reported(self._cache.get(target.key))
         return resolve_context_window(target.family, target.model, server_tokens=value)
+
+    def _reported(self, record: tuple[float, int | None, int] | None) -> int | None:
+        """The record's window unless too many re-probes in a row missed it."""
+        if record is None or record[2] >= STALE_WINDOW_PROBES:
+            return None
+        return record[1]
 
     async def resolve(
         self, target: ContextWindowTarget, client: httpx.AsyncClient
@@ -234,7 +264,7 @@ class ContextWindowCache:
             if record and record[0] > monotonic():
                 self._cache.move_to_end(key)
                 return resolve_context_window(
-                    target.family, target.model, server_tokens=record[1]
+                    target.family, target.model, server_tokens=self._reported(record)
                 )
             pending = self._pending.get(key)
             leader = pending is None
@@ -256,6 +286,7 @@ class ContextWindowCache:
         # (TASK-32923); the distinction still governs injected test TTLs and
         # any future divergence.
         stable = True
+        cancelled = False  # a cancelled probe got no answer, so it is no miss
         try:
             async with asyncio.timeout(self.timeout):
                 value = await self._probe(target, client)
@@ -265,18 +296,29 @@ class ContextWindowCache:
             # but under the SHORT failure TTL -- a cancelled leader must
             # not pin an unverified fallback for a full success TTL --
             # then propagate the cancellation.
-            stable = False
+            stable, cancelled = False, True
             raise
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError):
             stable = False
         finally:
             with self._lock:
+                now = monotonic()
                 ttl = self.success_ttl if stable else self.failure_ttl
-                self._cache[key] = (monotonic() + ttl, value)
+                record = (now + ttl, value, 0)
+                # TASK-47843: a re-probe that finds no window (a restarting
+                # server) keeps the window this exact server last reported.
+                # Each such re-probe counts one miss; a report resets the
+                # count (PR #4319 review round 2), and a cancelled one counts
+                # none (review round 3).
+                if value is None and (previous := self._cache.get(key)):
+                    misses = previous[2] + (0 if cancelled else 1)
+                    record = (now + ttl, previous[1], misses)
+                self._cache[key] = record
                 self._cache.move_to_end(key)
                 while len(self._cache) > self.max_entries:
                     self._cache.popitem(last=False)
                 self._pending.pop(key, None)
+                value = self._reported(record)
                 pending.set_result(value)
         return resolve_context_window(target.family, target.model, server_tokens=value)
 
@@ -304,9 +346,11 @@ class ContextWindowCache:
     async def _fetch_capacity(
         self, target: ContextWindowTarget, client: httpx.AsyncClient
     ) -> int | None:
-        if not target.model or not target.endpoint:
-            return None
         family = target.family
+        if not target.endpoint or not (
+            target.model or family in PER_SERVER_WINDOW_FAMILIES
+        ):
+            return None
         if family not in SERVER_REPORTED_WINDOW_FAMILIES:
             return None
         endpoint = resolve_provider_endpoint(
@@ -315,7 +359,7 @@ class ContextWindowCache:
         if endpoint.errors or not endpoint.models_url:
             return None
         root = endpoint.models_url.removesuffix("/v1/models")
-        if family in {"llama_cpp", "local_llamacpp", "llamafile", "local_llamafile"}:
+        if family in PER_SERVER_WINDOW_FAMILIES:
             url = root + "/props"
         elif family in {"ollama", "local_ollama"}:
             url = root + "/api/ps"
@@ -333,7 +377,7 @@ class ContextWindowCache:
         # llama.cpp router reads the selected model from this query; metadata
         # inspection must not load a model as a side effect.
         params = (
-            {"model": target.model, "autoload": "false"}
+            {**({"model": target.model} if target.model else {}), "autoload": "false"}
             if url.endswith("/props")
             else None
         )

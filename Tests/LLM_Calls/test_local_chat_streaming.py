@@ -329,3 +329,156 @@ def test_local_response_lines_releases_pooled_response_on_early_break_without_cl
     del stream
     gc.collect()
     response.close.assert_called_once_with()
+
+
+# --- TASK-47844: a reply budget spent thinking ---------------------------------
+#
+# A reasoning model on a local OpenAI-compatible server (live: llama.cpp, Qwen
+# 27B, Max tokens 4096) spent every token in reasoning_content and stopped with
+# finish_reason "length" and no content. The agent runtime counted that as an
+# empty turn, generated it a second time, and then stopped as "stuck". The
+# shared local transport now reports it as the hosted presets do (TASK-33504).
+
+from tldw_chatbook.Agents.model_retry import is_transient_model_error
+from tldw_chatbook.Provider_Contract import ChatProviderError
+
+_THOUGHT = {"choices": [{"delta": {"reasoning_content": "thinking until the limit"}}]}
+_CALL = {
+    "id": "call-1",
+    "type": "function",
+    "function": {"name": "calculator", "arguments": "{}"},
+}
+
+
+def _sse(*payloads):
+    return "".join(f"data: {json.dumps(p)}\n\n" for p in payloads) + "data: [DONE]\n\n"
+
+
+def _completion(finish_reason, **message):
+    return {
+        "choices": [
+            {
+                "message": {"role": "assistant", **message},
+                "finish_reason": finish_reason,
+            }
+        ]
+    }
+
+
+def _local_completion():
+    return local._chat_with_openai_compatible_local_server(
+        api_base_url="http://127.0.0.1:8080/v1",
+        model_name="qwen-test",
+        input_data=[{"role": "user", "content": "hi"}],
+        streaming=False,
+    )
+
+
+def _assert_max_tokens_copy(exc):
+    message = str(exc)
+    assert isinstance(exc, ChatProviderError)
+    assert exc.status_code == 400
+    assert not is_transient_model_error(exc)
+    # Every caller reads the cause and both fixes; only the Console's copy
+    # names where the settings are (a summarizer has no Chat settings).
+    for text in (message, exc.console_copy):
+        assert "max-tokens limit before writing a reply" in text
+        assert "thinking" in text and "Max tokens" in text
+        assert "reasoning effort" in text.lower()
+    assert "Ctrl+O" in exc.console_copy and "Ctrl+O" not in message
+
+
+@pytest.mark.parametrize("body", ["sse", "json-body"])
+def test_local_stream_spent_thinking_reports_max_tokens(monkeypatch, body):
+    if body == "sse":
+        _wire_response(
+            monkeypatch,
+            _sse(_THOUGHT, {"choices": [{"delta": {}, "finish_reason": "length"}]}),
+        )
+    else:  # a server that ignores stream=true and answers whole
+        response, _ = _wire_response(
+            monkeypatch,
+            json.dumps(_completion("length", content="", reasoning_content="x")),
+        )
+        response.headers["Content-Type"] = "application/json"
+    stream = _local_stream()
+    with pytest.raises(ChatProviderError) as caught:
+        list(stream)
+    _assert_max_tokens_copy(caught.value)
+
+
+def test_local_completion_spent_thinking_reports_max_tokens(monkeypatch):
+    _wire_response(
+        monkeypatch,
+        json.dumps(_completion("length", content="", reasoning_content="x")),
+    )
+    with pytest.raises(ChatProviderError) as caught:
+        _local_completion()
+    _assert_max_tokens_copy(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "reply"),
+    [
+        ("length", {"content": "A truncated rep"}),
+        ("length", {"tool_calls": [_CALL]}),
+        ("stop", {}),
+    ],
+    ids=["truncated-reply", "tool-call", "ordinary-empty"],
+)
+@pytest.mark.parametrize("streaming", [True, False])
+def test_local_reply_with_content_or_ordinary_stop_is_unchanged(
+    monkeypatch, finish_reason, reply, streaming
+):
+    if streaming:
+        delta = dict(reply)
+        if "tool_calls" in delta:
+            delta["tool_calls"] = [{"index": 0, **_CALL}]
+        _wire_response(
+            monkeypatch,
+            _sse(
+                _THOUGHT,
+                {"choices": [{"delta": delta, "finish_reason": finish_reason}]},
+            ),
+        )
+        lines = list(_local_stream())
+        assert lines[-1] == "data: [DONE]\n\n"
+    else:
+        payload = _completion(finish_reason, reasoning_content="x", **reply)
+        _wire_response(monkeypatch, json.dumps(payload))
+        assert _local_completion() == payload
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"text": "A truncated rep", "finish_reason": "length"},
+        {
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "function_call": {"name": "calculator", "arguments": "{}"},
+            },
+            "finish_reason": "length",
+        },
+    ],
+    ids=["legacy-text", "legacy-function-call"],
+)
+@pytest.mark.parametrize("streaming", [True, False])
+def test_local_legacy_reply_shapes_keep_a_cut_off_answer(
+    monkeypatch, choice, streaming
+):
+    """TASK-47844 review: only ``content`` and ``tool_calls`` counted as a
+    reply, so a cut-off reply in the legacy completions shape
+    (``choices[0].text``) or a legacy ``function_call`` read as a budget spent
+    thinking and lost its partial answer."""
+    if streaming:
+        chunk = dict(choice)
+        if "message" in chunk:
+            chunk["delta"] = chunk.pop("message")
+        _wire_response(monkeypatch, _sse(_THOUGHT, {"choices": [chunk]}))
+        assert list(_local_stream())[-1] == "data: [DONE]\n\n"
+    else:
+        payload = {"choices": [choice]}
+        _wire_response(monkeypatch, json.dumps(payload))
+        assert _local_completion() == payload

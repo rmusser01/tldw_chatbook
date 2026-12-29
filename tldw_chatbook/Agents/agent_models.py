@@ -1400,6 +1400,20 @@ class AgentConfig:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ContextOverflowFacts:
+    """What a ``ContextBudgetExceeded`` refusal compared (TASK-47846).
+
+    PR #4319 review: the outcome kept the exception itself, whose traceback
+    pinned the request payload's frames; the Console needs only these.
+    """
+
+    cause: str
+    used: int | None
+    available: int | None
+    window_tokens: int | None
+
+
 @dataclass
 class RunOutcome:
     status: str
@@ -1429,6 +1443,43 @@ class RunOutcome:
     console_image_rejection: bool = field(
         default=False, repr=False, compare=False, kw_only=True
     )
+    # TASK-47846: what the ``ContextBudgetExceeded`` that refused a request
+    # compared; the Console words it from that, as for console_copy.
+    console_context_overflow: ContextOverflowFacts | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
+
+
+class ContextBudgetExceeded(RuntimeError):
+    """A run's next request was refused by its context budget check.
+
+    TASK-47846 review: ``cause`` says which check refused it, so the Console
+    blames the window only when the comparison itself failed.
+
+    Attributes:
+        cause: ``"over_budget"`` (``used`` > ``available``),
+            ``"count_failed"`` (the request's tokens could not be counted) or
+            ``"invalid_limit"`` (no usable window, reserve or input ceiling).
+        used: The request's tokens, for ``"over_budget"``.
+        available: The input tokens it was compared with.
+        window_tokens: The model limit behind ``available``, or None when
+            the first-request plan's input ceiling was the smaller one.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        cause: str = "over_budget",
+        used: int | None = None,
+        available: int | None = None,
+        window_tokens: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.cause = cause
+        self.used = used
+        self.available = available
+        self.window_tokens = window_tokens
 
 
 def clamp_child_budget(child: RunBudget, parent_remaining_seconds: float) -> RunBudget:

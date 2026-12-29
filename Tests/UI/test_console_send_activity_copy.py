@@ -79,6 +79,22 @@ def test_setup_and_live_primary_tool_keep_specific_copy():
     assert console_send_activity_copy(state, snapshot=snapshot) == "Waiting for reply…"
 
 
+def test_a_streaming_tool_call_replaces_the_frozen_streaming_copy():
+    """TASK-47845: the run chip says what the model is writing, and how much."""
+    state = SimpleNamespace(status="streaming", visible_copy="Agent running.")
+    usage = SimpleNamespace(tool_name="fs_write", tool_call_bytes=5 * 1024 * 1024)
+    snapshot = SimpleNamespace(status="running", steps=(), turn_usage=usage)
+    assert (
+        console_send_activity_copy(state, snapshot=snapshot, reply_started=True)
+        == "Writing fs_write… · 5.0 MB"
+    )
+    usage.tool_call_bytes = None  # no tool call streaming in this model call
+    assert (
+        console_send_activity_copy(state, snapshot=snapshot, reply_started=True)
+        == "Streaming reply…"
+    )
+
+
 def test_live_output_read_is_bounded_and_never_materializes_or_snapshots(monkeypatch):
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore

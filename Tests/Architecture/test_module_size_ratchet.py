@@ -755,7 +755,9 @@ _BUDGETS: dict[str, int] = {
     # the claims on a shared saved-chat load and the chat a failed open left. 22,485, measured.
     # 2026-12-28 (TASK-49401): a message's trajectory rows are built in
     # console_native_commit: 22,401, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22401,
+    # 2026-12-28, TASK-47843 (owner rule: raise by the change's own lines): +2,
+    # the settings-change hook that warms a chat's context window. 22,403, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22403,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1802,7 +1804,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, #3345 on top of #4318: this branch's 10,305 plus the calendar
     # provider's own +25 from dev, exact measurement (dev's row is 10,374).
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10361,
+    # 2026-12-25, TASK-47845 rebased onto dev b1fa51f79b (owner rule 2026-10-04: raise by
+    # the change's own lines): dev measures 10,361; the tool-call progress item that keeps a
+    # long streamed tool call alive adds 25 (+28/-3): 10,386, exact.
+    # 2026-12-26, PR #4319 review fixes (owner rule 2026-10-04): +4, exact. The
+    # live status sizes the named tool call and still counts every call's bytes.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10390,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1859,7 +1866,15 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-11: TASK-34100.5.3.1
     # +39 (the planner's light rung after compact discovery). Re-measured
     # 2026-12-13 after rebasing onto dev 82fb2072c4: 7,789 -> 7,828, exact.
-    "tldw_chatbook/Agents/agent_service.py": 7828,
+    # 2026-12-20, TASK-47846 review: the request-budget fit moved to
+    # Agents/request_budget_fit.py: 7,828 -> 7,806 (-22). Not exact: the file
+    # measured 7,799 at PR #4319's head.
+    # 2026-12-26, PR #4319 review fixes (owner rule 2026-10-04): +6, exact. The
+    # outcome keeps the overflow's facts, not the exception, and the refusal
+    # helper is typed: 7,799 -> 7,805.
+    # 2026-12-28, PR #4319 review round 3 (same rule): +3, exact. A context-budget
+    # refusal's failure record is a warning (and the logging import): 7,808.
+    "tldw_chatbook/Agents/agent_service.py": 7808,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -2057,7 +2072,22 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-49707 (owner rule 2026-10-04: raise by the change's own
     # lines): 8451 -> 8458 (+7), exact. A failed provider call logs its error's
     # type and raise site before the queue drops the error.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8458,
+    # 2026-12-19, TASK-47845: 8458 -> 8346 (-112), exact (rebased onto
+    # TASK-49707's +7). The native tool-call accumulator moved to
+    # console_tool_call_stream.py with the progress item that keeps a long
+    # streamed tool call alive.
+    # 2026-12-19, TASK-47844 (owner rule 2026-10-04: raise by the change's own
+    # lines): 8346 -> 8358 (+12), exact. A llama.cpp reply that spent the whole
+    # Max tokens budget thinking stops with the max-tokens copy on the direct
+    # stream and completion paths, and the generic route keeps that sentence.
+    # 2026-12-21, TASK-47845 review round 2 (same rule): 8358 -> 8359 (+1),
+    # exact: the import that lets the generic route keep the tool-call cap's
+    # own sentence.
+    # 2026-12-26, PR #4319 review fixes (owner rule 2026-10-04): +25, exact. The
+    # context-window warm's two public seams, in place of four privates.
+    # 2026-12-27, PR #4319 review round 2 (owner rule 2026-10-04): +15, exact.
+    # Google-style Args/Returns sections on those two seams.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8399,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
