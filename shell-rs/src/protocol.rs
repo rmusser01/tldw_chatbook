@@ -127,6 +127,105 @@ pub fn validate_identifier(value: &str, err_code: &'static str) -> Result<(), Pr
     Ok(())
 }
 
+/// Maximum byte length for opaque identifiers matching `Utils/text.py::validate_opaque_identifier`.
+pub const MAX_OPAQUE_IDENTIFIER_BYTES: usize = 256;
+
+/// Validate an opaque identifier (`1..=256` UTF-8 bytes),
+/// matching `tldw_chatbook.Utils.text.validate_opaque_identifier`.
+pub fn validate_opaque_identifier(
+    value: &str,
+    err_code: &'static str,
+) -> Result<(), ProtocolError> {
+    if value.is_empty() || value.len() > MAX_OPAQUE_IDENTIFIER_BYTES {
+        return Err(ProtocolError::new(
+            err_code,
+            format!("opaque identifier must be 1..={MAX_OPAQUE_IDENTIFIER_BYTES} UTF-8 bytes"),
+        ));
+    }
+    Ok(())
+}
+
+/// Maximum JSON serialization budget for `console.*` payloads matching
+/// `Canvas/control_protocol.py::_console_json_budget` (64 KiB).
+pub const MAX_CONSOLE_JSON_BUDGET: isize = 64 * 1024;
+
+fn console_json_budget_step(value: &Value, mut remaining: isize) -> Result<isize, ProtocolError> {
+    match value {
+        Value::String(s) => {
+            remaining -= 2;
+            for ch in s.chars() {
+                let ord = ch as u32;
+                remaining -= if !(32..=127).contains(&ord) {
+                    6
+                } else if ch == '"' || ch == '\\' {
+                    2
+                } else {
+                    1
+                };
+                if remaining < 0 {
+                    break;
+                }
+            }
+        }
+        Value::Object(map) => {
+            remaining -= 2;
+            if remaining < 0 {
+                return Err(ProtocolError::new(
+                    "console_payload_too_large",
+                    "console payload exceeds 64 KiB JSON budget",
+                ));
+            }
+            for (k, v) in map {
+                remaining = console_json_budget_step(&Value::String(k.clone()), remaining)?;
+                remaining -= 2;
+                if remaining < 0 {
+                    return Err(ProtocolError::new(
+                        "console_payload_too_large",
+                        "console payload exceeds 64 KiB JSON budget",
+                    ));
+                }
+                remaining = console_json_budget_step(v, remaining)?;
+            }
+        }
+        Value::Array(items) => {
+            remaining -= 2;
+            if remaining < 0 {
+                return Err(ProtocolError::new(
+                    "console_payload_too_large",
+                    "console payload exceeds 64 KiB JSON budget",
+                ));
+            }
+            for item in items {
+                remaining = console_json_budget_step(item, remaining - 1)?;
+            }
+        }
+        Value::Null => {
+            // Python len(str(None)) + 1 == 5
+            remaining -= 5;
+        }
+        Value::Bool(b) => {
+            // Python len(str(True)) + 1 == 5, len(str(False)) + 1 == 6
+            remaining -= if *b { 5 } else { 6 };
+        }
+        Value::Number(num) => {
+            remaining -= num.to_string().len() as isize + 1;
+        }
+    }
+    if remaining < 0 {
+        return Err(ProtocolError::new(
+            "console_payload_too_large",
+            "console payload exceeds 64 KiB JSON budget",
+        ));
+    }
+    Ok(remaining)
+}
+
+/// Enforce the exact 64 KiB `console.*` JSON budget from
+/// `Canvas/control_protocol.py::_console_json_budget`.
+pub fn validate_console_json_budget(value: &Value) -> Result<(), ProtocolError> {
+    console_json_budget_step(value, MAX_CONSOLE_JSON_BUDGET).map(|_| ())
+}
+
 /// Validate a per-child auth secret (`32..=128` ASCII characters),
 /// matching `Canvas/control_protocol.py::_secret_bytes`.
 pub fn validate_secret(value: &str) -> Result<(), ProtocolError> {
@@ -245,6 +344,9 @@ impl ControlMessage {
             ));
         }
         validate_json_value(&self.payload, 0)?;
+        if self.message_type.starts_with("console.") {
+            validate_console_json_budget(&self.payload)?;
+        }
         Ok(())
     }
 }

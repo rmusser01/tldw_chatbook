@@ -238,6 +238,111 @@ async def test_served_relay_publisher_pushes_q6_append_immediately_without_waiti
 
 
 @pytest.mark.unit
+@pytest.mark.asyncio
+async def test_served_relay_publisher_coalesces_100_chunks_without_per_token_poll_changes() -> None:
+    """100+ rapid Q6 token appends must not call poll_changes per token or overflow projection.events."""
+    store, _runtime, _identity, events, projection, session = _make_runtime_and_projection()
+    msg = store.append_message(session.id, role=ConsoleMessageRole.ASSISTANT, content="")
+
+    delivered: list[tuple[str, dict]] = []
+    poll_calls = 0
+    original_poll_changes = projection.poll_changes
+
+    def _counting_poll_changes() -> bool:
+        nonlocal poll_calls
+        poll_calls += 1
+        return original_poll_changes()
+
+    projection.poll_changes = _counting_poll_changes  # type: ignore[method-assign]
+
+    class _FakeClient:
+        async def send_relay_event(self, message_type: str, payload: dict) -> None:
+            delivered.append((message_type, dict(payload)))
+
+    publisher = ServedRelayPublisher(_FakeClient(), poll_interval=10.0)
+    publisher.attach(projection_source=lambda: projection)
+    try:
+        await asyncio.sleep(0.02)
+        for i in range(120):
+            store.append_stream_chunk(msg.id, f"t{i} ")
+        await asyncio.sleep(0.05)
+
+        assert events.read(0).reset_required is False
+        assert poll_calls <= 2, f"poll_changes ran {poll_calls} times during Q6 token burst"
+        assert delivered
+        assert all(kind == "console.changed" for kind, _ in delivered)
+        assert delivered[-1][1]["sequence"] == events.sequence
+        assert delivered[-1][1].get("reset_required") is not True
+    finally:
+        await publisher.aclose()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_served_relay_publisher_forwards_reset_required_from_projection_overflow() -> None:
+    """When projection.events overflows between pushes, ServedRelayPublisher forwards reset_required=True."""
+    _store, _runtime, _identity, _events, projection, _session = _make_runtime_and_projection()
+    small_events = ConsoleEventBuffer(limit=4)
+    projection.events = small_events
+
+    delivered: list[tuple[str, dict]] = []
+
+    class _FakeClient:
+        async def send_relay_event(self, message_type: str, payload: dict) -> None:
+            delivered.append((message_type, dict(payload)))
+
+    publisher = ServedRelayPublisher(_FakeClient(), poll_interval=0.02)
+    # Pre-seed more events than buffer capacity before attach so read(0) requires reset.
+    for idx in range(10):
+        small_events.publish("run.status", {"idx": idx})
+
+    publisher.attach(projection_source=lambda: projection)
+    try:
+        deadline = time.monotonic() + 1.0
+        while not delivered and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert delivered
+        assert delivered[0][0] == "console.changed"
+        assert delivered[0][1].get("reset_required") is True
+        assert 10 <= delivered[0][1]["sequence"] <= small_events.sequence
+    finally:
+        await publisher.aclose()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_shell_host_bridge_unwired_console_returns_authority_unavailable_and_post_close_noop() -> None:
+    """Unwired LogsShellHostBridge reports authority_unavailable and ignores post-close publishes."""
+    bridge = LogsShellHostBridge(
+        {
+            "CHATBOOK_CANVAS_CONTROL_HOST": "127.0.0.1",
+            "CHATBOOK_CANVAS_CONTROL_PORT": "1",
+            "CHATBOOK_CANVAS_CONTROL_CHILD_ID": "child-unwired",
+            "CHATBOOK_CANVAS_CONTROL_SECRET": "x" * 32,
+            "CHATBOOK_CANVAS_CONTROL_VERSION": str(CONTROL_PROTOCOL_VERSION),
+        },
+        logs_service=LogsViewService(),
+        runtime_snapshot_id="c" * 64,
+        console_handler=None,
+    )
+    req = ControlMessage(
+        CONTROL_PROTOCOL_VERSION,
+        "console.snapshot.request",
+        "req-unwired-1",
+        1_900_000_000_000,
+        {"request": {}},
+    )
+    with pytest.raises(ControlProtocolError) as exc_info:
+        await bridge._handle_control_message(req)
+    assert exc_info.value.code == "authority_unavailable"
+
+    # Closing clears loop/client so subsequent publish_console_changed is a safe no-op.
+    await bridge.close()
+    bridge.publish_console_changed(99, reset_required=True)
+    assert bridge._console_flush_task is None
+
+
+@pytest.mark.unit
 @pytest.mark.loopback_network
 @pytest.mark.asyncio
 async def test_control_broker_coalesces_console_changed_bursts_without_starving_approvals() -> None:

@@ -35,6 +35,40 @@
     {
       "expected_error": "invalid_console_request",
       "message_type": "console.reply_tail.request",
+      "name": "reply_tail_null_after_offset",
+      "payload": {
+        "request": {
+          "after_offset": null,
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
+      "name": "reply_tail_null_max_chars",
+      "payload": {
+        "request": {
+          "max_chars": null,
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
       "name": "reply_tail_max_chars_zero",
       "payload": {
         "request": {
@@ -86,6 +120,23 @@
     {
       "expected_error": "invalid_console_request",
       "message_type": "console.reply_tail.request",
+      "name": "reply_tail_non_hex_64_prefix_digest",
+      "payload": {
+        "request": {
+          "expected_prefix_sha256": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+          "message_id": "00000000-0000-4000-8000-000000000004",
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.reply_tail.request",
       "name": "reply_tail_unknown_field",
       "payload": {
         "request": {
@@ -117,11 +168,36 @@
       }
     },
     {
+      "expected_error": "invalid_console_request",
+      "message_type": "console.snapshot.request",
+      "name": "snapshot_null_limit",
+      "payload": {
+        "request": {
+          "limit": null,
+          "target": {
+            "console_id": "console-fixture-1",
+            "incarnation_id": "inc-fixture-1",
+            "server_epoch": "epoch-fixture-1",
+            "session_id": "sess-fixture-1"
+          }
+        }
+      }
+    },
+    {
       "expected_error": "unknown_payload_field",
       "message_type": "console.changed",
       "name": "console_changed_unknown_field",
       "payload": {
         "content": "leaked",
+        "sequence": 1
+      }
+    },
+    {
+      "expected_error": "invalid_payload_field",
+      "message_type": "console.changed",
+      "name": "console_changed_null_reset_required",
+      "payload": {
+        "reset_required": null,
         "sequence": 1
       }
     },

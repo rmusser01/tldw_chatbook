@@ -1,0 +1,9 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "receipt": null
+  },
+  "request_id": "console-rcpt-null-1",
+  "type": "console.receipt.response",
+  "version": 3
+}

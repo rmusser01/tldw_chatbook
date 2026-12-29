@@ -35,7 +35,7 @@
       "fleet": [],
       "latest_message": {
         "console_id": "console-fixture-1",
-        "content": "Hello, world!",
+        "content": "Hello — 🌍, world!",
         "incarnation_id": "inc-fixture-1",
         "message_id": "00000000-0000-4000-8000-000000000004",
         "offset": 0,
@@ -43,7 +43,7 @@
         "server_epoch": "epoch-fixture-1",
         "session_id": "sess-fixture-1",
         "status": "streaming",
-        "total_chars": 13
+        "total_chars": 17
       },
       "messages": [
         {
@@ -61,7 +61,7 @@
         {
           "complete": true,
           "console_id": "console-fixture-1",
-          "content": "Hello, world!",
+          "content": "Hello — 🌍, world!",
           "incarnation_id": "inc-fixture-1",
           "message_id": "00000000-0000-4000-8000-000000000004",
           "offset": 0,

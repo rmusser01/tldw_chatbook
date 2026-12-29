@@ -1,0 +1,57 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "snapshot": {
+      "chats": [
+        {
+          "console_id": "console-fixture-1",
+          "conversation_id": null,
+          "expected_revisions": {
+            "context_policy_revision": 0,
+            "conversation_binding_revision": 0,
+            "generation_settings_revision": 0,
+            "identity_revision": 0,
+            "settings_revision": 0
+          },
+          "incarnation_id": "inc-fixture-1",
+          "last_modified": "2026-12-28T00:00:01+00:00",
+          "live": true,
+          "pending_decision_count": 0,
+          "run_id": null,
+          "scope_type": "global",
+          "server_epoch": "epoch-fixture-1",
+          "session_id": "sess-fixture-1",
+          "status": "idle",
+          "title": "Fixture Chat",
+          "turn_id": null,
+          "workspace_id": null,
+          "workspace_name": null
+        },
+        {
+          "conversation_id": "conv-saved-1",
+          "last_modified": null,
+          "live": false,
+          "scope_type": "global",
+          "title": "Saved Conversation",
+          "workspace_id": null,
+          "workspace_name": null
+        }
+      ],
+      "command_receipts": [],
+      "console_id": "console-fixture-1",
+      "decisions": [],
+      "execution_admitted": true,
+      "fleet": [],
+      "messages": [],
+      "next_cursor": null,
+      "next_receipt_cursor": null,
+      "recoveries": [],
+      "reset_required": false,
+      "sequence": 1,
+      "server_epoch": "epoch-fixture-1"
+    }
+  },
+  "request_id": "console-snap-disc-1",
+  "type": "console.snapshot.response",
+  "version": 3
+}

@@ -290,6 +290,8 @@ class LogsShellHostBridge:
     def _schedule_coalesced_console_push(
         self, sequence: int, reset_required: bool
     ) -> None:
+        if self._loop is None or self._loop.is_closed():
+            return
         if self._pending_console_changed is not None:
             prev_seq, prev_reset = self._pending_console_changed
             sequence = max(prev_seq, sequence)
@@ -341,7 +343,7 @@ class LogsShellHostBridge:
             )
         if message.message_type.startswith("console."):
             if self._console_handler is None:
-                raise ControlProtocolError("unsupported_type")
+                raise ControlProtocolError("authority_unavailable")
             return await self._console_handler(message)
         return await self._handler.handle_message_async(message)
 
