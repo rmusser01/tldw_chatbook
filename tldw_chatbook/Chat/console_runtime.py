@@ -1975,6 +1975,13 @@ class ConsoleRuntime:
         acknowledge = getattr(service, "acknowledge_console_unseen", None)
         if not callable(acknowledge):
             return ()
+        with self._attention_lock:
+            known = self._last_known_terminal_marks
+        if known is not None:
+            done = self._acknowledged_receipt_pairs
+            rendered = tuple(p for p in rendered if p in known or p not in done)
+        if not rendered:
+            return ()  # All acknowledged before: a mark read under way stays valid.
         self._reserve_attention_revision()
         with self._attention_operation_lock:
             attached_view = self.view
@@ -1990,19 +1997,10 @@ class ConsoleRuntime:
                 return ()
             acknowledged: list[str] = []
             removed_pairs: set[tuple[str, str]] = set()
-            with self._attention_lock:
-                known = self._last_known_terminal_marks
-            known_marks = None if known is None else frozenset(known)
             for conversation_id, receipt_id in rendered:
                 if not conversation_id or not receipt_id:
                     continue
                 pair = (conversation_id, receipt_id)
-                if (
-                    known_marks is not None
-                    and pair not in known_marks
-                    and pair in self._acknowledged_receipt_pairs
-                ):
-                    continue
                 try:
                     removed = acknowledge(conversation_id, receipt_id) is True
                 except Exception as exc:  # noqa: BLE001 -- mark remains retryable
@@ -2025,7 +2023,9 @@ class ConsoleRuntime:
                             for pair in self._last_known_terminal_marks
                             if pair not in removed_pairs
                         )
-                self.request_console_attention_refresh()
+            refresh = self._attention_refresh_task
+            if acknowledged or (refresh is not None and not refresh.done()):
+                self.request_console_attention_refresh()  # Any read under way is void.
             return tuple(acknowledged)
 
     # -- handle writes (the screen's properties, and 59 test sites) --------

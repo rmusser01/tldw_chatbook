@@ -105,15 +105,18 @@ class ConsoleArchiveRecoveryView:
     def is_answerable(self, session_id: str) -> bool:
         """Require the current mounted source and already mounted exact controls."""
         store = self.screen._console_chat_store
-        card = self._confirmation()
-        return bool(
+        if not (
             self.screen._console_runtime().view is self.screen
             and self.screen.is_mounted
             and self.screen.is_attached
             and self.screen.is_current
             and store
             and store.active_session_id == session_id
-            and card
+        ):
+            return False  # Before the search: a hidden Console is never queried.
+        card = self._confirmation()
+        return bool(
+            card
             and card.is_mounted
             and card.is_attached
             and all(
@@ -187,6 +190,8 @@ class ConsoleArchiveRecoveryView:
         async with self._sync_lock:
             if not hasattr(self.screen, "_nodes"):
                 return
+            if prepare and not self.screen.is_current:
+                return  # Controls on a hidden Console could not be answered.
             transcript = active_console_transcript(self.screen)
             if transcript is None:
                 return
