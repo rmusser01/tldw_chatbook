@@ -50,7 +50,7 @@ Reason: Direct implementation of ADR-385 Rule 5 Step 3 (Ratatui Console view, tr
 
 1. Extend `shell-rs/src/transport.rs` with coalesced `console.changed` (preserving `reset_required=true` across bursts and waking `notify_rx`) plus typed Console RPC helpers.
 2. Create `shell-rs/src/console_view.rs` implementing `ConsoleViewState`, Q6 reply-tail stitching (`apply_reply_tail`, `pending_reply_tail_request`, `expected_prefix_sha256` continuity and `reset_required` recovery), chat-rail selection, bounded transcript scrolling, composer drafting (`send` via ticket → command → receipt), and shared `chrome.rs` rendering.
-3. Wire `--demo-console` and `--live-console -- <host-cmd>` into `shell-rs/src/main.rs` (including multi-destination switching between Console and Logs on the live channel).
+3. Wire `--demo-console` and `--live-console -- <host-cmd>` into `shell-rs/src/main.rs` (multi-destination Console↔Logs handoff lands in Step 4).
 4. Add Textual-free opt-in demo/loopback host `tldw_chatbook/Chat/console_shell_host.py` using `LogsShellHostBridge`, `ConsoleRemoteProjection`, `ConsoleRemoteCommands`, and `ConsoleRemoteReceipts`, plus cross-language `shell-rs/tests/python_rust_console_loopback.rs` and `Tests/Chat/test_console_shell_host_loopback.py`.
 5. Run Rust/Python/preflight verification, obtain Carbon review sign-off, and open a stacked PR on top of PR #4601.
 <!-- SECTION:PLAN:END -->

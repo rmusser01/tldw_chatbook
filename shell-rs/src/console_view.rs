@@ -26,13 +26,17 @@ use crate::console_protocol::{
 };
 use crate::contract::{ResolvedPalette, ShellContract};
 use crate::logs_view::{matches_binding_key, sanitize_display_line, TransientNotice};
+use crate::protocol::validate_console_json_budget;
 
 /// Default chunk size requested per Q6 `console.reply_tail.request` (Unicode scalars).
 pub const DEFAULT_REPLY_TAIL_CHUNK_CHARS: u32 = 2048;
 
-/// Maximum composer draft length in Unicode scalar values (bounded well inside
-/// the 64 KiB `console.*` JSON budget).
-pub const MAX_COMPOSER_DRAFT_CHARS: usize = 16_384;
+/// Maximum composer draft length in Unicode scalar values.
+///
+/// Bounded at 8,192 characters so even worst-case 6-byte escaped non-ASCII
+/// text (`8192 * 6 = 49,152`) stays well inside the 64 KiB `console.*` JSON
+/// budget alongside target and revision metadata.
+pub const MAX_COMPOSER_DRAFT_CHARS: usize = 8_192;
 
 /// Which pane currently owns keyboard focus inside the Console destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,15 +95,20 @@ impl ActiveReplyTailState {
 #[derive(Debug, Clone)]
 pub struct ConsoleViewState {
     pub snapshot: Option<ConsoleSnapshot>,
+    /// Retained chat catalog across targeted snapshots (which only return 1 chat row).
+    pub discovered_chats: Vec<ConsoleChatSummary>,
     pub selected_chat_index: usize,
     pub selected_target: Option<ConsoleTarget>,
     pub focus: ConsoleFocusPane,
     pub composer_draft: String,
     pub viewport_height: usize,
+    pub viewport_width: usize,
     pub scroll_offset: usize,
     pub follow_tail: bool,
     pub latest_known_sequence: u64,
     pub pending_snapshot_refresh: bool,
+    /// Set after host-level mutations like `open` so the next snapshot uses discovery (`target: None`).
+    pub pending_discovery_refresh: bool,
     pub pending_reply_tail: bool,
     pub active_reply_tail: Option<ActiveReplyTailState>,
     pub last_receipt: Option<ConsoleReceipt>,
@@ -111,15 +120,18 @@ impl Default for ConsoleViewState {
     fn default() -> Self {
         Self {
             snapshot: None,
+            discovered_chats: Vec::new(),
             selected_chat_index: 0,
             selected_target: None,
             focus: ConsoleFocusPane::Composer,
             composer_draft: String::new(),
             viewport_height: 18,
+            viewport_width: 72,
             scroll_offset: 0,
             follow_tail: true,
             latest_known_sequence: 0,
             pending_snapshot_refresh: false,
+            pending_discovery_refresh: false,
             pending_reply_tail: false,
             active_reply_tail: None,
             last_receipt: None,
@@ -143,28 +155,30 @@ impl ConsoleViewState {
         }
     }
 
-    /// Return the currently selected chat summary row, if any.
+    /// Return the currently selected chat summary row from the retained chat catalog.
     pub fn selected_chat(&self) -> Option<&ConsoleChatSummary> {
-        let snap = self.snapshot.as_ref()?;
-        snap.chats.get(self.selected_chat_index)
+        self.discovered_chats.get(self.selected_chat_index)
     }
 
-    /// Build a `ConsoleTarget` for the selected live chat (returns `None` for
-    /// saved non-live discovery rows).
+    /// Build a `ConsoleTarget` for the selected live chat, returning `None` for
+    /// saved non-live discovery rows (never leaking a previously selected live target).
     pub fn selected_live_target(&self) -> Option<ConsoleTarget> {
         if let Some(chat) = self.selected_chat() {
-            if let Some(target) = target_from_chat_summary(chat) {
-                return Some(target);
-            }
+            return target_from_chat_summary(chat);
         }
-        self.selected_target.clone()
+        None
     }
 
-    /// Build a `ConsoleSnapshotRequest` targeting the active chat (or discovery
-    /// if no live chat is selected yet).
+    /// Build a `ConsoleSnapshotRequest` targeting the active live chat, or discovery
+    /// (`target: None`) when `pending_discovery_refresh` is set or no live chat is selected.
     pub fn build_snapshot_request(&self, limit: u32) -> ConsoleSnapshotRequest {
+        let target = if self.pending_discovery_refresh {
+            None
+        } else {
+            self.selected_live_target()
+        };
         ConsoleSnapshotRequest {
-            target: self.selected_live_target(),
+            target,
             cursor: None,
             limit: Some(limit.clamp(1, 100)),
             receipt_cursor: None,
@@ -181,11 +195,19 @@ impl ConsoleViewState {
         Some(tail.build_request(DEFAULT_REPLY_TAIL_CHUNK_CHARS))
     }
 
+    /// Drop in-flight Q6 tail state after a reply-tail RPC error so the next
+    /// reconcile tick unconditionally runs snapshot recovery (never livelocking on `has_more`).
+    pub fn clear_reply_tail_for_snapshot_recovery(&mut self) {
+        self.active_reply_tail = None;
+        self.pending_reply_tail = false;
+        self.pending_snapshot_refresh = true;
+    }
+
     /// Apply an authoritative `ConsoleSnapshot` from the host.
     ///
-    /// Ignores stale sequences (unless `snapshot.reset_required` is set) and
-    /// synchronizes the selected chat, Q6 reply-tail tracker, attention badge,
-    /// and scroll bounds.
+    /// Ignores stale sequences (unless `snapshot.reset_required` is set),
+    /// merges targeted single-chat snapshots into `discovered_chats` without
+    /// wiping other live/saved chats, and synchronizes Q6 reply-tail state.
     pub fn apply_snapshot(&mut self, snapshot: ConsoleSnapshot) {
         if let Some(current) = &self.snapshot {
             if !snapshot.reset_required && snapshot.sequence < current.sequence {
@@ -197,33 +219,69 @@ impl ConsoleViewState {
         self.latest_known_sequence = self.latest_known_sequence.max(snapshot.sequence);
         self.pending_snapshot_refresh = self.latest_known_sequence > snapshot.sequence;
 
-        // Preserve selected chat by session_id/conversation_id if possible.
+        let is_discovery = self.pending_discovery_refresh
+            || self.discovered_chats.is_empty()
+            || snapshot.chats.is_empty()
+            || snapshot.chats.len() > 1
+            || snapshot.chats.iter().any(|c| !c.live);
+        if is_discovery {
+            self.discovered_chats = snapshot.chats.clone();
+            self.pending_discovery_refresh = false;
+        } else {
+            for incoming in &snapshot.chats {
+                if let Some(existing) = self
+                    .discovered_chats
+                    .iter_mut()
+                    .find(|c| same_chat_row(c, incoming))
+                {
+                    *existing = incoming.clone();
+                } else {
+                    self.discovered_chats.push(incoming.clone());
+                }
+            }
+        }
+
+        // Preserve selected chat by live incarnation or conversation_id when possible.
         if let Some(prev_target) = &self.selected_target {
-            if let Some(idx) = snapshot.chats.iter().position(|c| {
+            if let Some(idx) = self.discovered_chats.iter().position(|c| {
                 c.live
                     && c.session_id.as_deref() == Some(prev_target.session_id.as_str())
                     && c.incarnation_id.as_deref() == Some(prev_target.incarnation_id.as_str())
             }) {
                 self.selected_chat_index = idx;
-            } else if !snapshot.chats.is_empty() {
-                self.selected_chat_index = self.selected_chat_index.min(snapshot.chats.len() - 1);
+            } else if !self.discovered_chats.is_empty() {
+                self.selected_chat_index = self
+                    .selected_chat_index
+                    .min(self.discovered_chats.len() - 1);
             } else {
                 self.selected_chat_index = 0;
             }
-        } else if let Some(first_live) = snapshot.chats.iter().position(|c| c.live) {
-            self.selected_chat_index = first_live;
+        } else if !self.discovered_chats.is_empty() {
+            if self.selected_chat_index >= self.discovered_chats.len() {
+                self.selected_chat_index = self
+                    .discovered_chats
+                    .iter()
+                    .position(|c| c.live)
+                    .unwrap_or(0);
+            } else if self.snapshot.is_none() {
+                self.selected_chat_index = self
+                    .discovered_chats
+                    .iter()
+                    .position(|c| c.live)
+                    .unwrap_or(0);
+            }
         } else {
             self.selected_chat_index = 0;
         }
 
-        self.selected_target = snapshot
-            .chats
+        self.selected_target = self
+            .discovered_chats
             .get(self.selected_chat_index)
             .and_then(target_from_chat_summary);
 
-        // Update global attention badge from pending decisions across live chats.
-        let pending_decisions: u64 = snapshot
-            .chats
+        // Update global attention badge from pending decisions across known chats + snapshot.
+        let pending_decisions: u64 = self
+            .discovered_chats
             .iter()
             .filter_map(|c| c.pending_decision_count)
             .sum::<u64>()
@@ -246,13 +304,17 @@ impl ConsoleViewState {
                 handle_id: None,
                 round_id: None,
             };
-            let matches_existing = self.active_reply_tail.as_ref().is_some_and(|existing| {
-                existing.target == latest_target && existing.message_id == latest.message_id
-            });
+            let matches_existing = !snapshot.reset_required
+                && self.active_reply_tail.as_ref().is_some_and(|existing| {
+                    same_chat_target(&existing.target, &latest_target)
+                        && existing.message_id == latest.message_id
+                        && latest.total_chars >= existing.char_len
+                });
             if matches_existing {
                 if let Some(existing) = self.active_reply_tail.as_mut() {
                     existing.status = latest.status.clone();
                     existing.total_chars = existing.total_chars.max(latest.total_chars);
+                    existing.last_sequence = existing.last_sequence.max(snapshot.sequence);
                     if latest.total_chars > existing.char_len {
                         existing.has_more = true;
                         self.pending_reply_tail = true;
@@ -321,12 +383,12 @@ impl ConsoleViewState {
             return true;
         }
 
-        if event.sequence > current_seq
-            || self
-                .active_reply_tail
-                .as_ref()
-                .is_some_and(|t| event.sequence > t.last_sequence)
-        {
+        let tail_stale = self
+            .active_reply_tail
+            .as_ref()
+            .is_some_and(|t| event.sequence > t.last_sequence);
+
+        if event.sequence > current_seq || tail_stale {
             if self
                 .active_reply_tail
                 .as_ref()
@@ -343,14 +405,13 @@ impl ConsoleViewState {
 
     /// Stitch an authoritative `ConsoleReplyTail` (ADR-385 Q6) into the transcript.
     ///
-    /// Handles:
-    /// - Normal append (`tail.offset == current.char_len && !tail.reset_required`):
-    ///   appends `tail.delta` directly in O(|delta|).
-    /// - Prefix drift / reset (`tail.reset_required || tail.offset == 0`):
-    ///   replaces the message buffer from offset 0 cleanly without corruption.
-    /// - Overlap / gap safety: if `tail.offset != current.char_len` without
-    ///   `reset_required`, requests a clean snapshot reconciliation rather than
-    ///   corrupting the buffer.
+    /// Guards against:
+    /// - Cross-chat tails that do not match the currently selected live target.
+    /// - Stale sequence replies (`!reset_required && tail.sequence < existing.last_sequence`).
+    /// - Non-contiguous offsets (falls back cleanly to a full snapshot instead of corrupting).
+    /// - Non-text `console.changed` events while streaming (e.g., mid-stream approval
+    ///   decisions where `delta == ""`, `!has_more`, `tail.sequence > snap.sequence`),
+    ///   which schedule `pending_snapshot_refresh = true` so approval badges surface immediately.
     pub fn apply_reply_tail(&mut self, tail: ConsoleReplyTail) {
         self.latest_known_sequence = self.latest_known_sequence.max(tail.sequence);
         let tail_target = ConsoleTarget {
@@ -364,9 +425,29 @@ impl ConsoleViewState {
             round_id: None,
         };
 
-        let mut next_content = match &self.active_reply_tail {
+        // Ignore tails belonging to a different chat incarnation.
+        if let Some(selected) = &self.selected_target {
+            if !same_chat_target(selected, &tail_target) {
+                return;
+            }
+        }
+
+        // Ignore stale tail responses unless the host explicitly requires a reset.
+        if let Some(existing) = &self.active_reply_tail {
+            if !tail.reset_required
+                && same_chat_target(&existing.target, &tail_target)
+                && existing.message_id == tail.message_id
+                && tail.sequence < existing.last_sequence
+            {
+                return;
+            }
+        }
+
+        let prev_snap_seq = self.snapshot.as_ref().map_or(0, |s| s.sequence);
+
+        let next_content = match &self.active_reply_tail {
             Some(existing)
-                if existing.target == tail_target
+                if same_chat_target(&existing.target, &tail_target)
                     && existing.message_id == tail.message_id
                     && !tail.reset_required
                     && tail.offset == existing.char_len =>
@@ -378,19 +459,17 @@ impl ConsoleViewState {
             _ if tail.offset == 0 => tail.delta.clone(),
             _ => {
                 // Unexpected non-contiguous offset: fall back to authoritative snapshot.
-                self.pending_reply_tail = false;
-                self.pending_snapshot_refresh = true;
+                self.clear_reply_tail_for_snapshot_recovery();
                 return;
             }
         };
 
-        let char_len = next_content.chars().count() as u64;
-        // Defensive guard: `ConsoleReplyTail::validate()` already guarantees
-        // `offset + delta.chars().count() <= total_chars`.
-        if char_len != tail.offset + tail.delta.chars().count() as u64 {
-            next_content = tail.delta.clone();
-        }
         let final_char_len = next_content.chars().count() as u64;
+        if final_char_len != tail.offset + tail.delta.chars().count() as u64 {
+            // Never store a mismatched `prefix_sha256` against truncated/corrupted content.
+            self.clear_reply_tail_for_snapshot_recovery();
+            return;
+        }
 
         // Reflect the stitched content directly into the matching snapshot message row
         // (or append a live row if it was not yet present in `snapshot.messages`).
@@ -428,11 +507,15 @@ impl ConsoleViewState {
                     latest.total_chars = tail.total_chars;
                 }
             }
-            snap.sequence = snap.sequence.max(tail.sequence);
         }
 
         let still_has_more = tail.has_more;
         let finished_stream = tail.status != "streaming" && !tail.has_more;
+        let non_text_sequence_bump = tail.delta.is_empty()
+            && !tail.has_more
+            && !tail.reset_required
+            && tail.sequence > prev_snap_seq;
+
         self.active_reply_tail = Some(ActiveReplyTailState {
             target: tail_target,
             message_id: tail.message_id,
@@ -446,8 +529,8 @@ impl ConsoleViewState {
             last_sequence: tail.sequence,
         });
         self.pending_reply_tail = still_has_more;
-        if finished_stream {
-            // One reconciling snapshot confirms final turn/chat status and revisions.
+        if finished_stream || non_text_sequence_bump {
+            // Reconcile non-message sections (approval decisions, fleet, revisions, final status).
             self.pending_snapshot_refresh = true;
         }
         if self.follow_tail {
@@ -456,6 +539,9 @@ impl ConsoleViewState {
     }
 
     /// Record a host-issued `ConsoleReceipt` after submitting a ticketed command.
+    ///
+    /// Clears `composer_draft` only once a `send` command is accepted/pending/queued/applied
+    /// so refusals (e.g. stale `expected_revisions`) or transport errors never lose user input.
     pub fn apply_receipt(&mut self, receipt: ConsoleReceipt) {
         let is_error = matches!(receipt.state.as_str(), "refused" | "outcome_unknown");
         let detail = match &receipt.reason {
@@ -473,19 +559,26 @@ impl ConsoleViewState {
             receipt.state.as_str(),
             "pending" | "accepted" | "queued" | "applied"
         ) {
+            if receipt.action == "send" {
+                self.composer_draft.clear();
+            }
+            if receipt.action == "open" || receipt.action == "create" {
+                self.selected_target = None;
+                self.pending_discovery_refresh = true;
+            }
             self.pending_snapshot_refresh = true;
         }
         self.last_receipt = Some(receipt);
     }
 
-    /// Build a `ConsoleTicketRequest` for `send` targeting the selected live chat
-    /// with its exact 5 native `expected_revisions` fence.
+    /// Build a validated `send` target & payload for the selected live chat with
+    /// its exact 5 native `expected_revisions` fence and 64 KiB JSON budget check.
     pub fn build_send_command(&self, text: &str) -> Result<(Value, Value), String> {
         let chat = self
             .selected_chat()
             .ok_or_else(|| "No chat selected; wait for snapshot".to_string())?;
         if !chat.live {
-            return Err("Selected chat is archived; open it first before sending".to_string());
+            return Err("Selected chat is archived; press Enter in Chats to open it".to_string());
         }
         let target = target_from_chat_summary(chat)
             .ok_or_else(|| "Selected chat is missing live target identity".to_string())?;
@@ -501,6 +594,16 @@ impl ConsoleViewState {
             "text": text,
             "expected_revisions": rev_val,
         });
+        let ticket_envelope = json!({
+            "request": {
+                "action": "send",
+                "target": target_val,
+                "payload": payload,
+            }
+        });
+        validate_console_json_budget(&ticket_envelope).map_err(|_| {
+            "Message exceeds the 64 KiB Console wire payload budget; shorten draft".to_string()
+        })?;
         Ok((target_val, payload))
     }
 
@@ -583,40 +686,44 @@ impl ConsoleViewState {
     }
 
     fn handle_composer_key(&mut self, key: KeyEvent) -> ConsoleUiIntent {
-        match (key.code, key.modifiers) {
-            (KeyCode::Esc, _) => {
+        match key.code {
+            KeyCode::Esc => {
                 self.focus = ConsoleFocusPane::Transcript;
                 ConsoleUiIntent::None
             }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
+            KeyCode::Enter if key.modifiers == KeyModifiers::NONE => {
                 let text = self.composer_draft.trim().to_string();
                 if text.is_empty() {
                     return ConsoleUiIntent::None;
                 }
                 match self.build_send_command(&text) {
-                    Ok((target, payload)) => {
-                        self.composer_draft.clear();
-                        ConsoleUiIntent::SubmitCommand {
-                            action: "send".to_string(),
-                            target,
-                            payload,
-                        }
-                    }
+                    Ok((target, payload)) => ConsoleUiIntent::SubmitCommand {
+                        action: "send".to_string(),
+                        target,
+                        payload,
+                    },
                     Err(msg) => {
                         self.notice = Some(TransientNotice::error(msg));
                         ConsoleUiIntent::None
                     }
                 }
             }
-            (KeyCode::Backspace, _) => {
+            KeyCode::Backspace => {
                 self.composer_draft.pop();
                 ConsoleUiIntent::None
             }
-            (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.composer_draft.clear();
                 ConsoleUiIntent::None
             }
-            (KeyCode::Char(ch), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+            KeyCode::Char(ch)
+                if !key.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::META,
+                ) =>
+            {
                 if !ch.is_control()
                     && self.composer_draft.chars().count() < MAX_COMPOSER_DRAFT_CHARS
                 {
@@ -629,7 +736,7 @@ impl ConsoleViewState {
     }
 
     fn handle_chats_key(&mut self, key: KeyEvent) -> ConsoleUiIntent {
-        let count = self.snapshot.as_ref().map_or(0, |s| s.chats.len());
+        let count = self.discovered_chats.len();
         match (key.code, key.modifiers) {
             (KeyCode::Char('q'), KeyModifiers::NONE) => ConsoleUiIntent::Quit,
             (KeyCode::Char('i'), KeyModifiers::NONE) => {
@@ -639,26 +746,28 @@ impl ConsoleViewState {
             (KeyCode::Char('r'), KeyModifiers::NONE) => {
                 ConsoleUiIntent::RequestSnapshot(self.build_snapshot_request(50))
             }
+            // j/k/Up/Down only move selection (read-only snapshot for live chats, never mutating `open`).
             (KeyCode::Up | KeyCode::Char('k'), KeyModifiers::NONE) if count > 0 => {
                 if self.selected_chat_index > 0 {
                     self.selected_chat_index -= 1;
-                    return self.activate_selected_chat();
+                    return self.select_highlighted_chat(false);
                 }
                 ConsoleUiIntent::None
             }
             (KeyCode::Down | KeyCode::Char('j'), KeyModifiers::NONE) if count > 0 => {
                 if self.selected_chat_index + 1 < count {
                     self.selected_chat_index += 1;
-                    return self.activate_selected_chat();
+                    return self.select_highlighted_chat(false);
                 }
                 ConsoleUiIntent::None
             }
-            (KeyCode::Enter, KeyModifiers::NONE) if count > 0 => self.activate_selected_chat(),
+            // Enter explicitly opens a saved chat or refreshes the selected live chat.
+            (KeyCode::Enter, KeyModifiers::NONE) if count > 0 => self.select_highlighted_chat(true),
             _ => ConsoleUiIntent::None,
         }
     }
 
-    fn activate_selected_chat(&mut self) -> ConsoleUiIntent {
+    fn select_highlighted_chat(&mut self, allow_open_saved: bool) -> ConsoleUiIntent {
         let Some(chat) = self.selected_chat().cloned() else {
             return ConsoleUiIntent::None;
         };
@@ -675,16 +784,21 @@ impl ConsoleViewState {
                 receipt_cursor: None,
             });
         }
-        // Saved non-live chat: ask host to open it via `open` command targeting host identity.
-        if let (Some(snap), Some(conv_id)) = (&self.snapshot, &chat.conversation_id) {
-            return ConsoleUiIntent::SubmitCommand {
-                action: "open".to_string(),
-                target: json!({
-                    "server_epoch": snap.server_epoch,
-                    "console_id": snap.console_id,
-                }),
-                payload: json!({ "conversation_id": conv_id }),
-            };
+        // Saved non-live chat: clear `selected_target` immediately so no action leaks to prior live chat.
+        self.selected_target = None;
+        self.active_reply_tail = None;
+        self.pending_reply_tail = false;
+        if allow_open_saved {
+            if let (Some(snap), Some(conv_id)) = (&self.snapshot, &chat.conversation_id) {
+                return ConsoleUiIntent::SubmitCommand {
+                    action: "open".to_string(),
+                    target: json!({
+                        "server_epoch": snap.server_epoch,
+                        "console_id": snap.console_id,
+                    }),
+                    payload: json!({ "conversation_id": conv_id }),
+                };
+            }
         }
         ConsoleUiIntent::None
     }
@@ -748,13 +862,40 @@ impl ConsoleViewState {
         let Some(snap) = &self.snapshot else {
             return 0;
         };
+        let wrap_cols = self.viewport_width.saturating_sub(3).max(12);
         let mut count = 0usize;
         for msg in &snap.messages {
-            // Header line + content lines + blank separator.
-            count += 1 + msg.content.lines().count().max(1) + 1;
+            // Header line + wrapped content lines + blank separator.
+            count += 1;
+            if msg.content.is_empty() {
+                count += 1;
+            } else {
+                for raw_line in msg.content.lines() {
+                    let clean = sanitize_display_line(raw_line);
+                    let chars = clean.chars().count().max(1);
+                    count += chars.div_ceil(wrap_cols);
+                }
+            }
+            count += 1;
         }
         count
     }
+}
+
+fn same_chat_target(a: &ConsoleTarget, b: &ConsoleTarget) -> bool {
+    a.server_epoch == b.server_epoch
+        && a.console_id == b.console_id
+        && a.session_id == b.session_id
+        && a.incarnation_id == b.incarnation_id
+}
+
+fn same_chat_row(a: &ConsoleChatSummary, b: &ConsoleChatSummary) -> bool {
+    if a.live && b.live {
+        return a.session_id.is_some()
+            && a.session_id == b.session_id
+            && a.incarnation_id == b.incarnation_id;
+    }
+    a.conversation_id.is_some() && a.conversation_id == b.conversation_id
 }
 
 fn target_from_chat_summary(chat: &ConsoleChatSummary) -> Option<ConsoleTarget> {
@@ -771,6 +912,29 @@ fn target_from_chat_summary(chat: &ConsoleChatSummary) -> Option<ConsoleTarget> 
         handle_id: None,
         round_id: None,
     })
+}
+
+fn wrap_sanitized_text(text: &str, max_chars: usize) -> Vec<String> {
+    let clean = sanitize_display_line(text);
+    if clean.is_empty() {
+        return vec![String::new()];
+    }
+    let width = max_chars.max(1);
+    let mut out = Vec::new();
+    let mut buf = String::new();
+    let mut count = 0usize;
+    for ch in clean.chars() {
+        buf.push(ch);
+        count += 1;
+        if count >= width {
+            out.push(std::mem::take(&mut buf));
+            count = 0;
+        }
+    }
+    if !buf.is_empty() {
+        out.push(buf);
+    }
+    out
 }
 
 /// Render the full Ratatui Console destination using shared ADR-385 shell chrome
@@ -813,7 +977,9 @@ pub fn render_console_view(
     };
 
     let inner_height = usize::from(transcript_area.height.saturating_sub(2)).max(1);
+    let inner_width = usize::from(transcript_area.width.saturating_sub(2)).max(16);
     state.viewport_height = inner_height;
+    state.viewport_width = inner_width;
     render_transcript(state, palette, frame, transcript_area);
     render_composer(state, palette, frame, vertical[2]);
     render_status_bar(state, palette, frame, vertical[3]);
@@ -838,7 +1004,7 @@ fn render_chats_rail(
         .border_style(Style::default().fg(border_color))
         .style(Style::default().bg(palette.panel).fg(palette.text_primary));
 
-    let Some(snap) = &state.snapshot else {
+    if state.snapshot.is_none() {
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 " Connecting...",
@@ -848,9 +1014,9 @@ fn render_chats_rail(
             area,
         );
         return;
-    };
+    }
 
-    if snap.chats.is_empty() {
+    if state.discovered_chats.is_empty() {
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 " No chats",
@@ -863,8 +1029,20 @@ fn render_chats_rail(
     }
 
     let inner_rows = usize::from(area.height.saturating_sub(2)).max(1);
-    let mut lines: Vec<Line<'_>> = Vec::with_capacity(snap.chats.len().min(inner_rows));
-    for (idx, chat) in snap.chats.iter().take(inner_rows).enumerate() {
+    let start = if state.selected_chat_index >= inner_rows {
+        state.selected_chat_index + 1 - inner_rows
+    } else {
+        0
+    };
+    let end = (start + inner_rows).min(state.discovered_chats.len());
+    let mut lines: Vec<Line<'_>> = Vec::with_capacity(end - start);
+    for (idx, chat) in state
+        .discovered_chats
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(end - start)
+    {
         let is_selected = idx == state.selected_chat_index;
         let marker = if chat.live {
             if chat.status.as_deref() == Some("streaming") {
@@ -944,6 +1122,7 @@ fn render_transcript(
         return;
     }
 
+    let wrap_cols = state.viewport_width.saturating_sub(3).max(12);
     let mut all_lines: Vec<Line<'_>> = Vec::new();
     for msg in &snap.messages {
         let (role_label, role_color) = match msg.role.as_str() {
@@ -974,10 +1153,12 @@ fn render_transcript(
             )));
         } else {
             for raw_line in msg.content.lines() {
-                all_lines.push(Line::from(Span::styled(
-                    format!("   {}", sanitize_display_line(raw_line)),
-                    Style::default().fg(palette.text_primary),
-                )));
+                for segment in wrap_sanitized_text(raw_line, wrap_cols) {
+                    all_lines.push(Line::from(Span::styled(
+                        format!("   {segment}"),
+                        Style::default().fg(palette.text_primary),
+                    )));
+                }
             }
         }
         all_lines.push(Line::from(""));
@@ -1013,14 +1194,20 @@ fn render_composer(
         palette.border
     };
     let cursor = if focused { "_" } else { "" };
+    let inner_width = usize::from(area.width.saturating_sub(2));
     let text = if state.composer_draft.is_empty() && !focused {
         " Press i or Tab to compose a message...".to_string()
     } else {
-        format!(
-            " > {}{}",
-            sanitize_display_line(&state.composer_draft),
-            cursor
-        )
+        let clean = sanitize_display_line(&state.composer_draft);
+        // Reserve 4 columns for " > " prefix and trailing cursor so typed tail stays visible.
+        let visible_cap = inner_width.saturating_sub(4).max(1);
+        let char_count = clean.chars().count();
+        let tail: String = if char_count > visible_cap {
+            clean.chars().skip(char_count - visible_cap).collect()
+        } else {
+            clean
+        };
+        format!(" > {tail}{cursor}")
     };
     let style = if state.composer_draft.is_empty() && !focused {
         Style::default().fg(palette.text_muted)
@@ -1060,7 +1247,7 @@ fn render_status_bar(
                 format!(
                     " seq={}  chats={}  [{admit}]",
                     snap.sequence,
-                    snap.chats.len()
+                    state.discovered_chats.len()
                 ),
                 Style::default().fg(palette.text_muted),
             ));

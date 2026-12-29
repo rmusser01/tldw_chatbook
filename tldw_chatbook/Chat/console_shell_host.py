@@ -55,7 +55,7 @@ class _InMemoryReceiptsDB:
     """Minimal ``AgentRunsDB`` connection/transaction adapter over ``sqlite3(':memory:')``."""
 
     def __init__(self) -> None:
-        self._conn = sqlite3.connect(":memory:")
+        self._conn = sqlite3.connect(":memory:", isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         with self.transaction(immediate=True) as conn:
             conn.execute(
@@ -98,7 +98,7 @@ class _DemoConsoleCommands(ConsoleRemoteCommands):
         host_identity: ConsoleHostIdentity,
     ) -> None:
         super().__init__(runtime, host_identity)
-        self._stream_tasks: list[asyncio.Task[None]] = []
+        self._stream_tasks: set[asyncio.Task[None]] = set()
 
     async def send(
         self,
@@ -118,22 +118,26 @@ class _DemoConsoleCommands(ConsoleRemoteCommands):
         reply = store.append_message(
             session.id, role=ConsoleMessageRole.ASSISTANT, content=""
         )
+        store.append_stream_chunk(reply.id, "Echo — ")
 
         async def _stream_reply() -> None:
-            for chunk in ("Echo — ", f"{text} ", "🌍 [ok]"):
-                await asyncio.sleep(0.02)
+            for chunk in (f"{text} ", "🌍 [ok]"):
+                await asyncio.sleep(0.05)
                 store.append_stream_chunk(reply.id, chunk)
             store.finish_stream_message(reply.id)
 
-        self._stream_tasks.append(asyncio.create_task(_stream_reply()))
+        task = asyncio.create_task(_stream_reply())
+        self._stream_tasks.add(task)
+        task.add_done_callback(self._stream_tasks.discard)
         return command_id
 
     async def aclose(self) -> None:
-        for task in self._stream_tasks:
+        pending = list(self._stream_tasks)
+        for task in pending:
             if not task.done():
                 task.cancel()
-        if self._stream_tasks:
-            await asyncio.gather(*self._stream_tasks, return_exceptions=True)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         self._stream_tasks.clear()
 
 
@@ -167,6 +171,7 @@ class DemoConsoleHost:
         self.receipts = ConsoleRemoteReceipts(
             self.commands, self._repo, host_identity
         )
+        self.runtime._remote_receipts = self.receipts
         self.seed_message_id: str | None = None
         if seed_demo:
             self.store.append_message(
@@ -238,19 +243,50 @@ class DemoConsoleHost:
                 return reply({"tail": tail})
 
             if request.message_type == "console.events.request":
+                def _serialize_batch(after_sequence: int) -> dict[str, Any]:
+                    ev_batch = self.projection.subscribe(after_sequence)
+                    return {
+                        "sequence": ev_batch.sequence,
+                        "reset_required": ev_batch.reset_required,
+                        "events": list(ev_batch.events),
+                    }
+
                 operation = data.get("operation", "read")
                 if operation == "read" and set(data) <= {"operation", "after_sequence"}:
-                    batch = self.projection.events.read(data.get("after_sequence", 0))
                     return reply(
-                        {
-                            "batch": {
-                                "sequence": batch.sequence,
-                                "reset_required": batch.reset_required,
-                                "events": list(batch.events),
-                            }
-                        }
+                        {"batch": _serialize_batch(data.get("after_sequence", 0))}
                     )
-                raise ValueError("Invalid Console subscription operation.")
+                if operation in {"register", "disconnect"} and set(data) == {
+                    "operation",
+                    "client_id",
+                }:
+                    method = (
+                        self.projection.register_client
+                        if operation == "register"
+                        else self.projection.disconnect_client
+                    )
+                    method(data["client_id"])
+                elif operation == "acknowledge" and set(data) == {
+                    "operation",
+                    "sequence",
+                }:
+                    self.projection.acknowledge_snapshot(data["sequence"])
+                elif operation == "answerable" and set(data) == {
+                    "operation",
+                    "client_id",
+                    "target",
+                    "answerable",
+                }:
+                    self.projection.set_answerable(
+                        data["client_id"],
+                        ConsoleTarget.model_validate(data["target"]),
+                        answerable=data["answerable"],
+                    )
+                else:
+                    raise ValueError("Invalid Console subscription operation.")
+                return reply(
+                    {"batch": _serialize_batch(self.projection.events.sequence)}
+                )
 
             if request.message_type == "console.ticket.request":
                 if set(data) != {"action", "target", "payload"} or not isinstance(
@@ -322,7 +358,8 @@ class DemoConsoleHost:
             raise ControlProtocolError("authority_unavailable") from error
 
     async def aclose(self) -> None:
-        self.projection.detach_reply_append_stream()
+        self.projection.close()
+        self.events.close()
         await self.commands.aclose()
         self._db.close()
 
@@ -359,39 +396,43 @@ async def _run_standalone_console_host(
         return 2
 
     await bridge.start()
-    raw_identity = bridge.client.host_identity
-    if raw_identity is None:
-        await bridge.close()
-        return 1
-    identity = ConsoleHostIdentity.model_validate(raw_identity)
-    host = DemoConsoleHost(identity, seed_demo=seed_demo)
-    host_holder["host"] = host
-
-    # Wire immediate Q6 event-on-append -> coalesced `console.changed` push via
-    # the real ServedRelayPublisher over `bridge.client`.
-    from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
-
-    publisher = ServedRelayPublisher(bridge.client, poll_interval=0.5)
-    publisher.attach(projection_source=lambda: host.projection)
-
+    host: DemoConsoleHost | None = None
+    publisher: Any | None = None
     emitter_task: asyncio.Task[None] | None = None
-    if emit_after_ms is not None and emit_after_ms >= 0 and host.seed_message_id:
-
-        async def _emit_later() -> None:
-            await asyncio.sleep(emit_after_ms / 1000.0)
-            host.store.append_stream_chunk(host.seed_message_id, "🌍 live tail!")
-            host.store.finish_stream_message(host.seed_message_id)
-
-        emitter_task = asyncio.create_task(_emit_later())
-
     try:
+        raw_identity = bridge.client.host_identity
+        if raw_identity is None:
+            return 1
+        identity = ConsoleHostIdentity.model_validate(raw_identity)
+        host = DemoConsoleHost(identity, seed_demo=seed_demo)
+        host_holder["host"] = host
+
+        # Wire immediate Q6 event-on-append -> coalesced `console.changed` push via
+        # the real ServedRelayPublisher over `bridge.client`.
+        from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
+
+        publisher = ServedRelayPublisher(bridge.client, poll_interval=0.5)
+        publisher.attach(projection_source=lambda: host.projection)
+
+        if emit_after_ms is not None and emit_after_ms >= 0 and host.seed_message_id:
+
+            async def _emit_later() -> None:
+                assert host is not None and host.seed_message_id is not None
+                await asyncio.sleep(emit_after_ms / 1000.0)
+                host.store.append_stream_chunk(host.seed_message_id, "🌍 live tail!")
+                host.store.finish_stream_message(host.seed_message_id)
+
+            emitter_task = asyncio.create_task(_emit_later())
+
         await bridge.wait_until_done()
     finally:
         if emitter_task is not None and not emitter_task.done():
             emitter_task.cancel()
             await asyncio.gather(emitter_task, return_exceptions=True)
-        await publisher.aclose()
-        await host.aclose()
+        if publisher is not None:
+            await publisher.aclose()
+        if host is not None:
+            await host.aclose()
         await bridge.close()
     return 0
 

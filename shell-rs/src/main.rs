@@ -23,7 +23,8 @@ use tldw_shell::console_protocol::{
 use tldw_shell::console_view::{render_console_view, ConsoleUiIntent, ConsoleViewState};
 use tldw_shell::contract::ShellContract;
 use tldw_shell::logs_view::{
-    encode_osc52_clipboard, render_logs_view, LogsUiIntent, LogsViewState, TransientNotice,
+    encode_osc52_clipboard, matches_binding_key, render_logs_view, LogsUiIntent, LogsViewState,
+    TransientNotice,
 };
 use tldw_shell::protocol::{ControlMessage, LogsSnapshotResponse};
 use tldw_shell::transport::ShellControlBroker;
@@ -658,7 +659,11 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
 
     // Draw the shell's first frame BEFORE spawning/waiting on Python (ADR-385 Rule 2).
     let mut state = ConsoleViewState::new();
-    let mut terminal = ratatui::init();
+    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let term_guard = TerminalGuard;
+    terminal
+        .draw(|frame| render_console_view(&mut state, contract, &palette, frame))
+        .map_err(|err| err.to_string())?;
 
     let spawn_result = {
         let mut cmd = Command::new(&host_cmd[0]);
@@ -677,16 +682,22 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
     let mut child = match spawn_result {
         Ok(c) => ChildGuard::new(c),
         Err(err) => {
-            restore_terminal_safely();
+            drop(term_guard);
             return Err(format!("failed to spawn host '{}': {err}", host_cmd[0]));
         }
     };
 
+    let quit_key = contract
+        .keybindings
+        .global
+        .iter()
+        .find(|b| b.action == "quit")
+        .map_or("ctrl+q", |b| b.key.as_str());
     let connect_deadline = Instant::now() + HOST_CONNECT_TIMEOUT;
     let mut session = None;
     let mut early_exit_code: Option<i32> = None;
     let mut connect_error: Option<String> = None;
-    let mut dirty = true;
+    let mut dirty = false;
 
     while session.is_none() {
         let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
@@ -732,6 +743,7 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
             Ok(true) => match event::read() {
                 Ok(Event::Key(key))
                     if key.code == KeyCode::Char('q')
+                        || matches_binding_key(&key, quit_key)
                         || (key.code == KeyCode::Char('c')
                             && key.modifiers.contains(KeyModifiers::CONTROL)) =>
                 {
@@ -757,7 +769,7 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
 
     let Some(session) = session else {
         drop(broker);
-        restore_terminal_safely();
+        drop(term_guard);
         let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
         let resolved_code = if term_sig != 0 {
             Some(128 + term_sig)
@@ -780,11 +792,13 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
     };
 
     if let Err(err) = session.send_health_check(HOST_RPC_TIMEOUT) {
-        restore_terminal_safely();
-        let _ = session.send_shutdown(Duration::from_secs(1));
+        drop(term_guard);
+        let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        if session.send_shutdown(Duration::from_secs(1)).is_err() {
+            child.signal_graceful(term_sig == 0);
+        }
         drop(session);
         let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
-        let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
         if term_sig != 0 {
             return Ok(128 + term_sig);
         }
@@ -802,20 +816,28 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
             state.apply_snapshot(snap);
             // If discovery found a live chat, immediately hydrate its messages.
             if state.selected_live_target().is_some() {
-                if let Ok(hydrated) = session
+                match session
                     .request_console_snapshot(&state.build_snapshot_request(50), HOST_RPC_TIMEOUT)
                 {
-                    state.apply_snapshot(hydrated);
+                    Ok(hydrated) => state.apply_snapshot(hydrated),
+                    Err(err) => {
+                        state.pending_snapshot_refresh = true;
+                        state.notice = Some(TransientNotice::error(format!(
+                            "Initial chat hydration failed: {err}"
+                        )));
+                    }
                 }
             }
             dirty = true;
         }
         Err(err) => {
-            restore_terminal_safely();
-            let _ = session.send_shutdown(Duration::from_secs(1));
+            drop(term_guard);
+            let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+            if session.send_shutdown(Duration::from_secs(1)).is_err() {
+                child.signal_graceful(term_sig == 0);
+            }
             drop(session);
             let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
-            let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
             if term_sig != 0 {
                 return Ok(128 + term_sig);
             }
@@ -845,23 +867,8 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
             }
 
             if now >= next_reconcile_attempt {
-                if let Some(tail_req) = state.next_reply_tail_request() {
-                    match session.request_console_reply_tail(&tail_req, HOST_RPC_TIMEOUT) {
-                        Ok(tail) => {
-                            state.apply_reply_tail(tail);
-                            dirty = true;
-                        }
-                        Err(err) => {
-                            state.pending_reply_tail = false;
-                            state.pending_snapshot_refresh = true;
-                            next_reconcile_attempt = now + RECONCILE_ERROR_BACKOFF;
-                            state.notice = Some(TransientNotice::error(format!(
-                                "Reply tail refresh failed: {err}"
-                            )));
-                            dirty = true;
-                        }
-                    }
-                } else if state.pending_snapshot_refresh {
+                // Prioritize full snapshot recovery/reset before incremental reply-tail reads.
+                if state.pending_snapshot_refresh {
                     let snap_req = state.build_snapshot_request(50);
                     match session.request_console_snapshot(&snap_req, HOST_RPC_TIMEOUT) {
                         Ok(snap) => {
@@ -869,9 +876,24 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
                             dirty = true;
                         }
                         Err(err) => {
-                            next_reconcile_attempt = now + RECONCILE_ERROR_BACKOFF;
+                            next_reconcile_attempt = Instant::now() + RECONCILE_ERROR_BACKOFF;
                             state.notice = Some(TransientNotice::error(format!(
                                 "Console snapshot failed: {err}"
+                            )));
+                            dirty = true;
+                        }
+                    }
+                } else if let Some(tail_req) = state.next_reply_tail_request() {
+                    match session.request_console_reply_tail(&tail_req, HOST_RPC_TIMEOUT) {
+                        Ok(tail) => {
+                            state.apply_reply_tail(tail);
+                            dirty = true;
+                        }
+                        Err(err) => {
+                            state.clear_reply_tail_for_snapshot_recovery();
+                            next_reconcile_attempt = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                            state.notice = Some(TransientNotice::error(format!(
+                                "Reply tail refresh failed: {err}"
                             )));
                             dirty = true;
                         }
@@ -890,7 +912,16 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
                 dirty = false;
             }
 
-            let poll_ready = match event::poll(Duration::from_millis(25)) {
+            // Avoid artificial sleep between Q6 multi-chunk tails or immediate snapshot resets.
+            let poll_budget = if (state.pending_snapshot_refresh
+                || state.next_reply_tail_request().is_some())
+                && Instant::now() >= next_reconcile_attempt
+            {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(25)
+            };
+            let poll_ready = match event::poll(poll_budget) {
                 Ok(ready) => ready,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                 Err(err) => return Err(err.to_string()),
@@ -923,6 +954,7 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
                                 {
                                     Ok(tail) => state.apply_reply_tail(tail),
                                     Err(err) => {
+                                        state.clear_reply_tail_for_snapshot_recovery();
                                         state.notice = Some(TransientNotice::error(format!(
                                             "Reply tail failed: {err}"
                                         )));
@@ -941,6 +973,7 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
                                 );
                                 match session.request_console_ticket(&tkt_req, HOST_RPC_TIMEOUT) {
                                     Ok(ticket) => {
+                                        let cmd_id = ticket.command_id.clone();
                                         let cmd_req = ConsoleCommandRequest {
                                             ticket: ticket.token,
                                             payload,
@@ -949,6 +982,27 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
                                             .send_console_command(&cmd_req, HOST_RPC_TIMEOUT)
                                         {
                                             Ok(receipt) => state.apply_receipt(receipt),
+                                            Err(err) if err.code == "request_timeout" => {
+                                                // Reconcile durable receipt instead of blindly replaying (ADR-385 Rule 4).
+                                                match session.request_console_receipt(
+                                                    &cmd_id,
+                                                    HOST_RPC_TIMEOUT,
+                                                ) {
+                                                    Ok(Some(receipt)) => {
+                                                        state.apply_receipt(receipt)
+                                                    }
+                                                    Ok(None) => {
+                                                        state.notice = Some(TransientNotice::error(
+                                                            format!("Command '{action}' timed out (not recorded)"),
+                                                        ));
+                                                    }
+                                                    Err(rcpt_err) => {
+                                                        state.notice = Some(TransientNotice::error(
+                                                            format!("Command '{action}' timed out; receipt check failed: {rcpt_err}"),
+                                                        ));
+                                                    }
+                                                }
+                                            }
                                             Err(err) => {
                                                 state.notice = Some(TransientNotice::error(
                                                     format!("Command '{action}' failed: {err}"),
@@ -978,12 +1032,14 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
         }
         Ok(())
     })();
-    restore_terminal_safely();
+    drop(term_guard);
 
-    let _ = session.send_shutdown(Duration::from_secs(2));
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if session.send_shutdown(Duration::from_secs(2)).is_err() {
+        child.signal_graceful(term_sig == 0);
+    }
     drop(session);
     let exit_code = child.wait_graceful(HOST_SHUTDOWN_GRACE)?;
-    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
     if term_sig != 0 {
         return Ok(128 + term_sig);
     }

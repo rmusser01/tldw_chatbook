@@ -417,7 +417,8 @@ pub struct ShellControlSession {
     coalesced_logs_changed: Arc<Mutex<Option<LogsChangedEvent>>>,
     coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>>,
     closed: Arc<AtomicBool>,
-    notify_rx: Receiver<()>,
+    logs_notify_rx: Receiver<()>,
+    console_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
 
@@ -444,7 +445,8 @@ impl ShellControlSession {
         let coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>> =
             Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
-        let (notify_tx, notify_rx) = mpsc::channel::<()>();
+        let (logs_notify_tx, logs_notify_rx) = mpsc::channel::<()>();
+        let (console_notify_tx, console_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
         let cancelled_bg = Arc::clone(&cancelled_ids);
@@ -463,7 +465,7 @@ impl ShellControlSession {
                                         // Latest-wins coalescing: overflow is never a fault (ADR-385 Rule 4).
                                         *slot = Some(evt);
                                     }
-                                    let _ = notify_tx.send(());
+                                    let _ = logs_notify_tx.send(());
                                 }
                                 Err(err) => break err,
                             }
@@ -490,7 +492,7 @@ impl ShellControlSession {
                                         };
                                         *slot = Some(merged);
                                     }
-                                    let _ = notify_tx.send(());
+                                    let _ = console_notify_tx.send(());
                                 }
                                 Err(err) => break err,
                             }
@@ -570,7 +572,8 @@ impl ShellControlSession {
                     let _ = tx.send(Err(close_err.clone()));
                 }
             }
-            let _ = notify_tx.send(());
+            let _ = logs_notify_tx.send(());
+            let _ = console_notify_tx.send(());
         });
 
         Ok(Self {
@@ -582,7 +585,8 @@ impl ShellControlSession {
             coalesced_logs_changed,
             coalesced_console_changed,
             closed,
-            notify_rx,
+            logs_notify_rx,
+            console_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
     }
@@ -612,7 +616,7 @@ impl ShellControlSession {
 
     /// Take the latest coalesced `logs.changed` event, if any arrived since last check.
     pub fn take_logs_changed(&self) -> Option<LogsChangedEvent> {
-        while self.notify_rx.try_recv().is_ok() {}
+        while self.logs_notify_rx.try_recv().is_ok() {}
         self.coalesced_logs_changed
             .lock()
             .ok()
@@ -624,13 +628,24 @@ impl ShellControlSession {
         if let Some(evt) = self.take_logs_changed() {
             return Some(evt);
         }
-        let _ = self.notify_rx.recv_timeout(timeout);
-        self.take_logs_changed()
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_logs_changed();
+            }
+            if self.logs_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_logs_changed();
+            }
+            if let Some(evt) = self.take_logs_changed() {
+                return Some(evt);
+            }
+        }
     }
 
     /// Take the latest coalesced `console.changed` event, if any arrived since last check.
     pub fn take_console_changed(&self) -> Option<ConsoleChangedEvent> {
-        while self.notify_rx.try_recv().is_ok() {}
+        while self.console_notify_rx.try_recv().is_ok() {}
         self.coalesced_console_changed
             .lock()
             .ok()
@@ -642,13 +657,13 @@ impl ShellControlSession {
         if let Some(evt) = self.take_console_changed() {
             return Some(evt);
         }
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout)?;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() || self.is_closed() {
                 return self.take_console_changed();
             }
-            if self.notify_rx.recv_timeout(remaining).is_err() {
+            if self.console_notify_rx.recv_timeout(remaining).is_err() {
                 return self.take_console_changed();
             }
             if let Some(evt) = self.take_console_changed() {
@@ -719,6 +734,15 @@ impl ShellControlSession {
         let req_id = self.next_request_id("console-cmd");
         let msg = request.to_control_message(req_id, deadline_ms)?;
         let reply = self.send_request(msg, timeout)?;
+        if reply.message_type != "console.command.response" {
+            return Err(ProtocolError::new(
+                "out_of_order_reply",
+                format!(
+                    "expected console.command.response, got {}",
+                    reply.message_type
+                ),
+            ));
+        }
         ConsoleReceipt::from_control_message(&reply)?.ok_or_else(|| {
             ProtocolError::new(
                 "invalid_payload_field",
@@ -740,6 +764,15 @@ impl ShellControlSession {
         };
         let msg = req.to_control_message(req_id, deadline_ms)?;
         let reply = self.send_request(msg, timeout)?;
+        if reply.message_type != "console.receipt.response" {
+            return Err(ProtocolError::new(
+                "out_of_order_reply",
+                format!(
+                    "expected console.receipt.response, got {}",
+                    reply.message_type
+                ),
+            ));
+        }
         ConsoleReceipt::from_control_message(&reply)
     }
 

@@ -1,15 +1,17 @@
 //! Cross-language Rust parent <-> Python Console host loopback test (ADR-385 Rule 5 Step 3).
 //!
-//! Spawns the REAL Textual-free `tldw_chatbook.Chat.console_shell_host` Python
+//! Spawns the REAL standalone `tldw_chatbook.Chat.console_shell_host` Python
 //! child under `ShellControlBroker` over loopback TCP (protocol v3 + `host_identity`)
 //! and verifies:
 //! 1. Auth + `health.request`
 //! 2. Discovery + targeted `console.snapshot.request`
-//! 3. Live Q6 `console.changed` push + incremental Unicode `console.reply_tail.request`
-//!    stitching into `ConsoleViewState` and rendering through Ratatui `TestBackend`
-//! 4. Ticketed `send` flow (`console.ticket.request` -> `console.command.request` ->
-//!    `console.receipt.request`) followed by live streamed echo stitching
-//! 5. Graceful `shutdown.request` -> Python child exits 0.
+//! 3. Ticketed `send` flow (`console.ticket.request` -> `console.command.request` ->
+//!    `console.receipt.request`) + stale `expected_revisions` refusal
+//! 4. Client-triggered live Q6 `console.changed` push + incremental Unicode
+//!    `console.reply_tail.request` stitching (`Echo — Ping from Rust 🌍 [ok]`) into
+//!    `ConsoleViewState` and rendering through Ratatui `TestBackend` (zero startup race)
+//! 5. `console.events.request` subscription operations (`register`, `read`, `disconnect`)
+//! 6. Graceful `shutdown.request` -> Python child exits 0.
 //!
 //! Activated when `CHATBOOK_LOOPBACK_PYTHON` points at a Python interpreter with
 //! `tldw_chatbook` importable (invoked automatically by
@@ -22,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
+use serde_json::json;
 use tldw_shell::console_protocol::{
     ConsoleCommandRequest, ConsoleEventsRequest, ConsoleSnapshotRequest,
 };
@@ -52,13 +55,7 @@ fn real_python_console_host_and_rust_broker_round_trip_q6_streaming_and_send() {
 
     let mut cmd = Command::new(&python);
     cmd.current_dir(repo_root())
-        .args([
-            "-m",
-            "tldw_chatbook.Chat.console_shell_host",
-            "--seed-demo",
-            "--emit-after-ms",
-            "150",
-        ])
+        .args(["-m", "tldw_chatbook.Chat.console_shell_host", "--seed-demo"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -107,46 +104,29 @@ fn real_python_console_host_and_rust_broker_round_trip_q6_streaming_and_send() {
     assert_eq!(hydrated.messages.len(), 2);
     view.apply_snapshot(hydrated);
 
-    // 3. Wait for live Q6 `console.changed` from `--emit-after-ms 150` and stitch reply tail.
-    //    (The initial `poll_changes()` baseline may emit an earlier `console.changed` before
-    //     the 150 ms append arrives; loop until the streamed delta lands.)
-    let tail_deadline = Instant::now() + Duration::from_secs(5);
-    let mut stitched_delta = String::new();
-    while Instant::now() < tail_deadline {
-        let evt = session
-            .wait_console_changed(Duration::from_secs(2))
-            .expect("expected live console.changed push from Python host");
-        assert!(evt.sequence >= 1);
-        view.note_changed_event(&evt);
+    // 3. Stale `expected_revisions` must be refused by the host (never accepted).
+    let (bad_target, mut bad_payload) = view
+        .build_send_command("stale check")
+        .expect("build stale send");
+    bad_payload["expected_revisions"]["settings_revision"] = json!(999);
+    let bad_tkt = session
+        .request_console_ticket(
+            &ConsoleViewState::ticket_request_for("send", bad_target, bad_payload.clone()),
+            Duration::from_secs(5),
+        )
+        .expect("issue ticket for stale revision test");
+    let bad_rcpt = session
+        .send_console_command(
+            &ConsoleCommandRequest {
+                ticket: bad_tkt.token,
+                payload: bad_payload,
+            },
+            Duration::from_secs(5),
+        )
+        .expect("stale send returns refused receipt");
+    assert_eq!(bad_rcpt.state, "refused");
 
-        if let Some(tail_req) = view.next_reply_tail_request() {
-            let tail = session
-                .request_console_reply_tail(&tail_req, Duration::from_secs(5))
-                .expect("console.reply_tail.request");
-            assert!(!tail.reset_required);
-            stitched_delta.push_str(&tail.delta);
-            view.apply_reply_tail(tail);
-            if stitched_delta == "🌍 live tail!" {
-                break;
-            }
-        }
-    }
-    assert_eq!(stitched_delta, "🌍 live tail!");
-    assert_eq!(
-        view.active_reply_tail.as_ref().unwrap().content,
-        "Initial — 🌍 live tail!"
-    );
-
-    // Render stitched transcript through Ratatui TestBackend using embedded ShellContract.
-    let contract = ShellContract::load_embedded().expect("embedded shell contract");
-    let palette = contract.resolved_palette().expect("resolved palette");
-    let backend = TestBackend::new(100, 26);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal
-        .draw(|frame| render_console_view(&mut view, &contract, &palette, frame))
-        .expect("render live console view");
-
-    // 4. Ticket -> Command -> Receipt roundtrip (`send`) + live streamed echo.
+    // 4. Valid ticket -> Command -> Receipt (`send`) triggers live UTF-8 Q6 streaming.
     let (target_val, payload_val) = view
         .build_send_command("Ping from Rust")
         .expect("build_send_command");
@@ -176,7 +156,83 @@ fn real_python_console_host_and_rust_broker_round_trip_q6_streaming_and_send() {
         .expect("durable receipt present");
     assert_eq!(queried.command_id, receipt.command_id);
 
-    // Verify `console.events.request` read batch succeeds.
+    // 5. Hydrate the newly created streaming assistant message, then stitch live Q6
+    //    `console.changed` + `console.reply_tail.request` deltas to completion (zero startup race).
+    let post_send = session
+        .request_console_snapshot(&view.build_snapshot_request(50), Duration::from_secs(5))
+        .expect("post-send snapshot");
+    let reply_msg_id = post_send
+        .messages
+        .last()
+        .expect("assistant reply message present")
+        .message_id
+        .clone();
+    let reply_target = view.selected_live_target().expect("live target");
+    view.apply_snapshot(post_send);
+
+    // Explicitly exercise `console.reply_tail.request` from offset 0 across multiple chunks
+    // (max_chars=12) until the full UTF-8 echo completes.
+    let echo_deadline = Instant::now() + Duration::from_secs(5);
+    let mut tail_calls = 0usize;
+    let mut last_prefix_sha: Option<String> = None;
+    let mut stitched = String::new();
+    while Instant::now() < echo_deadline {
+        let tail_req = tldw_shell::console_protocol::ConsoleReplyTailRequest {
+            target: reply_target.clone(),
+            message_id: reply_msg_id.clone(),
+            after_offset: Some(stitched.chars().count() as u64),
+            max_chars: Some(12),
+            expected_prefix_sha256: last_prefix_sha.clone(),
+        };
+        let tail = session
+            .request_console_reply_tail(&tail_req, Duration::from_secs(5))
+            .expect("console.reply_tail.request");
+        assert!(!tail.reset_required);
+        tail_calls += 1;
+        stitched.push_str(&tail.delta);
+        last_prefix_sha = Some(tail.prefix_sha256.clone());
+        let done = stitched == "Echo — Ping from Rust 🌍 [ok]" && tail.status != "streaming";
+        view.apply_reply_tail(tail);
+        if done {
+            break;
+        }
+        if let Some(evt) = session.wait_console_changed(Duration::from_millis(200)) {
+            view.note_changed_event(&evt);
+        }
+    }
+    assert!(
+        tail_calls >= 2,
+        "expected multi-chunk Q6 reply_tail stitching (got {tail_calls})"
+    );
+    assert_eq!(stitched, "Echo — Ping from Rust 🌍 [ok]");
+    assert_eq!(
+        view.active_reply_tail.as_ref().unwrap().content,
+        "Echo — Ping from Rust 🌍 [ok]"
+    );
+
+    // Render stitched transcript through Ratatui TestBackend using embedded ShellContract.
+    let contract = ShellContract::load_embedded().expect("embedded shell contract");
+    let palette = contract.resolved_palette().expect("resolved palette");
+    let backend = TestBackend::new(100, 26);
+    let mut terminal = Terminal::new(backend).expect("test terminal");
+    terminal
+        .draw(|frame| render_console_view(&mut view, &contract, &palette, frame))
+        .expect("render live console view");
+
+    // 6. Verify `console.events.request` subscription operations (register -> read -> disconnect).
+    let _reg = session
+        .request_console_events(
+            &ConsoleEventsRequest {
+                operation: "register".to_string(),
+                after_sequence: None,
+                client_id: Some("rust-shell-client-1".to_string()),
+                sequence: None,
+                target: None,
+                answerable: None,
+            },
+            Duration::from_secs(5),
+        )
+        .expect("console.events register");
     let batch = session
         .request_console_events(
             &ConsoleEventsRequest {
@@ -189,32 +245,23 @@ fn real_python_console_host_and_rust_broker_round_trip_q6_streaming_and_send() {
             },
             Duration::from_secs(5),
         )
-        .expect("console.events.request");
+        .expect("console.events read");
     assert!(batch.sequence >= 1);
+    let _disc = session
+        .request_console_events(
+            &ConsoleEventsRequest {
+                operation: "disconnect".to_string(),
+                after_sequence: None,
+                client_id: Some("rust-shell-client-1".to_string()),
+                sequence: None,
+                target: None,
+                answerable: None,
+            },
+            Duration::from_secs(5),
+        )
+        .expect("console.events disconnect");
 
-    // Wait for the streamed echo to finish and verify snapshot contains final text.
-    let echo_deadline = Instant::now() + Duration::from_secs(5);
-    let mut saw_echo = false;
-    while Instant::now() < echo_deadline {
-        let _ = session.wait_console_changed(Duration::from_millis(100));
-        let snap = session
-            .request_console_snapshot(&view.build_snapshot_request(50), Duration::from_secs(5))
-            .expect("poll echo snapshot");
-        if snap
-            .messages
-            .iter()
-            .any(|m| m.content.contains("Echo — Ping from Rust 🌍 [ok]") && m.complete)
-        {
-            saw_echo = true;
-            break;
-        }
-    }
-    assert!(
-        saw_echo,
-        "did not observe completed streamed echo from Python Console host"
-    );
-
-    // 5. Graceful shutdown -> Python child exits 0.
+    // 7. Graceful shutdown -> Python child exits 0.
     let shutdown_status = session
         .send_shutdown(Duration::from_secs(5))
         .expect("shutdown.request");

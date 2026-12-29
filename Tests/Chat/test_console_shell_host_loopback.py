@@ -17,24 +17,39 @@ SHELL_RS_DIR = REPO_ROOT / "shell-rs"
 @pytest.mark.unit
 def test_console_shell_host_runs_without_textual_app_and_touches_zero_profile_files(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """ADR-385 Step 3: DemoConsoleHost runs with no Textual App and zero profile file I/O."""
+    import asyncio
+
+    from tldw_chatbook.Canvas.control_protocol import CONTROL_PROTOCOL_VERSION, ControlMessage
     from tldw_chatbook.Chat.console_remote_models import ConsoleHostIdentity
     from tldw_chatbook.Chat.console_shell_host import DemoConsoleHost
 
     probe_dir = tmp_path / "host_probe"
     probe_dir.mkdir()
+    for var in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TLDW_DATA_DIR"):
+        monkeypatch.setenv(var, str(probe_dir))
+    monkeypatch.chdir(probe_dir)
+
     identity = ConsoleHostIdentity(server_epoch="epoch-unit-1", console_id="console-unit-1")
     host = DemoConsoleHost(identity, seed_demo=True)
     try:
-        snap = host.projection.snapshot(None)
+        snap_req = ControlMessage(
+            CONTROL_PROTOCOL_VERSION,
+            "console.snapshot.request",
+            "req-snap-1",
+            1_900_000_000_000,
+            {"request": {}},
+        )
+        snap_resp = asyncio.run(host.handle_control_message(snap_req))
+        snap = snap_resp.payload["snapshot"]
         assert len(snap["chats"]) == 1
         assert snap["chats"][0]["live"] is True
         assert host.seed_message_id is not None
+        assert host.runtime._remote_receipts is host.receipts
         assert list(probe_dir.iterdir()) == []
     finally:
-        import asyncio
-
         asyncio.run(host.aclose())
 
 

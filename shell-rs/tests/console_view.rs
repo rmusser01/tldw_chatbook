@@ -12,6 +12,7 @@ use tldw_shell::console_protocol::{
 };
 use tldw_shell::console_view::{
     render_console_view, ConsoleFocusPane, ConsoleUiIntent, ConsoleViewState,
+    MAX_COMPOSER_DRAFT_CHARS,
 };
 use tldw_shell::contract::ShellContract;
 use tldw_shell::protocol::ControlMessage;
@@ -71,10 +72,9 @@ fn console_view_renders_fixture_snapshot_and_strips_escape_sequences() {
 }
 
 #[test]
-fn console_view_stitches_unicode_q6_reply_tail_and_recovers_on_prefix_reset() {
+fn console_view_stitches_unicode_q6_reply_tail_recovers_on_reset_and_surfaces_midstream_events() {
     let snap_msg = load_fixture_msg("console_snapshot_response.json");
     let mut snap = ConsoleSnapshot::from_control_message(&snap_msg).expect("snapshot");
-    // Simulate initial partial stream prefix ("Hello — " = 8 Unicode scalars / 10 UTF-8 bytes).
     if let Some(latest) = snap.latest_message.as_mut() {
         latest.content = "Hello — ".to_string();
         latest.total_chars = 8;
@@ -116,16 +116,51 @@ fn console_view_stitches_unicode_q6_reply_tail_and_recovers_on_prefix_reset() {
         "Hello — 🌍, world!"
     );
 
-    // Next `console.changed` while streaming triggers incremental tail (not full snapshot).
-    let changed = ConsoleChangedEvent {
-        sequence: 5,
-        reset_required: None,
-    };
-    assert!(state.note_changed_event(&changed));
-    assert!(state.pending_reply_tail);
-    assert!(!state.pending_snapshot_refresh);
+    // Mid-stream non-text event (e.g. approval raised while reply still streaming):
+    // empty-delta tail with bumped sequence MUST schedule full snapshot refresh (Carbon C2).
+    let mut non_text_tail = tail.clone();
+    non_text_tail.offset = 17;
+    non_text_tail.delta = String::new();
+    non_text_tail.has_more = false;
+    non_text_tail.sequence = 5;
+    state.apply_reply_tail(non_text_tail);
+    assert!(
+        state.pending_snapshot_refresh,
+        "non-text sequence bump while streaming must schedule snapshot reconciliation"
+    );
 
-    // A `reset_required=true` reply tail cleanly replaces from offset 0.
+    // Stale tail sequence without reset_required is ignored.
+    let mut stale_tail = tail.clone();
+    stale_tail.sequence = 2;
+    stale_tail.offset = 0;
+    stale_tail.delta = "stale".to_string();
+    stale_tail.total_chars = 5;
+    stale_tail.has_more = false;
+    state.apply_reply_tail(stale_tail);
+    assert_eq!(
+        state.active_reply_tail.as_ref().unwrap().content,
+        "Hello — 🌍, world!"
+    );
+
+    // Cross-session tail is ignored and never corrupts current chat's messages.
+    let mut foreign_tail = tail.clone();
+    foreign_tail.session_id = "sess-other".to_string();
+    foreign_tail.message_id = "msg-other".to_string();
+    foreign_tail.sequence = 99;
+    let msg_count_before = state.snapshot.as_ref().unwrap().messages.len();
+    state.apply_reply_tail(foreign_tail);
+    assert_eq!(
+        state.snapshot.as_ref().unwrap().messages.len(),
+        msg_count_before
+    );
+
+    // clear_reply_tail_for_snapshot_recovery breaks any has_more livelock (Carbon C1).
+    state.active_reply_tail.as_mut().unwrap().has_more = true;
+    state.clear_reply_tail_for_snapshot_recovery();
+    assert!(state.next_reply_tail_request().is_none());
+    assert!(state.pending_snapshot_refresh);
+
+    // Re-seed and verify `reset_required=true` reply tail cleanly replaces from offset 0.
     let reset_msg = load_fixture_msg("console_reply_tail_reset_response.json");
     let reset_tail = ConsoleReplyTail::from_control_message(&reset_msg).expect("reset tail");
     state.apply_reply_tail(reset_tail);
@@ -146,7 +181,7 @@ fn console_view_stitches_unicode_q6_reply_tail_and_recovers_on_prefix_reset() {
 }
 
 #[test]
-fn console_view_composer_emits_send_command_with_expected_revisions_and_applies_receipt() {
+fn console_view_composer_preserves_draft_until_receipt_accepted_and_enforces_64k_budget() {
     let contract = ShellContract::load_embedded().expect("embedded contract");
     let snap_msg = load_fixture_msg("console_snapshot_response.json");
     let snap = ConsoleSnapshot::from_control_message(&snap_msg).expect("snapshot");
@@ -179,22 +214,44 @@ fn console_view_composer_emits_send_command_with_expected_revisions_and_applies_
         }
         other => panic!("expected SubmitCommand, got {other:?}"),
     }
-    assert!(state.composer_draft.is_empty());
+    // Draft is preserved until the host confirms receipt (never wiped on pre-acceptance refusal).
+    assert_eq!(state.composer_draft, "Hello Q6");
 
     let rcpt_msg = load_fixture_msg("console_command_response.json");
-    let receipt = ConsoleReceipt::from_control_message(&rcpt_msg)
+    let mut refused_rcpt = ConsoleReceipt::from_control_message(&rcpt_msg)
         .expect("parse receipt")
         .expect("non-null receipt");
-    state.apply_receipt(receipt);
+    refused_rcpt.state = "refused".to_string();
+    state.apply_receipt(refused_rcpt);
+    assert_eq!(
+        state.composer_draft, "Hello Q6",
+        "refused send must preserve composer draft"
+    );
+
+    let accepted_rcpt = ConsoleReceipt::from_control_message(&rcpt_msg)
+        .expect("parse receipt")
+        .expect("non-null receipt");
+    state.apply_receipt(accepted_rcpt);
+    assert!(
+        state.composer_draft.is_empty(),
+        "accepted send clears composer draft"
+    );
     assert!(state.pending_snapshot_refresh);
     assert!(state
         .notice
         .as_ref()
         .is_some_and(|n| !n.is_error && n.text.contains("send accepted")));
+
+    // Non-ASCII draft at MAX_COMPOSER_DRAFT_CHARS stays within the 64 KiB JSON budget,
+    // while an oversized raw string fails build_send_command cleanly.
+    let at_cap: String = "🌍".repeat(MAX_COMPOSER_DRAFT_CHARS);
+    assert!(state.build_send_command(&at_cap).is_ok());
+    let over_budget: String = "🌍".repeat(12_000);
+    assert!(state.build_send_command(&over_budget).is_err());
 }
 
 #[test]
-fn console_view_handles_discovery_saved_chat_open_and_narrow_width_render() {
+fn console_view_retains_discovery_chats_across_targeted_snapshots_and_opens_saved_only_on_enter() {
     let contract = ShellContract::load_embedded().expect("embedded contract");
     let palette = contract.resolved_palette().expect("resolved palette");
     let disc_msg = load_fixture_msg("console_snapshot_discovery_response.json");
@@ -202,15 +259,40 @@ fn console_view_handles_discovery_saved_chat_open_and_narrow_width_render() {
 
     let mut state = ConsoleViewState::new();
     state.apply_snapshot(disc);
+    assert_eq!(state.discovered_chats.len(), 2);
     assert_eq!(state.selected_chat_index, 0);
 
-    // Tab moves focus Composer -> Chats; 'j' selects saved non-live chat and emits `open`.
+    // Applying a targeted 1-chat snapshot must NOT wipe the saved chat from discovered_chats.
+    let targeted_msg = load_fixture_msg("console_snapshot_response.json");
+    let targeted = ConsoleSnapshot::from_control_message(&targeted_msg).expect("targeted snapshot");
+    assert_eq!(targeted.chats.len(), 1);
+    state.apply_snapshot(targeted);
+    assert_eq!(
+        state.discovered_chats.len(),
+        2,
+        "targeted snapshot must preserve full discovered chat catalog"
+    );
+
+    // Tab moves focus Composer -> Chats; 'j' selects saved non-live chat WITHOUT mutating `open`.
     state.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &contract);
     assert_eq!(state.focus, ConsoleFocusPane::Chats);
-    let open_intent = state.handle_key_event(
+    let move_intent = state.handle_key_event(
         KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
         &contract,
     );
+    assert_eq!(
+        move_intent,
+        ConsoleUiIntent::None,
+        "j/k scrolling over saved chats must not fire mutating open"
+    );
+    assert!(
+        state.selected_live_target().is_none(),
+        "saved chat selection must clear selected_live_target"
+    );
+
+    // Explicit Enter emits `open` targeting host identity.
+    let open_intent =
+        state.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
     match open_intent {
         ConsoleUiIntent::SubmitCommand {
             action,
@@ -221,7 +303,7 @@ fn console_view_handles_discovery_saved_chat_open_and_narrow_width_render() {
             assert_eq!(target["server_epoch"], "epoch-fixture-1");
             assert_eq!(payload["conversation_id"], "conv-saved-1");
         }
-        other => panic!("expected open SubmitCommand, got {other:?}"),
+        other => panic!("expected open SubmitCommand on Enter, got {other:?}"),
     }
 
     // Narrow 60-col render hides chat rail cleanly without panicking.
