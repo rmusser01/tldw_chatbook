@@ -46,7 +46,6 @@ from tldw_chatbook import app as app_module
 from tldw_chatbook.Constants import TAB_CHAT, TAB_HOME
 from tldw_chatbook.UI.Navigation import screen_registry
 from tldw_chatbook.UI.Navigation.screen_registry import (
-    ScreenRoute,
     resolve_screen_route,
     resolve_screen_target,
 )

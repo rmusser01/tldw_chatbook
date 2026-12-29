@@ -262,36 +262,40 @@ class CanvasSessionPromotionContribution(ConsoleExactNativeIdTransactionContribu
     def revision_count(self) -> int:
         return self.turn.revision_count
 
-    def moved_origin(
-        self, message_id: str, parent_id: str | None
+    def moved_origins(
+        self, remap: Mapping[str, str]
     ) -> CanvasSessionPromotionContribution:
-        """Return the write with one message's revisions given to another.
+        """Return the write with unsaved live messages' revisions given to saved ancestors.
 
-        Save & Send saves the chat before its unsent question, which can own a
-        rename made while the send was paused. The rename is saved under the
-        message above the question instead.
-
-        Args:
-            message_id: Native id of the question that is not saved yet.
-            parent_id: Native id of the message above it.
-
-        Returns:
-            This contribution, holding the same promotion lease.
+        Save & Send or Save may leave out unsent questions (excluded, refused,
+        or pending echoes and their SYSTEM notes) that currently own a Canvas
+        rename or edit; those revisions are re-anchored to the nearest saved
+        ancestor while revisions of deleted messages stay dropped.
         """
-        if parent_id is None:
+        if not remap:
             return self
         revisions = tuple(
             replace(
                 row,
                 info=replace(
-                    row.info, origin=replace(row.info.origin, message_id=parent_id)
+                    row.info,
+                    origin=replace(
+                        row.info.origin,
+                        message_id=remap[row.info.origin.message_id],
+                    ),
                 ),
             )
-            if row.info.origin.message_id == message_id
+            if row.info.origin.message_id in remap
             else row
             for row in self.turn.revisions
         )
         return replace(self, turn=replace(self.turn, revisions=revisions))
+
+    def moved_origin(
+        self, message_id: str, parent_id: str | None
+    ) -> CanvasSessionPromotionContribution:
+        """Return the write with one message's revisions given to another."""
+        return self if parent_id is None else self.moved_origins({message_id: parent_id})
 
     def saved_sequences(self, live_ids: Collection[str]) -> dict[str, int]:
         """Return the number each kept revision is saved under, by its id.

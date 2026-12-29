@@ -693,5 +693,6 @@ __all__ = [
     "ConsoleBoundedSection",
     "LOCAL_SCROLL_HINT",
     "MAX_SECTION_CONTENT_LINES",
+    "OwnScreenRefresh",
     "layout_follows_refresh",
 ]

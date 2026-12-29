@@ -341,3 +341,42 @@ def test_save_and_send_keeps_a_rename_made_while_the_send_was_paused(chat):
         (page.revision_id, None, 1, origin),
         (renamed.revision_id, page.revision_id, 2, origin),
     ]
+
+
+def test_save_keeps_canvas_rename_anchored_under_refused_or_pending_echo(chat):
+    """Canvas edits under unsaved refused/pending echoes re-anchor to saved ancestors."""
+    chat.say(USER, "one")
+    reply, page = chat.canvas_reply("page")
+    refused = chat.store.append_message(
+        chat.session_id, role=USER, content="refused", status="failed"
+    )
+    pending = chat.store.append_message(
+        chat.session_id, role=USER, content="pending", awaits_acceptance=True
+    )
+    renamed_on_refused = chat.canvas.interactive_rename_canvas(
+        chat.scope(),
+        origin_message_id=refused.id,
+        canvas_id=page.canvas_id,
+        expected_parent_revision_id=page.revision_id,
+        title="Renamed on refused",
+        temporary=True,
+    ).revision
+    renamed_on_pending = chat.canvas.interactive_rename_canvas(
+        chat.scope(),
+        origin_message_id=pending.id,
+        canvas_id=page.canvas_id,
+        expected_parent_revision_id=renamed_on_refused.revision_id,
+        title="Renamed on pending",
+        temporary=True,
+    ).revision
+
+    chat.save()
+
+    origin = chat.saved_id(reply)
+    assert chat.saved_id(refused) is None
+    assert chat.saved_id(pending) is None
+    assert chat.saved_revisions() == [
+        (page.revision_id, None, 1, origin),
+        (renamed_on_refused.revision_id, page.revision_id, 2, origin),
+        (renamed_on_pending.revision_id, renamed_on_refused.revision_id, 3, origin),
+    ]

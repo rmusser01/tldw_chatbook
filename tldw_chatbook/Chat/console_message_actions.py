@@ -54,6 +54,11 @@ def is_pending_echo(message: ConsoleChatMessage) -> bool:
     return message.awaits_acceptance and message.persisted_message_id is None
 
 
+def is_unsent_echo(message: ConsoleChatMessage) -> bool:
+    """Whether ``message`` is a USER echo that was never sent (refused or pending)."""
+    return is_refused_echo(message) or is_pending_echo(message)
+
+
 def turn_user(rows: Sequence[ConsoleChatMessage]) -> ConsoleChatMessage | None:
     """Return the question a reply placed after ``rows`` belongs to.
 
@@ -61,14 +66,14 @@ def turn_user(rows: Sequence[ConsoleChatMessage]) -> ConsoleChatMessage | None:
         rows: The active-path rows above the reply, oldest first.
 
     Returns:
-        The nearest USER row that was sent, or ``None``. A refused echo was
-        never saved or sent, so it owns no reply (TASK-52063).
+        The nearest USER row that was sent, or ``None``. A refused or pending
+        echo was never saved or sent, so it owns no reply (TASK-52063, TASK-55873).
     """
     return next(
         (
             row
             for row in reversed(rows)
-            if row.role is ConsoleMessageRole.USER and not is_refused_echo(row)
+            if row.role is ConsoleMessageRole.USER and not is_unsent_echo(row)
         ),
         None,
     )
@@ -106,12 +111,20 @@ def left_out_notice(store: ConsoleChatStore, session_id: str) -> str:
     if session is None or session.ephemeral:
         return ""
     messages = store.all_messages_for_session(session_id)
-    if any(map(is_refused_echo, messages)):
+    has_refused = any(map(is_refused_echo, messages))
+    has_pending = any(map(is_pending_echo, messages))
+    if has_refused and has_pending:
+        return (
+            "Chat saved, without the messages that were not sent (lost when you "
+            "close the chat) or the message that is not sent yet (saved once its "
+            "send is accepted)."
+        )
+    if has_refused:
         return (
             "Chat saved, without the messages that were not sent. "
             "Those are lost when you close the chat."
         )
-    if any(map(is_pending_echo, messages)):
+    if has_pending:
         return (
             "Chat saved, without the message that is not sent yet. "
             "It is saved once its send is accepted."

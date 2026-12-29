@@ -225,12 +225,12 @@ def continues_earlier_message(
     at the end of the chat.
     """
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-    from tldw_chatbook.Chat.console_message_actions import is_refused_echo
+    from tldw_chatbook.Chat.console_message_actions import is_unsent_echo
 
     rows = controller.store.messages_for_session(session_id)
     position = next((i for i, row in enumerate(rows) if row.id == message_id), None)
     return position is None or any(
-        row.role is not ConsoleMessageRole.SYSTEM and not is_refused_echo(row)
+        row.role is not ConsoleMessageRole.SYSTEM and not is_unsent_echo(row)
         for row in rows[position + 1 :]
     )
 
@@ -795,8 +795,10 @@ def fail_reply(store: Any, reply_id: str) -> None:
             owner = store.dispatch_recovery_for_session(session_id)
             message = store._message_or_raise(reply_id)
             if (
-                owner is None or owner.assistant_message_id != reply_id
-            ) and message.status in {"pending", "streaming"}:
+                (owner is None or owner.assistant_message_id != reply_id)
+                and not message.generation_projection_quarantined
+                and message.status in {"pending", "streaming"}
+            ):
                 store._fold_stream_buffer_without_persistence(message)
                 store._settle_thinking_envelope(message, "failed")
                 message.status = message.assistant_generation_state = "failed"

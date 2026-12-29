@@ -362,3 +362,10 @@ async def test_selecting_a_style_option_stores_the_id_not_the_label() -> None:
 
         settings = widget._get_current_voice_settings()
         assert settings["style"] == "happy"
+
+
+def test_get_voice_label_survives_malformed_markup():
+    widget = CharacterVoiceWidget()
+    widget.voice_options = [("Voice [unclosed", "v1"), ("[/bad] label", "v2")]
+    assert widget._get_voice_label("v1") == "Voice [unclosed"
+    assert widget._get_voice_label("v2") == "[/bad] label"

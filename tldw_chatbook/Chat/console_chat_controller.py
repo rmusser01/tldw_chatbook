@@ -315,7 +315,7 @@ from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
     stream_action,
     turn_user_id,
 )
-from tldw_chatbook.Chat.console_message_actions import is_refused_echo, turn_user
+from tldw_chatbook.Chat.console_message_actions import is_unsent_echo, turn_user
 from tldw_chatbook.Chat.console_trace_custom_pii import (
     redact_pii_value_for_ruleset_revision,
 )
@@ -18646,7 +18646,7 @@ class ConsoleChatController:
         from .console_turn_resend import CONTINUE_NOT_SENT_COPY, _replay_message
 
         message = self.store.get_message(message_id)
-        if is_refused_echo(message):
+        if is_unsent_echo(message):
             return ConsoleSubmitResult(False, False, CONTINUE_NOT_SENT_COPY)
         return await _replay_message(
             self,
@@ -23127,10 +23127,10 @@ class ConsoleChatController:
                 return None
             persisted_id = message.persisted_message_id
             if not persisted_id:
-                # A refused question or new assistant placeholder is in no request.
+                # An unsent question or new assistant placeholder is in no request.
                 if not (
                     message.role is ConsoleMessageRole.SYSTEM
-                    or is_refused_echo(message)
+                    or is_unsent_echo(message)
                     or message.role is ConsoleMessageRole.ASSISTANT
                     and message.status != "complete"
                 ):
@@ -27960,7 +27960,7 @@ class ConsoleChatController:
     ) -> list[dict[str, Any]]:
         collected: list[ConsoleChatMessage] = []
         for message in self.store.messages_for_session(session_id):
-            if not is_refused_echo(message):  # never sent, so in no request
+            if not is_unsent_echo(message):  # never sent, so in no request
                 collected.append(message)
             if message.id == message_id:
                 break

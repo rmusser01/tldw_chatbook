@@ -5428,7 +5428,10 @@ class TldwCli(
         def warm_up() -> None:
             self._preimport_screens((route,))
             if route.module_path in sys.modules:  # a failed import is not progress
-                self.call_later(self._complete_splash_progress)
+                try:
+                    self.call_later(self._complete_splash_progress)
+                except RuntimeError:
+                    pass
 
         thread = threading.Thread(
             target=warm_up,

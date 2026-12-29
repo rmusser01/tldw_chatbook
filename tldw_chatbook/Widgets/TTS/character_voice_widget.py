@@ -13,6 +13,7 @@ from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, Container
 from textual.content import Content
+from textual.markup import MarkupError
 from textual.widget import Widget
 from textual.widgets import (
     DataTable,
@@ -410,7 +411,10 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         for label, vid in self.voice_options:
             if vid == voice_id:
                 # The Voice lists read labels as markup.
-                return Content.from_markup(label).plain
+                try:
+                    return Content.from_markup(label).plain
+                except MarkupError:
+                    return label
 
         return voice_id
 

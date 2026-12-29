@@ -468,6 +468,8 @@ class StudyQuizzesController:
             limit=100,
             offset=0,
         )
+        if quiz_id != self._selected_quiz_id():
+            return
         self.current_quiz_questions = list(questions)
 
         if not questions:

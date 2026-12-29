@@ -19,7 +19,6 @@ import pytest
 from textual.app import ComposeResult
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
-from textual.widgets import Static
 
 from tldw_chatbook.Utils import startup_logging
 from tldw_chatbook.Widgets import splash_screen as startup_splash

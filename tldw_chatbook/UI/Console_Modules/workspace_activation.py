@@ -204,7 +204,11 @@ async def settle_superseded_activation(
     else:
         keep_superseded_activation(self, owned_runtime)
     # On another screen by now, the user is not in this Console to be kept.
-    if finalize_visible is not None and self._screen.app.screen is self._screen:
+    if (
+        finalize_visible is not None
+        and self._screen.is_attached
+        and self._screen.app.screen is self._screen
+    ):
         await finalize_visible()
 
 

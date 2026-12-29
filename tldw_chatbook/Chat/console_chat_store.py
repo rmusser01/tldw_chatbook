@@ -5073,7 +5073,7 @@ class ConsoleChatStore(
                 }
             )
 
-        from .console_message_actions import is_refused_echo, turn_user
+        from .console_message_actions import is_unsent_echo, turn_user
         selected_turn_id: str | None = None
         if selected_message_id in active_path:
             selected_index = active_path.index(selected_message_id)
@@ -5087,7 +5087,7 @@ class ConsoleChatStore(
         current_turn_id: str | None = None
         for native_id in active_path:
             message = nodes.get(native_id)
-            if message is None or is_refused_echo(message):
+            if message is None or is_unsent_echo(message):
                 continue
             if message.role is ConsoleMessageRole.USER:
                 current_turn_id = message.persisted_message_id or message.id
@@ -18815,11 +18815,6 @@ class ConsoleChatStore(
                 if self.canvas_promotion_participant is not None
                 else None
             )
-            if canvas_contribution is not None and excluded_transient_message_id:
-                canvas_contribution = canvas_contribution.moved_origin(
-                    excluded_transient_message_id,
-                    self._native_parent_by_message.get(excluded_transient_message_id),
-                )
             combined_contributions = tuple(
                 item
                 for item in (
@@ -18874,13 +18869,8 @@ class ConsoleChatStore(
     ) -> str:
         """Stage the promotable transcript and publish after commit only."""
         from .console_reasoning_store import staged_reasoning_prefill_metadata
-
         from .console_prompt_mixin_service import saved_attempt_contributions
 
-        contributions = (
-            *contributions,
-            *saved_attempt_contributions(session, self._nodes_by_session[session.id]),
-        )
         mixin_preferences = session.prompt_mixin_preferences.preferences
         if mixin_preferences is None:
             raise MixinPreferenceConflictError("mixin_preferences_unavailable")
@@ -18917,38 +18907,58 @@ class ConsoleChatStore(
             ):
                 raise RuntimeError("Only the unsent active USER leaf may be excluded.")
         from .console_message_actions import is_pending_echo, is_refused_echo
-        # A question still being checked is saved once its send is accepted. The
-        # notes under it stay unsaved: a saved one would become the reply's
-        # parent, and cut the question off after a restore.
-        pending = {message.id for message in all_messages if is_pending_echo(message)}
-        left_out = set(pending)
-        for message in all_messages:  # parents come first
-            if (
-                message.role is ConsoleMessageRole.SYSTEM
-                and self._native_parent_by_message.get(message.id) in left_out
-            ):
-                left_out.add(message.id)
         # A refused question stays on screen, unsaved: a restore loads every
         # saved row as sent (TASK-485). One refused only after its turn was
         # accepted has a recorded attempt, and is saved as in a saved chat.
         accepted = {
             batch.user_message_id for batch in session.prompt_mixin_attempts.values()
         }
+        # Unsent questions (pending or unaccepted refused) and SYSTEM notes
+        # chained under them stay unsaved so no orphan note becomes a parent.
+        pending = {message.id for message in all_messages if is_pending_echo(message)}
+        left_out = pending | {
+            m.id for m in all_messages if m.id not in accepted and is_refused_echo(m)
+        }
+        for message in all_messages:  # parents come first
+            if (
+                message.role is ConsoleMessageRole.SYSTEM
+                and self._native_parent_by_message.get(message.id) in left_out
+            ):
+                left_out.add(message.id)
         messages = tuple(
-            message
-            for message in all_messages
-            if message.id != excluded_transient_message_id
-            and (message.id in accepted or not is_refused_echo(message))
-            and message.id not in left_out
+            m
+            for m in all_messages
+            if m.id != excluded_transient_message_id and m.id not in left_out
         )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}
-        def staged_id(native_id: str | None) -> str | None:
-            """Return the staged id of a row, or of its nearest saved ancestor."""
+        contributions = (
+            *contributions,
+            *saved_attempt_contributions(session, staged_message_ids),
+        )
+
+        def saved_ancestor(native_id: str | None) -> str | None:
             while native_id is not None and native_id not in staged_message_ids:
                 native_id = self._native_parent_by_message.get(native_id)
-            return None if native_id is None else staged_message_ids[native_id]
+            return native_id
 
+        def staged_id(native_id: str | None) -> str | None:
+            """Return the staged id of a row, or of its nearest saved ancestor."""
+            ancestor = saved_ancestor(native_id)
+            return None if ancestor is None else staged_message_ids[ancestor]
+
+        # Re-anchor Canvas edits made on live-but-unsaved rows to their nearest saved ancestor.
+        move_origins = getattr(canvas_contribution, "moved_origins", None)
+        if move_origins is not None:
+            remap = {
+                m.id: anc
+                for m in all_messages
+                if m.id not in staged_message_ids and (anc := saved_ancestor(m.id))
+            }
+            if remap:
+                remapped = move_origins(remap)
+                contributions = tuple(remapped if c is canvas_contribution else c for c in contributions)
+                canvas_contribution = remapped
         # The staging store never renumbers, so it has no such method.
         saved_sequences = getattr(canvas_contribution, "saved_sequences", None)
         canvas_sequences = saved_sequences(staged_message_ids) if saved_sequences else {}

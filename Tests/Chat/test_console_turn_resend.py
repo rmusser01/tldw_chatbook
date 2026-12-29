@@ -1800,3 +1800,51 @@ async def test_resend_is_refused_by_a_stop_that_lands_after_its_gate(
     assert not result.accepted
     assert result.visible_copy.startswith("Emergency stop is active")
     assert len(console.gateway.seen) == calls, "the resend reached the provider"
+
+
+def test_turn_user_and_left_out_notice_handle_pending_and_refused_echoes(
+    tmp_path, databases
+):
+    from tldw_chatbook.Chat.console_message_actions import (
+        is_unsent_echo,
+        left_out_notice,
+        turn_user,
+    )
+
+    sent = ConsoleChatMessage(
+        id="u-sent",
+        role=USER,
+        content="sent",
+        status="complete",
+        persisted_message_id="p-sent",
+    )
+    refused = ConsoleChatMessage(
+        id="u-refused",
+        role=USER,
+        content="refused",
+        status="failed",
+        persisted_message_id=None,
+    )
+    pending = ConsoleChatMessage(
+        id="u-pending",
+        role=USER,
+        content="pending",
+        status="complete",
+        persisted_message_id=None,
+        awaits_acceptance=True,
+    )
+    assert is_unsent_echo(refused) is True
+    assert is_unsent_echo(pending) is True
+    assert is_unsent_echo(sent) is False
+    assert turn_user([sent, refused, pending]) is sent
+
+    console = _console(tmp_path, databases, "ok")
+    console.store.append_message(
+        console.session_id, role=USER, content="refused", status="failed"
+    )
+    console.store.append_message(
+        console.session_id, role=USER, content="pending", awaits_acceptance=True
+    )
+    notice = left_out_notice(console.store, console.session_id)
+    assert "lost when you close the chat" in notice
+    assert "saved once its send is accepted" in notice

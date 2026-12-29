@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-from tldw_chatbook.Chat.console_message_actions import is_refused_echo
+from tldw_chatbook.Chat.console_message_actions import is_unsent_echo
 
 from .models import RuleEvidence, RuleInput, RuleSource
 
@@ -71,7 +71,7 @@ def capture_rule_input(
                     node_id
                     for node_id in reversed(prefix)
                     if messages[node_id].role is ConsoleMessageRole.USER
-                    and not is_refused_echo(messages[node_id])
+                    and not is_unsent_echo(messages[node_id])
                 ),
                 None,
             )
