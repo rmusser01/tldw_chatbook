@@ -12,11 +12,13 @@ import io
 import socket
 import threading
 import wave
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
 import pytest
 
+from tldw_chatbook.TTS import openai_compatible_config as openai_config
 from tldw_chatbook.UI.Wizards import first_run_voice_prefill as prefill
 from tldw_chatbook.UI.Wizards import first_run_voice_status as status
 from tldw_chatbook.UI.Wizards import first_run_voice_step_state as vs
@@ -680,6 +682,62 @@ def test_service_status_lines_say_whether_a_service_will_work() -> None:
     assert status.service_status_copy(vs.VOICE_PRESET_NONE, endpoint="") == (
         "Nothing is saved. Set up a voice any time in Settings ▸ Speech & TTS."
     )
+
+
+@pytest.mark.parametrize(
+    ("day", "notice"),
+    (
+        (5, "OpenAI will end its speech models on 6 January 2027."),
+        (6, "OpenAI ended its speech models on 6 January 2027."),
+    ),
+)
+def test_choosing_openai_says_when_its_voices_end(monkeypatch, day, notice) -> None:
+    """TASK-59126: nobody should set up a voice without knowing that it stops."""
+    monkeypatch.setattr(
+        openai_config, "_utc_now", lambda: datetime(2027, 1, day, tzinfo=UTC)
+    )
+
+    for key_found in (True, False):
+        line = status.service_status_copy(
+            vs.VOICE_PRESET_OFFICIAL_OPENAI, endpoint=_OFFICIAL, key_found=key_found
+        )
+        assert line.endswith(f"{notice} Pick another service.")
+    # Another model or voice under Advanced turns the choice into "Custom".
+    assert status.service_status_copy(vs.VOICE_PRESET_CUSTOM, endpoint=_OFFICIAL) == (
+        f"Custom — api.openai.com: {notice} Pick another service."
+    )
+
+
+@pytest.mark.parametrize(
+    ("day", "status_code", "host", "ended"),
+    (
+        (6, 404, "api.openai.com", True),
+        (6, 403, "api.openai.com", True),
+        (6, 400, "api.openai.com", True),
+        (6, 401, "api.openai.com", False),
+        (5, 404, "api.openai.com", False),
+        (6, 404, "127.0.0.1:8080", False),
+    ),
+)
+@pytest.mark.parametrize(
+    "preset", (vs.VOICE_PRESET_OFFICIAL_OPENAI, vs.VOICE_PRESET_CUSTOM)
+)
+def test_a_failed_openai_sample_names_the_shutdown(
+    monkeypatch, preset, day, status_code, host, ended
+) -> None:
+    """TASK-59126: "there is no speech endpoint" sent people to the endpoint."""
+    monkeypatch.setattr(
+        openai_config, "_utc_now", lambda: datetime(2027, 1, day, tzinfo=UTC)
+    )
+
+    copy = status.voice_test_failure_copy(
+        vs._status_failure(status_code, host), preset=preset
+    )
+
+    assert (
+        copy == "Test failed — OpenAI ended its speech models on 6 January 2027. "
+        "Pick another service."
+    ) is ended
 
 
 def test_no_voice_for_now_says_what_happens_to_a_saved_voice() -> None:

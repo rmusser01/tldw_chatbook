@@ -15,6 +15,10 @@ import socket
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+from tldw_chatbook.TTS.openai_compatible_config import (
+    is_openai_speech_shutdown,
+    openai_speech_shutdown_notice,
+)
 from tldw_chatbook.TTS.pocket_tts_native import (
     POCKET_TTS_DEFAULT_PORT,
     is_pocket_tts_native_url,
@@ -140,6 +144,13 @@ def _pocket_tts_serve(endpoint: str) -> str:
     return f"pocket-tts serve --port {port}"
 
 
+_OPENAI_HOST = vs.endpoint_host(vs.OFFICIAL_OPENAI_TTS_ENDPOINT)
+
+
+def _leave_openai_copy() -> str:
+    return f"{openai_speech_shutdown_notice()} Pick another service."
+
+
 def service_status_copy(
     preset: str,
     *,
@@ -163,9 +174,12 @@ def service_status_copy(
     if preset == vs.VOICE_PRESET_OMNIVOICE:
         return "OmniVoice — runs on this computer after a one-time 1.1 GB download."
     if preset == vs.VOICE_PRESET_OFFICIAL_OPENAI:
-        if key_found:
-            return "OpenAI — uses your OpenAI key (key found)."
-        return "OpenAI — no OpenAI API key found yet."
+        key = (
+            "uses your OpenAI key (key found)"
+            if key_found
+            else "no OpenAI API key found yet"
+        )
+        return f"OpenAI — {key}. {_leave_openai_copy()}"
     host = vs.endpoint_host(endpoint)
     if preset == vs.VOICE_PRESET_POCKET_TTS:
         if reachable is None:
@@ -181,6 +195,8 @@ def service_status_copy(
             f"PocketTTS — not running at {host}. It is a separate local server: "
             "start it with pocket-tts serve, or pick another service."
         )
+    if host == _OPENAI_HOST:
+        return f"Custom — {host}: {_leave_openai_copy()}"
     if reachable is False and is_pocket_tts_native_url(endpoint):
         return (
             f"Custom — PocketTTS isn't running at {host}. Start it with "
@@ -344,6 +360,11 @@ def voice_test_failure_copy(
             "Test failed — the sample could not be sent. Check the service, then retry."
         )
     host = error.host
+    # The host, not the service: another model or voice at OpenAI is "Custom".
+    if host == _OPENAI_HOST and is_openai_speech_shutdown(
+        vs.OFFICIAL_OPENAI_TTS_MODEL, error.status_code or 0
+    ):
+        return f"Test failed — {_leave_openai_copy()}"
     code = f" (HTTP {error.status_code})" if error.status_code else ""
     if error.kind == "not_running":
         if preset == vs.VOICE_PRESET_POCKET_TTS or is_pocket_tts_native_url(endpoint):

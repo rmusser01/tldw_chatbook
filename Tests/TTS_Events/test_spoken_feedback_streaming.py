@@ -62,7 +62,7 @@ from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import (
     TTSPlaybackEvent,
     TTSProgressEvent,
 )
-from tldw_chatbook.TTS.adapter_types import TTSAudioResponse
+from tldw_chatbook.TTS.adapter_types import TTSAudioResponse, TTSOperationError
 from tldw_chatbook.TTS import audio_output_runs
 from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
 from Tests.TTS.test_audio_output_runs import FilePlayer
@@ -634,6 +634,45 @@ async def test_mid_stream_sink_failure_surfaces_exactly_one_error_completion(
     assert len(complete_events) == 1
     assert complete_events[0].error is not None
     assert complete_events[0].audio_file is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "copy"),
+    (
+        (
+            TTSOperationError(
+                code="model_invalid",
+                message="OpenAI ended it.",
+                retryable=False,
+                operation_id="op",
+                recovery_action="leave_openai_speech",
+            ),
+            "OpenAI ended it.",
+        ),
+        (RuntimeError("private"), "TTS playback failed; retry"),
+    ),
+)
+async def test_a_pcm_source_failure_keeps_its_own_cause(
+    handler, monkeypatch, error, copy
+):
+    """TASK-59126: a live PCM voice fails on its first read, inside `pump`."""
+
+    async def refuse() -> AsyncIterator[bytes]:
+        raise error
+        yield b""
+
+    response = _FakeResponse([], audio_format="pcm", sample_rate=RATE)
+    response.byte_stream = refuse()
+    handler._tts_service = _FakeService(response)
+    _forbid_legacy_artifact_creation(handler)
+    monkeypatch.setattr(audio_output_runs, "StreamingPcmSink", _RecordingSink)
+    monkeypatch.setattr(tts_events_module, "sink_available", lambda: True)
+
+    await handler._generate_tts("hello", "adhoc", None)
+
+    complete_events = [m for m in handler.messages if isinstance(m, TTSCompleteEvent)]
+    assert [event.error for event in complete_events] == [copy]
 
 
 # ---------------------------------------------------------------------------

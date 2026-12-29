@@ -218,11 +218,13 @@ class PumpResult:
         reason: Human-readable detail. Empty except for `"source_error"`
             (the source exception's `str()`) and `"failed"` (the sink's
             own `SinkFailed` reason, or a drain-wait-deadline message).
+        error: The source's exception, for `"source_error"` only.
     """
 
     outcome: PumpOutcome
     bytes_fed: int
     reason: str = ""
+    error: Exception | None = None
 
 
 def sink_available() -> bool:
@@ -2065,7 +2067,7 @@ async def pump(
     except Exception as exc:
         logger.opt(exception=True).debug("pump: chunk source raised")
         await _abort_sink(sink)
-        return PumpResult(outcome="source_error", bytes_fed=bytes_fed, reason=str(exc))
+        return PumpResult("source_error", bytes_fed, reason=str(exc), error=exc)
     finally:
         # H1: unconditional terminal-call safety net. Every normal return
         # above already leaves the sink terminal (so this is a cheap

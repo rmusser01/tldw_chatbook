@@ -5,6 +5,7 @@ import ipaddress
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from urllib.parse import SplitResult, quote, unquote_to_bytes, urlsplit, urlunsplit
 
@@ -22,6 +23,44 @@ class OpenAICompatibleEndpoint:
     origin: str
     catalog_url: str | None
     official: bool
+
+
+#: When OpenAI ends tts-1, tts-1-hd and gpt-4o-mini-tts, which is every model
+#: OpenAI has on this endpoint. Their replacement speaks another protocol.
+#: https://developers.openai.com/api/docs/deprecations (2026-12-29)
+OPENAI_SPEECH_SHUTDOWN = date(2027, 1, 6)
+_ENDED_OPENAI_SPEECH_MODELS = ("tts-1", "gpt-4o-mini-tts")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _openai_speech_has_ended() -> bool:
+    return _utc_now().date() >= OPENAI_SPEECH_SHUTDOWN
+
+
+def openai_speech_shutdown_notice() -> str:
+    """Say when OpenAI's own speech models end, or that they have ended."""
+    verb = "ended" if _openai_speech_has_ended() else "will end"
+    return f"OpenAI {verb} its speech models on 6 January 2027."
+
+
+def is_openai_speech_shutdown(model: str, status_code: int) -> bool:
+    """Whether OpenAI's refusal means that it has ended the model.
+
+    The request is always sent, because OpenAI may move the date. OpenAI does
+    not say which status an ended model gets, so every "no such thing" counts.
+
+    Args:
+        model: The model named in the request to OpenAI's own endpoint.
+        status_code: The HTTP status of the refusal.
+    """
+    return (
+        status_code in {400, 403, 404, 410}
+        and model.lower().startswith(_ENDED_OPENAI_SPEECH_MODELS)
+        and _openai_speech_has_ended()
+    )
 
 
 _KNOWN_PATHS = {

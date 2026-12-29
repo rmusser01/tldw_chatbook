@@ -12,6 +12,14 @@ OpenAI route — it answers `POST /v1/audio/speech` with 404. It serves
 `POST /tts` instead, so a Base URL whose path is exactly `/tts` makes
 Chatbook send that request (see the worked example below).
 
+**OpenAI ends its own speech models on 6 January 2027**: `tts-1`, `tts-1-hd`
+and `gpt-4o-mini-tts` ([OpenAI's list](https://developers.openai.com/api/docs/deprecations)).
+OpenAI has nothing else that works at this address, so OpenAI voices stop in
+Chatbook on that day. To keep a voice, choose another provider in Settings ▸
+Speech & TTS, or point the OpenAI provider at your own server as described
+here. Your own server is not affected, even if it calls its models `tts-1` or
+`tts-1-hd`.
+
 ## What you need
 
 - A running OpenAI-compatible TTS server and its address — for a local
@@ -189,13 +197,16 @@ custom endpoint — the request fails at speak time.
   written.
 - **HTTP 404 from a pocket-tts server** — the Base URL points at the OpenAI
   route. pocket-tts serves `/tts`; use `http://127.0.0.1:<port>/tts`.
-- **Model or voice names only pass through for custom Base URLs.** Against
-  the official OpenAI endpoint, a model outside `tts-1`/`tts-1-hd` falls
-  back to `tts-1`, and a voice other than Alloy, Ash, Coral, Echo, Fable, Onyx,
-  Nova, Sage or Shimmer falls back to `alloy`.
+- **"OpenAI ended its speech models on 6 January 2027"** — the Base URL is
+  still OpenAI's own. Choose another provider, or enter your server's address.
+  This also applies to a voice profile saved with an OpenAI voice: choose
+  another profile, or save a new one.
+- **Voice names.** With `tts-1` or `tts-1-hd` at the official OpenAI endpoint,
+  a voice other than Alloy, Ash, Coral, Echo, Fable, Onyx, Nova, Sage or
+  Shimmer falls back to `alloy`. Model names are not replaced.
 - **Wrong audio or errors after switching servers** — re-check **Model
   value** and **Voice value**; they must be names *your* server accepts,
-  since tldw_chatbook no longer rewrites them for custom endpoints.
+  since tldw_chatbook does not replace them for custom endpoints.
 - The Base URL must be an absolute `http://` or `https://` URL without
   embedded credentials or a `#fragment` — anything else is rejected on
   save.

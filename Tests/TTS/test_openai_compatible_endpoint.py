@@ -553,16 +553,16 @@ async def test_official_endpoint_reads_every_voice_the_app_offers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_default_endpoint_still_coerces_model_and_voice(
+async def test_default_endpoint_still_coerces_voice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Characterization pin: official-endpoint coercion is unchanged."""
+    """Characterization pin: tts-1 on the official endpoint knows nine voices."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     requests: list[httpx.Request] = []
     backend = _backend_with_transport({"OPENAI_API_KEY": "test-key"}, requests)
     await _close_replaced_client(backend)
 
-    chunks = await _generate(backend, model="pocket-tts", voice="marius")
+    chunks = await _generate(backend, voice="marius")
 
     assert chunks == [b"audio"]
     assert str(requests[0].url) == "https://api.openai.com/v1/audio/speech"
@@ -601,7 +601,7 @@ async def test_official_endpoint_variants_keep_guardrails(
     monkeypatch: pytest.MonkeyPatch, official_variant: str
 ) -> None:
     """A cosmetic rewrite of the official URL (slash, case, default port) must not
-    be misclassified as a custom endpoint and lose model/voice coercion."""
+    be misclassified as a custom endpoint and lose voice coercion."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     requests: list[httpx.Request] = []
     backend = _backend_with_transport(
@@ -610,7 +610,7 @@ async def test_official_endpoint_variants_keep_guardrails(
     await _close_replaced_client(backend)
 
     assert backend.is_custom_endpoint is False
-    chunks = await _generate(backend, model="pocket-tts", voice="marius")
+    chunks = await _generate(backend, voice="marius")
 
     assert chunks == [b"audio"]
     payload = json.loads(requests[0].content)

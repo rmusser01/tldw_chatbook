@@ -555,7 +555,8 @@ unfinished doesn't bring that address back either.
 
 A line under the service choice says whether it will work: "PocketTTS — not
 running at 127.0.0.1:8000" (one quick connection check), "OpenAI — uses your
-OpenAI key (key found)", and so on. That check only shows that something is
+OpenAI key (key found)" with the date on which OpenAI's voices end, and so on.
+That check only shows that something is
 listening at the address, so when it is, the line says "a server is listening"
 and leaves it to **Test and Hear** to confirm the server is PocketTTS (port
 8000 is a common default for other local servers). It only connects to an IP
@@ -597,7 +598,12 @@ to its own API at `http://127.0.0.1:8000/tts` (its default port; change the
 endpoint under Advanced if you started it on another port). It returns WAV
 audio only.
 
-**OpenAI** needs an OpenAI API key. If none is found, paste one into the
+**OpenAI** ends its speech models on 6 January 2027. The line under the service
+choice says so, and after that date **Test and Hear** gives it as the reason
+for the failure. Pick another service for a voice that keeps working. An OpenAI
+voice that you saved earlier stays saved, but no longer speaks.
+
+Until then, it needs an OpenAI API key. If none is found, paste one into the
 masked **OpenAI API key** field that appears: it is kept in setup until you
 press Next, then saved where Settings ▸ Speech & TTS keeps it, so **Protect
 keys** can still encrypt it. You can also pick another service or choose "No
