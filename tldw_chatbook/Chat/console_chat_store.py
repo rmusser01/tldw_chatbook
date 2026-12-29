@@ -18919,12 +18919,11 @@ class ConsoleChatStore(
         # notes under it stay unsaved: a saved one would become the reply's
         # parent, and cut the question off after a restore. Notes under a refused
         # question stay saved (TASK-52593), re-parented via staged_id().
-        pending = {
+        left_out = {
             message.id
             for message in all_messages
             if is_pending_echo(message) and message.id not in accepted
         }
-        left_out = set(pending)
         for message in all_messages:  # parents come first
             if (
                 message.role is ConsoleMessageRole.SYSTEM
@@ -19224,16 +19223,6 @@ class ConsoleChatStore(
                         reservation,
                         canvas_contribution,
                     )
-
-        for message in all_messages:
-            # Accepted while the save was writing, when it could not be saved.
-            if message.id in pending and not (
-                is_pending_echo(message) or is_refused_echo(message)
-            ):
-                try:
-                    self.persist_message_if_needed(message.id)
-                except Exception as exc:  # the chat itself is saved by now
-                    logger.warning(f"Accepted question not saved: {type(exc).__name__}")
 
         if activity_contribution is not None:
             self._library_activity_buffer.confirm_contribution(
