@@ -603,30 +603,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    # 2026-12-20, PR #3839 (TASK-33621.195) rebased onto dev d926f130a7 (owner rule:
-    # raise by the change's own lines): dev measures 29,248; the device-local
-    # checkpoint's held-elsewhere copy, branch refusals and settlement add 47: 29,295, exact.
-    # 2026-12-20, PR #3839 review r1 (same rule): +5, a pending reply's save that
-    # finds another window's owner refuses with that reason (the typed error's
-    # import and its except clause): 29,300, exact.
-    # 2026-12-20, PR #3839 review r2 (same rule): +8, a failed Regenerate stays on
-    # its sibling while a dispatch checkpoint holds the chat: 29,308, exact.
-    # 2026-12-21, PR #3839 review r3: -5, that re-home now tolerates the guards'
-    # refusals instead of predicting them: 29,303, exact.
-    # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 29,248 measured,
-    # +55 (47 + 5 + 8 - 5): 29,303.
-    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: trace privacy and emote actor-pack reads run through run_finite_local_worker.
-    # 2026-12-23 batch merge (PR #4240 joined after the rows above): 29,303 and 29,258 were each
-    # raised from 29,248; the merged file measured 29,314 at that merge. PR #3610 and
-    # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
-    # PR #3345 after extracting the shared runtime and integrating portable sync.
-    # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    # 2026-12-25, TASK-49213 (owner decision 2026-10-04, expand limits): +15, Cancel on a
-    # trace-provenance pause tells the session its chat is saved and saves the edits
-    # staged until then; both steps live in console_store_first_persistence: 28,995, exact.
     # 2026-12-27 (TASK-49401): the rest of a failed queued or agent-started turn's
     # closing moved to console_native_commit: 28,945, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28945,
+    # 2026-12-28 (TASK-36947.4.6 rebase onto dev 51c7766b23): controller.app removed: 28,940, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28928,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2007,7 +1987,8 @@ _BUDGETS: dict[str, int] = {
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4062,
+    # 2026-12-28 (TASK-36947.4.6 rebase onto dev 51c7766b23): controller.app removed: 4,053, exact.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4053,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -2284,7 +2265,7 @@ _BUDGETS: dict[str, int] = {
     # (code review, Minor 4): a public console_local_marks_service wrapper
     # for the setup probe. 7229, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_runtime.py": 7222,
+    "tldw_chatbook/Chat/console_runtime.py": 7207,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

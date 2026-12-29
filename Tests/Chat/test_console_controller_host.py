@@ -554,3 +554,41 @@ def test_marks_host_protocol_and_attention_isolation_and_direct_has_notify() -> 
         store.create_session().id, kind="approval"
     )
     assert len(notices) == 1
+
+
+def test_bound_app_handles_explicit_unbind_and_non_weakrefable_doubles() -> None:
+    """PR #4351: bound_app respects bind_app(ctrl, None) and unwraps _LiveHost/_MarksHost."""
+    from Tests.Chat.console_controller_factory import (
+        bind_app,
+        bind_fleet_marks,
+        bound_app,
+        update_app,
+    )
+
+    store = ConsoleChatStore()
+    runtime_app = SimpleNamespace(marker="runtime")
+    controller = ConsoleChatController(store=store, provider_gateway=None)
+    controller._hooks_v2_runtime = SimpleNamespace(_app=runtime_app)
+    assert bound_app(controller) is runtime_app
+
+    # Explicit unbinding must return None rather than falling back to runtime._app.
+    bind_app(controller, None)
+    assert bound_app(controller) is None
+    assert "app" not in dir(controller)
+
+    # Non-weakrefable SimpleNamespace double still resolves through _LiveHost and _MarksHost.
+    double = SimpleNamespace(
+        _hooks_v2_runtime=SimpleNamespace(_app=runtime_app),
+        fleet_wake=SimpleNamespace(wire=lambda: None),
+    )
+    fake_app = SimpleNamespace(marker="live")
+    marks_app = SimpleNamespace(conversation_local_marks_service=object())
+    bind_app(double, fake_app)
+    assert bound_app(double) is fake_app
+    bind_fleet_marks(double, marks_app)
+    assert bound_app(double) is fake_app
+    update_app(double, extra="ok")
+    assert fake_app.extra == "ok"
+    assert "app" not in dir(double)
+    bind_app(double, None)
+    assert bound_app(double) is None

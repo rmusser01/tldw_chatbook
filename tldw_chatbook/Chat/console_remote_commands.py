@@ -189,7 +189,7 @@ class ConsoleRemoteCommands:
             agent_runtime_enabled=controller._agent_runtime_enabled,
         )
         preparation = capture_console_received_configuration_preparation(
-            controller.app, store, controller, session_id=session.id
+            self.runtime._app, store, controller, session_id=session.id
         )
         if preparation is None:
             raise RuntimeError("Console configuration source is unavailable.")
