@@ -57,8 +57,8 @@ def _populate_required_dependencies(preview):
         store.close()
     for name in ("workspaces", "agent_runs", "file_notes"):
         module, symbol, _, owner, _ = STORES[name]
-        # In the app, config creates this data folder at start-up. Here nothing
-        # did yet when the three stores above sit elsewhere (TASK-59483).
+        # In the app, loading config creates this folder. The mkdir above covers
+        # it only when these stores share a folder with those (TASK-59483).
         paths[owner].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         cls = getattr(import_module("tldw_chatbook." + module), symbol)
         if name == "file_notes":
