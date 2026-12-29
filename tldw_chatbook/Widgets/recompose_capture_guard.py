@@ -254,6 +254,25 @@ class RecomposeCaptureGuard:
     #: behaviour.
     RECOMPOSE_KEEPS_FOCUS: bool = False
 
+    #: Opt-in (TASK-49936): a mouse click on one of this widget's controls that
+    #: falls into its rebuild goes to the control's replacement
+    #: (``RepaintClickGuard``, an App mixin in
+    #: ``Utils/text_selection_crash_guard.py``). A control whose id and label do
+    #: not say what it acts on -- a list row, an action on the selected item --
+    #: must then carry that item's id, as a text attribute or as its ``name``:
+    #: the rebuild may bring another item to its place. Not for a widget with an
+    #: ``OptionList`` or the like in it: its options cannot be told apart.
+    RECOMPOSE_KEEPS_CLICKS: bool = False
+
+    #: Opt-in (TASK-49936): a selector for the scrolling lists inside this widget
+    #: that stay where they are when it is rebuilt. A new list starts at the top,
+    #: and until it has a layout ``scroll_to`` clamps every offset to 0. Scrolled
+    #: back after that layout, it shows its top rows for a frame, and a click
+    #: aimed at a row hits another one. A list named here is at its old offset
+    #: from its first layout on. If it is to show other content from the top
+    #: (another filter, say), call ``forget_scroll`` before the rebuild.
+    RECOMPOSE_KEEPS_SCROLL: str = ""
+
     def _capture_is_within_self(self, captured: Optional[Widget]) -> bool:
         """True if ``captured`` is ``self`` or lives inside ``self``'s subtree."""
         if captured is None:
@@ -394,6 +413,37 @@ class RecomposeCaptureGuard:
             if parked:
                 screen.focus_place = place
 
+    def _lists_to_keep(self) -> dict[Optional[str], Widget]:
+        """This widget's ``RECOMPOSE_KEEPS_SCROLL`` lists, by their ids."""
+        if not self.RECOMPOSE_KEEPS_SCROLL:
+            return {}
+        lists = self.query(self.RECOMPOSE_KEEPS_SCROLL)  # type: ignore[attr-defined]
+        return {node.id: node for node in lists}
+
+    def forget_scroll(self) -> None:
+        """Start the ``RECOMPOSE_KEEPS_SCROLL`` lists at their top in the rebuild
+        that is running or comes next.
+
+        Quietly: nothing that watches the old list may take this for the user's
+        scrolling.
+        """
+        self._kept_offsets = {}
+        for node in self._lists_to_keep().values():
+            node.set_reactive(Widget.scroll_y, 0)
+
+    def _scroll_rebuilt_lists(self) -> None:
+        """Put the lists a rebuild just mounted where the old ones were.
+
+        Set past the validator, which has no range to clamp to yet. The first
+        layout clamps an offset that is no longer valid.
+        """
+        for list_id, node in self._lists_to_keep().items():
+            offset = self._kept_offsets.get(list_id)
+            if offset and not node.container_size:
+                node.set_reactive(Widget.scroll_y, offset)
+                node.set_reactive(Widget.scroll_target_y, offset)
+                node.vertical_scrollbar.position = offset
+
     def refresh(
         self,
         *regions: Region,
@@ -448,11 +498,17 @@ class RecomposeCaptureGuard:
         # widget lock inside super().recompose() can still delay it; a stale
         # prediction then just means no restore -- the pre-opt-in behaviour.)
         keep_focus = self._focus_to_keep() if self.RECOMPOSE_KEEPS_FOCUS else None
+        self._kept_offsets = {
+            list_id: node.scroll_offset.y
+            for list_id, node in self._lists_to_keep().items()
+        }
         self.recompose_in_flight = True
         try:
             await super().recompose()  # type: ignore[misc]
         finally:
             self.recompose_in_flight = False
+        # At once: the screen must not get to lay the new lists out before this.
+        self._scroll_rebuilt_lists()
         if keep_focus is not None:
             self._refocus_rebuilt_descendant(*keep_focus)
         if self.is_running:

@@ -1,13 +1,14 @@
 """App-level guards for Textual defects, composed into ``TextualAppGuards``.
 
-Five App mixins live here, and ``TldwCli`` carries them through the one
+Six App mixins live here, and ``TldwCli`` carries them through the one
 ``TextualAppGuards`` base: ``EagerTaskFactoryRunTestGuard`` (TASK-45709:
 aligns ``run_test()`` with ``App.run_async``'s ``asyncio.eager_task_factory``),
 ``TextSelectionCrashGuard`` (task-14903, this docstring),
 ``ThreadWorkerContextGuard`` (TASK-33264, see its class),
-``UserInputTap`` (TASK-33620.15.3: keeps the idle heap re-freeze off typing)
-and ``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must
-not swallow the next key).
+``UserInputTap`` (TASK-33620.15.3: keeps the idle heap re-freeze off typing),
+``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must
+not swallow the next key) and ``RepaintClickGuard`` (TASK-49936: a click must
+not get lost while the control under it is being replaced).
 The aggregate also selects a resize-capable native Windows driver (TASK-40260)
 and elsewhere one that outlives its terminal (TASK-48440),
 and on Windows ``ThreadWorkerContextGuard`` keeps Textual's timer sleeps off the
@@ -73,6 +74,7 @@ import contextvars
 import errno
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -80,14 +82,17 @@ from collections.abc import AsyncIterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from types import FrameType
-from typing import Any, Callable, Literal, Optional, cast
+from typing import Any, Callable, Literal, NamedTuple, Optional, cast
 
 from loguru import logger
 from textual import constants, events
 from textual import timer as textual_timer
 from textual.driver import Driver
+from textual.errors import NoWidget
+from textual.geometry import Offset, Region
 from textual.message import Message
 from textual.screen import Screen
+from textual.widget import Widget
 
 from tldw_chatbook.Utils.app_shutdown import termination_requested
 from tldw_chatbook.Utils.ui_responsiveness import note_user_input
@@ -96,6 +101,7 @@ __all__ = [
     "DetachedFocusGuard",
     "EagerTaskFactoryRunTestGuard",
     "FreshContextExecutor",
+    "RepaintClickGuard",
     "TextSelectionCrashGuard",
     "TextualAppGuards",
     "ThreadWorkerContextGuard",
@@ -623,6 +629,248 @@ class DetachedFocusGuard:
         await super().on_event(event)  # type: ignore[misc]
 
 
+def _is_removed(widget: Widget) -> bool:
+    """Whether ``widget`` has left the DOM or is leaving it.
+
+    ``_pruning`` is private Textual state -- listed with its other readers in
+    ``lessons-textual-archive.md`` (TASK-23025 entry).
+    """
+    return widget._pruning or not widget.is_attached
+
+
+def _control_key(control: Widget) -> tuple[Any, ...] | None:
+    """What a control has in common with its replacement, and with nothing else.
+
+    A DOM id is not enough: a list row's is only its place in the list. Such a
+    control must carry its record as text (``note_id``, or ``name``), so every
+    public text attribute counts; Textual itself sets none on buttons, inputs
+    and statics. The label counts because one id can have two meanings:
+    "Select" becomes "Done", and a folder's arrow says whether a click opens or
+    closes it. Digits do not count, neither in the id nor in the label: there
+    they are the row's place, a count or a note's age.
+
+    Args:
+        control: A control, also a removed one.
+
+    Returns:
+        The key, or ``None`` if the control cannot be told from its neighbours.
+    """
+    record = {
+        name: value
+        for name, value in vars(control).items()
+        if isinstance(value, str) and not name.startswith("_")
+    }
+    if not record and not control.name and re.search(r"^$|\d", control.id or ""):
+        return None
+    text = re.sub(r"\d+", "", f"{control.id} {getattr(control, 'label', '')}")
+    return type(control), control.name, control.disabled, text, record
+
+
+class _Press(NamedTuple):
+    """A mouse press, as the user made it."""
+
+    #: What it hit. Once the press has been sent on: the control that got it.
+    control: Widget
+    #: Where the user saw that.
+    seen: Region
+    #: The widget around it that sets ``RECOMPOSE_KEEPS_CLICKS``, if any.
+    owner: Widget | None
+
+    def rebuild_is_due(self) -> bool:
+        """Whether ``owner`` has been asked to rebuild and has not begun yet."""
+        return getattr(self.owner, "_recompose_required", False)
+
+    def control_now(self) -> Widget | None:
+        """The control, or the one that has replaced it; ``None`` if it is gone."""
+        if not _is_removed(self.control):
+            return self.control
+        if self.owner is None:
+            return None
+        key = _control_key(self.control)
+        found = [
+            widget
+            for widget in self.owner.query(type(self.control))
+            if key and not _is_removed(widget) and _control_key(widget) == key
+        ]
+        return found[0] if len(found) == 1 else None
+
+
+class RepaintClickGuard:
+    """App mixin: a click during a repaint reaches its control (TASK-49936).
+
+    ``Widget.recompose`` removes a widget's children and mounts new ones. Until
+    those are laid out the screen shows the old ones, and Textual still finds
+    them under the mouse. A press then goes to a removed widget and is lost.
+    A press before the repaint and its release after it hit two widgets, and
+    Textual makes no ``Click`` of that. And a button that is removed before it
+    has handled its ``Click`` ignores it.
+
+    So the press, or the release, waits here for the new layout. Then it goes
+    to the control that replaced the one it was aimed at (:func:`_control_key`),
+    also if that has moved. If there is none, the click is dropped: what is
+    under the mouse now is not what the user clicked.
+
+    All input that comes in meanwhile waits behind it, or a key typed after the
+    click would overtake it. Clicks among it were made on the old screen as
+    well, so they too go to what they were aimed at, or nowhere.
+
+    A click only starts to wait on a widget that sets ``RECOMPOSE_KEEPS_CLICKS``
+    (``RecomposeCaptureGuard``). On all others ``TextSelectionCrashGuard`` still
+    drops the press that would crash. Not kept either: a turn of the wheel and a
+    press on a scrollbar, and a click on a control whose text has changed in
+    more than its digits.
+
+    Comes before the other guards: they look at an event as it is acted on.
+    """
+
+    #: How many frames clicks wait for a new layout, all together: about 2 s,
+    #: more if the app is busy.
+    _CLICK_FRAMES = 120
+
+    #: The last press; of the input that waits, only until its release.
+    _press: _Press | None = None
+    #: How far that press was moved, to follow its control.
+    _moved = Offset()
+    #: The input that waits, each press with what it hit when it came in.
+    _held_input: list[tuple[events.Event, _Press | None]] | None = None
+    _frames_left = 0
+
+    @property
+    def click_waits(self) -> bool:
+        """Whether a press waits. A key that waits for a repaint too was typed before
+        it, and must not follow it (``key_waits_for_notes_repaint``)."""
+        held = self._held_input or ()
+        return any(isinstance(event, events.MouseDown) for event, _ in held)
+
+    async def on_event(self, event: events.Event) -> None:
+        if not isinstance(event, _USER_INPUT) or event.is_forwarded:
+            await super().on_event(event)  # type: ignore[misc]
+            return
+        press = self._press_of(event)
+        if self._held_input is not None:
+            self._held_input.append((event, press))
+            return
+        if isinstance(event, events.MouseDown):
+            self._press = press
+        if self._would_be_lost(event):
+            self._held_input = [(event, press)]
+            self._frames_left = self._CLICK_FRAMES
+            await self._send_held_input()
+        else:
+            await super().on_event(event)  # type: ignore[misc]
+
+    def _press_of(self, event: events.Event) -> _Press | None:
+        if not isinstance(event, events.MouseDown):
+            return None
+        under = list(self.screen.get_widgets_at(event.x, event.y))  # type: ignore[attr-defined]
+        if not under:
+            return None
+        control, seen = under[0]
+        owners = (w for w, _ in under if getattr(w, "RECOMPOSE_KEEPS_CLICKS", False))
+        return _Press(control, seen, next(owners, None))
+
+    def _would_be_lost(self, event: events.Event) -> bool:
+        """Whether this is a press on a control that a rebuild has removed or is
+        about to remove, or the release of one."""
+        press = self._press
+        return (
+            isinstance(event, (events.MouseDown, events.MouseUp))
+            and press is not None
+            and press.owner is not None
+            and (_is_removed(press.control) or press.rebuild_is_due())
+        )
+
+    async def _send_held_input(self) -> None:
+        """Send on the input that waits, in order, as far as that goes by now.
+
+        A frame passes before and after each press and each release. Widgets
+        take their messages from queues of their own. Without the frame after,
+        a key could overtake the click before it, and an input would take hold
+        of the mouse too late for a drag. Without the one before, Backspace,
+        which Textual looks up only once it has come up to the app, would act
+        where the next click has put focus.
+        """
+        sent = False
+        while self._held_input and self.is_running:  # type: ignore[attr-defined]
+            event, press = self._held_input[0]
+            is_press = isinstance(event, events.MouseDown)
+            is_release = isinstance(event, events.MouseUp)
+            if is_press:
+                self._press = press
+            elif is_release and self._mouse_down_widget is None:
+                self._press = None  # dropped, or ``Widget.suppress_click``
+            if (is_press or is_release) and (sent or not self._aim(event)):
+                break
+            del self._held_input[0]
+            if is_press and self._press is None:
+                continue  # its control is gone
+            if self._moved and isinstance(event, events.MouseEvent):
+                event = type(event)(
+                    event.widget,
+                    event.x + self._moved.x,
+                    event.y + self._moved.y,
+                    event.delta_x,
+                    event.delta_y,
+                    event.button,
+                    event.shift,
+                    event.meta,
+                    event.ctrl,
+                )
+            await super().on_event(event)  # type: ignore[misc]
+            sent = True
+            if is_release:
+                self._press, self._moved = None, Offset()
+            if is_press or is_release:
+                break
+        else:
+            self._held_input = None
+            return
+        self.set_timer(1 / 60, self._send_held_input)  # type: ignore[attr-defined]
+
+    def _aim(self, event: events.MouseEvent) -> bool:
+        """Find where the control of a waiting press or release is now.
+
+        Sets ``_press`` and ``_moved`` to that: to nothing if the control is gone.
+
+        Returns:
+            ``False`` if only the next layout will tell.
+        """
+        press = self._press
+        if press and press.rebuild_is_due() and self._frames_left > 0:
+            self._frames_left -= 1
+            return False
+        control = press.control_now() if press else None
+        moved, there = Offset(), False
+        if press and control is not None:
+            moved = control.region.offset - press.seen.offset
+            there = self._widget_at(event.screen_offset + moved) is control
+        # The release of a control that moved would still come in at its old
+        # place, so it goes with the press.
+        waiting = (each for each, _ in self._held_input or ())
+        whole = not moved or any(isinstance(each, events.MouseUp) for each in waiting)
+        if not (there and whole):
+            under = self._widget_at(event.screen_offset)
+            laid_out = under is not None and not _is_removed(under)
+            if press and self._frames_left > 0 and (there or not laid_out):
+                self._frames_left -= 1
+                return False
+            control, moved = None, Offset()
+        # Textual makes a ``Click`` if the release is on this widget.
+        self._mouse_down_widget = control
+        self._moved = moved
+        self._press = None
+        # ``is not None``: a widget may count as false, an empty ``ListView`` does.
+        if press and control is not None:
+            self._press = press._replace(control=control)
+        return True
+
+    def _widget_at(self, point: Offset) -> Widget | None:
+        try:
+            return self.screen.get_widget_at(*point)[0]  # type: ignore[attr-defined]
+        except NoWidget:
+            return None
+
+
 class EagerTaskFactoryRunTestGuard:
     """App mixin: align ``App.run_test()`` with ``App.run_async()``'s eager task factory.
 
@@ -687,6 +935,7 @@ class EagerTaskFactoryRunTestGuard:
 
 class TextualAppGuards(
     EagerTaskFactoryRunTestGuard,
+    RepaintClickGuard,
     DetachedFocusGuard,
     TextSelectionCrashGuard,
     UserInputTap,

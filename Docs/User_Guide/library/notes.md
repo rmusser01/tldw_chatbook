@@ -396,9 +396,9 @@ Each level loads independently in fixed pages of 20:
   control while loading and moves it only after the requested rows arrive.
 - Collapsing a folder keeps its fresh branch pages for a quick re-expand.
   Mutations and stale results refresh only the affected folder branches.
-- Opening a note reveals where it lives: while the note loads, the status line
-  shows **Locating note…** and the tree expands the folders on the way to it
-  and marks its row. Open a second note before the first reveal lands and only
+- Opening a note reveals where it lives: while the note loads, a line below the
+  notes shows **Locating note…** and the tree expands the folders on the way to
+  it and marks its row. Open a second note before the first reveal lands and only
   the older reveal is dropped — the note you just chose still opens.
 
 Filtering uses the same placement-aware hierarchy and bounded pages: matching
@@ -569,6 +569,20 @@ first note reaching the list, the Library graduating to its full rail — leaves
 the editor alone, so keystrokes never land in the wrong box and focus never
 jumps away as you type or after you move to another field. The next refresh
 that arrives once your hands are off the field paints normally.
+
+A click in the Notes list, in Recently deleted or on the New note page counts
+also while that page repaints: it acts right after that, on the control you
+clicked, even if the control has moved. If it is gone, or its text has changed
+in more than a number, the click does nothing: click again. A key pressed at the
+list in that moment acts right after it too, but not if you click before that:
+then only the click counts. A turn of the mouse wheel and a drag of the scrollbar
+can still get lost.
+
+The list stays scrolled where it was while it repaints and when you open a note
+from it. It goes to its top with another filter or sort order, when you come to
+Notes from another part of the Library, and when you open or leave another page
+beside it: New note, Recently deleted, **Add from files** or **Manage sync
+folders**. When you clear the filter, it is back where it was before.
 
 A refresh of the Notes list also leaves alone a control outside the list
 that you clicked or Tabbed to: a pane grip, or **Library notes** / **Folder

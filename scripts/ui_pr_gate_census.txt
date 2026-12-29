@@ -4993,3 +4993,7 @@ Tests/UI/test_chunking_lab_edit_publication.py::test_the_message_line_follows_a_
 Tests/UI/test_chunking_lab_edit_publication.py::test_keys_do_nothing_while_the_fields_are_locked_or_hidden
 Tests/UI/test_chunking_lab_shortcuts.py::test_recovery_and_leaving_refresh_hints_without_focus_change
 Tests/UI/test_chunking_lab_shortcuts.py::test_candidate_readiness_hides_pin_hint_but_keeps_refusal_guidance
+# TASK-49936: a click during a repaint, on no lane before: the guard's rules on a small app, then the Notes list with
+# two boots of the real Library screen.
+Tests/UI/test_repaint_click_guard.py
+Tests/UI/test_library_notes_clicks_during_repaint.py

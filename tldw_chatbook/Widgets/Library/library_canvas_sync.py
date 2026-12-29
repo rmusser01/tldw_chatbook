@@ -305,17 +305,20 @@ def key_waits_for_notes_repaint(screen: Any, event: Key) -> bool:
         return False
     clicked = screen._library_input_focus
 
-    def send_again() -> None:
+    async def send_again() -> None:
+        # In the app's queue, so it has taken every click that came before this.
+        if getattr(screen.app, "click_waits", False):
+            return  # that one wins too (TASK-49936)
         if screen.is_active and screen._library_input_focus in (None, clicked):
             # From the app, as the driver does it: a message stops bubbling at
             # its sender, and here that would be the canvas.
-            screen.app.post_message(event.copy().set_sender(screen.app))
+            await screen.app.on_event(event.copy().set_sender(screen.app))
 
     for canvas in screen.query("#library-note-work-pane, #library-notes-canvas"):
         if not canvas._pruning and (  # else it may never run the callback
             canvas._recompose_required or getattr(canvas, "recompose_in_flight", False)
         ):
-            canvas.call_next(send_again)
+            canvas.call_next(screen.app.call_later, send_again)
             event.stop()
             event.prevent_default()
             return True

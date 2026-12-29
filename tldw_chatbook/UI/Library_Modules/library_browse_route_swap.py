@@ -467,6 +467,8 @@ async def _adopt_library_browse_canvas(
         for child in stale:
             child.display = False
         await canvas_host.remove_children(stale)
+    if route == LIBRARY_BROWSE_ROUTE_NOTES and not destination.display:
+        destination.forget_scroll()  # the entry focuses the first note (TASK-49936)
     for child in canvas_host.children:
         child.display = child is destination
     if resident is None:

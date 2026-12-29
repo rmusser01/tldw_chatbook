@@ -27,6 +27,12 @@ class LibraryNoteWorkPane(LibraryNotesCanvas):
         super().__init__(**kwargs)
         self.remove_class("library-adaptive-reader-items")
 
+    @property
+    def RECOMPOSE_KEEPS_CLICKS(self) -> bool:
+        """Not for the open note (TASK-49936): its buttons act on whichever note
+        is open, and none says which note it was drawn for."""
+        return self.mode in {"create", "trash"}
+
     def _authority_prefix(self) -> str:
         """Never restate the authority the mounted list pane already names.
 

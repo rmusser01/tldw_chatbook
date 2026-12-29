@@ -1015,6 +1015,14 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     (
         "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
         "ChatApprovalCard._update_mounted_single_row",
+        "warning_widgets[0]",
+    ): (
+        "NOT-PER-TICK: behind set_batch's unchanged-round guard, as header "
+        "above."
+    ),
+    (
+        "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
+        "ChatApprovalCard._update_mounted_single_row",
         "context_widgets[0]",
     ): (
         "NOT-PER-TICK: behind set_batch's unchanged-round guard, as header "
@@ -1542,6 +1550,16 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "tldw_chatbook/UI/Screens/library_screen.py",
             "LibraryScreen",
             "_expire_library_list_entry_focus",
+        ),
+        # 2026-12-26, TASK-49936: input that waits for the layout of a list
+        # that is being rebuilt looks again each frame, for 120 at most. The
+        # timer runs only while input waits. Checked with census(): no
+        # `.update(` is reachable from it.
+        (
+            "rearming-set_timer",
+            "tldw_chatbook/Utils/text_selection_crash_guard.py",
+            "RepaintClickGuard",
+            "_send_held_input",
         ),
         (
             "rearming-set_timer",
