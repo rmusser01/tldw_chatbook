@@ -1082,7 +1082,9 @@ Tab moves through the root controls; the footer names the one you are on
 disabled controls keep the generic chip because Enter does nothing there
 (task-32545). Tab stays inside the Keep a folder synced pane, as it does in
 Import once: from the review it reaches **Activate reviewed root**, where
-Enter activates the root, and **F6** and **Esc** are the ways out.
+Enter activates the root, and **F6** and **Esc** are the ways out. **F6** and
+**Shift+F6** also lead back into the pane, never to a button that applies,
+activates or imports something (TASK-56843).
 
 ### Import once
 
@@ -1090,14 +1092,22 @@ Enter activates the root, and **F6** and **Esc** are the ways out.
 not the same as **Keep a folder synced**: the import ends after this reviewed
 batch, while lasting sync retains a root relationship.
 
-Import once and **Add from files** are whole tasks, not a second reading
-pane: while one of them is open the Notes list beside it closes to its grip
-and the task takes the pane's width, and the list comes back the moment you
-leave. While you are reviewing or running an import, Library navigation
-closes too, so the review has the whole canvas. **Check selection** stands
-directly under the selection summary it acts on rather than at the pane
-floor; the review, import and receipt steps keep their action pinned under
-the scrolling list it approves.
+Import once, **Add from files** and **Manage sync folders** are whole tasks,
+not a second reading pane: when one of them opens, the Notes list beside it
+closes to its grip and the task takes the pane's width, and the list comes
+back the moment you leave. You can open the list with its grip meanwhile. It
+then stays open until you close it again, open one of these tasks anew, go
+back from a review to the folder list, or leave; the next step of the task and
+the end of a sync keep it, and the place where you scrolled it. This does not
+change your saved pane choice. **Esc** pressed in the list first closes its
+**Sort** chooser or ends **Select**, as the footer says; pressed on the task it
+leads back. On a narrow terminal the open list covers the task: **F6** then
+leads to the list's grip, now at the right edge, and closing the list there
+brings the task back (TASK-56843). While you are reviewing or running an import,
+Library navigation closes too, so the review has the whole canvas. **Check
+selection** stands directly under the selection summary it acts on rather than
+at the pane floor; the review, import and receipt steps keep their action pinned
+under the scrolling list it approves.
 
 Choose files one at a time with **Add another file**, or choose one folder.
 A folder is exclusive; it cannot be combined with selected files, so a folder
@@ -1150,12 +1160,13 @@ Picking the folder puts focus back inside Import once, on the confirmation
 itself. From there **Tab** walks **Change selection** → **Clear** → **Check
 selection** → **‹ Notes** and round again: Tab stays inside the Import once
 pane rather than leaving for the Library rail, exactly as it stays inside the
-note editor. **F6** and **Esc** are the ways out (task-32540).
+note editor. **F6** and **Esc** are the ways out (task-32540), and **F6** leads
+back in.
 
 Choose **Check selection** to build a read-only review. The review takes the
-pane while it is open — the Notes list steps aside and comes back when you
-leave. The status line above it states the total ("Review 66 sources before
-import.") before you approve anything.
+pane while it is open — the Notes list steps aside, unless you opened it here
+yourself, and comes back when you leave. The status line above it states the
+total ("Review 66 sources before import.") before you approve anything.
 
 Each source is one line — path · what will happen · where it lands — with its
 **Skip** and **Create new** controls beside the path. The middle clause names

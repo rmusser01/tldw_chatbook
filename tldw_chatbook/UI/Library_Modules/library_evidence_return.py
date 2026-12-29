@@ -102,7 +102,7 @@ class _ReturnButton(Button):
         return self.display and super().allow_focus()
 
     def on_focus(self) -> None:
-        """Hold focus however it came: F6 sets no mark, and a repaint moved it."""
+        """Hold focus however it came: without the mark, a repaint moved it."""
         self._owner.screen._library_input_focus = self
 
     @on(Button.Pressed)

@@ -631,7 +631,7 @@ from .canvas_sync import (
     _previous_folder_row_above,
     _sync_library_canvas,
 )
-from .library_notes_state import LibraryNotesState, notes_state_shim_attr, uses_server_notes_source
+from .library_notes_state import LibraryNotesState, list_answers_escape, notes_state_shim_attr, open_notes_page, uses_server_notes_source
 from . import library_notes_sync_attention as notes_sync_attention
 from .library_notes_work_session import (
     NotesWorkSessionEvent,
@@ -642,6 +642,7 @@ from .screen_constants import (
     LIBRARY_FILE_NOTES_READER_PROFILE,
     LIBRARY_NOTES_COMPACT_BREAKPOINT,
     LIBRARY_NOTES_FULL_CANVAS_VIEWS,
+    LIBRARY_NOTES_PAGE_FOCUS_IDS,
     LIBRARY_NOTES_SOURCE_DATABASE,
     LIBRARY_NOTES_SOURCE_FILES,
     LIBRARY_NOTE_BLANK_SEED_TITLE,
@@ -2162,7 +2163,9 @@ class LibraryNotesController:
                 selectors += ("#file-notes-choose-root",)
             else:
                 selectors = (
-                    ("#library-note-body",) if self._library_notes_view == "editor" else ()
+                    ("#library-note-body",)
+                    if self._library_notes_view == "editor"
+                    else tuple(f"#{each}" for each in LIBRARY_NOTES_PAGE_FOCUS_IDS)
                 )
             for selector in selectors:
                 try:
@@ -3045,27 +3048,20 @@ class LibraryNotesController:
         preferences: AdaptiveReaderLayoutPreferences,
     ) -> AdaptiveReaderLayoutPreferences:
         """Derive the Library-only work-first override."""
-        if self._import_review_owns_the_pane():
-            # task-32250 AC#6: approving 59 database writes is the task in
-            # hand. The review used to get about 120 of 235 columns -- and
-            # spend the loss on the row's own outcome clause -- while the
-            # Notes list it is not about kept its share.
-            #
-            # Checked BEFORE the broader rule below because it is the
-            # stronger answer for a narrower state: mid-review Import once
-            # takes the Library rail's columns too, not just the list's.
-            return dataclasses.replace(
-                preferences, library_open=False, items_open=False
-            )
         if self._library_notes_view in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
             # task-32259 AC#2: Import once and Add from files are whole
-            # tasks, not a second reading pane -- the same reasoning as
-            # task-32250 above, applied to every phase of both of them
-            # rather than to the two phases that write. The list closes to
-            # its grip while the task is in hand and comes straight back
-            # with it; the persisted preference is untouched, exactly like
-            # the work-session override below.
-            return dataclasses.replace(preferences, items_open=False)
+            # tasks, not a second reading pane. The list closes to its grip
+            # until the reader opens it there or leaves; the persisted
+            # preference is untouched, like the override below.
+            # task-32250 AC#6: mid-review Import once takes the Library
+            # rail's columns too. Approving 59 database writes is the task
+            # in hand, and its rows lost their outcome clause without them.
+            return dataclasses.replace(
+                preferences,
+                library_open=preferences.library_open
+                and not self._import_review_owns_the_pane(),
+                items_open=self._notes_state.page_list_open,
+            )
         if self._library_notes_work_session_phase is NotesWorkSessionPhase.ACTIVE:
             return dataclasses.replace(preferences, library_open=False)
         return preferences
@@ -3084,6 +3080,7 @@ class LibraryNotesController:
         if source == self._library_notes_source:
             return False
         self._library_notes_source = source
+        self._notes_state.page_list_open = False
         self._library_notes_focus_intent_generation += 1
         self._dispatch_library_notes_work_session(
             NotesWorkSessionEvent.AUTHORITY_CHANGED,
@@ -3726,7 +3723,8 @@ class LibraryNotesController:
             self._apply_library_note_presentation_state()
             self._focus_library_note_control("#library-note-context")
             return
-        if self._library_notes_select_mode and self._notes_state.select_actions_visible:
+        in_select_mode = self._library_notes_select_mode and list_answers_escape(self)
+        if in_select_mode and self._notes_state.select_actions_visible:
             # TASK-34000.29 (N-14): an open Actions… chooser closes first and
             # hands focus back to its opener; select mode stays.
             self._notes_state.select_actions_visible = False
@@ -3738,7 +3736,7 @@ class LibraryNotesController:
                 ),
             )
             return
-        if self._library_notes_select_mode:
+        if in_select_mode:
             self._library_notes_select_mode = False
             self._library_notes_row_selection.clear()
             self._notes_state.select_actions_visible = False
@@ -3791,6 +3789,14 @@ class LibraryNotesController:
             self._library_note_create_status = ""
             await self._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
             return
+        if self._library_notes_sort_choices_visible and list_answers_escape(self):
+            self._library_notes_sort_choices_visible = False
+            _sync_library_canvas(
+                self,
+                "notes",
+                then=lambda: self._focus_library_note_control("#library-notes-sort"),
+            )
+            return
         if self._library_notes_view in {"lasting_add", "lasting_roots"}:
             # TASK-34000.40 fix round 1 (review R0 I-1): Escape goes where the
             # visible back control goes -- "‹ Sync folders" for a review opened
@@ -3819,14 +3825,6 @@ class LibraryNotesController:
                 return
             self._library_notes_view = "list"
             _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
-            return
-        if self._library_notes_sort_choices_visible:
-            self._library_notes_sort_choices_visible = False
-            _sync_library_canvas(
-                self,
-                "notes",
-                then=lambda: self._focus_library_note_control("#library-notes-sort"),
-            )
             return
         self._advance_library_stage_interaction()
         self._library_notes_stage = "rail"
@@ -4461,6 +4459,7 @@ class LibraryNotesController:
         self._library_note_session.close_session()
         if self._library_notes_view != "import":
             self._library_notes_view = "list"
+        self._notes_state.page_list_open = False
         self._selected_note_id = ""
         self._notes_state.link_origin = None  # TASK-34000.28: a plain exit
         self._library_note_load_state = "idle"
@@ -6635,7 +6634,7 @@ class LibraryNotesController:
         if reopen or owner.reopen_label:
             if not owner.reopen_label and owner.snapshot.can_revisit_receipt:
                 owner.revisit_receipt()
-            self._library_notes_view = "import"
+            open_notes_page(self._notes_state, "import")
             self._apply_library_notes_footer_context()
             _sync_library_canvas(
                 self, "notes", then=self._focus_library_note_import_control
@@ -6666,12 +6665,12 @@ class LibraryNotesController:
         # settle first -- bounded, because this is the cheap no-root probe.
         await self._settle_library_notes_sync_start()
         if owner.reopen_label:
-            self._library_notes_view = "import"
+            open_notes_page(self._notes_state, "import")
             _sync_library_canvas(self, "notes", then=self._focus_library_note_import_control)
             return
         self._library_notes_sync_controller.begin_add_from_files()
         self._library_notes_lasting_origin = "setup"
-        self._library_notes_view = "lasting_add"
+        open_notes_page(self._notes_state, "lasting_add")
         self._apply_library_notes_footer_context()
         _sync_library_canvas(
             self, "notes", then=self._focus_library_notes_lasting_control
@@ -7003,7 +7002,7 @@ class LibraryNotesController:
         """
         self._library_notes_sync_controller.return_to_roots()
         self._library_notes_lasting_origin = None
-        self._library_notes_view = "lasting_roots"
+        open_notes_page(self._notes_state, "lasting_roots")
         self._apply_library_notes_footer_context()
         _sync_library_canvas(
             self,

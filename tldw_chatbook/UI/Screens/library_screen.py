@@ -503,7 +503,7 @@ from ..Library_Modules.library_export_controller import LibraryExportController
 from ..Library_Modules.library_export_state import LibraryExportState
 from ..Library_Modules.library_ingest_state import LibraryIngestState
 from ..Library_Modules.library_media_state import LibraryMediaState
-from ..Library_Modules.library_notes_state import LibraryNotesState, uses_server_notes_source
+from ..Library_Modules.library_notes_state import LibraryNotesState, notes_keys_region, open_notes_page, run_stale_filter_again, uses_server_notes_source
 from ..Library_Modules import library_notes_sync_attention as notes_sync_attention
 from ..Library_Modules.library_notes_work_session import (
     NotesWorkSessionEvent,
@@ -690,6 +690,7 @@ _REVIEW_SET_RESUME_WORKER_GROUP = "library_review_set_resume"
 # docstring and this task's report for the full trace.
 from ..Library_Modules.screen_constants import (
     LIBRARY_NOTES_FULL_CANVAS_VIEWS,
+    LIBRARY_NOTES_PAGE_FOCUS_IDS,
     _ANALYZE_AUTO_SKIP_REASON,
     _ANALYZE_ITEM_FAILED_REASON,
     _ANALYZE_ORIGIN_IMPORT,
@@ -1592,6 +1593,7 @@ class LibraryScreen(BaseAppScreen):
                 "library-note-title",
                 "library-note-preview-region",
                 "library-note-context-region",
+                *LIBRARY_NOTES_PAGE_FOCUS_IDS,
             ),
         ),
     )
@@ -4016,7 +4018,7 @@ class LibraryScreen(BaseAppScreen):
         #: whether the armed list entry has landed on a row since its arm.
         self._library_reset_landing: Widget | None = None
         self._library_entry_row_landed = False
-        #: TASK-41600: the control a click or Tab last put focus on, cleared
+        #: TASK-41600: the control a click, Tab or F6 last put focus on, cleared
         #: when focus moves elsewhere; a Notes canvas sync leaves it alone.
         self._library_input_focus: Widget | None = None
         # task-2856 review (PR #1410, Qodo): the settle-window timer
@@ -6404,6 +6406,8 @@ class LibraryScreen(BaseAppScreen):
             )
             if list_owns_workflow:
                 priority = "items"
+            elif self._notes_state.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
+                pass  # there the preferences below say whether the list stays
             elif previous is not None and previous.priority_pane == "items":
                 # Work is the protected region. Drop an automatic list
                 # priority inherited from Navigator when Edit/Create opens;
@@ -7261,6 +7265,8 @@ class LibraryScreen(BaseAppScreen):
                 layout.library_open if event.pane == "library" else layout.items_open
             )
             key = "library_open" if event.pane == "library" else "items_open"
+            if event.pane == "items" or not opening:
+                self._notes_state.stage = "notes"  # Escape in the list had made it "rail"
             if (
                 event.pane == "library"
                 and opening
@@ -7278,6 +7284,11 @@ class LibraryScreen(BaseAppScreen):
                         manual_reopen="library",
                     )
                     return
+            if event.pane == "items" and self._notes_state.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
+                self._notes_state.page_list_open = opening
+                shown = "items" if opening else None
+                self._sync_library_notes_reader_layout_from_shell(shown, manual_reopen=shown)
+                return
             generation = self._claim_library_reader_persistence("notes", event.pane)
             self._replace_library_reader_preference("notes", key, opening)
             self._mirror_library_notes_reader_preference(key, opening)
@@ -7811,7 +7822,7 @@ class LibraryScreen(BaseAppScreen):
         """Whether a live control holds focus by someone's choice (TASK-43528).
 
         False with nothing focused, and for a pane grip unless the user's own
-        click or Tab put focus there: Textual parks focus on a grip when a
+        click, Tab or F6 put focus there: Textual parks focus on a grip when a
         repaint removes the focused control (TASK-41600's rule for Notes).
         """
         focused = self.focused
@@ -7910,7 +7921,7 @@ class LibraryScreen(BaseAppScreen):
                 (("enter", enter_label), ("tab", "switch button"), ("esc", "cancel")),
                 (("enter", enter_label), ("tab", "switch"), ("esc", "cancel")),
             )
-        region = self._library_notes_focus_region()
+        region = notes_keys_region(self)
         if region == "navigator":
             typing = isinstance(self.focused, (Input, TextArea))
             if self._notes_state.select_mode:
@@ -7946,10 +7957,7 @@ class LibraryScreen(BaseAppScreen):
                     toggle + (("enter", "select"),) + export_compact + (("esc", "done"),),
                 )
             if self._notes_state.sort_choices_visible:
-                return self._notes_footer_tier(
-                    (("enter", "choose sort"), ("esc", "cancel")),
-                    (("enter", "choose sort"), ("esc", "cancel")),
-                )
+                return (("enter", "choose sort"), ("esc", "cancel"))
             tier = self._notes_footer_tier(
                 self.LIBRARY_NOTES_NAVIGATOR_SHORTCUTS,
                 self.LIBRARY_NOTES_NAVIGATOR_SHORTCUTS_COMPACT,
@@ -8987,7 +8995,7 @@ class LibraryScreen(BaseAppScreen):
         action is the canvas target (other canvases mount their own focus
         order and are skipped when the target is absent).
         """
-        focus_relative_workbench_pane(
+        self._library_input_focus = focus_relative_workbench_pane(
             self,
             self._library_workbench_focus_targets(),
             direction=1,
@@ -9178,7 +9186,7 @@ class LibraryScreen(BaseAppScreen):
         """Shift+F6: move focus to the previous Library workbench pane."""
         # A priority binding never reaches ``on_key`` (TASK-34000.28 R2-2).
         self._withdraw_library_notes_pending_focus_handoffs()
-        focus_relative_workbench_pane(
+        self._library_input_focus = focus_relative_workbench_pane(
             self,
             self._library_workbench_focus_targets(),
             direction=-1,
@@ -10622,7 +10630,7 @@ class LibraryScreen(BaseAppScreen):
             )
         ):
             # TASK-41129 review: a Notes repaint that removed the focused
-            # control left Textual's reset on a pane grip (one no click or Tab
+            # control left Textual's reset on a pane grip (one no click, Tab or F6
             # chose: r11n4). Clear it, so that reset's queued focus event is
             # stale rather than a user move that revokes this arm. An exit to
             # New clears any such control: the reset can also pick a rail
@@ -10918,7 +10926,7 @@ class LibraryScreen(BaseAppScreen):
         # One use: a later click on the same grip is the user's.
         reset_landing, self._library_reset_landing = self._library_reset_landing, None
         if focused is not self._library_input_focus:
-            self._library_input_focus = None  # TASK-41600: not a click or Tab
+            self._library_input_focus = None  # TASK-41600: not a click, Tab or F6
         # task-31223: the footer's typing-context swap (drop keys a text
         # field will swallow) must follow focus, not just route changes.
         self._refresh_footer_typing_context(focused)
@@ -21659,7 +21667,7 @@ class LibraryScreen(BaseAppScreen):
             )
             self._register_footer_shortcuts()
             workspace = self._notes_state.file_notes_workspace
-            retained_switch = False
+            schedule = self.call_after_refresh
             try:
                 database_shell = self.query_one(".library-notes-route", LibraryAdaptiveReaderShell)
             except (NoMatches, QueryError):
@@ -21672,7 +21680,7 @@ class LibraryScreen(BaseAppScreen):
                 self._sync_library_notes_source_controls()
                 self._sync_library_notes_reader_layout_from_shell()
                 self._restore_library_notes_authority_focus("database")
-                retained_switch = True
+                schedule = self.call_later
             # Let a wheel before the first after-refresh focus sample supersede this receipt.
             self._notes_controller._install_library_notes_scroll_observers()
             receipt = self._notes_state.browse_return_receipt
@@ -21700,21 +21708,20 @@ class LibraryScreen(BaseAppScreen):
                             items_focus,
                             guard,
                         )
+            elif self._notes_state.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
+                # The page has its focus back. No repaint reached the list meanwhile.
+                _sync_library_canvas(self, "notes", sync_notes_work=False)
+                run_stale_filter_again(self)
             elif receipt is None:
                 self._arm_library_list_entry_focus()
             else:
-                schedule = (
-                    self.call_later if retained_switch else self.call_after_refresh
-                )
                 schedule(
                     self._restore_library_notes_browse_return_receipt, receipt, guard
                 )
             # TASK-34000.30 (follow-up b): re-apply a running transfer's state
             # and pay a tree reload owed while Folder files had the canvas,
             # queued behind the receipt's restore above.
-            self._notes_controller._settle_library_database_notes_return(
-                self.call_later if retained_switch else self.call_after_refresh
-            )
+            self._notes_controller._settle_library_database_notes_return(schedule)
         finally:
             if callable(release_source):
                 release_source()
@@ -27004,7 +27011,7 @@ class LibraryScreen(BaseAppScreen):
             await self._library_notes_sync_controller.abandon_setup()
         self._library_notes_sync_controller.return_to_roots()
         self._notes_state.lasting_origin = None
-        self._notes_state.view = "lasting_roots"
+        open_notes_page(self._notes_state, "lasting_roots")
         self._apply_library_notes_footer_context()
         _sync_library_canvas(self, "notes")
         # task-32534 AC#3: the Receipts section is the only trace of the
@@ -27150,7 +27157,7 @@ class LibraryScreen(BaseAppScreen):
         if note_flush.kind is not NoteFlushOutcomeKind.PERMITTED:
             return
         self._library_note_import_controller.revisit_receipt()
-        self._notes_state.view = "import"
+        open_notes_page(self._notes_state, "import")
         _sync_library_canvas(self, "notes")
 
     @on(Button.Pressed, "#library-notes-import-back")

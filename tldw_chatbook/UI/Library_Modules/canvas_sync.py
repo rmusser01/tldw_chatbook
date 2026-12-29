@@ -40,6 +40,7 @@ from ...Library.library_shell_state import (
     library_disabled_action_label,
     library_selection_count_line,
 )
+from ...Widgets.Library.library_canvas_sync import keep_list_focus
 from ...Widgets.Library import (
     LibraryConversationsCanvas,
     LibraryExportCanvas,
@@ -58,6 +59,7 @@ from ...Widgets.Library import (
 )
 from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback, follow_notes_focus
 from .screen_constants import (
+    LIBRARY_NOTES_FULL_CANVAS_VIEWS,
     LIBRARY_NOTES_SOURCE_FILES,
     _LIBRARY_LIST_ROW_CLASSES,
 )
@@ -1165,21 +1167,19 @@ def _sync_library_canvas(
             or skill_work_kwargs.get("import_open")
         ):
             follow_up_canvas = skill_work
+        if note_work_kwargs.get("mode") in LIBRARY_NOTES_FULL_CANVAS_VIEWS:
+            landing = notes_focus_identity is not None
+            follow_up_canvas, follow_up = keep_list_focus(
+                screen, canvas, note_work, follow_up_canvas, follow_up, landing
+            )
+        elif note_work_kwargs.get("mode") == "list":
+            canvas.list_place = None  # of the page just left: the focus lands anew
         if follow_up is not None:
             # task-32539: a sync with NO ``then`` of its own is carrying only
-            # a DEFAULT restore (the notes/media identity guards above), and
-            # ``queue_after_recompose`` REPLACES -- so a background sync that
-            # rides a mutation evicted the intent an action queued a moment
-            # earlier. Live at 235x52: the trash reload every delete starts
-            # landed between the delete's own sync and its recompose, and
-            # "focus the receipt's Undo" was silently dropped; the default
-            # restore that took its place had captured "nothing focused".
-            # The media branch has guarded its own default this way since
-            # task-31567; this generalises that rule to the one place every
-            # kind queues through, and COMPOSES rather than skipping so the
-            # non-focus half of a default (the notes list's scroll offset)
-            # still runs. An EXPLICIT ``then`` still supersedes, as it
-            # always did -- unless its caller says it composes. TASK-45086:
+            # a DEFAULT restore (the notes/media identity guards above), which
+            # must not replace what an action queued a moment earlier: see
+            # ``queue_default_after_recompose``. An EXPLICIT ``then`` still does,
+            # as it always did -- unless its caller says it composes. TASK-45086:
             # Media's armed-entry re-request replaced a page result's
             # first-row restore, was disarmed before the repaint ended, and
             # left focus on the pane grip Textual's reset had parked it on.
