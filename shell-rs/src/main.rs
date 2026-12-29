@@ -12,6 +12,7 @@
 use std::env;
 use std::io::{self, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
@@ -30,7 +31,7 @@ struct TerminalGuard;
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        ratatui::restore();
+        restore_terminal_safely();
     }
 }
 
@@ -39,6 +40,66 @@ const HOST_RPC_TIMEOUT: Duration = Duration::from_secs(5);
 /// ADR-385 Rule 2: never shorten the host's 120 s graceful shutdown bound.
 const HOST_SHUTDOWN_GRACE: Duration = Duration::from_secs(120);
 const RECONCILE_ERROR_BACKOFF: Duration = Duration::from_millis(500);
+
+static TERMINATE_SIGNAL: AtomicI32 = AtomicI32::new(0);
+static RESUME_REDRAW: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn handle_terminate_signal(sig: libc::c_int) {
+    TERMINATE_SIGNAL.store(sig, Ordering::Release);
+}
+
+#[cfg(unix)]
+extern "C" fn handle_sigcont(_sig: libc::c_int) {
+    RESUME_REDRAW.store(true, Ordering::Release);
+}
+
+#[cfg(unix)]
+fn install_posix_signal_handlers() {
+    // SAFETY: Signal handlers only perform lock-free atomic stores (async-signal-safe).
+    unsafe {
+        for sig in [libc::SIGHUP, libc::SIGTERM] {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = handle_terminate_signal as *const () as usize;
+            libc::sigemptyset(&mut action.sa_mask);
+            action.sa_flags = 0;
+            libc::sigaction(sig, &action, std::ptr::null_mut());
+        }
+        let mut cont_action: libc::sigaction = std::mem::zeroed();
+        cont_action.sa_sigaction = handle_sigcont as *const () as usize;
+        libc::sigemptyset(&mut cont_action.sa_mask);
+        cont_action.sa_flags = libc::SA_RESTART;
+        libc::sigaction(libc::SIGCONT, &cont_action, std::ptr::null_mut());
+    }
+}
+
+#[cfg(not(unix))]
+fn install_posix_signal_handlers() {}
+
+/// Restore terminal modes without stopping on background `SIGTTOU` (ADR-385 Gate 5).
+#[cfg(unix)]
+fn restore_terminal_safely() {
+    // SAFETY: Using sigaction (safe in multithreaded processes) to ignore SIGTTOU
+    // allows tcsetattr inside ratatui::restore() to complete without stopping a
+    // backgrounded process group (returning EIO only on a revoked/orphaned ctty).
+    unsafe {
+        let mut ignore: libc::sigaction = std::mem::zeroed();
+        ignore.sa_sigaction = libc::SIG_IGN;
+        libc::sigemptyset(&mut ignore.sa_mask);
+        ignore.sa_flags = 0;
+        let mut prev: libc::sigaction = std::mem::zeroed();
+        let saved = libc::sigaction(libc::SIGTTOU, &ignore, &mut prev) == 0;
+        ratatui::restore();
+        if saved {
+            libc::sigaction(libc::SIGTTOU, &prev, std::ptr::null_mut());
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn restore_terminal_safely() {
+    ratatui::restore();
+}
 
 fn generate_launch_secret() -> Result<String, String> {
     let mut bytes = [0u8; 32];
@@ -66,6 +127,27 @@ impl ChildGuard {
             None => Ok(None),
         }
     }
+
+    #[cfg(unix)]
+    fn signal_graceful(&self, interrupt: bool) {
+        if let Some(child) = self.child.as_ref() {
+            let pid = child.id() as libc::pid_t;
+            if pid > 0 {
+                let sig = if interrupt {
+                    libc::SIGINT
+                } else {
+                    libc::SIGTERM
+                };
+                // SAFETY: Sending SIGINT/SIGTERM to our own spawned child PID.
+                unsafe {
+                    libc::kill(pid, sig);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn signal_graceful(&self, _interrupt: bool) {}
 
     fn wait_graceful(&mut self, grace: Duration) -> Result<i32, String> {
         let Some(mut child) = self.child.take() else {
@@ -100,7 +182,7 @@ impl Drop for ChildGuard {
     }
 }
 
-fn run_demo(contract: &ShellContract) -> Result<(), String> {
+fn run_demo(contract: &ShellContract) -> Result<i32, String> {
     let palette = contract.resolved_palette()?;
     let msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
         .map_err(|err| format!("failed to parse demo fixture: {err}"))?;
@@ -118,6 +200,13 @@ fn run_demo(contract: &ShellContract) -> Result<(), String> {
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
+        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            let _ = terminal.clear();
+            dirty = true;
+        }
         let had_notice = state.notice.is_some();
         state.expire_notice_if_needed(Instant::now());
         if had_notice && state.notice.is_none() {
@@ -138,8 +227,18 @@ fn run_demo(contract: &ShellContract) -> Result<(), String> {
             let _ = stdout.flush();
         }
 
-        if event::poll(Duration::from_millis(50)).map_err(|e| e.to_string())? {
-            match event::read().map_err(|e| e.to_string())? {
+        let poll_ready = match event::poll(Duration::from_millis(50)) {
+            Ok(ready) => ready,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        if poll_ready {
+            let ev = match event::read() {
+                Ok(ev) => ev,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            match ev {
                 Event::Key(key) => {
                     dirty = true;
                     match state.handle_key_event(key, contract) {
@@ -160,7 +259,12 @@ fn run_demo(contract: &ShellContract) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    drop(_guard);
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
+    Ok(0)
 }
 
 fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, String> {
@@ -185,6 +289,8 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
         for (k, v) in broker.launch_env().as_env_map() {
             cmd.env(k, v);
         }
+        cmd.env("CHATBOOK_SHELL_PID", std::process::id().to_string());
+        cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
         // Scope `cmd` so its internal env map containing the launch secret drops immediately.
         cmd.spawn()
     };
@@ -192,7 +298,7 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
     let mut child = match spawn_result {
         Ok(c) => ChildGuard::new(c),
         Err(err) => {
-            ratatui::restore();
+            restore_terminal_safely();
             return Err(format!("failed to spawn host '{}': {err}", host_cmd[0]));
         }
     };
@@ -205,6 +311,15 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
     let mut dirty = true;
 
     while session.is_none() {
+        let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        if term_sig != 0 {
+            early_exit_code = Some(128 + term_sig);
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            let _ = terminal.clear();
+            dirty = true;
+        }
         if dirty {
             if let Err(err) =
                 terminal.draw(|frame| render_logs_view(&mut state, contract, &palette, frame))
@@ -239,32 +354,56 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
             }
         }
 
-        if let Ok(true) = event::poll(Duration::from_millis(20)) {
-            if let Ok(ev) = event::read() {
-                match ev {
-                    Event::Key(key)
-                        if key.code == KeyCode::Char('q')
-                            || (key.code == KeyCode::Char('c')
-                                && key.modifiers.contains(KeyModifiers::CONTROL)) =>
-                    {
-                        early_exit_code = Some(0);
-                        break;
-                    }
-                    Event::Resize(_, _) => {
-                        dirty = true;
-                    }
-                    _ => {}
+        match event::poll(Duration::from_millis(20)) {
+            Ok(true) => match event::read() {
+                Ok(Event::Key(key))
+                    if key.code == KeyCode::Char('q')
+                        || (key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)) =>
+                {
+                    early_exit_code = Some(0);
+                    break;
                 }
+                Ok(Event::Resize(_, _)) => {
+                    dirty = true;
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    connect_error = Some(err.to_string());
+                    break;
+                }
+            },
+            Ok(false) => {}
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                connect_error = Some(err.to_string());
+                break;
             }
         }
     }
 
     let Some(session) = session else {
-        ratatui::restore();
-        if let Some(code) = early_exit_code {
-            let _ = child.wait_graceful(Duration::from_secs(2));
-            if let Some(err) = connect_error {
-                eprintln!("tldw-shell: {err}");
+        // Drop the broker first so a still-booting host sees ECONNREFUSED immediately,
+        // then signal it gracefully and honor HOST_SHUTDOWN_GRACE (ADR-385 Rules 2 & 3).
+        drop(broker);
+        restore_terminal_safely();
+        let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        let resolved_code = if term_sig != 0 {
+            Some(128 + term_sig)
+        } else {
+            early_exit_code
+        };
+        let host_still_running = matches!(child.try_wait(), Ok(None));
+        if host_still_running {
+            child.signal_graceful(term_sig == 0);
+            let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
+        }
+        if let Some(code) = resolved_code {
+            if term_sig == 0 {
+                if let Some(err) = connect_error {
+                    eprintln!("tldw-shell: {err}");
+                }
             }
             return Ok(code);
         }
@@ -272,10 +411,14 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
     };
 
     if let Err(err) = session.send_health_check(HOST_RPC_TIMEOUT) {
-        ratatui::restore();
+        restore_terminal_safely();
         let _ = session.send_shutdown(Duration::from_secs(1));
         drop(session);
         let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
+        let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+        if term_sig != 0 {
+            return Ok(128 + term_sig);
+        }
         return Err(format!("host health check failed: {err}"));
     }
 
@@ -285,10 +428,14 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
             dirty = true;
         }
         Err(err) => {
-            ratatui::restore();
+            restore_terminal_safely();
             let _ = session.send_shutdown(Duration::from_secs(1));
             drop(session);
             let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
+            let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+            if term_sig != 0 {
+                return Ok(128 + term_sig);
+            }
             return Err(format!("initial logs snapshot failed: {err}"));
         }
     }
@@ -296,6 +443,13 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
     let mut next_reconcile_attempt = Instant::now();
     let ui_result = (|| -> Result<(), String> {
         loop {
+            if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+                break;
+            }
+            if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+                let _ = terminal.clear();
+                dirty = true;
+            }
             let now = Instant::now();
             let had_notice = state.notice.is_some();
             state.expire_notice_if_needed(now);
@@ -341,8 +495,18 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
                 let _ = stdout.flush();
             }
 
-            if event::poll(Duration::from_millis(50)).map_err(|e| e.to_string())? {
-                match event::read().map_err(|e| e.to_string())? {
+            let poll_ready = match event::poll(Duration::from_millis(50)) {
+                Ok(ready) => ready,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            if poll_ready {
+                let ev = match event::read() {
+                    Ok(ev) => ev,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(err) => return Err(err.to_string()),
+                };
+                match ev {
                     Event::Key(key) => {
                         dirty = true;
                         match state.handle_key_event(key, contract) {
@@ -380,16 +544,21 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
         }
         Ok(())
     })();
-    ratatui::restore();
+    restore_terminal_safely();
 
     let _ = session.send_shutdown(Duration::from_secs(2));
     drop(session);
     let exit_code = child.wait_graceful(HOST_SHUTDOWN_GRACE)?;
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
     ui_result?;
     Ok(exit_code)
 }
 
 fn main() {
+    install_posix_signal_handlers();
     let args: Vec<String> = env::args().skip(1).collect();
     let contract = match ShellContract::load_embedded() {
         Ok(c) => c,
@@ -407,11 +576,13 @@ fn main() {
     }
 
     if args[0] == "--demo" && args.len() == 1 {
-        if let Err(err) = run_demo(&contract) {
-            eprintln!("tldw-shell: {err}");
-            std::process::exit(1);
+        match run_demo(&contract) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tldw-shell: {err}");
+                std::process::exit(1);
+            }
         }
-        return;
     }
 
     if args[0] == "--live-logs" {
