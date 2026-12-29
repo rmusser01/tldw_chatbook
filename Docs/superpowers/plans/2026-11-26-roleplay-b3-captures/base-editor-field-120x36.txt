@@ -1,0 +1,36 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm · editing                                 No chat provider · Settings ›   Local
+Characters — who the AI plays · 28
+ Modes:    Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                      │
+│ ╭─ Characters 28 ──────────╮╭────────────────────────────────────────────────────────╮┌────────────────────────────┐ │
+│ │  Library      Import… <  ││           ▸ Try a test chat (nothing saved)            ││                            │ │
+│ │ │ Search characters…     ││ Character Editor                                       ││  Inspector             >   │ │
+│ │  Name Tag + New          ││  Context: whole character  Generate whole character…   ││ Selected: Brother Anselm   │ │
+│ │     Ada (Debu…Partner)   ││  Name                                                  ││ Type: character            │ │
+│ │     ARIA-7               ││  ┌─────────────────────────────────────────────────┐   ││ Validation: editing...     │ │
+│ │  ▸  Brother Anselm       ││  │  Brother Anselm                                 │ ▂ ││ Conversations (0)          │ │
+│ │     Captain I…de Varga   ││  └─────────────────────────────────────────────────┘   ││   Search this              │ │
+│ │     Chef Auguste         ││  First message  Generate                               ││  No saved conversations.   │ │
+│ │     Coach Pemberton      ││  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎   ││                            │ │
+│ │     Default Assistant    ││  ▊ Peace be with you. Now taste this and tell      ▎   ││ Readiness                  │ │
+│ │     Detective…Calderón   ││  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎   ││ Chat now blocked: openai   │ │
+│ │     Dungeon Master Vex   ││  Description  Generate                                 ││ is not ready: Missing API  │ │
+│ │     Grumpy Barista Bot   ││  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎   ││ key. Set OPENAI_API_KEY    │ │
+│ │     Hana Kobayashi       ││  ▊ A monastery brewer with strong opinions about   ▎   ││ or add api_key under       │ │
+│ │     Kestrel              ││  ▊ hops and theology.                              ▎   ││ [api_settings.openai].     │ │
+│ │     Lady Evan…hornwood   ││  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎   ││         Chat now           │ │
+│ │     Luna — Ni…e Teller   ││  Personality  Generate                                 ││   Send to Console draft    │ │
+│ │     Marisol t…erbalist▅▅ ││  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎   ││        Export JSON         │ │
+│ │     Mo                   ││  ▊                                                 ▎   ││        Export PNG        ▂ │ │
+│ │     Nyx                  ││                                                        ││     Export Actor Pack      │ │
+│ │     Old Man Willow       ││    Save     Cancel                                     ││         Duplicate          │ │
+│ │     Pip the Courier      ││                   ▸ Dictionaries (0)                   ││          Delete            │ │
+│ │     pixel-migu           ││                   ▸ World Books (0)                    ││                            │ │
+│ ╰─────────────── #3 of 28 ─╯╰────────────────────────────────────────────────────────╯└────────────────────────────┘ │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  ctrl+n new | ctrl+f search | ctrl+s save | esc back | F1 · F6 · Ctrl+P · Ctrl+Q

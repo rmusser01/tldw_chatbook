@@ -1737,6 +1737,9 @@ MINIMUM_FILES = 3479
 MINIMUM_FILES = 3480
 # TASK-47541 (PR #4486): nine Chunking Lab late-edit and shortcut nodes; 3480 + 9.
 MINIMUM_FILES = 3489
+# TASK-33910.5 (Roleplay frame B3, R16 and RC-9): the save-in-place pins and
+# test_roleplay_guide_keys.py enter at the tail as whole files; 3489 + 2.
+MINIMUM_FILES = 3491
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

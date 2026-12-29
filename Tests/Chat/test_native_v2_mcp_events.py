@@ -1590,16 +1590,12 @@ async def test_actual_child_receiver_refreshes_original_passive_mcp_grant(
         if mutation == "unrelated":
             assert "Original runtime child instructions" in str(received)
             assert result.final_text == "parent complete"
-            # This exercises the real child receiving boundary, not a complete
-            # child model journey. Its later guarded entry adds the parent's
-            # now-bound run-log source and preserves the original-source refusal.
+            # An edit to another tool leaves the child's context valid. The child
+            # reads it with the run-log source the parent has bound since then,
+            # which used to be mistaken for a changed source (TASK-49431).
             child = next(row for row in actual_rows if row["agent_kind"] == "subagent")
-            assert child["status"] == "error"
-            assert any(
-                step["kind"] == "error"
-                and "Command event activation source changed" in step["summary"]
-                for step in child["steps"]
-            )
+            assert child["status"] == "done"
+            assert not [step for step in child["steps"] if step["kind"] == "error"]
         else:
             assert not received
             # The next parent model input also refuses the revoked runtime

@@ -1,0 +1,36 @@
+                                   ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library │ ⌃4 Roleplay │ ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Roleplay  Characters › Brother Anselm                                    Chat provider not ready · Settings ›   Local
+Characters — who the AI plays · 28
+ Kind:     Characters    Personas    Dictionaries    Lore
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                      │
+│ ╭─ Characters 28 ──────────╮╭────────────────────────────────────────────────────────╮┌────────────────────────────┐ │
+│ │  Library      Import… <  ││           ▸ Try a test chat (nothing saved)            ││                            │ │
+│ │ │ Search characters… /   ││ Character                                              ││  Inspector             >   │ │
+│ │  Name Tag + New          ││  Name: Brother Anselm                                  ││ Selected: Brother Anselm   │ │
+│ │ █   Ada (Debu…Partner)   ││                                                        ││ Type: character            │ │
+│ │ █   ARIA-7               ││  Description: A monastery brewer with strong           ││ Validation: OK             │ │
+│ │ █▸  Brother Anselm       ││  opinions about hops and theology.                     ││ Conversations (0)          │ │
+│ │ █   Captain I…de Varga   ││  First message: Peace be with you. Now taste this      ││   Search this              │ │
+│ │ █   Chef Auguste         ││  and tell me it isn't divine.                          ││  No saved conversations.   │ │
+│ │ █   Coach Pemberton      ││ Tags: historical, comedy                               ││                            │ │
+│ │ █   Default Assistant    ││ Alternate greetings: 0                                 ││ Readiness                  │ │
+│ │ █   Detective…Calderón   ││                                                        ││ Chat now blocked: openai   │ │
+│ │ █   Dungeon Master Vex   ││  Voice & Speech                                        ││ is not ready: Missing API  │ │
+│ │ █   Grumpy Barista Bot   ││  Use global default                               ▼    ││ key. Set OPENAI_API_KEY    │ │
+│ │ █   Hana Kobayashi       ││  Using the global speech default.                      ││ or add api_key under       │ │
+│ │ █   Kestrel              ││    Create                                              ││ [api_settings.openai].     │ │
+│ │ █   Lady Evan…hornwood   ││ Avatar: none                                           ││         Chat now           │ │
+│ │ █   Luna — Ni…e Teller   ││                                                        ││   Send to Console draft    │ │
+│ │ █   Marisol t…erbalist▅▅ ││                                                        ││        Export JSON         │ │
+│ │ █   Mo                   ││                                                        ││        Export PNG        ▂ │ │
+│ │ █   Nyx                  ││                                                        ││     Export Actor Pack      │ │
+│ │ █   Old Man Willow       ││                                                        ││         Duplicate          │ │
+│ │ █   Pip the Courier      ││                                                      ▆ ││          Delete            │ │
+│ │ █   pixel-migu           ││    Edit     Conversations (0)                          ││                            │ │
+│ ╰─────────────── #3 of 28 ─╯╰────────────────────────────────────────────────────────╯└────────────────────────────┘ │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  enter open | / search | n new | i import | c/p/d/l [ ] kind | m mark | s sort | F1 · F6 · Ctrl+P · Ctrl+Q

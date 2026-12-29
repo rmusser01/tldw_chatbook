@@ -427,7 +427,7 @@ async def test_blocked_chip_follows_destination_readiness_through_the_poll(
         blocked = _parts(screen)["blocked"]
         assert blocked.display
         assert painted_text(screen, blocked.region).strip() == (
-            "No chat provider · Settings ›"
+            "Chat provider not ready · Settings ›"
         )
         mock_app_instance.app_config["api_settings"] = {
             "openai": {"api_key": "unit-test-placeholder-key"}
