@@ -42,6 +42,8 @@ from textual.screen import Screen
 from textual.timer import Timer
 from textual.widget import Widget
 
+from tldw_chatbook.Utils.persistent_diagnostics import exception_frames
+
 # TASK-32533. The three `textual.message_pump` frames that mean "one pump's own
 # handler raised": `_dispatch_message` (a message handler, and the compose/mount
 # dispatch in `_pre_process` -- the P0's own path), `_flush_next_callbacks`
@@ -58,28 +60,9 @@ _PUMP_DISPATCH_FRAMES = frozenset(
     {"_dispatch_message", "_flush_next_callbacks", "_process_messages_loop"}
 )
 
-
-def _exception_frames(error: BaseException) -> list[tuple[str, str, int | None]]:
-    """Return ``(module, function, line)`` for each traceback frame, outermost first.
-
-    TASK-32533. Identifiers only -- module ``__name__``, ``co_name`` and the
-    line number -- so the result can be persisted through the metadata-only
-    diagnostics schema without ever carrying the message or a file path.
-    """
-    frames: list[tuple[str, str, int | None]] = []
-    tb = error.__traceback__
-    while tb is not None:
-        frame = tb.tb_frame
-        frames.append(
-            (
-                str(frame.f_globals.get("__name__", "")),
-                frame.f_code.co_name,
-                tb.tb_lineno,
-            )
-        )
-        tb = tb.tb_next
-    return frames
-
+#: The old name, which open PRs #3981 and #4540 still import from here. Remove
+#: it once both have landed (TASK-51247).
+_exception_frames = exception_frames
 
 #: ``App.get_default_screen()``'s id. Textual's blank default screen sits at
 #: the bottom of every stack; ``TldwCli`` pushes its routed content screen on
@@ -87,7 +70,7 @@ def _exception_frames(error: BaseException) -> list[tuple[str, str, int | None]]
 #: never a screen to hand the user back to.
 _TEXTUAL_PLACEHOLDER_SCREEN_ID = "_default"
 
-#: Textual's own module, as ``_exception_frames`` in ``app_lifecycle`` names it.
+#: Textual's own module, as ``exception_frames`` names it.
 _PUMP_MODULE = "textual.message_pump"
 
 DeadPumpKind = Literal["screen", "widget", "alive"]

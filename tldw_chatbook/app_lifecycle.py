@@ -26,7 +26,6 @@ from textual.worker import (
 
 from tldw_chatbook.app_keep_alive import (
     _PUMP_DISPATCH_FRAMES,
-    _exception_frames,
     keep_alive_notice,
     retire_dead_pump,
 )
@@ -45,7 +44,7 @@ from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Navigation.shell_destinations import get_shell_destination
 from tldw_chatbook.Utils.app_shutdown import arm_exit_watchdog, unregister_running_app
-from tldw_chatbook.Utils.persistent_diagnostics import persist_event
+from tldw_chatbook.Utils.persistent_diagnostics import exception_frames, persist_event
 from tldw_chatbook.Widgets.confirmation_dialog import (
     ConfirmationDialog,
     await_quit_prompt,
@@ -934,7 +933,7 @@ class LifecycleMixin:
         # the profile log (the traceback went to the dead pane's stderr).
         # Record the raising frame as identifiers only -- module, function,
         # line -- never the message, never a file path.
-        frames = _exception_frames(raised)
+        frames = exception_frames(raised)
         site = next(
             (
                 frame
