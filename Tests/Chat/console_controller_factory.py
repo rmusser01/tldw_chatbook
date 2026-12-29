@@ -122,7 +122,16 @@ def update_app(controller: Any, **attributes: Any) -> None:
         app = getattr(getattr(controller, "_hooks_v2_runtime", None), "_app", None)
     if app is None:
         raise AttributeError("controller holds no app")
-    if not isinstance(getattr(controller, "_host", None), _LiveHost):
+    host = getattr(controller, "_host", None)
+    if isinstance(host, _MarksHost):
+        controller.app = app
+        if not isinstance(host._base, _LiveHost):
+            host._base = _LiveHost(app)
+        try:
+            _BOUND[controller] = app
+        except TypeError:
+            pass
+    elif not isinstance(host, _LiveHost):
         bind_app(controller, app)
     for name, value in attributes.items():
         setattr(app, name, value)
@@ -160,12 +169,18 @@ _FLEET_MARK_ATTRS = frozenset(
 class _MarksHost:
     """Delegate a controller's host while supplying fleet marks from ``app``."""
 
-    _is_console_controller_host = True
     __slots__ = ("_base", "_marks_app")
 
     def __init__(self, base: Any, app: Any) -> None:
         self._base = base
         self._marks_app = app
+
+    @property
+    def change_review_consent_service(self) -> Any:
+        return self._base.change_review_consent_service
+
+    def read_console_runtime_static(self) -> Any:
+        return self._base.read_console_runtime_static()
 
     def __getattr__(self, name: str) -> Any:
         if name in _FLEET_MARK_ATTRS:

@@ -75,7 +75,7 @@ class ConsoleControllerHost:
     raw_cli_runtime: Any = None
     # UI capabilities (ADR-250 section 7).
     notify: Callable[..., Any] | None = None
-    has_notify: Callable[[], bool] = _return_false
+    has_notify: Callable[[], bool] | None = None
     call_from_thread: Callable[..., Any] | None = None
     post_message: Callable[[Any], Any] | None = None
     on_ui_thread: Callable[[], bool] = _return_false
@@ -299,27 +299,40 @@ def _has_served_relay_publisher(app: Any) -> bool:
 def _set_console_attention(app: Any, pending: int) -> None:
     """UI THREAD: remember ``pending`` on the app and repaint mounted chrome."""
     # Literal matches tldw_chatbook.Constants.CONSOLE_ATTENTION_ATTR.
-    app._console_pending_interrupts = int(pending)
+    try:
+        app._console_pending_interrupts = int(pending)
+    except (AttributeError, TypeError):
+        pass
     try:
         stack = app.screen_stack
-    except AttributeError:
+    except (AttributeError, KeyError):
         return
     if not isinstance(stack, (list, tuple)):
         return
     try:
         needs_attention = bool(app.console_needs_attention)
-    except AttributeError:
+    except Exception:  # noqa: BLE001 - best-effort UI attention projection
         needs_attention = False
-    for screen in stack:
+    for screen in tuple(stack):
         sync = getattr(screen, "sync_console_attention", None)
         if callable(sync):
-            sync(needs_attention)
+            try:
+                sync(needs_attention)
+            except Exception:  # noqa: BLE001 - isolate tearing-down screens
+                pass
         query = getattr(screen, "query", None)
         if callable(query):
-            for bar in query("MainNavigationBar"):
+            try:
+                bars = tuple(query("MainNavigationBar"))
+            except Exception:  # noqa: BLE001 - isolate tearing-down screens
+                bars = ()
+            for bar in bars:
                 apply_fn = getattr(bar, "apply_console_attention", None)
                 if callable(apply_fn):
-                    apply_fn()
+                    try:
+                        apply_fn()
+                    except Exception:  # noqa: BLE001 - isolate tearing-down nav bars
+                        pass
 
 
 def _ring_bell(app: Any) -> None:

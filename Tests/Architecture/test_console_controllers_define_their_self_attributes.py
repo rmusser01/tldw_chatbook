@@ -344,7 +344,7 @@ def _is_controller(node: ast.AST, aliases: set[str]) -> bool:
         return _controller_named(node)
     if isinstance(node, ast.Call):
         callee = _terminal_name(node.func)
-        if re.search(r"controller(_rig)?$", callee.lower()):
+        if re.search(r"controller(_rig|_accessor)?$", callee.lower()):
             return True
         if callee == "__new__" and node.args and _controller_named(node.args[0]):
             return True
@@ -627,8 +627,6 @@ def test_no_custody_module_reads_the_console_controllers_app() -> None:
 #: TASK-36947.4.4 (interrupt rounds / fleet wake) or TASK-36947.4.6 (closeout).
 _DEFERRED_CHAT_APP_MODULES = frozenset(
     {
-        "tldw_chatbook/Chat/console_interrupt_rounds.py",
-        "tldw_chatbook/Chat/console_fleet_wake.py",
         "tldw_chatbook/Chat/console_launch_wake.py",
         "tldw_chatbook/Chat/console_remote_commands.py",
         "tldw_chatbook/Chat/console_runtime.py",
@@ -1019,11 +1017,17 @@ def test_controller_host_for_app_takes_each_member_from_its_real_slice() -> None
 
     callable_fields = {
         "notify",
+        "has_notify",
         "call_from_thread",
         "post_message",
         "on_ui_thread",
         "is_headless",
-        "console_attention",
+        "app_cannot_answer",
+        "has_served_relay_publisher",
+        "set_console_attention",
+        "bell",
+        "read_current_screen",
+        "push_screen",
         "set_fleet_unseen_completion",
         "clear_fleet_unseen_completion",
         "read_app_config",
@@ -1126,70 +1130,45 @@ def test_interrupt_host_and_fleet_wake_hold_and_receive_no_app() -> None:
 
     for rel in (
         "tldw_chatbook/Chat/console_interrupt_rounds.py",
+        "tldw_chatbook/Chat/console_hook_review_host.py",
         "tldw_chatbook/Chat/console_audio_notifications.py",
+        "tldw_chatbook/Chat/console_fleet_wake.py",
     ):
         source = (_REPO_ROOT / rel).read_text(encoding="utf-8")
         assert re.search(r"\bread_controller_app\b", source) is None, (
             f"{rel} still references read_controller_app (use read_controller_host)"
         )
-
-    wake_source = (
-        _REPO_ROOT / "tldw_chatbook" / "Chat" / "console_fleet_wake.py"
-    ).read_text(encoding="utf-8")
-    wake_tree = ast.parse(wake_source, "tldw_chatbook/Chat/console_fleet_wake.py")
-    wake_offenders: list[str] = []
-    for node in ast.walk(wake_tree):
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr == "_app"
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "self"
-        ):
-            wake_offenders.append(f"console_fleet_wake.py:{node.lineno} (self._app)")
-    for line in _controller_app_lines(wake_source):
-        wake_offenders.append(f"console_fleet_wake.py:{line} (controller.app)")
-    assert not wake_offenders, (
-        "ConsoleFleetWake must hold no app and read no controller.app: "
-        + ", ".join(wake_offenders)
-    )
+        tree = ast.parse(source, rel)
+        offenders: list[str] = []
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr == "_app"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "self"
+            ):
+                offenders.append(f"{rel}:{node.lineno} (self._app)")
+        for line in _controller_app_lines(source):
+            offenders.append(f"{rel}:{line} (controller.app)")
+        assert not offenders, (
+            f"{rel} must hold no app and read no controller.app: "
+            + ", ".join(offenders)
+        )
 
 
-def _controller_app_read_lines(source: str) -> list[int]:
-    """Lines that read a Console controller's ``app`` attribute."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", SyntaxWarning)
-        tree = ast.parse(source)
-
-    def receiver_name(receiver: ast.AST) -> str:
-        if isinstance(receiver, ast.Name):
-            return receiver.id
-        if isinstance(receiver, ast.Attribute):
-            return receiver.attr
-        return ""
-
-    def is_controller(receiver: ast.AST) -> bool:
-        name = receiver_name(receiver)
-        return "controller" in name.lower() or name in {"creator", "preparation_owner"}
-
+def _ui_controller_app_offenders(source: str, *, allow_wiring_write: bool = False) -> list[int]:
+    """Lines in UI/Widgets touching controller.app via #3476's full AST scan."""
     lines: list[int] = []
-    for node in ast.walk(tree):
+    source_lines = source.splitlines()
+    for node in controller_app_sites(source):
         if (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.ctx, ast.Load)
-            and node.attr == "app"
-            and is_controller(node.value)
+            allow_wiring_write
+            and isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Store)
+            and source_lines[node.lineno - 1].strip() == "controller.app = app"
         ):
-            lines.append(node.lineno)
-        elif (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in {"getattr", "hasattr"}
-            and len(node.args) > 1
-            and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value == "app"
-            and is_controller(node.args[0])
-        ):
-            lines.append(node.lineno)
+            continue
+        lines.append(node.lineno)
     return sorted(set(lines))
 
 
@@ -1197,6 +1176,7 @@ def test_no_ui_or_widgets_module_reads_the_console_controllers_app() -> None:
     """No module under UI/ or Widgets/ reads a Console controller's ``app`` (TASK-36947.4.4 AC #2)."""
 
     offenders: list[str] = []
+    wiring_writes = 0
     for root_name in ("UI", "Widgets"):
         root = _REPO_ROOT / "tldw_chatbook" / root_name
         for path in sorted(root.rglob("*.py")):
@@ -1205,13 +1185,27 @@ def test_no_ui_or_widgets_module_reads_the_console_controllers_app() -> None:
                 continue
             text = path.read_text(encoding="utf-8")
             if _MENTIONS_APP.search(text):
+                is_wiring = rel == "tldw_chatbook/UI/Console_Modules/wiring.py"
+                if is_wiring:
+                    wiring_writes += sum(
+                        1
+                        for n in controller_app_sites(text)
+                        if isinstance(n, ast.Attribute)
+                        and isinstance(n.ctx, ast.Store)
+                        and text.splitlines()[n.lineno - 1].strip()
+                        == "controller.app = app"
+                    )
                 offenders += [
-                    f"{rel}:{line}" for line in _controller_app_read_lines(text)
+                    f"{rel}:{line}"
+                    for line in _ui_controller_app_offenders(
+                        text, allow_wiring_write=is_wiring
+                    )
                 ]
     assert not offenders, (
-        f"{offenders} read a Console controller's ``app`` under UI/ or Widgets/; "
+        f"{offenders} touch a Console controller's ``app`` under UI/ or Widgets/; "
         "read from controller.host or the runtime instead (TASK-36947.4.4)"
     )
+    assert wiring_writes == 1, f"expected single deferred wiring.py write, saw {wiring_writes}"
 
 
 @pytest.mark.parametrize(
@@ -1220,11 +1214,24 @@ def test_no_ui_or_widgets_module_reads_the_console_controllers_app() -> None:
         "x = controller.app",
         "x = getattr(controller, 'app', None)",
         "x = hasattr(controller, 'app')",
+        "x = inspect.getattr_static(controller, 'app', None)",
+        "x = vars(controller).get('app')",
         "x = coordinator.controller.app",
+        "x = self._chat_controller_accessor().app",
+        "ctrl = ConsoleChatController(store=s)\nx = ctrl.app",
     ],
-    ids=["attr", "getattr", "hasattr", "nested-controller"],
+    ids=[
+        "attr",
+        "getattr",
+        "hasattr",
+        "getattr-static",
+        "vars-get",
+        "nested-controller",
+        "accessor-call",
+        "local-alias",
+    ],
 )
 def test_ui_controller_app_scan_negative_controls(source: str) -> None:
-    """Negative control (TASK-36947.4.4 AC #2): each controller.app read shape is flagged."""
+    """Negative control (TASK-36947.4.4 AC #2): each controller.app shape is flagged."""
 
-    assert len(_controller_app_read_lines(source)) == 1
+    assert len(_ui_controller_app_offenders(source)) == 1

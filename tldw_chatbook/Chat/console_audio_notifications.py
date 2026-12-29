@@ -314,7 +314,7 @@ def _chat_create_round_live(host: Any, round_id: str | None) -> bool:
 
 def apply_interrupt_round_audio_attention(
     host: Any,
-    app: Any,
+    target: Any,
     *,
     total: int,
     kind: str,
@@ -324,7 +324,7 @@ def apply_interrupt_round_audio_attention(
     current: int,
 ) -> None:
     """Dispatch ADR-383 interrupt audio cues or legacy off-screen ``interrupt_bell``."""
-    is_headless = _target_is_headless(app)
+    is_headless = _target_is_headless(target)
     enabled, _raw_cfg = audio_notifications_enabled_fast(
         reader=host.read_global_get_cli_setting(),
         env=host.read_global_os().environ,
@@ -372,7 +372,7 @@ def apply_interrupt_round_audio_attention(
         and host.read_controller__approval_view_is_detached()()
         and not is_headless
     )
-    bell = _target_bell(app) if ring else None
+    bell = _target_bell(target) if ring else None
     if bell is not None:
         bell()
 

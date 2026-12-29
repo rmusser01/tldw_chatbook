@@ -1567,7 +1567,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 conversation in the notice.
         """
         host = self.read_controller_host()
-        notify = host.notify if host.has_notify() else None
+        has_notify = host.has_notify() if host.has_notify is not None else callable(host.notify)
+        notify = host.notify if has_notify else None
         if not callable(notify):
             return
         title = ""
@@ -1631,7 +1632,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 only and is never interpolated into the notice.
         """
         host = self.read_controller_host()
-        notify = host.notify if host.has_notify() else None
+        has_notify = host.has_notify() if host.has_notify is not None else callable(host.notify)
+        notify = host.notify if has_notify else None
         if not callable(notify):
             return
         label = {
