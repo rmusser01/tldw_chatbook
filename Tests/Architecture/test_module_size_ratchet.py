@@ -907,7 +907,9 @@ _BUDGETS: dict[str, int] = {
     # 17,106 (+4, measured), the first-row auto-select skips a dialog on top.
     # 2026-12-12, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +126: each ChaChaNotes offload on the
     # Roleplay screen runs through run_finite_local_worker (rebased onto dev).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17256,
+    # 2026-12-27 (shrink, owner: move code out rather than raise the row): the
+    # voice-profile code moved to UI/Persona_Modules/character_tts_mixin.py.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 16537,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
