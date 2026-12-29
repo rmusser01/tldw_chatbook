@@ -1,5 +1,6 @@
 """Base screen class for all application screens."""
 
+import asyncio
 import inspect
 from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional
 from loguru import logger
@@ -660,6 +661,21 @@ class BaseAppScreen(Screen):
                 self.query_children("*").exclude(".-textual-system"),
                 seam=f"{type(self).__name__}.recompose",
             )
+        # Nothing cancels a pump, and a top-level widget's pump must await
+        # its own removal itself: in another task it would wait for itself.
+        pumps = {self._task, *(child._task for child in self.children)}
+        if asyncio.current_task() in pumps:
+            await self._rebuild_contents()
+            return
+        # TASK-55021: a worker or timer can be cancelled between the teardown
+        # and the remount, and then nothing is left on screen, not even the nav
+        # bar. The rebuild finishes instead, from the state as it is by then.
+        from .surface_swap_guard import finish_removal
+
+        await finish_removal(self._rebuild_contents())
+
+    async def _rebuild_contents(self) -> None:
+        """Do ``recompose``'s work: teardown, remount, mouse and focus."""
         try:
             monitor = getattr(self.app_instance, "ui_responsiveness_monitor", None)
             if monitor is not None:
