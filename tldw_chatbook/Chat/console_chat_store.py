@@ -8885,17 +8885,15 @@ class ConsoleChatStore(
                     session.library_policy_holder,
                 )
                 coordinator_registered = True
+            if session.ephemeral and self.response_rule_store is not None:
+                self.response_rule_store.register_temporary(session.id)
             self._sessions[session.id] = session
             self._nodes_by_session[session.id] = nodes
             self._children_by_parent[session.id] = children
             self._native_parent_by_message.update(parent_by_message)
-            self._message_session_index.update(
-                {message.id: session.id for message in built_messages}
-            )
+            self._message_session_index.update(dict.fromkeys(nodes, session.id))
             self._messages_by_session[session.id] = built_messages.copy()
-            self._active_leaf_by_session[session.id] = (
-                built_messages[-1].id if built_messages else None
-            )
+            self._active_leaf_by_session[session.id] = next(reversed(nodes), None)
             self._context_summary_by_session[session.id] = (None, None)
             self._conversation_context_epochs[session.id] = 0
             self._payload_revisions[session.id] = 0
@@ -8920,6 +8918,8 @@ class ConsoleChatStore(
                 self._message_completion_generations.pop(message.id, None)
             if self.active_session_id == session.id:
                 self.active_session_id = prior_active_session_id
+            if self.response_rule_store is not None:
+                self.response_rule_store.discard_temporary(session.id)
             if coordinator is not None and coordinator_registered:
                 try:
                     coordinator.unregister_holder(session.id)
