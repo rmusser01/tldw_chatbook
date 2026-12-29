@@ -108,6 +108,10 @@
     height: auto;
     text-wrap: nowrap;
 }
+.change-review-diff-body.-empty-copy {
+    width: $ds-width-fill;
+    text-wrap: wrap;
+}
 #change-review-footer {
     height: $ds-size-1;
     color: $ds-text-muted;

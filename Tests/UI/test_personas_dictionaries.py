@@ -1700,6 +1700,8 @@ class TestDictionaryTryIt:
             assert run.disabled is True  # nothing selected yet
             await self._select_first(pilot, screen)
             assert run.disabled is False
+            await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
             screen.query_one(
                 "#personas-dict-tryit-sample", TextArea
             ).text = "check BP now"
@@ -1722,6 +1724,8 @@ class TestDictionaryTryIt:
         async with app.run_test() as pilot:
             screen = await _enter_dictionaries(pilot)
             await self._select_first(pilot, screen)
+            await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
             screen.query_one(
                 "#personas-dict-tryit-sample", TextArea
             ).text = "no matches here"
@@ -1765,6 +1769,8 @@ class TestDictionaryTryIt:
         async with app.run_test(size=(200, 60)) as pilot:
             screen = await _enter_dictionaries(pilot)
             await self._select_first(pilot, screen)
+            await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
             screen.query_one(
                 "#personas-dict-tryit-sample", TextArea
             ).text = "check BP now"
@@ -1794,6 +1800,8 @@ class TestDictionaryTryIt:
         async with app.run_test(size=(200, 60)) as pilot:
             screen = await _enter_dictionaries(pilot)
             await self._select_first(pilot, screen)
+            await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
             screen.query_one("#personas-dict-tryit-sample", TextArea).text = "BP and HR"
             await pilot.click("#personas-dict-tryit-run")
             await pilot.pause()
@@ -1820,6 +1828,8 @@ class TestDictionaryTryIt:
         async with app.run_test(size=(200, 60)) as pilot:
             screen = await _enter_dictionaries(pilot)
             await self._select_first(pilot, screen)
+            await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
             screen.query_one("#personas-dict-tryit-sample", TextArea).text = "BP and HR"
             await pilot.click("#personas-dict-tryit-run")
             await pilot.pause()
@@ -1844,6 +1854,8 @@ class TestDictionaryTryIt:
         async with app.run_test(size=(200, 60)) as pilot:
             screen = await _enter_dictionaries(pilot)
             await self._select_first(pilot, screen)
+            await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
             screen.query_one(
                 "#personas-dict-tryit-sample", TextArea
             ).text = "check BP now"
@@ -2028,6 +2040,8 @@ class TestTryItDisabledReason:
             await select_roleplay_item(pilot, screen, index=0)
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            await pilot.click("#personas-dict-tryit-toggle")
             await pilot.pause()
             screen.query_one("#personas-dict-tryit-sample", TextArea).text = "BP and HR"
             await pilot.click("#personas-dict-tryit-run")

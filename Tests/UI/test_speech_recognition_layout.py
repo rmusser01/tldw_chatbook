@@ -18,6 +18,8 @@ from textual.widgets import Button
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 
+pytestmark = pytest.mark.bootstrap_profile
+
 #: Ids composed unconditionally. Frozen as the yardstick: the behaviour
 #: queries these by id, so a dropped one is a dead handler.
 #:

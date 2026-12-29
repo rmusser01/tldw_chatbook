@@ -391,7 +391,7 @@ async def test_mixed_batch_disables_bulk_once_while_preserving_reversible_row_op
         assert card._bulk_once_available is False
         bulk_btn = card.query_one("#approval-approve-all", Button)
         assert "Allow all" not in str(bulk_btn.label)
-        assert "Review individually" in str(bulk_btn.label)
+        assert "Review 2 calls" in str(bulk_btn.label)
 
         selects = list(card.query(".approval-row-decision"))
         assert len(selects) == 2
@@ -637,7 +637,7 @@ async def test_card_reuse_across_rounds_has_no_stale_owd_state_and_uncaptured_mu
         await pilot.pause()
         assert card._bulk_once_available is False
         bulk_btn = card.query_one("#approval-approve-all", Button)
-        assert "Review individually" in str(bulk_btn.label)
+        assert "Review 2 calls" in str(bulk_btn.label)
         await pilot.click(bulk_btn)
         await pilot.pause()
         assert app.decided == []

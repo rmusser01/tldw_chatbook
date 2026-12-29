@@ -2607,7 +2607,7 @@ async def test_group_mean_rows_match_analysis_group_means_over_the_rendered_dive
 # -- an in-flight or cancelled run must never read as "All N cells failed
 # … run the bench again" (a completed run has attempted its full snapshot
 # grid, so the completed copy keeps its TASK-1477 wording verbatim,
-# consistent with the rail's ✓✗ all-cells-failed glyph for that case).
+# consistent with the rail's ✗ all-cells-failed glyph for that case).
 # ---------------------------------------------------------------------------
 
 

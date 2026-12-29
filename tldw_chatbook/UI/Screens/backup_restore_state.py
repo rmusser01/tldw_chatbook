@@ -34,11 +34,14 @@ SETTINGS_FILE_NOT_ARCHIVE = (
 #: the narrowest supported width: a wrap costs the scrolling form a row.
 CREATE_NEEDS_REVIEW = "Create backup unlocks after a successful Review."
 
-#: The line above Create once a backup is accepted: pressing Create voids the
-#: review, and this stays true through the run and after it succeeds or fails.
+#: The line above Create while a backup is running.
 CREATE_STARTED = (
-    "Backup started; progress is shown at the top. Press Review to create another."
+    "Backup in progress… Cancel operation is available below."
 )
+
+#: The line above Create after a running backup reaches a terminal state.
+CREATE_FINISHED_OK = "Backup finished. Press Review to create another."
+CREATE_FINISHED_FAILED = "Backup did not complete. Press Review to try again."
 
 
 def typed_path(value: str) -> Path:

@@ -191,7 +191,9 @@ class WorkflowAuthoring:
         """
         name = validate_workflow_name(name)
         await self.open()
-        raw = self.documents.edit_field('{"steps":[],"inputs":{}}', "/name", name)
+        raw = self.documents.edit_field(
+            '{"version": 1, "steps": [], "inputs": {}}', "/name", name
+        )
         return await self._retain(self._create(raw))
 
     async def _create(self, raw: str) -> Revision:

@@ -203,6 +203,14 @@ async def test_add_edit_toggle_remove_uses_the_shared_settings_draft(hook_file):
         panel.query_one("#settings-hooks-remove").focus()
         await pilot.press("enter")
         await pilot.pause()
+        # Saved hooks require two-step inline confirmation before staging removal.
+        assert len(panel.section["hook"]) == 2
+        assert str(panel.query_one("#settings-hooks-remove").label) == "Confirm remove"
+        async with asyncio.timeout(3):
+            while panel.query_one("#settings-hooks-remove").has_class("-active"):
+                await pilot.pause(0.01)
+        await pilot.press("enter")
+        await pilot.pause()
         assert len(panel.section["hook"]) == 1
         screen._start_hooks_save()
         await host.workers.wait_for_complete()

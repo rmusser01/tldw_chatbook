@@ -650,6 +650,13 @@ class ResultsHostScreen(WorkbenchHostScreen):
         Binding("o", "mark_solved", "Mark solved"),
         Binding("a", "mark_all_read", "Mark all read"),
     ]
+    HOST_SHORTCUTS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("Esc", "back"),
+        ("r", "read"),
+        ("d", "dismiss"),
+        ("o", "mark solved"),
+        ("a", "mark all read"),
+    )
 
     def __init__(
         self,

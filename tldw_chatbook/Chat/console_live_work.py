@@ -117,6 +117,11 @@ class ConsoleLiveWorkLaunch:
         )
 
 
+_STAGED_SOURCE_DISPLAY_LABELS: dict[str, str] = {
+    "personas": "Roleplay draft",
+}
+
+
 def console_setup_staged_receipt(launch: "ConsoleLiveWorkLaunch | None") -> str:
     """Locked-Console receipt line for a pending live-work launch (task-2852).
 
@@ -142,7 +147,11 @@ def console_setup_staged_receipt(launch: "ConsoleLiveWorkLaunch | None") -> str:
     """
     if launch is None:
         return ""
-    source = str(getattr(launch, "source", "") or "").strip() or "Evidence"
+    raw_source = str(getattr(launch, "source", "") or "").strip()
+    mapped = _STAGED_SOURCE_DISPLAY_LABELS.get(raw_source.lower())
+    if mapped is not None:
+        return f"{mapped} staged — finish provider setup to use it."
+    source = raw_source or "Evidence"
     return f"{source} evidence staged — finish provider setup to use it."
 
 

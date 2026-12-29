@@ -4,9 +4,12 @@
 # Imports
 import asyncio
 import functools
+import importlib.util
 import inspect
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
+from urllib.parse import urlparse
 
 #
 # 3rd-Party Imports
@@ -15,6 +18,7 @@ from textual.app import ComposeResult, compose as compose_widgets
 from textual.containers import Container, VerticalScroll, Horizontal, Vertical
 from textual.css.query import QueryError
 from textual.reactive import reactive
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import (
     Static,
@@ -94,6 +98,70 @@ if TYPE_CHECKING:
 # Functions:
 
 
+def _parse_ollama_probe_target(raw_url: str | None) -> tuple[str, int] | None:
+    """Parse ``(host, port)`` from an Ollama server URL for TCP liveness probing.
+
+    Defaults to ``("127.0.0.1", 11434)`` when empty. Returns ``None`` for
+    malformed non-empty URLs so callers do not silently probe localhost. Maps
+    ``localhost`` to ``127.0.0.1`` so IPv4 loopback probing stays deterministic.
+    """
+    default_host = "127.0.0.1"
+    default_port = 11434
+    text = (raw_url or "").strip()
+    if not text:
+        return default_host, default_port
+    if any(ch.isspace() for ch in text):
+        return None
+    candidate = text if "://" in text else f"http://{text}"
+    try:
+        parsed = urlparse(candidate)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    host = (parsed.hostname or "").strip()
+    if not host:
+        return None
+    if host.lower() == "localhost":
+        host = default_host
+    if port is None:
+        port = 443 if parsed.scheme == "https" else default_port
+    elif not 1 <= port <= 65535:
+        return None
+    return host, port
+
+
+_DEFAULT_OLLAMA_SERVER_URL = "http://127.0.0.1:11434"
+
+
+def _normalize_local_handoff_endpoint(raw_url: str | None) -> str | None:
+    """Return a clean ``http(s)://host[:port]`` URL with no credentials/query."""
+    text = (raw_url or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return None
+    candidate = text if "://" in text else f"http://{text}"
+    try:
+        parsed = urlparse(candidate)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    host = parsed.hostname
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port is not None else host
+    path = parsed.path.rstrip("/")
+    return f"{parsed.scheme}://{netloc}{path}"
+
+
 class _LazyServerPane(VerticalScroll):
     """A stable provider pane whose pre-composed body can be mounted later."""
 
@@ -136,6 +204,7 @@ class OllamaServiceView(VerticalScroll):
             yield Label("Ollama Executable Path:", classes="inline-label")
             yield Input(
                 id="ollama-exec-path",
+                classes="llm-path-input",
                 placeholder="Path to ollama executable (e.g., /usr/local/bin/ollama)",
             )
             yield Button(
@@ -167,6 +236,22 @@ class OllamaServiceView(VerticalScroll):
         with Horizontal(classes="ollama-button-bar"):
             yield Button("List Local Models", id="ollama-list-models-button")
             yield Button("List Running Models", id="ollama-ps-button")
+
+        with Horizontal(classes="ollama-button-bar"):
+            yield Button(
+                "Use in Console",
+                id="ollama-use-console-button",
+                tooltip="Open Console to use this Ollama server.",
+            )
+            yield Button(
+                "Make default…",
+                id="ollama-make-default-button",
+                tooltip="Open Settings › Providers & Models for Ollama — verify the server URL and click Save.",
+            )
+        yield Static(
+            "Make default opens Settings for review and Save.",
+            classes="prereq-hint",
+        )
 
         with Horizontal(classes="ollama-actions-grid"):
             # Left Column
@@ -360,6 +445,9 @@ class LLMManagementWindow(Container):
     }
     
     .description {
+        width: 100%;
+        height: auto;
+        text-wrap: wrap;
         margin: 0 0 1 0;
         color: $text-muted;
     }
@@ -581,6 +669,7 @@ class LLMManagementWindow(Container):
         self._populated_views: set[str] = set()
         self._populating_views: set[str] = set()
         self._vllm_preflight_generation = 0
+        self._ollama_url_probe_timer: Timer | None = None
 
         # Map navigation button IDs to view IDs. Order matters: it drives the
         # [/] cycling and the position indicator, so it matches the sidebar's
@@ -759,6 +848,7 @@ class LLMManagementWindow(Container):
                 settle_handoff=False,
             )
         self._try_commit_pending_managed_gguf_handoff()
+        self._sync_narrow_layout()
         self.post_message(self.DeferredViewsMounted())
 
     async def _ollama_api_available(self) -> bool:
@@ -766,9 +856,31 @@ class LLMManagementWindow(Container):
         proc = getattr(self.app_instance, "ollama_server_process", None)
         if proc is not None and proc.poll() is None:
             return True
+        raw_url: str | None = None
+        try:
+            raw_url = self.query_one("#ollama-server-url", Input).value
+        except QueryError:
+            raw_url = None
+        target = _parse_ollama_probe_target(raw_url)
+        if target is None:
+            return False
+        host, port = target
         from .Screens.llm_screen import _probe_local_server
 
-        return await _probe_local_server()
+        return await _probe_local_server(host, port)
+
+    def _schedule_debounced_ollama_api_state(self) -> None:
+        """Debounce Ollama URL probing so typing does not fire a probe per key."""
+        if self._ollama_url_probe_timer is not None:
+            self._ollama_url_probe_timer.stop()
+            self._ollama_url_probe_timer = None
+        self._ollama_url_probe_timer = self.set_timer(
+            0.35, self._fire_debounced_ollama_api_state
+        )
+
+    def _fire_debounced_ollama_api_state(self) -> None:
+        self._ollama_url_probe_timer = None
+        self._schedule_ollama_api_state()
 
     def _schedule_ollama_api_state(self) -> None:
         """Run the Ollama API-state refresh as a widget-owned worker.
@@ -860,9 +972,8 @@ class LLMManagementWindow(Container):
         if not path_input.value.strip():
             path_input.value = found
 
-    def on_resize(self) -> None:
-        """Hide Detect buttons when the content area gets too narrow
-        (the side-by-side row would clip the Browse button, UX-100)."""
+    def _sync_narrow_layout(self) -> None:
+        """Stack wide form rows and hide Detect buttons below 70 columns."""
         try:
             content = self.query_one("#llm-main-content")
         except Exception:  # noqa: BLE001 - not mounted yet
@@ -871,6 +982,10 @@ class LLMManagementWindow(Container):
         self.set_class(narrow, "gguf-source-narrow")
         for button in self.query(".detect-button"):
             button.display = not narrow
+
+    def on_resize(self) -> None:
+        """Hide Detect buttons and stack input rows when the content area gets narrow."""
+        self._sync_narrow_layout()
 
     #: Detect button id -> (target input id, candidate binary names).
     _DETECT_TARGETS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -954,6 +1069,16 @@ class LLMManagementWindow(Container):
         return (
             "Requires: Ollama installed — not found on PATH. "
             "Install from ollama.com, or use Browse to point at it."
+        )
+
+    @staticmethod
+    def _mlx_prereq_text() -> str:
+        """One-line availability status for the ``mlx_lm`` package."""
+        if importlib.util.find_spec("mlx_lm") is not None:
+            return "Requires: mlx-lm (installed in current Python environment)."
+        return (
+            "Requires: mlx-lm (not installed — install with pip install mlx-lm "
+            "on Apple Silicon)."
         )
 
     def _gguf_mode_options(self, provider: str) -> tuple[tuple[str, str], ...]:
@@ -1139,6 +1264,7 @@ class LLMManagementWindow(Container):
                     yield Label("Executable", classes="inline-label")
                     yield Input(
                         id="llamacpp-exec-path",
+                        classes="llm-path-input",
                         placeholder="Manual path or file to register",
                         disabled=initial_active["llamacpp"],
                     )
@@ -1241,6 +1367,7 @@ class LLMManagementWindow(Container):
                     )
                     yield Input(
                         id="llamafile-exec-path",
+                        classes="llm-path-input",
                         placeholder="/path/to/model.llamafile",
                         disabled=initial_active["llamafile"],
                     )
@@ -1327,7 +1454,8 @@ class LLMManagementWindow(Container):
                     yield Label("Python Interpreter Path:", classes="inline-label")
                     yield Input(
                         id="onnx-python-path",
-                        value="python",
+                        classes="llm-path-input",
+                        value=sys.executable or "python",
                         placeholder="e.g., /path/to/venv/bin/python",
                     )
                     yield Button(
@@ -1343,6 +1471,7 @@ class LLMManagementWindow(Container):
                     )
                     yield Input(
                         id="onnx-script-path",
+                        classes="llm-path-input",
                         placeholder="/path/to/your/onnx_server_script.py",
                     )
                     yield Button(
@@ -1358,6 +1487,7 @@ class LLMManagementWindow(Container):
                     )
                     yield Input(
                         id="onnx-model-path",
+                        classes="llm-path-input",
                         placeholder="Path to your .onnx model file or directory",
                     )
                     yield Button(
@@ -1405,6 +1535,7 @@ class LLMManagementWindow(Container):
                 with Container(classes="input_container"):
                     yield Input(
                         id="transformers-models-dir-path",
+                        classes="llm-path-input",
                         placeholder="/path/to/your/hf_models_cache_or_local_dir",
                     )
                     yield Button(
@@ -1440,6 +1571,37 @@ class LLMManagementWindow(Container):
                 yield Label(
                     "Apple Silicon optimized LLM inference", classes="description"
                 )
+                yield Static(
+                    self._mlx_prereq_text(),
+                    id="mlx-prereq-hint",
+                    classes="prereq-hint",
+                )
+
+                with Container(classes="button_container"):
+                    yield Button(
+                        "Start MLX Server",
+                        id="mlx-start-server-button",
+                        classes="action_button",
+                    )
+                    yield Button(
+                        "Stop MLX Server",
+                        id="mlx-stop-server-button",
+                        classes="action_button",
+                        disabled=True,
+                    )
+                with Container(classes="button_container"):
+                    yield Button(
+                        "Use in Console",
+                        id="mlx-use-console-button",
+                        classes="action_button",
+                        tooltip="Open Console to use this MLX-LM server.",
+                    )
+                    yield Button(
+                        "Make default…",
+                        id="mlx-make-default-button",
+                        classes="action_button",
+                        tooltip="Open Settings › Providers & Models for MLX-LM — verify the server URL and click Save.",
+                    )
 
                 yield Label(
                     "MLX Model Path (HuggingFace ID or local path):", classes="label"
@@ -1447,7 +1609,8 @@ class LLMManagementWindow(Container):
                 with Container(classes="input_container"):
                     yield Input(
                         id="mlx-model-path",
-                        placeholder="e.g., mlx-community/Nous-Hermes-2-Mistral-7B-DPO-4bit-MLX",
+                        classes="llm-path-input",
+                        placeholder="mlx-community/Mistral-7B-4bit",
                     )
                     yield Button(
                         "Browse",
@@ -1484,19 +1647,6 @@ class LLMManagementWindow(Container):
                     classes="additional_args_textarea",
                     theme="vscode_dark",
                 )
-
-                with Container(classes="button_container"):
-                    yield Button(
-                        "Start MLX Server",
-                        id="mlx-start-server-button",
-                        classes="action_button",
-                    )
-                    yield Button(
-                        "Stop MLX Server",
-                        id="mlx-stop-server-button",
-                        classes="action_button",
-                        disabled=True,
-                    )
 
                 yield RichLog(
                     id="mlx-log-output", classes="log_output", wrap=True, highlight=True
@@ -1879,6 +2029,9 @@ class LLMManagementWindow(Container):
         """Retain external GGUF paths while preserving lifecycle fencing."""
 
         input_id = event.input.id or ""
+        if input_id == "ollama-server-url":
+            self._schedule_debounced_ollama_api_state()
+            return
         if input_id in {
             "llamacpp-exec-path",
             "llamacpp-model-path",
@@ -1917,6 +2070,15 @@ class LLMManagementWindow(Container):
             self._render_gguf_source(provider)
             self._sync_process_controls(provider)
             return
+
+    @on(Input.Submitted, "#ollama-server-url")
+    def _on_ollama_server_url_submitted(self, event: Input.Submitted) -> None:
+        """Probe Ollama immediately when the user submits the server URL."""
+        event.stop()
+        if self._ollama_url_probe_timer is not None:
+            self._ollama_url_probe_timer.stop()
+            self._ollama_url_probe_timer = None
+        self._schedule_ollama_api_state()
 
     def _ensure_managed_gguf_inventory(self) -> None:
         """Load inventory once; explicit Refresh may always start a new generation."""
@@ -2070,6 +2232,15 @@ class LLMManagementWindow(Container):
             self._refresh_managed_gguf_inventory()
             return
 
+        if button.id in {
+            "ollama-use-console-button",
+            "ollama-make-default-button",
+            "mlx-use-console-button",
+            "mlx-make-default-button",
+        }:
+            self._request_local_provider_handoff(button.id)
+            return
+
         callback = self.ACTION_HANDLERS.get(button.id)
         if callback is None:
             return
@@ -2080,6 +2251,92 @@ class LLMManagementWindow(Container):
                 await result
         except Exception as exc:
             self._recover_failed_action(button.id, exc)
+
+    def _request_local_provider_handoff(self, button_id: str) -> None:
+        """Validate endpoint/model inputs and post a local-provider handoff."""
+        if button_id.startswith("ollama-"):
+            provider = "ollama"
+            target = (
+                "console" if button_id == "ollama-use-console-button" else "settings"
+            )
+            raw_url = ""
+            try:
+                raw_url = self.query_one("#ollama-server-url", Input).value
+            except QueryError:
+                raw_url = _DEFAULT_OLLAMA_SERVER_URL
+            endpoint = _normalize_local_handoff_endpoint(
+                raw_url or _DEFAULT_OLLAMA_SERVER_URL
+            )
+            if endpoint is None:
+                self.app_instance.notify(
+                    "Enter a valid http(s) Ollama server URL before continuing.",
+                    severity="warning",
+                )
+                return
+            model = ""
+            for input_id in ("#ollama-show-model-name", "#ollama-pull-model-name"):
+                try:
+                    candidate = self.query_one(input_id, Input).value.strip()
+                except QueryError:
+                    candidate = ""
+                if candidate:
+                    model = candidate
+                    break
+        else:
+            provider = "mlx_lm"
+            target = "console" if button_id == "mlx-use-console-button" else "settings"
+            try:
+                host = self.query_one("#mlx-host", Input).value.strip() or "127.0.0.1"
+            except QueryError:
+                host = "127.0.0.1"
+            try:
+                port_text = self.query_one("#mlx-port", Input).value.strip() or "8080"
+            except QueryError:
+                port_text = "8080"
+            try:
+                port = int(port_text)
+                if not 1 <= port <= 65535:
+                    raise ValueError
+            except ValueError:
+                self.app_instance.notify(
+                    "Enter a valid MLX-LM port (1-65535) before continuing.",
+                    severity="warning",
+                )
+                return
+            if (
+                "://" in host
+                or any(ch in host for ch in ("/", "?", "#", "@"))
+                or any(ch.isspace() for ch in host)
+            ):
+                self.app_instance.notify(
+                    "Enter a valid MLX-LM host before continuing.",
+                    severity="warning",
+                )
+                return
+            host_for_url = (
+                f"[{host}]" if ":" in host and not host.startswith("[") else host
+            )
+            endpoint = _normalize_local_handoff_endpoint(
+                f"http://{host_for_url}:{port}"
+            )
+            if endpoint is None:
+                self.app_instance.notify(
+                    "Enter a valid MLX-LM host before continuing.",
+                    severity="warning",
+                )
+                return
+            try:
+                model = self.query_one("#mlx-model-path", Input).value.strip()
+            except QueryError:
+                model = ""
+        self.post_message(
+            lab_messages.LocalProviderHandoffRequested(
+                provider,
+                target=target,
+                endpoint=endpoint,
+                model=model,
+            )
+        )
 
     @on(VllmSetupView.LocalDirectoryBrowseRequested)
     async def _on_vllm_local_directory_browse_requested(
@@ -2596,6 +2853,7 @@ class LLMManagementWindow(Container):
         if provider in self.SERVER_CONTROLS:
             self._sync_process_controls(provider)
         self._populate_help_text(view_name, target_view)
+        self._sync_narrow_layout()
         if view_name in self._model_library_focus_ids:
             self.call_after_refresh(self._restore_model_library_focus, view_name)
         self._start_view_work(view_name, target_view)

@@ -31,56 +31,98 @@ class QuizSessionWidget(Widget):
     QuizSessionWidget {
         width: 100%;
         height: auto;
-        margin-bottom: 1;
+        margin-bottom: 0;
     }
 
     #quiz-session {
         border: round $surface;
-        padding: 1;
+        padding: 0 1;
+        width: 100%;
+        height: auto;
+    }
+
+    .quiz-session-top {
+        width: 100%;
+        height: auto;
+    }
+
+    .quiz-session-details {
         width: 100%;
         height: auto;
     }
 
     .quiz-session-title {
         text-style: bold;
-        margin-bottom: 1;
+        width: auto;
+        margin-right: 1;
     }
 
     .quiz-session-meta {
         color: $text-muted;
-        margin-bottom: 1;
+        width: 1fr;
+    }
+
+    .quiz-session-summary {
+        width: auto;
+        margin-right: 2;
+    }
+
+    .quiz-session-status {
+        width: 1fr;
     }
 
     .quiz-session-actions {
+        width: auto;
         height: auto;
-        margin-top: 1;
+    }
+
+    Button.quiz-session-btn {
+        height: 1;
+        min-width: 0;
+        width: auto;
+        padding: 0 1;
+        margin-left: 1;
     }
     """
 
     def compose(self) -> ComposeResult:
         with Vertical(id="quiz-session"):
-            yield Static("Quiz Session", classes="quiz-session-title")
-            yield Static(
-                "Global study", id="quiz-scope-summary", classes="quiz-session-meta"
-            )
-            # The quiz name and the attempt status print as typed.
-            yield Static(
-                "Select a quiz to begin.", id="quiz-session-summary", markup=False
-            )
-            yield Static("", id="quiz-session-status", markup=False)
-            with Horizontal(classes="quiz-session-actions"):
-                yield Button(
-                    "Start quiz",
-                    id="quiz-start",
-                    variant="primary",
-                    disabled=True,
-                    tooltip=QUIZ_START_SELECT_TOOLTIP,
+            with Horizontal(classes="quiz-session-top"):
+                yield Static("Quiz Session", classes="quiz-session-title")
+                yield Static(
+                    "Global study",
+                    id="quiz-scope-summary",
+                    classes="quiz-session-meta",
                 )
-                yield Button(
-                    "Review in chat",
-                    id="quiz-open-in-chat",
-                    disabled=True,
-                    tooltip=QUIZ_REVIEW_SELECT_TOOLTIP,
+                with Horizontal(classes="quiz-session-actions"):
+                    yield Button(
+                        "Start quiz",
+                        id="quiz-start",
+                        classes="quiz-session-btn",
+                        variant="primary",
+                        disabled=True,
+                        tooltip=QUIZ_START_SELECT_TOOLTIP,
+                    )
+                    yield Button(
+                        "Review in chat",
+                        id="quiz-open-in-chat",
+                        classes="quiz-session-btn",
+                        disabled=True,
+                        tooltip=QUIZ_REVIEW_SELECT_TOOLTIP,
+                    )
+            with Horizontal(classes="quiz-session-details"):
+                # The quiz name and the attempt status print as typed.
+                yield Static(
+                    "Select a quiz to begin.",
+                    id="quiz-session-summary",
+                    classes="quiz-session-summary",
+                    markup=False,
+                )
+                yield Static(
+                    "",
+                    id="quiz-session-status",
+                    classes="quiz-session-status",
+                    markup=False,
                 )
 
     def update_scope_summary(self, summary: str) -> None:

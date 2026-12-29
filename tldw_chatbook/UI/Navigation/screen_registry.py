@@ -89,6 +89,8 @@ _SCREEN_OWNED_ROUTE_CSS: dict[str, tuple[str, ...]] = {
     TAB_WRITING: ("screen_feature_writing.tcss",),
     TAB_CALENDAR: ("screen_feature_calendar.tcss",),
     TAB_KANBAN: ("screen_feature_kanban.tcss",),
+    "research": ("screen_feature_research.tcss",),
+    "research_workspace": ("screen_feature_research.tcss",),
 }
 
 

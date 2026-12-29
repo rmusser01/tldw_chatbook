@@ -1088,6 +1088,7 @@ def test_local_discovered_model_cache_operations_enforce_runtime_policy():
     ("provider", "list_key", "expected_url"),
     [
         ("anthropic", "Anthropic", "https://api.anthropic.com/v1/models"),
+        ("google", "Google", "https://generativelanguage.googleapis.com/v1beta/models"),
         ("mistralai", "MistralAI", "https://api.mistral.ai/v1/models"),
         ("moonshot", "Moonshot", "https://api.moonshot.ai/v1/models"),
         ("zai", "ZAI", "https://api.z.ai/api/paas/v4/models"),

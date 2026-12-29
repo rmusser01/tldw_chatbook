@@ -308,6 +308,7 @@ _SPLIT_SHEET_OWNERS = {
     # Loaded by the route table too, so no screen name exempts a harness.
     "screen_feature_home.tcss": (),
     "screen_feature_kanban.tcss": (),
+    "screen_feature_research.tcss": (),
 }
 
 _SELECTOR_TOKEN_RE = re.compile(r"[#.]([A-Za-z][\w-]*)")

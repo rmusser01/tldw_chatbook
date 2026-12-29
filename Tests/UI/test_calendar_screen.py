@@ -263,7 +263,11 @@ async def test_calendar_screen_narrow_80x24_collapses_filter_rail_and_dispatches
                 "projected scheduled task to load",
             )
             assert screen.filter_rail_open is False
-            # Toggle inspector cleanly with 'i'
+            assert screen.inspector_open is False
+            # Toggle inspector open and closed cleanly with 'i'
+            await pilot.press("i")
+            await pilot.pause()
+            assert screen.inspector_open is True
             await pilot.press("i")
             await pilot.pause()
             assert screen.inspector_open is False

@@ -16,12 +16,16 @@ from textual.css.query import NoMatches
 from textual.events import Resize
 from textual.screen import ModalScreen
 from textual.timer import Timer
-from textual.widgets import Button, Static
+from textual.widgets import Button, Input, Static
 
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
 from tldw_chatbook.Widgets.confirmation_dialog import (
     ConfirmationDialog,
     await_quit_prompt,
+)
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
 )
 
 if TYPE_CHECKING:
@@ -392,12 +396,51 @@ class WritingScreen(BaseAppScreen):
             shell.set_class(self.session_state.prose_measure == measure_key, css_cls)
         shell.set_class(self.session_state.scene_id is None, "-writing-no-scene")
 
+    def _is_outline_visible(self) -> bool:
+        width = self.size.width if self.size.width > 0 else 120
+        outline_visible, _ = self.session_state.effective_rails(width)
+        return (
+            bool(outline_visible)
+            and not self.has_class("-writing-quiet")
+            and not self.has_class("-outline-hidden")
+        )
+
+    def _is_agent_visible(self) -> bool:
+        width = self.size.width if self.size.width > 0 else 120
+        _, agent_visible = self.session_state.effective_rails(width)
+        return (
+            bool(agent_visible)
+            and not self.has_class("-writing-quiet")
+            and not self.has_class("-agent-hidden")
+        )
+
     def on_resize(self, event: Resize) -> None:
         """Collapse secondary rails automatically on narrow Workbench widths."""
         if event.size.width >= self._narrow_width:
             self.session_state.explicit_rail_override = False
         self.session_state.effective_rails(event.size.width)
         self._apply_session_classes()
+        focused = self.focused
+        if focused is not None:
+            try:
+                outline = self._outline_widget()
+            except NoMatches:
+                outline = None
+            try:
+                agent = self._agent_widget()
+            except NoMatches:
+                agent = None
+            if (
+                outline is not None
+                and not self._is_outline_visible()
+                and (focused is outline or outline in focused.ancestors)
+            ) or (
+                agent is not None
+                and not self._is_agent_visible()
+                and (focused is agent or agent in focused.ancestors)
+            ):
+                self._focus_editor_or_fallback()
+                return
         self._refresh_footer_and_status()
 
     # --- Focus zone & truthful ADR-299 footer ---
@@ -414,9 +457,13 @@ class WritingScreen(BaseAppScreen):
             if focused is self._editor_widget():
                 return "editor"
             if focused is self._outline_widget():
+                if not self._projects or not self._is_outline_visible():
+                    return "empty"
                 return "outline"
             agent = self._agent_widget()
             if focused is agent or agent in focused.ancestors:
+                if not self._is_agent_visible():
+                    return "empty"
                 return agent.active_sub_zone()
         except NoMatches:
             pass
@@ -469,11 +516,34 @@ class WritingScreen(BaseAppScreen):
             empty_msg.update(
                 "No scene selected. Create a manuscript, chapter, or scene via Leader (Ctrl+G n) or the outline."
             )
+        try:
+            agent = self._agent_widget()
+            agent.set_project_available(bool(self._projects))
+            composer = agent.query_one("#writing-agent-composer", Input)
+            if not self._projects:
+                composer.placeholder = "Create a project to ask the assistant…"
+            elif not self.session_state.scene_id:
+                composer.placeholder = "Ask about this project…"
+            else:
+                composer.placeholder = "Ask about this scene…"
+        except NoMatches:
+            pass
 
     def _update_status_strip(self) -> None:
         try:
             strip = self._status_widget()
         except NoMatches:
+            return
+        if not self._projects:
+            mode_label = "Quiet" if self.session_state.mode == "quiet" else "Workbench"
+            source_label = "Server" if self.session_state.source == "server" else "Local"
+            measure_label = self.session_state.prose_measure.title()
+            segments = [mode_label, source_label, measure_label, "No project"]
+            if self._command_state:
+                segments.append("[Command]")
+            if self._status_notice:
+                segments.append(self._status_notice)
+            strip.update(" | ".join(segments))
             return
         strip.update(
             self._h.format_status_strip(
@@ -549,13 +619,42 @@ class WritingScreen(BaseAppScreen):
             except NoMatches:
                 pass
         try:
-            if self.session_state.mode == "workbench":
+            if self._is_outline_visible() and bool(self._projects):
                 self._outline_widget().focus()
             else:
                 self.query_one("#writing-empty-create-project", Button).focus()
         except NoMatches:
             pass
         self._refresh_footer_and_status()
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across visible Writing panes: outline -> editor/empty -> agent."""
+        self._command_state = False
+        self._close_leader_if_open()
+        targets: list[WorkbenchPaneTarget] = []
+        if self._is_outline_visible() and bool(self._projects):
+            targets.append(
+                WorkbenchPaneTarget("writing-outline-rail", ("writing-outline-rail",))
+            )
+        editor_focus = (
+            ("writing-prose-editor",)
+            if self.session_state.scene_id
+            else ("writing-empty-create-project",)
+        )
+        targets.append(WorkbenchPaneTarget("writing-editor-column", editor_focus))
+        if self._is_agent_visible():
+            try:
+                agent_widget = self._agent_widget()
+            except NoMatches:
+                agent_widget = None
+            agent_focus = (
+                ("writing-agent-composer", "writing-agent-panel")
+                if agent_widget is not None and agent_widget.active_sub_zone() == "agent"
+                else ("writing-agent-panel",)
+            )
+            targets.append(WorkbenchPaneTarget("writing-agent-panel", agent_focus))
+        if focus_relative_workbench_pane(self, targets, direction=1) is not None:
+            self._refresh_footer_and_status()
 
     def action_escape_ladder(self) -> None:
         """3-rung Esc ladder: Popup -> Selection -> Announced Command state / Editor."""
@@ -854,7 +953,11 @@ class WritingScreen(BaseAppScreen):
         await self._refresh_helper_inbox_now()
         self._apply_session_classes()
 
-        if restore_focus == "outline" and self.session_state.mode == "workbench":
+        if (
+            restore_focus == "outline"
+            and self._is_outline_visible()
+            and bool(self._projects)
+        ):
             try:
                 self._outline_widget().focus()
             except NoMatches:

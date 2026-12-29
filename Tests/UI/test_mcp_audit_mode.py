@@ -722,14 +722,16 @@ async def test_table_and_filter_bar_have_nonzero_geometry_with_bundled_css():
         assert initiator_select.size.height > 0, (
             "filter-initiator Select collapsed to zero height under bundled CSS"
         )
-        # Compare border boxes: Input's own border/padding reduces its content
-        # size, while Select delegates the visible border to SelectCurrent.
+        # WF5 (F8): compact filter bar puts the text input on row 1 and the
+        # decision/initiator Selects side-by-side on row 2 when wide enough.
         bar = app.query_one("#mcp-audit-filter-bar")
-        for control in (text_input, decision_select, initiator_select):
-            assert control.region.width == bar.content_region.width
-            assert control.region.x == bar.content_region.x
+        assert text_input.region.width == bar.content_region.width
+        assert text_input.region.x == bar.content_region.x
         assert text_input.region.bottom <= decision_select.region.y
-        assert decision_select.region.bottom <= initiator_select.region.y
+        assert decision_select.region.y == initiator_select.region.y
+        assert decision_select.region.x == bar.content_region.x
+        assert decision_select.region.right <= initiator_select.region.x
+        assert initiator_select.region.right <= bar.content_region.right
 
 
 @pytest.mark.asyncio

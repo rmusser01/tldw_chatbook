@@ -148,7 +148,9 @@ def _make_path_update_callback(
                 logger.info(f"Updated local path input (field={input_widget_id}).")
             except Exception as err:
                 logger.error(
-                    f"Local path update failed (field={input_widget_id}, category={type(err).__name__})."
+                    "Local path update failed (field={}, category={}).",
+                    input_widget_id,
+                    type(err).__name__,
                 )
                 app.notify(
                     f"Error setting path for {input_widget_id}.", severity="error"
@@ -1126,7 +1128,7 @@ async def handle_start_llamafile_server_button_pressed(
         if "claim" in locals():
             release_server_claim(app, "llamafile", claim)
         window._sync_process_controls("llamafile")
-        logger.error(f"Llamafile start failed (category={type(err).__name__}).")
+        logger.error("Llamafile start failed (category={}).", type(err).__name__)
         app.notify("Error setting up Llamafile server start.", severity="error")
 
 
@@ -1349,7 +1351,7 @@ async def handle_start_llamacpp_server_button_pressed(
         if "claim" in locals():
             release_server_claim(app, "llamacpp", claim)
         window._sync_process_controls("llamacpp")
-        logger.error(f"Llama.cpp start failed (category={type(err).__name__}).")
+        logger.error("Llama.cpp start failed (category={}).", type(err).__name__)
         app.notify("Error setting up Llama.cpp server start.", severity="error")
 
 

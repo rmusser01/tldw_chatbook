@@ -14,6 +14,8 @@ from textual.widgets import Button
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Screens.stts_screen import SPEECH_NON_VIEW_KEYS, STTSScreen
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.unit
 def test_voice_cloning_is_no_longer_a_non_view():

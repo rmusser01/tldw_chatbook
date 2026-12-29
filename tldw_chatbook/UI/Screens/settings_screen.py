@@ -414,6 +414,27 @@ from ..Settings_Modules.settings_video_gen_defaults import (
     key_source_after_clear as video_gen_key_source_after_clear,
     validate_draft as validate_video_gen_draft,
 )
+SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH = 84
+
+
+def _custom_ep_actions():
+    from ..Settings_Modules import custom_endpoint_actions
+    return custom_endpoint_actions
+
+
+def _media_gen_actions():
+    from ..Settings_Modules import media_gen_actions
+    return media_gen_actions
+
+
+def _ssh_ws_actions():
+    from ..Settings_Modules import ssh_workspace_actions
+    return ssh_workspace_actions
+
+
+def _tools_hub_layout():
+    from ..Settings_Modules import tools_hub_layout
+    return tools_hub_layout
 from ...Video_Generation.config import (
     get_video_generation_config,
     reset_video_generation_runtime,
@@ -421,9 +442,12 @@ from ...Video_Generation.config import (
 from .settings_library_rag_defaults import (
     CONSOLE_DIRECT_LIBRARY_TOOLS_COPY,
     DEFAULT_RERANKER_PROVIDER,
+    DIRECT_LIBRARY_TOOLS_CHECKBOX_LABEL,
     RERANKER_ATTEMPTS_PER_CANDIDATE,
     SettingsLibraryRagDefaults,
     build_library_rag_save_sections,
+    build_rag_embedding_readiness_line,
+    build_rag_readiness_card,
     console_rag_defaults_copy,
     library_rag_reranker_provider_options,
     normalise_library_rag_chunking_method,
@@ -1495,8 +1519,8 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
         unit="seconds",
         help_text=(
             "How long ONE run may take end to end. Stop works throughout. "
-            "Sub-agents are bounded separately by [agents] "
-            "child_max_wall_seconds, so raising this does not extend them."
+            "Sub-agents have their own time cap in Settings → Agents, so "
+            "raising this does not extend them."
         ),
     ),
     AgentBudgetField(
@@ -1548,9 +1572,9 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
         is_float=False,
         unit="helpers",
         help_text=(
-            "0 disables new helpers. This counts launches, including restarts. "
-            "Separate limits control how many can run at once. Each helper has "
-            "its own token budget. Retries and wrap-up calls can add requests."
+            "Sub-agents (helpers) launched per run, including restarts. "
+            "0 disables sub-agents. Concurrent cap and routing live in "
+            "Settings → Agents. Each sub-agent has its own token budget."
         ),
     ),
     AgentBudgetField(
@@ -2024,22 +2048,22 @@ SETTINGS_DOMAIN_CATEGORY_CONTRACTS = (
     SettingsDomainCategoryContract(
         category=SettingsCategoryId.SKILLS,
         title="Skills",
-        owner_destination="Skills",
+        owner_destination="Library ▸ Skills",
         source_of_truth=(
-            "Skills repository",
-            "Skills destination validation and attach paths",
+            "Local skills store (SKILL.md files)",
+            "Library ▸ Skills import, validation, and trust state",
         ),
         rows=(
             (
-                "Skill format",
-                "Skills owns SKILL.md import, validation, and attach behavior",
+                "Skill management",
+                "Create, edit, import, and review skill trust in Library ▸ Skills",
             ),
             (
                 "Settings role",
-                "future defaults can cover trust/display preferences only",
+                "View-only overview here; manage skills directly in Library ▸ Skills",
             ),
         ),
-        follow_up="add Skills defaults after import/attach policy has a persisted source contract.",
+        follow_up="Open Library ▸ Skills to create, edit, import, or review local skills.",
     ),
     SettingsDomainCategoryContract(
         category=SettingsCategoryId.SCHEDULES,
@@ -2586,8 +2610,8 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         "Edits backend, key, and generation defaults here; Save applies to config.toml",
     ),
     SettingsCategoryId.AGENTS: _config_guidance(
-        "agent_definitions table in agent_runs.db (DB, not config.toml)",
-        "definitions are soft-deleted; re-create or re-enable from this screen",
+        "agent_definitions table in agent_runs.db and [agents] / [tools] in config.toml",
+        "named presets are soft-deleted; routing defaults and Full agent tools save to config.toml",
         "definitions only narrow a sub-agent's tools — [tools] gates and permission cards still apply",
     ),
 }
@@ -3650,11 +3674,15 @@ class SettingsScreen(BaseAppScreen):
             model = registered.commit_model  # ADR-303 says what s and r do
             return model.saves if action == "save" else model.reverts
         if action == "save":
-            return category in GUIDED_SETTINGS_MUTATION_CATEGORIES
+            return (
+                category in GUIDED_SETTINGS_MUTATION_CATEGORIES
+                or _media_gen_actions().is_media_gen_category(category)
+            )
         if action == "revert":
             return (
                 category in GUIDED_SETTINGS_MUTATION_CATEGORIES
                 or category is SettingsCategoryId.ADVANCED_CONFIG
+                or _media_gen_actions().is_media_gen_category(category)
             )
         if action == "test":
             return category in SettingsScreen.TESTABLE_SETTINGS_CATEGORIES
@@ -3846,6 +3874,7 @@ class SettingsScreen(BaseAppScreen):
         self._tool_profile_operation_revision = 0
         self._tool_profile_completion_revision = 0
         self._tools_hub_initial_view_state: dict[str, object] | None = None
+        self._tools_hub_focus_pending = False
 
         # Registered panels' staged edits (Settings_Modules/category_panels.py),
         # keyed by category and shaped by the panel; save_state keeps them.
@@ -4056,6 +4085,8 @@ class SettingsScreen(BaseAppScreen):
         #: dropped rather than clobbering an unrelated, freshly (re)opened
         #: panel's badge or in-flight state.
         self._image_gen_probe_session: int = 0
+        self._video_gen_probe_in_flight: bool = False
+        self._video_gen_probe_session: int = 0
         #: TASK-32926 (Qodo on #2831): identity tokens for the off-thread
         #: keyring-backed reads. Each start mints a new ``object()``; a
         #: callback whose token is no longer current (a newer load, a panel
@@ -4668,6 +4699,7 @@ class SettingsScreen(BaseAppScreen):
         self._tool_profile_review_intent = None
         self._register_footer_shortcuts()
         self._sync_category_chrome()
+        _tools_hub_layout().sync_tools_mounted_chrome(self)
         # `is_running`, not `is_mounted`: a bare `SettingsScreen(app)` built in
         # a unit test reports mounted but has no active app, and `run_worker`
         # goes through `self.app` (this is the same guard `BaseAppScreen.
@@ -4848,6 +4880,7 @@ class SettingsScreen(BaseAppScreen):
         self._pending_detail_rebuilt = False
         if not keep_theme_list:
             self._theme_list_focus_pending = False
+            self._tools_hub_focus_pending = False
 
     @staticmethod
     def _in_category_panes(
@@ -5173,8 +5206,12 @@ class SettingsScreen(BaseAppScreen):
         self.call_after_refresh(self._consume_audio_cpp_model_library_result)
         if self.active_category == SettingsCategoryId.TOOL_PROFILES.value:
             self.call_after_refresh(self._request_tool_profiles_listing)
+        if self.active_category == SettingsCategoryId.WORKSPACES.value:
+            self._prepare_selected_workspace_default()
         if self._provider_return_outcome is not None:
             self.call_after_refresh(self._focus_provider_return_continuation)
+        if self._tools_hub_focus_pending:
+            self.call_after_refresh(self._focus_tools_hub_pane)
 
     def on_unmount(self) -> None:
         """Fence late credential and Model Library results before replacement."""
@@ -5211,6 +5248,8 @@ class SettingsScreen(BaseAppScreen):
         ):
             self._web_search_settings.changed = lambda: None
         self._cancel_audio_notification_preview()
+        self._video_gen_probe_session += 1
+        self._video_gen_probe_in_flight = False
         self._audio_cpp_result_cancellation.set()
         try:
             self._retry_audio_cpp_staged_request_cleanup()
@@ -5312,6 +5351,8 @@ class SettingsScreen(BaseAppScreen):
         return self.size.width < SETTINGS_INSPECTOR_ENTRY_MIN_WIDTH
 
     def _detail_holds_now(self) -> bool:
+        if _tools_hub_layout().is_tools_category_active(self):
+            return False
         width = self.size.width
         return (
             SETTINGS_COMPACT_WORKBENCH_MAX_WIDTH
@@ -5322,7 +5363,9 @@ class SettingsScreen(BaseAppScreen):
     def _single_pane_now(self) -> bool:
         # A detached screen has no app to size it (a bare "/" on_key test).
         width = self.size.width if self.is_attached else 0
-        return 0 < width <= SETTINGS_SINGLE_PANE_MAX_WIDTH
+        return 0 < width <= _tools_hub_layout().single_pane_width_threshold(
+            self, SETTINGS_SINGLE_PANE_MAX_WIDTH
+        )
 
     def _sync_single_pane(self, *, list_open: bool | None = None) -> None:
         """Show one pane at a time when narrow (TASK-38953).
@@ -5364,7 +5407,9 @@ class SettingsScreen(BaseAppScreen):
     def _inspector_floor_now(self) -> bool:
         return self.size.width >= SETTINGS_INSPECTOR_FLOOR_MIN_WIDTH
 
-    def _sync_responsive_workbench(self) -> None:
+    def _sync_responsive_workbench(
+        self, *, single_pane_list_open: bool | None = None
+    ) -> None:
         """Toggle compact workbench classes to match the terminal width.
 
         task-1342: follows the personas-workbench-compact precedent. Classes
@@ -5372,6 +5417,7 @@ class SettingsScreen(BaseAppScreen):
         recompose=True reactives cannot drop them; this sync only handles
         live resizes between recomposes.
         """
+        _tools_hub_layout().sync_tools_shell_classes(self)
         try:
             self.query_one("#settings-impact-pane").set_class(
                 self._inspector_floor_now(), "settings-inspector-floor"
@@ -5381,7 +5427,7 @@ class SettingsScreen(BaseAppScreen):
             )
         except QueryError:
             pass
-        self._sync_single_pane()
+        self._sync_single_pane(list_open=single_pane_list_open)
         compact = self._workbench_compact_now()
         if self._workbench_compact == compact:
             return
@@ -5583,8 +5629,13 @@ class SettingsScreen(BaseAppScreen):
             return
         try:
             panel = self.query_one(_HOOKS_PANEL_SELECTOR)
+        except QueryError as error:
+            self.app.notify(str(error), severity="error")
+            return
+        try:
             section, legacy_ids = panel.submission()
-        except (QueryError, ValueError) as error:
+        except ValueError as error:
+            panel.show_save_error(f"Cannot save: {error}", str(error))
             self.app.notify(str(error), severity="error")
             return
         if not panel.draft.is_dirty:
@@ -5628,6 +5679,9 @@ class SettingsScreen(BaseAppScreen):
                     severity="information" if result.caches_reloaded else "warning",
                 )
             except (OSError, ValueError):
+                panel.show_save_error(
+                    "Hooks changed or could not be saved. Revert to reload before retrying."
+                )
                 self.app.notify(
                     "Hooks changed or could not be saved. Revert to reload before retrying.",
                     severity="error",
@@ -5636,6 +5690,7 @@ class SettingsScreen(BaseAppScreen):
                 self._hooks_saving = False
                 if panel.is_mounted:
                     panel.disabled = False
+                    panel.restore_focus_after_save(self.focused)
                 self._update_draft_status_widgets(SettingsCategoryId.HOOKS)
 
         self.run_worker(save, group="settings-hooks-save", exclusive=True)
@@ -5805,7 +5860,7 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.VIDEO_GENERATION,
                 "Video Gen",
-                "Video generation backend defaults for MiniMax H3, ComfyUI, and "
+                "Video generation backend defaults for MiniMax, ComfyUI, and "
                 "SD.cpp, plus retention, cost-confirm, and playback diagnostics.",
                 "Guided",
             ),
@@ -5837,7 +5892,7 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.AGENTS,
                 "Agents",
-                "Named sub-agent definitions the Console supervisor can spawn.",
+                "Sub-agent routing, orchestrator + local worker setup, and named presets.",
                 "Local",
             ),
         )
@@ -6619,6 +6674,7 @@ class SettingsScreen(BaseAppScreen):
                 (
                     SettingsCategoryId.OVERVIEW,
                     SettingsCategoryId.PROVIDERS_MODELS,
+                    SettingsCategoryId.AGENTS,
                     SettingsCategoryId.WEB_SEARCH,
                     SettingsCategoryId.SPEECH_TTS,
                 ),
@@ -6649,7 +6705,6 @@ class SettingsScreen(BaseAppScreen):
                 (
                     SettingsCategoryId.DIAGNOSTICS,
                     SettingsCategoryId.ABOUT,
-                    SettingsCategoryId.AGENTS,
                 ),
             ),
             (
@@ -7206,10 +7261,14 @@ class SettingsScreen(BaseAppScreen):
             ),
             SettingsOwnershipRecord(
                 category=SettingsCategoryId.AGENTS,
-                owns_config_sections=("agent_definitions table in agent_runs.db",),
-                reads_runtime_state_from=("agent_runs.db",),
+                owns_config_sections=(
+                    "agent_definitions table in agent_runs.db",
+                    "agents",
+                    "tools.full_agent_tools_enabled",
+                ),
+                reads_runtime_state_from=("agent_runs.db", "config.toml"),
                 writes_allowed=True,
-                runtime_owner="Agents panel (immediate CRUD)",
+                runtime_owner="Agents panel (immediate CRUD & routing save)",
                 boundary_copy=(
                     "Definitions only narrow a sub-agent's tools; [tools] gates and "
                     "permission cards still apply at spawn time."
@@ -9719,6 +9778,8 @@ class SettingsScreen(BaseAppScreen):
         panel.overlay = self._video_gen_overlay_values()
         self._queue_video_gen_select_suppression(panel.overlay, cfg)
         await recompose_media_gen_panel(self, panel)
+        if self._video_gen_probe_in_flight:
+            _media_gen_actions().video_gen_set_test_buttons_disabled(self, True)
         if message is not None:
             self._set_static_text("#settings-videogen-save-result", message)
 
@@ -10012,6 +10073,33 @@ class SettingsScreen(BaseAppScreen):
             self._start_video_gen_panel_load({}, "")
         self._update_draft_status_widgets(SettingsCategoryId.VIDEO_GENERATION)
 
+    def _handle_video_gen_test(self, backend_id: str) -> None:
+        _media_gen_actions().handle_video_gen_test(
+            self, backend_id, _settings_category_symbol("VideoGenSettingsPanel")
+        )
+
+    @work(thread=True, exclusive=False, exit_on_error=False)
+    def _video_gen_probe_worker(
+        self,
+        backend_id: str,
+        form_values: dict[str, str],
+        secret: str | None,
+        session: int,
+    ) -> None:
+        badge = _media_gen_actions().run_video_gen_probe(backend_id, form_values, secret)
+        try:
+            if self.app.is_running:
+                self.app.call_from_thread(
+                    self._apply_video_gen_probe_result, backend_id, badge, session
+                )
+        except RuntimeError:
+            pass
+
+    def _apply_video_gen_probe_result(
+        self, backend_id: str, badge: str, session: int
+    ) -> None:
+        _media_gen_actions().apply_video_gen_probe_result(self, backend_id, badge, session)
+
     @on(Button.Pressed)
     async def handle_video_gen_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(getattr(event.button, "id", "") or "")
@@ -10023,6 +10111,12 @@ class SettingsScreen(BaseAppScreen):
             return
         if button_id == "settings-videogen-revert":
             await self._handle_video_gen_revert()
+            return
+        test_prefix = "settings-videogen-test-"
+        if button_id.startswith(test_prefix):
+            backend_id = button_id[len(test_prefix) :]
+            if backend_id in VIDEO_GEN_BACKEND_IDS:
+                self._handle_video_gen_test(backend_id)
             return
         prefix = "settings-videogen-clear-"
         if not button_id.startswith(prefix):
@@ -10738,8 +10832,11 @@ class SettingsScreen(BaseAppScreen):
             if category is SettingsCategoryId.ADVANCED_CONFIG:
                 return f"State: {unsaved} | Draft kept when you leave; use raw editor controls."
             registered = CATEGORY_PANELS.get(category)
-            if self._category_action_supported(category, "revert") and (
-                registered is None or registered.scope_text(self).banner_revert_hint
+            # Media Gen's badge ("Draft — save/revert below") already names revert; footer carries r.
+            if (
+                self._category_action_supported(category, "revert")
+                and not _media_gen_actions().is_media_gen_category(category)
+                and (registered is None or registered.scope_text(self).banner_revert_hint)
             ):
                 unsaved += " · revert with r"
             return f"State: {unsaved} | {self._category_state_scope_text(category)}"
@@ -19339,6 +19436,9 @@ class SettingsScreen(BaseAppScreen):
             return
         event.stop()
         action = button_id[len("settings-cep-") :]
+        if action == "new":
+            self._custom_endpoint_new_requested()
+            return
         if action == "rename-save":
             self._custom_endpoint_rename_save()
             return
@@ -19354,6 +19454,7 @@ class SettingsScreen(BaseAppScreen):
             self._refresh_custom_endpoints_section()
             return
         for prefix, handler in (
+            ("use-", self._custom_endpoint_use_as_default_requested),
             ("rename-", self._custom_endpoint_open_rename),
             ("edit-", self._custom_endpoint_open_edit),
             ("duplicate-", self._custom_endpoint_duplicate_requested),
@@ -19377,49 +19478,50 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         entry = entry_for(self._custom_endpoints_view_config(), event.provider_id)
         name = entry.display_name if entry is not None else event.provider_id
-        self._custom_endpoints_report(f"Created endpoint '{name}'.")
+        self._custom_endpoints_report(
+            f"Created endpoint '{name}'. Choose Use as default below to switch Console to it."
+        )
+
+    def _custom_endpoint_use_as_default_requested(self, slug: str) -> None:
+        _custom_ep_actions().custom_endpoint_use_as_default_requested(self, slug)
+
+    @work(exclusive=True, group="settings-custom-endpoints", thread=True)
+    def _custom_endpoints_use_default_worker(
+        self, provider_id: str, display_name: str, default_model: str
+    ) -> None:
+        payload = {"chat_defaults": {"provider": provider_id, "model": default_model}}
+        try:
+            saved = save_settings_to_cli_config(payload)
+        except _CONFIG_ACCESS_ERRORS:
+            logger.warning("Failed to set default custom endpoint '%s'.", provider_id)
+            saved = False
+        try:
+            if self.app.is_running:
+                if saved:
+                    self.app.call_from_thread(
+                        self._custom_endpoint_default_applied,
+                        provider_id,
+                        display_name,
+                        default_model,
+                    )
+                else:
+                    self.app.call_from_thread(
+                        self._custom_endpoints_status_update,
+                        f"Could not set '{display_name}' as the default provider.",
+                    )
+        except RuntimeError:
+            pass
+
+    def _custom_endpoint_default_applied(
+        self, provider_id: str, display_name: str, default_model: str
+    ) -> None:
+        _custom_ep_actions().custom_endpoint_default_applied(self, provider_id, display_name, default_model)
+
+    def _custom_endpoint_new_requested(self) -> None:
+        _custom_ep_actions().custom_endpoint_new_requested(self)
 
     def _custom_endpoint_duplicate_requested(self, slug: str) -> None:
-        """Open the template modal seeded from this row's entry (H5).
-
-        Mirrors the Console settings modal's ``_open_endpoint_template_modal``
-        seam: the shared app config mapping plus configured provider models.
-        The modal reports back through ``EndpointCreated``, confirmed above.
-        Qodo PR-2646: the visible rows render from the freshest on-disk
-        registry (``_custom_endpoints_view_config``), so seed the modal from
-        that same truth -- the shared in-memory snapshot can lag the disk
-        (its mirror is best-effort and read-only configs skip it), and a
-        stale snapshot would silently open a blank template. A slug that no
-        longer resolves anywhere is reported instead of a blank fallback.
-        """
-        provider_id = f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}"
-        config = self._app_config_mapping()
-        if isinstance(config, MutableMapping):
-            # Mirror the fresh registry section into the shared mapping so
-            # the modal sees -- and pokes -- the mapping the app shares.
-            self._poke_custom_endpoints_into_app_config()
-            config = self._app_config_mapping()
-        if entry_for(config, provider_id) is None:
-            fresh = self._custom_endpoints_view_config()
-            if entry_for(fresh, provider_id) is None:
-                self._custom_endpoints_status_update(
-                    f"Endpoint '{slug}' is no longer available; the list was refreshed."
-                )
-                self._refresh_custom_endpoints_section()
-                return
-            config = fresh
-        providers_models = getattr(self.app_instance, "providers_models", None)
-        self.app.push_screen(
-            ConsoleEndpointTemplateModal(
-                app_config=config,
-                providers_models=(
-                    dict(providers_models)
-                    if isinstance(providers_models, Mapping)
-                    else {}
-                ),
-                template_provider=provider_id,
-            )
-        )
+        _custom_ep_actions().custom_endpoint_duplicate_requested(self, slug)
 
     def _custom_endpoint_open_rename(self, slug: str) -> None:
         self._custom_endpoint_rename_slug = slug
@@ -20547,37 +20649,15 @@ class SettingsScreen(BaseAppScreen):
     def _apply_library_rag_backfill_progress(
         self, update: Mapping[str, object]
     ) -> None:
-        """Imperatively update the index-status Static with a live per-batch
-        backfill progress line -- called off-thread (via ``call_from_thread``)
-        from ``_rag_backfill_worker``'s ``progress_callback``.
-
-        Same active-category guard as ``_apply_library_rag_index_status``: a
-        backfill started before the user navigated away must not write to a
-        Static that now belongs to a different category.
-        """
+        """Update the index-status Statics with live per-batch backfill counts."""
         if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
             return
-        self._set_static_text(
-            "#settings-library-rag-index-status",
-            self._library_rag_backfill_progress_line(update),
-        )
+        line = self._library_rag_backfill_progress_line(update)
+        self._set_static_text("#settings-library-rag-index-status", line)
+        self._set_static_text("#settings-library-rag-readiness-index", line)
 
     def _apply_library_rag_index_status(self, status: Mapping[str, object]) -> None:
-        """Imperatively update the index-status Static from a freshly fetched
-        status dict -- called from off-thread worker callbacks, never during
-        compose (see ``_library_rag_index_status_text`` init comment).
-
-        Also refreshes ``_library_rag_index_status_cache`` (Task 2, 541 v2
-        UX) -- every caller of this method already has a fresh status in
-        hand, so this is the one place that needs to remember it for the
-        Save-path re-index confirm gate to read later.
-        """
-        # task-566: a `settings-rag-index-status` worker (category show /
-        # 't' test / Save-path reindex confirm) that was already running
-        # when the user navigated away still completes and still calls
-        # back -- `_select_category`'s `cancel_group` is best-effort, not a
-        # guarantee. Skip entirely rather than write a status Static / cache
-        # entry that belongs to a category no longer on screen.
+        """Update the index-status Statics and cache from a freshly fetched status."""
         if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
             return
         self._library_rag_index_status_cache = status
@@ -20587,24 +20667,10 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-library-rag-index-status", self._library_rag_index_status_text
         )
-        # Task 5 (541 v2 UX AC5): every trigger that lands a fresh index
-        # status (category show / 't' test / backfill completion /
-        # set-active) is exactly the set of moments the first-run starter
-        # panel's predicate could have flipped -- funnel through here rather
-        # than duplicating a second fetch-and-toggle path.
+        self._set_static_text(
+            "#settings-library-rag-readiness-index", self._library_rag_index_status_text
+        )
         self._refresh_rag_first_run_panel_state()
-        # task-629: these SAME moments are also exactly when the active
-        # profile identity itself could have silently changed underneath
-        # this screen -- Backfill's get_shared_rag_service() call, on its
-        # first-ever invocation in the process, imports-and-activates the
-        # "Imported settings" profile as a side effect
-        # (ensure_imported_profile). Without this, the "Active: .../
-        # Editing: ..." rows and the editor card's border_title kept
-        # showing whatever was active at mount (e.g. "Hybrid Basic") until
-        # some UNRELATED direct profile action (Clone/Set active) next
-        # happened to resync them -- surfacing a profile name ("Imported
-        # settings") the user had never seen introduced, apparently out of
-        # nowhere.
         self._refresh_library_rag_active_profile_identity_text()
 
     def _library_rag_cached_index_state(self) -> str:
@@ -21083,6 +21149,12 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-library-rag-active-profile", f"Active: {active_label}"
         )
+        self._set_static_text(
+            "#settings-library-rag-readiness-embedding",
+            build_rag_embedding_readiness_line(
+                str(self._library_rag_setting_values().get("embedding_model", ""))
+            ),
+        )
         try:
             description_row = self.query_one(
                 "#settings-library-rag-active-profile-description", Static
@@ -21251,6 +21323,10 @@ class SettingsScreen(BaseAppScreen):
 
         yield Static("RAG", classes="destination-section settings-column-title")
         with Vertical(id="settings-library-rag-card", classes="settings-focus-card"):
+            yield build_rag_readiness_card(
+                str(values["embedding_model"]),
+                self._library_rag_index_status_text,
+            )
             console_defaults_card = Vertical(
                 id="settings-library-rag-console-defaults-card",
                 classes="settings-secondary-card",
@@ -21297,7 +21373,7 @@ class SettingsScreen(BaseAppScreen):
             provider_mode_card.border_title = "Allowed Library access"
             with provider_mode_card:
                 yield StateCheckbox(
-                    "Use direct Library tools instead of Library RAG",
+                    DIRECT_LIBRARY_TOOLS_CHECKBOX_LABEL,
                     value=bool(values["direct_library_tools"]),
                     id="settings-library-rag-direct-library-tools",
                 )
@@ -21802,6 +21878,15 @@ class SettingsScreen(BaseAppScreen):
                 yield from self._render_dreams_controls()
             if category is SettingsCategoryId.GUARDIAN:
                 yield from self._render_guardian_controls()
+            from ..Settings_Modules.category_panels import domain_category_open_action
+
+            if (open_action := domain_category_open_action(category)) is not None:
+                yield Button(
+                    open_action.label,
+                    id=open_action.button_id,
+                    classes="form-button",
+                    compact=True,
+                )
             yield Static("How this page works", classes="destination-section")
             yield self._detail_row("Owner destination", contract.owner_destination)
             yield self._detail_row(
@@ -21827,6 +21912,21 @@ class SettingsScreen(BaseAppScreen):
             for label, value in contract.rows:
                 yield self._detail_row(label, value)
             yield self._detail_row("Planned", contract.follow_up)
+
+    def _prepare_selected_workspace_default(self) -> None:
+        if self._settings_selected_workspace_id is not None:
+            return
+        from ...app_services import read_workspace_registry
+
+        registry = read_workspace_registry(self.app_instance)
+        if registry is None:
+            return
+        try:
+            active = registry.get_active_workspace()
+        except WorkspaceRegistryServiceError:
+            return
+        if active is not None and active.workspace_id != DEFAULT_WORKSPACE_ID:
+            self._settings_selected_workspace_id = active.workspace_id
 
     def _render_workspaces_detail(self) -> ComposeResult:
         registry = getattr(self.app_instance, "workspace_registry_service", None)
@@ -21865,8 +21965,9 @@ class SettingsScreen(BaseAppScreen):
                     if record.workspace_id != DEFAULT_WORKSPACE_ID
                     else 0
                 )
+                folder_noun = "folder" if folders == 1 else "folders"
                 yield Button(
-                    Text(f"{archived_prefix}{record.name}{marker} - {folders} folders"),
+                    Text(f"{archived_prefix}{record.name}{marker} - {folders} {folder_noun}"),
                     id=f"settings-workspace-row-{record.workspace_id}",
                     classes="settings-workspace-row",
                     compact=True,
@@ -22332,84 +22433,7 @@ class SettingsScreen(BaseAppScreen):
         registry: LocalWorkspaceRegistryService,
         workspace_id: str,
     ) -> ComposeResult:
-        """Render the SSH-remote folder-bindings editor (Task 20, Phase 5a).
-
-        Mirrors ``_render_workspace_folder_bindings`` row for row: one
-        row per bound remote root as ``locator [ro|rw] <live-status>``
-        with a per-row ro/rw toggle and remove button, then the add form
-        (target, absolute remote path, ro/rw choice, interpreter
-        override). The live status is RENDERED FROM THE STATUS CACHE only
-        (``Tools.remote_binding_status.cached_status_display``) — never
-        probed here; refreshes land via the advisory probe worker and
-        recompose. Toggle/remove buttons stash ``binding_id`` the same way
-        the folder rows do (plain attribute, never parsed from the dom
-        id).
-        """
-        from ...Tools.remote_binding_status import cached_status_display
-
-        yield Static(
-            "SSH folders (remote agent file-tool access)", classes="destination-section"
-        )
-        yield Static(
-            "Keyword indexing is unavailable for SSH folders.",
-            classes="settings-detail-row",
-        )
-        for binding in registry.list_ssh_bindings(workspace_id):
-            access = binding.metadata.get("access", "ro")
-            status_word = cached_status_display(str(binding.binding_id))
-            yield Static(
-                f"{binding.locator} [{access}] {status_word}",
-                id=f"settings-workspace-ssh-{binding.binding_id}",
-                classes="settings-detail-row",
-                markup=False,
-            )
-            with Horizontal(classes="settings-input-row"):
-                toggle_button = Button(
-                    "Allow write" if access != "rw" else "Read-only",
-                    id=f"settings-workspace-ssh-toggle-{binding.binding_id}",
-                    classes="settings-workspace-ssh-toggle",
-                    compact=True,
-                )
-                toggle_button.binding_id = binding.binding_id
-                yield toggle_button
-                remove_button = Button(
-                    "Remove",
-                    id=f"settings-workspace-ssh-remove-{binding.binding_id}",
-                    classes="settings-workspace-ssh-remove",
-                    compact=True,
-                )
-                remove_button.binding_id = binding.binding_id
-                yield remove_button
-            yield self._workspace_ssh_result_widget(workspace_id, binding.binding_id)
-        with Horizontal(classes="settings-input-row"):
-            yield Input(
-                placeholder="user@host[:port] or alias",
-                id="settings-workspace-ssh-target",
-                classes="settings-compact-input",
-            )
-            yield Input(
-                placeholder="/absolute/remote/path",
-                id="settings-workspace-ssh-path",
-                classes="settings-compact-input",
-            )
-        with Horizontal(classes="settings-input-row"):
-            access_button = Button(
-                "Access: read-only"
-                if self._settings_workspace_ssh_access_choice != "rw"
-                else "Access: read-write",
-                id="settings-workspace-ssh-access",
-                compact=True,
-            )
-            yield access_button
-            yield Input(
-                placeholder="python3 (default)",
-                id="settings-workspace-ssh-python",
-                classes="settings-compact-input",
-            )
-            yield Button(
-                "Add SSH folder", id="settings-workspace-ssh-add", compact=True
-            )
-        yield self._workspace_ssh_result_widget(workspace_id)
+        yield from _ssh_ws_actions().render_workspace_ssh_bindings(self, registry, workspace_id)
 
     def _workspace_ssh_result_widget(
         self, workspace_id: str, binding_id: str | None = None
@@ -22428,15 +22452,12 @@ class SettingsScreen(BaseAppScreen):
     def _set_workspace_ssh_result(
         self, text: str, binding_id: str | None = None
     ) -> None:
-        """Publish SSH-editor feedback without recomposing a rejected draft."""
-        workspace_id = self._settings_selected_workspace_id
-        if not workspace_id:
-            return
-        self._settings_workspace_ssh_result = (workspace_id, binding_id, text)
-        for result in self.query(".settings-workspace-ssh-result"):
-            result.update("")
-        suffix = f"-{binding_id}" if binding_id else ""
-        self._set_static_text(f"#settings-workspace-ssh-result{suffix}", text)
+        _ssh_ws_actions().set_workspace_ssh_result(self, text, binding_id)
+
+    def _reveal_workspace_ssh_result(
+        self, result: tuple[str, str | None, str]
+    ) -> None:
+        _ssh_ws_actions().reveal_workspace_ssh_result(self, result)
 
     def _settings_workspace_ssh_probe_landed(
         self, workspace_id: str, binding_id: str
@@ -22444,14 +22465,17 @@ class SettingsScreen(BaseAppScreen):
         """Apply one advisory probe outcome (UI thread, via ``call_from_thread``)."""
         from ...Tools.remote_binding_status import cached_status_display
 
-        if not self.is_attached or self._settings_selected_workspace_id != workspace_id:
+        if not self.is_attached:
+            return
+        for button in self.query(f"#settings-workspace-ssh-reprobe-{binding_id}"):
+            button.disabled = False
+        if self._settings_selected_workspace_id != workspace_id:
             return
         self._set_workspace_ssh_result(
             f"Probe: {cached_status_display(binding_id)}.", binding_id
         )
         self._refresh_settings_workspaces_pane()
 
-    @work(thread=True, exclusive=True, group="settings-ssh-probe")
     def _probe_settings_workspace_ssh_binding(
         self,
         workspace_id: str,
@@ -22459,22 +22483,30 @@ class SettingsScreen(BaseAppScreen):
         locator: str,
         python: str,
         metadata: "Mapping[str, Any] | None" = None,
-    ) -> None:
-        """Probe one just-added SSH binding off the UI thread (advisory).
+    ) -> Any:
+        """Probe one SSH binding off the UI thread with per-binding exclusivity."""
 
-        The save already happened; this worker only refreshes the cached
-        status (see ``_settings_ssh_advisory_probe``) and posts the
-        outcome back to the UI thread. Never blocks, never retries —
-        recovery is the cache plus the transport's own debounced probe.
-        """
-        _settings_ssh_advisory_probe(binding_id, locator, python, metadata)
-        try:
-            self.app.call_from_thread(
-                self._settings_workspace_ssh_probe_landed, workspace_id, binding_id
-            )
-        except RuntimeError:
-            # App shutting down; the cache write already landed.
-            pass
+        def _run_probe() -> None:
+            try:
+                _settings_ssh_advisory_probe(binding_id, locator, python, metadata)
+            finally:
+                try:
+                    if self.app.is_running:
+                        self.app.call_from_thread(
+                            self._settings_workspace_ssh_probe_landed,
+                            workspace_id,
+                            binding_id,
+                        )
+                except RuntimeError:
+                    pass
+
+        return self.run_worker(
+            _run_probe,
+            thread=True,
+            exclusive=True,
+            exit_on_error=False,
+            group=f"settings-ssh-probe-{binding_id}",
+        )
 
     def _set_workspace_assistant_result(
         self,
@@ -22625,6 +22657,12 @@ class SettingsScreen(BaseAppScreen):
                 self.call_after_refresh,
                 self._reveal_workspace_folder_result,
                 self._settings_workspace_folder_result,
+            )
+        if self._settings_workspace_ssh_result is not None:
+            self._after_category_panes(
+                self.call_after_refresh,
+                self._reveal_workspace_ssh_result,
+                self._settings_workspace_ssh_result,
             )
 
     def _speech_tts_cached_runtime_state(
@@ -23149,13 +23187,6 @@ class SettingsScreen(BaseAppScreen):
         elif category is SettingsCategoryId.IMAGE_GENERATION:
             yield Static(
                 "Image Gen", classes="destination-section settings-column-title"
-            )
-            yield Static(
-                "ComfyUI sends the source image and instruction to the configured "
-                "server. ComfyUI retains inputs and saved outputs according to the "
-                "server operator's policy.",
-                id="settings-imagegen-comfyui-disclosure",
-                classes="settings-imagegen-hint",
             )
             image_gen_overlay = self._image_gen_overlay_values()
             # TASK-32926: composes pending; config loads on a worker.
@@ -23966,6 +23997,11 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         self.post_message(NavigateToScreen("plugins"))
 
+    @on(Button.Pressed, "#settings-open-library-skills")
+    def _open_library_skills(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.post_message(NavigateToScreen("library", {"mode": "skills"}))
+
     def compose_content(self) -> ComposeResult:
         active_summary = self._active_summary()
         # task-1342: apply compact classes at compose time too -- the
@@ -23978,7 +24014,7 @@ class SettingsScreen(BaseAppScreen):
         if workbench_compact:
             workbench_classes += " settings-workbench-compact"
             pane_class_suffix = " settings-workbench-compact-pane"
-        with Vertical(id="settings-shell"):
+        with Vertical(id="settings-shell", classes=_tools_hub_layout().shell_layout_classes(self)):
             yield Static(
                 "Settings | Global preferences, appearance, storage, and app behavior | Local",
                 id="settings-title",
@@ -24321,10 +24357,13 @@ class SettingsScreen(BaseAppScreen):
             if view_state is None:
                 return
             self._tools_hub_initial_view_state = view_state or None
+            self._tools_hub_focus_pending = True
             self._clear_navigation_provider_context()
             self._select_category(category_value, restore_focus=True)
             if (pane := self._tools_hub_pane()) is not None:
                 pane.set_initial_view_state(self._tools_hub_initial_view_state)
+            if getattr(self, "is_mounted", False):
+                self._after_category_panes(self._focus_tools_hub_pane)
             return
         if (
             registered := CATEGORY_PANELS.get(category_value)
@@ -25659,6 +25698,8 @@ class SettingsScreen(BaseAppScreen):
             # brand-new ones, and a stale entry would swallow the FIRST
             # genuine edit the user makes on a later visit.
             self._video_gen_select_suppress_queues().clear()
+            self._video_gen_probe_session += 1
+            self._video_gen_probe_in_flight = False
         # Task 2 review (Important): a stale re-index-confirm in-flight
         # guard must never survive navigating away from (or back into) the
         # category -- e.g. the user backs out mid-fetch. Unconditional
@@ -25671,6 +25712,8 @@ class SettingsScreen(BaseAppScreen):
             # not even show (e.g. after an archive elsewhere).
             self._settings_selected_workspace_id = None
             self._discard_workspace_memory_confirmation()
+        else:
+            self._prepare_selected_workspace_default()
         if (
             self._audio_notification_preview_session
             or self._audio_notification_preview_fallback_dispatcher is not None
@@ -25702,7 +25745,7 @@ class SettingsScreen(BaseAppScreen):
             self._refresh_theme_modified_widgets()
         category_changed = category_value != self.active_category
         self.active_category = category_value
-        self._sync_single_pane(list_open=False)  # TASK-38953: show it
+        self._sync_responsive_workbench(single_pane_list_open=False)  # TASK-38953 + WF5
 
         # task-1565: keep the selection visible -- the rail does not follow
         # the active category on its own, so deep categories (Schedules,
@@ -26288,6 +26331,9 @@ class SettingsScreen(BaseAppScreen):
             return
         if pane.current == "settings-theme-picker":
             pane.query_one(ThemePicker).focus_list()
+
+    def _focus_tools_hub_pane(self) -> None:
+        _tools_hub_layout().focus_tools_hub_pane(self)
 
     def _highlight_theme_launch_default(self) -> None:
         from ...css.Themes.theme_catalog import current_launch_default
@@ -27510,89 +27556,25 @@ class SettingsScreen(BaseAppScreen):
         error: str | None,
         allow_write: bool,
     ) -> None:
-        """UI-thread tail of the add: re-enable, report, refresh, probe."""
-        if not self.is_attached:
-            return
-        for button in self.query("#settings-workspace-ssh-add"):
-            button.disabled = False
-        if self._settings_selected_workspace_id != workspace_id:
-            return
-        if error is not None or binding is None:
-            self._set_workspace_ssh_result(error or "Could not add the SSH folder.")
-            return
-        access_word = "read-write" if allow_write else "read-only"
-        self._set_workspace_ssh_result(
-            f"SSH folder added ({access_word}). Probing host…"
-        )
-        self._refresh_settings_workspaces_pane()
-        # Advisory probe: never awaited here; the worker posts its outcome
-        # back and the row re-renders from the status cache.
-        self._probe_settings_workspace_ssh_binding(
+        _ssh_ws_actions().handle_workspace_ssh_add_finished(
+            self,
             workspace_id,
-            str(binding.binding_id),
-            str(binding.locator),
-            str(binding.metadata.get("python") or "python3"),
-            dict(binding.metadata),
+            binding,
+            allow_write=allow_write,
+            error=error,
         )
+
+    @on(Button.Pressed, ".settings-workspace-ssh-reprobe")
+    def _settings_workspace_reprobe_ssh(self, event: Button.Pressed) -> None:
+        _ssh_ws_actions().handle_workspace_ssh_reprobe(self, event)
 
     @on(Button.Pressed, ".settings-workspace-ssh-toggle")
     def _settings_workspace_toggle_ssh_access(self, event: Button.Pressed) -> None:
-        """Flip an SSH binding between read-only and read-write (Task 20)."""
-        event.stop()
-        workspace_id = self._settings_selected_workspace_id
-        if not workspace_id:
-            return
-        registry = getattr(self.app_instance, "workspace_registry_service", None)
-        if registry is None:
-            return
-        binding_id = str(getattr(event.button, "binding_id", "") or "")
-        if not binding_id:
-            return
-        current = next(
-            (
-                binding
-                for binding in registry.list_ssh_bindings(workspace_id)
-                if binding.binding_id == binding_id
-            ),
-            None,
-        )
-        if current is None:
-            return
-        allow_write = current.metadata.get("access") != "rw"
-        try:
-            registry.set_ssh_binding_access(binding_id, allow_write=allow_write)
-        except WorkspaceRegistryServiceError as exc:
-            self._set_workspace_ssh_result(str(exc), binding_id)
-            return
-        self._set_workspace_ssh_result(
-            "SSH folder access: read-write."
-            if allow_write
-            else "SSH folder access: read-only.",
-            binding_id,
-        )
-        self._refresh_settings_workspaces_pane()
+        _ssh_ws_actions().handle_workspace_ssh_toggle_access(self, event)
 
     @on(Button.Pressed, ".settings-workspace-ssh-remove")
     def _settings_workspace_remove_ssh(self, event: Button.Pressed) -> None:
-        """Unbind an SSH remote root from the selected workspace (Task 20)."""
-        event.stop()
-        registry = getattr(self.app_instance, "workspace_registry_service", None)
-        if registry is None:
-            return
-        binding_id = str(getattr(event.button, "binding_id", "") or "")
-        if not binding_id:
-            return
-        try:
-            registry.remove_runtime_binding(binding_id)
-        except WorkspaceRegistryServiceError as exc:
-            self._set_workspace_ssh_result(str(exc), binding_id)
-            return
-        self._set_workspace_ssh_result("SSH folder removed.")
-        self._refresh_settings_workspaces_pane()
-        # Same deferred-focus rule as the folder remove handler above.
-        self._after_category_panes(
-            self._restore_category_pane_focus, "settings-workspace-ssh-add"
-        )
+        _ssh_ws_actions().handle_workspace_ssh_remove(self, event)
 
     @on(Button.Pressed, "#settings-workspace-persona-previous")
     @on(Button.Pressed, "#settings-workspace-persona-next")
@@ -32906,6 +32888,8 @@ class SettingsScreen(BaseAppScreen):
                 self._guided_action_message(category), severity="information"
             )
             return
+        if _media_gen_actions().try_save_media_gen_category(self, category):
+            return
         if category is SettingsCategoryId.PRIVACY_SECURITY:
             self._save_raw_cli_draft()
             return
@@ -33287,24 +33271,7 @@ class SettingsScreen(BaseAppScreen):
             else:
                 self.app.notify(NO_CHANGES_TO_REVERT_COPY, severity="information")
             return
-        if category is SettingsCategoryId.IMAGE_GENERATION:
-            # Unlike THEME/SPLASH_SCREEN/INTERNAL_PROMPTS below (which have
-            # no unified revert this action could drive at all), Image Gen
-            # DOES have one -- `_handle_image_gen_revert` (the same coroutine
-            # the panel's own Revert button calls). Routing the footer `r`
-            # shortcut through the generic draft-pop-only path further down
-            # would have popped the draft/cleared the `*` marker without
-            # ever recomposing the panel, leaving its Input widgets stuck
-            # showing the just-discarded unsaved text until the category was
-            # re-entered. `run_worker` schedules the coroutine since this
-            # action itself is sync (mirrors the Button.Pressed handler,
-            # which is async and awaits it directly instead).
-            if not self._category_has_unsaved_changes(category):
-                self.app.notify(
-                    "No Settings changes to revert.", severity="information"
-                )
-                return
-            self.run_worker(self._handle_image_gen_revert(), exclusive=False)
+        if _media_gen_actions().try_revert_media_gen_category(self, category):
             return
         if category in (
             SettingsCategoryId.THEME,
@@ -33634,6 +33601,10 @@ class SettingsScreen(BaseAppScreen):
         ):
             return
         self._trigger_library_rag_profile_set_active()
+
+    def action_settings_tools_mode(self, mode: str) -> None:
+        """Forward 1-4 mode keys to ToolsHubPanel when Tools & MCP is active."""
+        _tools_hub_layout().activate_tools_mode_shortcut(self, mode)
 
     async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
         """Forward runtime-backend changes to the Tools & MCP pane (ADR-240)."""
@@ -34824,6 +34795,10 @@ class SettingsScreen(BaseAppScreen):
                 self._focus_category(SettingsCategoryId.OVERVIEW.value)
                 event.stop()
                 event.prevent_default()
+            return
+        if _tools_hub_layout().handle_tools_mode_key(self, event.key):
+            event.stop()
+            event.prevent_default()
             return
         if event.key in {"down", "j"} and (
             self._focused_category_value() is not None

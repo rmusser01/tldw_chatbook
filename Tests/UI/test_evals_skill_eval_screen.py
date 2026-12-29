@@ -1173,28 +1173,44 @@ async def test_f1_help_is_teachful_and_identifier_free(evals_app):
 
 @pytest.mark.asyncio
 async def test_arrow_keys_move_mode_chip_focus(evals_app):
-    """TASK-32887: the mode strip ignored arrow keys; the mechanism was
-    [ / ] only, advertised as cryptic footer copy. Left/Right must move
-    chip focus exactly like the brackets (widgets that bind arrows for
-    their own navigation still win -- this is a screen-level fallback)."""
+    """TASK-32887 + WF6-04: arrow keys move focus along `#lab-mode-strip`
+    when focus is already on the strip, without hijacking focus away from
+    rail/body buttons (where `[` / `]` remain available globally)."""
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         screen = pilot.app.screen
         rail_button = screen.query_one("#evals-rail-toggle-benches")
         rail_button.focus()
         await pilot.pause()
 
+        # WF6-04: pressing right on a rail/body control must not hijack focus
+        # up to `#lab-mode-strip`.
         await pilot.press("right")
+        await pilot.pause()
+        assert screen.focused is rail_button, (
+            f"right from rail button must not hijack focus, got {screen.focused and screen.focused.id}"
+        )
+
+        # `[` / `]` still move focus onto the strip globally.
+        await pilot.press("right_square_bracket")
         await pilot.pause()
         focused = screen.focused
         assert focused is not None and focused.id == "lab-mode-models", (
-            f"right from Evals should wrap focus to the Models chip, got {focused and focused.id}"
+            f"right_square_bracket from Evals should wrap focus to Models chip, got {focused and focused.id}"
         )
 
+        # Once focus is inside `#lab-mode-strip`, Left/Right walk the chips.
         await pilot.press("left")
         await pilot.pause()
         focused = screen.focused
         assert focused is not None and focused.id == "lab-mode-evals", (
-            f"left from Models should land on the Evals chip, got {focused and focused.id}"
+            f"left from Models chip should land on Evals chip, got {focused and focused.id}"
+        )
+
+        await pilot.press("right")
+        await pilot.pause()
+        focused = screen.focused
+        assert focused is not None and focused.id == "lab-mode-models", (
+            f"right from Evals chip should wrap focus to Models chip, got {focused and focused.id}"
         )
 
 

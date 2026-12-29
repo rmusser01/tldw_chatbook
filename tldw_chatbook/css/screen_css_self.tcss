@@ -8,10 +8,83 @@
  * Edit those declarations, then re-run build_css.py.
  * ======================================== */
 
+/* ===== WIDGET: MeetingsScreen (UI/Screens/meetings_screen.py) ===== */
+
+MeetingsScreen #meetings-title {
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+    margin: 0;
+    border: none;
+}
+
+MeetingsScreen #meetings-purpose {
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+    margin: 0;
+    border: none;
+    color: $text-muted;
+}
+
+MeetingsScreen.shell-header-compact #meetings-purpose {
+    display: none;
+}
+
+MeetingsScreen .meetings-rail-block,
+MeetingsScreen .meetings-rail-actions {
+    height: auto;
+}
+
+MeetingsScreen .meetings-rail-button {
+    width: auto;
+    min-width: 0;
+    padding: 0 1;
+    margin-right: 1;
+}
+
+MeetingsScreen #meetings-enroll-progress {
+    width: 1fr;
+}
+
+MeetingsScreen .meetings-level-row {
+    height: 1;
+}
+
+MeetingsScreen .meetings-level-label {
+    width: 4;
+    color: $text-muted;
+}
+
+MeetingsScreen #meetings-level-mic,
+MeetingsScreen #meetings-level-sys {
+    width: 1fr;
+}
+
 /* ===== WIDGET: StudyScreen (UI/Screens/study_screen.py) ===== */
 
 StudyScreen #study-section-bar {
     height: auto;
+}
+
+StudyScreen .study-section-btn {
+    min-width: 0;
+    width: auto;
+    height: 1;
+    padding: 0;
+    margin-right: 1;
+}
+
+StudyScreen .study-section-btn-last {
+    margin-right: 0;
+}
+
+StudyScreen .study-section-placeholder {
+    color: $text-muted;
+}
+
+StudyScreen .study-section-placeholder.-primary {
+    color: $text;
 }
 
 /* ===== WIDGET: TraceFiltersDialog (UI/Widgets/trace_filter_bar.py) ===== */

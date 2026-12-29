@@ -22,11 +22,11 @@ from tldw_chatbook.Widgets.Console.console_library_access_modal import (
 def _destination_copy(session: Any) -> str:
     destination = session.library_destination_runtime.resolved_destination
     if destination is None:
-        return "Resolved destination: not used yet"
+        return "Last external destination: none used in this chat yet"
     egress = str(destination.egress_class.value).replace("_", " ")
     model = f" / {destination.model}" if destination.model else ""
     return (
-        f"Resolved destination: {destination.provider}{model} · {egress} · "
+        f"Last external destination: {destination.provider}{model} · {egress} · "
         f"{destination.endpoint_identity}"
     )
 
@@ -57,10 +57,16 @@ class ConsoleLibraryPolicyController:
         self,
         session: Any,
     ) -> ConsoleLibraryPolicyDisplayState:
-        mode = "Direct" if self._direct_library_tools() else "RAG"
+        mode = (
+            "Direct Library tools"
+            if self._direct_library_tools()
+            else "Library RAG search"
+        )
         return ConsoleLibraryPolicyDisplayState.from_snapshot(
             session.library_policy_holder.snapshot,
-            provider_intent_label=f"Library tool mode: {mode}",
+            provider_intent_label=(
+                f"Agent search method: {mode} (change in Settings ▸ RAG)"
+            ),
             resolved_destination_label=_destination_copy(session),
         )
 

@@ -1542,6 +1542,7 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-endpoint-probe",
     "settings-hooks-load",
     "settings-hooks-review",
+    "agents-routing-probe",
     "settings-imagegen-key-source",
     "settings-imagegen-load",
     "settings-local-model-preview",
@@ -1562,7 +1563,7 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-speech-open-lab",
     "settings-speech-profile-choices",
     "settings-speech-provider-leave",
-    "settings-ssh-probe",
+    "settings-ssh-probe-*",
     "settings-storage-check",
     "settings-sync-rows-refresh",
     "settings-theme-back",
@@ -1585,10 +1586,11 @@ _READ_ONLY_WORKER_GROUPS = {
 #: Workers without a group; one that saves needs a flag the check reads.
 _UNGROUPED_WORKERS = {
     "category_panels.revert",  # discards
+    "media_gen_actions.try_revert_media_gen_category",  # discards
     "settings_screen._handle_about_link",
     "settings_screen._image_gen_probe_worker",
     "settings_screen._persist_model_catalog_section_values",  # its running flag
-    "settings_screen.action_settings_revert_category",  # discards
+    "settings_screen._video_gen_probe_worker",
 }
 
 

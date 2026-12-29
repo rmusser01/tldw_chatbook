@@ -15,7 +15,12 @@ import pytest
 from textual.widgets import Checkbox
 
 from Tests.UI.app_factory import _build_test_app
-from tldw_chatbook.Library.library_tool_contract import ERROR_FEATURE_UNAVAILABLE
+from tldw_chatbook.Library.library_tool_contract import (
+    ERROR_FEATURE_UNAVAILABLE,
+    LIBRARY_TOOL_DESCRIPTORS,
+)
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _patch_cli_config(monkeypatch, config):
@@ -305,7 +310,7 @@ def test_factory_missing_backend_yields_per_tool_feature_unavailable(monkeypatch
 
     assert isinstance(provider, LibraryToolProvider)
     # Catalog still exposes the full descriptor set (no total failure).
-    assert len(provider.list_catalog()) == 24
+    assert len(provider.list_catalog()) == len(LIBRARY_TOOL_DESCRIPTORS)
     for tool_id in ("library:library_list_notes", "library:library_list_media"):
         result = provider.invoke(tool_id, {})
         assert result.ok is False
@@ -380,7 +385,7 @@ async def test_settings_library_rag_renders_separate_provider_mode_selector(
         # `_visible_text` collects Static/Button only -- the toggle's label is
         # asserted on the Checkbox itself.
         assert str(checkbox.label) == (
-            "Use direct Library tools instead of Library RAG"
+            "Use direct Library tools (not RAG)"
         )
 
         # Provider mode is visibly subordinate to Allowed access and cannot

@@ -35,13 +35,11 @@ class _FakeApp:
             setattr(self, attribute, proc)
 
 
-def test_all_six_servers_are_reported_even_when_none_run():
+def test_all_seven_servers_are_reported_even_when_none_run():
     rows = read_server_rows(_FakeApp())
-    # The literal 6 is the point of this assertion: comparing len(rows) to
-    # len(LAB_SERVER_SOURCES) alone is satisfied by any tuple of any size,
-    # including one a bad edit silently shortened. Pinning the number means
-    # dropping a provider fails here, and adding one is a deliberate edit.
-    assert len(rows) == len(LAB_SERVER_SOURCES) == 6
+    # 6 lifecycle-tracked process sources + static Transformers status row.
+    assert len(LAB_SERVER_SOURCES) == 6
+    assert len(rows) == len(LAB_SERVER_SOURCES) + 1 == 7
     assert all(row.running is False for row in rows)
 
 
@@ -65,7 +63,7 @@ def test_a_missing_attribute_reads_as_stopped():
         pass
 
     rows = read_server_rows(_Bare())
-    assert len(rows) == len(LAB_SERVER_SOURCES)
+    assert len(rows) == len(LAB_SERVER_SOURCES) + 1
     assert all(row.running is False for row in rows)
 
 
@@ -80,7 +78,9 @@ def test_a_process_whose_poll_raises_reads_as_stopped():
 
 def test_row_order_is_stable_and_matches_the_source_order():
     rows = read_server_rows(_FakeApp())
-    assert [row.name for row in rows] == [name for _attr, name in LAB_SERVER_SOURCES]
+    expected = [name for _attr, name in LAB_SERVER_SOURCES]
+    expected.insert(-1, "Transformers")
+    assert [row.name for row in rows] == expected
 
 
 def test_chip_text_counts_running_servers():
@@ -100,6 +100,18 @@ def test_chip_text_when_one_is_running_is_singular():
 def test_chip_text_when_none_are_running():
     rows = (LabServerRow(name="llama.cpp", running=False),)
     assert servers_chip_text(rows) == "Servers: none running"
+
+
+def test_all_six_running_chip_and_transformers_stays_static_stopped():
+    app = _FakeApp(
+        **{attr: _FakeProc(True) for attr, _name in LAB_SERVER_SOURCES},
+        transformers_server_process=_FakeProc(True),
+    )
+    rows = read_server_rows(app)
+    by_name = {row.name: row.running for row in rows}
+    assert by_name["Transformers"] is False
+    assert all(by_name[name] is True for _attr, name in LAB_SERVER_SOURCES)
+    assert servers_chip_text(rows) == "Servers: 6 running"
 
 
 @pytest.mark.unit

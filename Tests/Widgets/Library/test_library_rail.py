@@ -68,7 +68,7 @@ async def test_library_starter_and_unknown_rail_render_only_safe_actions(
         rail = pilot.app.test_widget
 
         assert rail.query_one("#library-rail-heading-label", Static).renderable == (
-            "Navigation"
+            "Library"
         )
         assert rail.query_one("#library-rail-collapse", Button)
         assert [button.id for button in pilot.app.query(".library-rail-row")] == [

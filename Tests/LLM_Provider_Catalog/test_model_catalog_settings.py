@@ -79,6 +79,7 @@ def test_auto_refresh_cloud_provider_list_is_pinned():
     base = {
         "OpenAI",
         "Anthropic",
+        "Google",
         "MistralAI",
         "Moonshot",
         "OpenRouter",
@@ -117,7 +118,8 @@ def test_auto_refresh_cloud_provider_list_is_pinned():
         "WandB",
     }
     keys = set(AUTO_REFRESH_PROVIDER_LIST_KEYS)
-    assert len(base) == 30 and base <= keys
+    assert len(base) == 31 and base <= keys
+    assert "Google" in keys
     assert keys - base <= {r.config_key for r in ENGINE_RECORDS if r.auto_refresh}
     assert len(AUTO_REFRESH_PROVIDER_LIST_KEYS) == len(keys)
     assert SELECTOR_MERGE_CAP == 50

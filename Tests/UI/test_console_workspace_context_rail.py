@@ -2347,7 +2347,7 @@ async def test_conversation_row_renders_custom_icon_in_right_action_slot(request
 
         assert any(_tinted(span) for span in getattr(decorated_label, "spans", []))
         plain_label = plain_control.label
-        assert "💬" in str(plain_label)
+        assert "⋯" in str(plain_label)
 
         row_line = decorated_control.parent
         children = list(row_line.children)

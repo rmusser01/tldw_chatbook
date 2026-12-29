@@ -182,6 +182,12 @@
     margin-bottom: $ds-space-1;
 }
 
+.llm-view .description {
+    width: $ds-width-full;
+    height: auto;
+    text-wrap: wrap;
+}
+
 .gguf-source-narrow .gguf-source-choice-row {
     layout: vertical;
     height: $ds-size-6;
@@ -191,6 +197,38 @@
 .gguf-source-narrow .gguf-source-browse {
     width: $ds-width-full;
     margin-left: $ds-space-0;
+}
+
+/* WF6-02: below 70 columns, stack the inline label above the Input + Browse
+ * row so Browse buttons are never clipped off-screen at 80x24. */
+.gguf-source-narrow .input_container {
+    layout: grid;
+    grid-size: 2;
+    grid-columns: $ds-width-fill auto;
+    grid-rows: auto;
+    grid-gutter: $ds-space-0 $ds-space-1;
+    height: auto;
+}
+
+.gguf-source-narrow .input_container .inline-label {
+    column-span: 2;
+    width: auto;
+    height: auto;
+    content-align: left middle;
+    padding-right: $ds-space-0;
+}
+
+.gguf-source-narrow .input_container .llm-path-input {
+    width: $ds-width-fill;
+    min-width: $ds-size-10;
+    margin-right: $ds-space-0;
+}
+
+.gguf-source-narrow .input_container .browse_button {
+    width: auto;
+    min-width: $ds-size-10;
+    height: $ds-size-3;
+    margin: $ds-space-0;
 }
 
 /* Textual dims disabled focusable controls (and Button text) below readable

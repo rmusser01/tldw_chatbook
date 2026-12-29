@@ -311,8 +311,16 @@
 }
 
 #kanban-column-strip {
+    min-width: $ds-width-full;
     height: $ds-height-full;
     width: $ds-width-auto;
+}
+
+#kanban-board-loading {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    padding: $ds-space-1 $ds-space-2;
+    color: $ds-text-muted;
 }
 
 .kanban-board-column {
@@ -353,6 +361,10 @@
     min-height: $ds-control-height;
     border: round $ds-control-edge;
     padding: $ds-space-0 $ds-space-1;
+}
+
+#kanban-card-inspector.kanban-inspector-compact {
+    height: $ds-size-3;
 }
 
 .kanban-hidden {

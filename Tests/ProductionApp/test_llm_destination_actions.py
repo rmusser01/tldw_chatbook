@@ -112,8 +112,10 @@ EXPECTED_DIRECT_COMPOSE_BUTTON_IDS = {
     "llamafile-start-server-button",
     "llamafile-stop-server-button",
     "mlx-browse-model-button",
+    "mlx-make-default-button",
     "mlx-start-server-button",
     "mlx-stop-server-button",
+    "mlx-use-console-button",
     "onnx-browse-model-button",
     "onnx-browse-python-button",
     "onnx-browse-script-button",
@@ -162,7 +164,9 @@ ROOT_LOG_CALLBACKS = {
     "_update_vllm_log",
 }
 EXPECTED_BROWSE_TOOLTIPS = {
-    "llamacpp-browse-exec-button": "Choose the llama.cpp server executable.",
+    "llamacpp-browse-exec-button": (
+        "Choose a llama.cpp server executable for manual Start or registration."
+    ),
     "llamacpp-browse-model-button": "Choose a GGUF model file for llama.cpp.",
     "llamafile-browse-exec-button": "Choose the llamafile executable.",
     "llamafile-browse-model-button": (

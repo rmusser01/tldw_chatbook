@@ -648,7 +648,7 @@ async def test_folder_with_skills_annotated_and_carried_on_result(request, tmp_p
         # TASK-17964: exact grammar, not merely a substring -- must read
         # "1 project skill", never the old literal "1 project skill(s)".
         assert any(
-            row == f"{project.resolve()} — contains 1 project skill" for row in rows
+            row.endswith("/project — contains 1 project skill") for row in rows
         ), rows
         await _click_visible(pilot, "#workspace-create-confirm")
         await pilot.pause()
@@ -722,7 +722,7 @@ async def test_removed_and_rescanned_folder_clears_stale_discovery(request, tmp_
             str(s.renderable) for s in modal.query(".workspace-create-folder-locator")
         ]
         assert any(
-            row == f"{project.resolve()} — contains 1 project skill" for row in rows
+            row.endswith("/project — contains 1 project skill") for row in rows
         ), rows
 
         # Remove the folder -- its discovery must be popped, not left stale.

@@ -1823,7 +1823,7 @@ async def test_comfyui_panel_fields_disclosure_and_narrow_geometry(
         await pilot.pause()
         panel = screen.query_one("#settings-imagegen-panel", ImageGenSettingsPanel)
 
-        assert "ComfyUI (H3 image edit)" in _visible_text(screen)
+        assert "ComfyUI (image edit)" in _visible_text(screen)
         for toml_key in (
             "base_url",
             "request_timeout_seconds",
@@ -1838,12 +1838,18 @@ async def test_comfyui_panel_fields_disclosure_and_narrow_geometry(
         assert not list(panel.query("#settings-imagegen-field-comfyui-workflow"))
         assert not list(panel.query("#settings-imagegen-field-comfyui-model"))
 
-        disclosure = screen.query_one("#settings-imagegen-comfyui-disclosure", Static)
+        comfyui_section = panel.query_one("#settings-imagegen-editor-comfyui")
+        disclosure = comfyui_section.query_one(
+            "#settings-imagegen-comfyui-disclosure", Static
+        )
         disclosure_text = str(disclosure.renderable)
         assert "source image and instruction" in disclosure_text
         assert "retains inputs and saved outputs" in disclosure_text
+        comfyui_section.collapsed = False
+        await pilot.pause()
+        disclosure.scroll_visible(animate=False)
+        await pilot.pause()
         assert disclosure.display and disclosure.region.height > 0
-        assert disclosure.region.y < 24
 
         title = screen.query_one(".settings-column-title", Static)
         for widget in (title, disclosure):

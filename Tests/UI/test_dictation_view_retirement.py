@@ -115,7 +115,7 @@ async def _start(app, pilot, captures):
     await pilot.pause()
     view.query_one("#dictation-toggle-btn", Button).focus()
     # Existing binding avoids the separately tracked bubbling-button defect.
-    await pilot.press("ctrl+d")
+    await pilot.press("d")
     await _until(lambda: bool(captures) and captures[-1][1].is_recording)
     service, recorder = captures[-1]
     assert service.processing_thread.is_alive()
@@ -258,7 +258,7 @@ async def test_explicit_stop_preserves_result_and_cleanup_is_idempotent(
         service.transcript_segments = [{"text": "ordinary stop result"}]
         button = view.query_one("#dictation-toggle-btn", Button)
         await _until(lambda: not button.has_class("-active"))
-        await pilot.press("ctrl+d")
+        await pilot.press("d")
         await _until(lambda: not recorder.is_recording)
         assert not service.processing_thread.is_alive()
         assert recorder.stop_calls == 1
@@ -305,7 +305,7 @@ async def test_failed_start_still_retires_owned_processor(
         view = app.window.query_one(dictation_module.ImprovedDictationWindow)
         await pilot.pause()
         view.query_one("#dictation-toggle-btn", Button).focus()
-        await pilot.press("ctrl+d")
+        await pilot.press("d")
         await _until(lambda: bool(captures))
         service, recorder = captures[0]
         assert service.state == DictationState.ERROR
@@ -476,7 +476,7 @@ async def test_explicit_stop_keeps_processor_tail_result_after_queued_callbacks(
         assert service.captured_bytes == 32000
         button = view.query_one("#dictation-toggle-btn", Button)
         await _until(lambda: not button.has_class("-active"))
-        await pilot.press("ctrl+d")
+        await pilot.press("d")
         await _until(lambda: not recorder.is_recording)
         await pilot.pause()
         assert not service.processing_thread.is_alive()
@@ -514,10 +514,10 @@ async def test_queued_old_capture_command_cannot_publish_into_restarted_capture(
         assert len(queued) == 1, "worker publication was not queued"
         button = view.query_one("#dictation-toggle-btn", Button)
         await _until(lambda: not button.has_class("-active"))
-        await pilot.press("ctrl+d")
+        await pilot.press("d")
         await _until(lambda: not recorder.is_recording)
         await _until(lambda: not button.has_class("-active"))
-        await pilot.press("ctrl+d")
+        await pilot.press("d")
         await _until(lambda: recorder.is_recording)
         service.transcript_segments = [{"text": "new capture"}]
         service.on_final_transcript("new capture")
@@ -551,7 +551,7 @@ async def test_stop_after_pause_preserves_finalized_text_and_releases_capture(
         assert service.processing_thread.is_alive()
         button = view.query_one("#dictation-toggle-btn", Button)
         await _until(lambda: not button.has_class("-active"))
-        await pilot.press("ctrl+d")
+        await pilot.press("d")
         await pilot.pause()
         assert display.text == "paused transcript survives"
         assert view.transcript_text == "paused transcript survives"

@@ -112,6 +112,11 @@ def _styled_line(record: LogRecord) -> Text:
     return Text(_display_message(record))
 
 
+def _rendered_line_count(styled: Text) -> int:
+    """Return the exact number of lines ``RichLog(wrap=False).write(styled)`` emits."""
+    return styled.plain.count("\n") + 1
+
+
 def _display_message(record: LogRecord) -> str:
     """Compact display form: short time, tail module segments, level, message.
 
@@ -196,7 +201,9 @@ class LogsWindow(Container):
         # a one-entry cache so re-rendering with the same filter text does
         # not recompile the same regex.
         self._visible_total = 0
-        self._last_rendered: list[LogRecord] = []
+        self._last_rendered: deque[LogRecord] = deque()
+        self._last_rendered_line_counts: deque[int] = deque()
+        self._rendered_line_total = 0
         self._compiled_pattern_cache: tuple[str, "re.Pattern | None"] | None = None
         self._filter_debounce_timer: Timer | None = None
         # task-21124: debounce state for the saved-filter persist -- see
@@ -264,7 +271,7 @@ class LogsWindow(Container):
             highlight=True,
             markup=False,  # Prevent log messages from being interpreted as markup
             auto_scroll=True,
-            max_lines=MAX_LOG_RECORDS,
+            max_lines=MAX_RENDERED_LINES,
         )
         yield Static("", id="logs-status-line")
         with HorizontalScroll(id="logs-action-bar"):
@@ -493,15 +500,14 @@ class LogsWindow(Container):
         """
         record = LogRecord(level, name, message)
         was_empty = not self._records
+        evicted: LogRecord | None = None
         if len(self._records) == self._records.maxlen:
             # The deque is full: appending evicts the oldest record, so its
-            # level count must leave with it.
-            self._level_counts[self._records[0].level] -= 1
+            # level count (and visible match count) must leave with it.
+            evicted = self._records[0]
+            self._level_counts[evicted.level] -= 1
         self._records.append(record)
         self._level_counts[record.level] += 1
-        if was_empty:
-            # Leaving the empty state: restore the log widget and re-render.
-            self._render_view()
         # The header chip must track errors even while the view is paused.
         if record.level in ("ERROR", "CRITICAL"):
             self._update_header_chip()
@@ -510,11 +516,39 @@ class LogsWindow(Container):
             self._update_status_line()
             self._update_filter_chips()
             return
+        if was_empty:
+            # Leaving the empty state: restore the log widget and re-render
+            # once so the first record is never written twice.
+            self._render_view()
+            return
+        if evicted is not None and self._passes(evicted):
+            self._visible_total = max(0, self._visible_total - 1)
         if self._passes(record):
-            self.query_one("#app-log-display", RichLog).write(_styled_line(record))
-            self._rendered_count += 1
+            styled = _styled_line(record)
+            self.query_one("#app-log-display", RichLog).write(styled)
+            self._visible_total += 1
+            self._record_rendered_entry(record, _rendered_line_count(styled))
+            self._rendered_count = len(self._last_rendered)
         self._update_status_line()
         self._update_filter_chips()
+
+    def _record_rendered_entry(self, record: LogRecord, line_count: int) -> None:
+        """Track a written record and evict head lines in lockstep with RichLog(max_lines)."""
+        self._last_rendered.append(record)
+        self._last_rendered_line_counts.append(line_count)
+        self._rendered_line_total += line_count
+        overflow = self._rendered_line_total - MAX_RENDERED_LINES
+        while overflow > 0 and self._last_rendered:
+            head_lines = self._last_rendered_line_counts[0]
+            if head_lines <= overflow:
+                self._last_rendered.popleft()
+                self._last_rendered_line_counts.popleft()
+                self._rendered_line_total -= head_lines
+                overflow -= head_lines
+            else:
+                self._last_rendered_line_counts[0] = head_lines - overflow
+                self._rendered_line_total -= overflow
+                overflow = 0
 
     # ------------------------------------------------------------------
     # Filtering & rendering
@@ -568,7 +602,9 @@ class LogsWindow(Container):
         if not self._records:
             self._rendered_count = 0
             self._visible_total = 0
-            self._last_rendered = []
+            self._last_rendered.clear()
+            self._last_rendered_line_counts.clear()
+            self._rendered_line_total = 0
             empty_state.display = "block"
             log_widget.display = False
         else:
@@ -581,11 +617,15 @@ class LogsWindow(Container):
                 if len(visible) > MAX_RENDERED_LINES
                 else visible
             )
+            self._last_rendered.clear()
+            self._last_rendered_line_counts.clear()
+            self._rendered_line_total = 0
             for record in capped:
-                log_widget.write(_styled_line(record))
-            self._rendered_count = len(capped)
+                styled = _styled_line(record)
+                log_widget.write(styled)
+                self._record_rendered_entry(record, _rendered_line_count(styled))
+            self._rendered_count = len(self._last_rendered)
             self._visible_total = len(visible)
-            self._last_rendered = capped
             log_widget.scroll_end()
         self._update_status_line()
         self._update_filter_chips()
@@ -797,19 +837,21 @@ class LogsWindow(Container):
         self._jump_to_error(-1)
 
     def _error_row_indices(self) -> list[int]:
-        """Indices of error/critical records within the RENDERED view.
+        """Exact rendered y-line offsets of error/critical records in the RichLog.
 
-        Indexed against `_last_rendered` (what `_render_view` actually
-        wrote to the RichLog), not the full filtered match set: when
-        `MAX_RENDERED_LINES` trims the render, an index computed from the
-        full match set could point past what the widget can `scroll_to`
-        (task-15476).
+        Computed from ``_last_rendered`` and ``_last_rendered_line_counts`` so
+        multi-line records and ``MAX_RENDERED_LINES`` front-evictions always
+        match ``RichLog.lines`` when ``scroll_to(y=target)`` runs (task-15476).
         """
-        return [
-            index
-            for index, record in enumerate(self._last_rendered)
-            if record.level in ("ERROR", "CRITICAL")
-        ]
+        offsets: list[int] = []
+        y = 0
+        for record, line_count in zip(
+            self._last_rendered, self._last_rendered_line_counts
+        ):
+            if record.level in ("ERROR", "CRITICAL"):
+                offsets.append(y)
+            y += line_count
+        return offsets
 
     def _jump_to_error(self, direction: int) -> None:
         """Scroll to the next/previous error line (n / N keys)."""

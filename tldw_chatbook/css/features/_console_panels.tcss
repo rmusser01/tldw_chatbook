@@ -2292,15 +2292,17 @@ ChatScreen.-focus #console-workbench-header {
 #console-library-access {
     width: $ds-size-76;
     max-width: $ds-percent-96;
-    height: $ds-size-34;
+    height: $ds-height-auto;
     max-height: $ds-percent-96;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-library-access-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
-    max-height: $ds-size-24;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
@@ -2308,6 +2310,7 @@ ChatScreen.-focus #console-workbench-header {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-library-access-actions Button#library-access-save,
@@ -2328,21 +2331,24 @@ ChatScreen.-focus #console-workbench-header {
 #console-rag-settings {
     width: $ds-size-64;
     max-width: $ds-percent-96;
-    height: $ds-size-20;
-    max-height: $ds-percent-96;
+    height: $ds-height-auto;
+    max-height: $ds-percent-92;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-rag-settings-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
 .console-rag-settings-item-scope {
     height: auto;
     color: $text-muted;
-    margin-bottom: $ds-space-1;
+    margin-bottom: $ds-space-0;
 }
 
 .console-rag-settings-sources {
@@ -2350,12 +2356,14 @@ ChatScreen.-focus #console-workbench-header {
     grid-columns: 1fr 1fr;
     grid-rows: 1 1;
     height: $ds-size-2;
+    margin-top: $ds-space-0;
 }
 
 .console-rag-settings-actions {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-rag-settings-actions Button#console-rag-settings-run,
@@ -2530,66 +2538,19 @@ ConsoleConversationInspector #console-inspector-tabs > ContentSwitcher > TabPane
    next turn, so usage rows stay on one line (basis and cost lead). Only
    here: Context and Exchange labels wrap, or their counts and call details
    would be cut off. */
-.inspector-usage-detail .inspector-section-list {
-    width: $ds-inspector-usage-list-width;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
-ConsoleConversationInspector #console-inspector-tabs > ContentTabs {
-    height: $ds-control-height-compact;
-}
+.inspector-usage-detail .inspector-section-list { width: $ds-inspector-usage-list-width; text-wrap: nowrap; text-overflow: ellipsis; }
+ConsoleConversationInspector #console-inspector-tabs > ContentTabs { height: $ds-control-height-compact; }
 
 .inspector-usage-detail.inspector-detail-narrow .inspector-section-list { width: $ds-width-fill; }
 ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 
 /* ADR-195: compact live tool calls inside their owning Assistant turn. */
-.console-activity-status-tool {
-    width: $ds-width-auto;
-    min-width: $ds-size-0;
-    max-width: $ds-percent-70;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
-
-.console-activity-status-queued,
-.console-activity-status-running {
-    color: $ds-text-primary;
-    background: $ds-surface-panel;
-}
-
-.console-activity-status-awaiting_approval,
-.console-activity-status-timed_out {
-    color: $ds-text-primary;
-    background: $ds-surface-panel;
-}
-
-.console-tool-preview {
-    width: $ds-width-full;
-    height: $ds-height-auto;
-    max-height: $ds-tool-preview-max-height;
-    min-height: $ds-size-0;
-    padding: $ds-space-0 $ds-space-inset;
-    color: $ds-text-primary;
-    background: $ds-surface-raised;
-}
-
-.console-tool-detail {
-    width: $ds-width-full;
-    height: $ds-height-auto;
-    color: $ds-text-primary;
-}
-
-.console-tool-approval {
-    width: $ds-width-auto;
-    height: $ds-control-height-compact;
-    min-height: $ds-control-height-compact;
-    margin: $ds-space-0 $ds-space-inset;
-    padding: $ds-space-0 $ds-space-inline;
-    border: none;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
-
+.console-activity-status-tool { width: $ds-width-auto; min-width: $ds-size-0; max-width: $ds-percent-70; text-wrap: nowrap; text-overflow: ellipsis; }
+.console-activity-status-queued, .console-activity-status-running { color: $ds-text-primary; background: $ds-surface-panel; }
+.console-activity-status-awaiting_approval, .console-activity-status-timed_out { color: $ds-text-primary; background: $ds-surface-panel; }
+.console-tool-preview { width: $ds-width-full; height: $ds-height-auto; max-height: $ds-tool-preview-max-height; min-height: $ds-size-0; padding: $ds-space-0 $ds-space-inset; color: $ds-text-primary; background: $ds-surface-raised; }
+.console-tool-detail { width: $ds-width-full; height: $ds-height-auto; color: $ds-text-primary; }
+.console-tool-approval { width: $ds-width-auto; height: $ds-control-height-compact; min-height: $ds-control-height-compact; margin: $ds-space-0 $ds-space-inset; padding: $ds-space-0 $ds-space-inline; border: none; background: $ds-surface-raised; color: $ds-text-primary; }
 .console-tool-approval:hover { background: $ds-hover-bg; color: $ds-hover-fg; }
 .console-tool-approval:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 .console-tool-approval:disabled { background: $ds-disabled-bg; color: $ds-text-disabled-readable; }
@@ -2598,6 +2559,7 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 /* TASK-33004.5: the value row's one-row controls and Source-word column. */
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
+#console-popover-values.-compact-values .console-popover-source { width: $ds-width-fill; min-width: $ds-size-0; text-wrap: nowrap; text-overflow: ellipsis; }
 
 /* TASK-659.1: Access details load on first open. */
 .console-access-screen {
@@ -2628,6 +2590,7 @@ App.-wide-viewport #console-access-dialog {
 }
 
 Button#access-compare,
+Button#access-workspaces,
 Button#access-tools,
 Button#access-tool-profiles,
 Button#access-privacy-security,

@@ -25,6 +25,7 @@ from .vllm_profiles import (
     VllmProfileDocumentV1,
     VllmProfileValidationError,
     default_vllm_profile,
+    default_vllm_python_environment,
 )
 from .vllm_setup import (
     VllmIssue,
@@ -307,7 +308,7 @@ class VllmSetupView(VerticalScroll):
         super().__init__(**kwargs)
         self._draft = VllmLaunchDraft(
             mode=VllmMode.LOCAL,
-            python_environment="python",
+            python_environment=default_vllm_python_environment(),
             model_source=VllmModelSource.HUGGING_FACE,
             model_value="",
         )
@@ -1483,11 +1484,29 @@ class VllmSetupView(VerticalScroll):
             model = "○ Model · choose one returned model"
             network = "✓ Network · API reachable"
         elif current_preflight:
-            model = (
-                "✕ Model · choose or repair the model"
-                if "model_value" in issue_fields or "model" in issue_fields
-                else "✓ Model · selected"
-            )
+            if "model_value" in issue_fields or "model" in issue_fields:
+                model = "✕ Model · choose or repair the model"
+            elif self._preflight.repair_only:
+                if local and not self._draft.model_value.strip():
+                    model = "○ Model · choose a model"
+                else:
+                    model = (
+                        "○ Model · preset (not checked)"
+                        if local
+                        else "○ Model · not checked"
+                    )
+            elif issues:
+                model = (
+                    "○ Model · preset (not verified)"
+                    if local
+                    else "○ Model · not verified"
+                )
+            else:
+                model = (
+                    "✓ Model · preset ready (unverified until Start)"
+                    if local
+                    else "✓ Model · configured (not verified)"
+                )
             if self._preflight.repair_only:
                 network = "○ Network · not checked"
             elif "bind_address" in issue_fields or "port" in issue_fields:
@@ -1500,7 +1519,11 @@ class VllmSetupView(VerticalScroll):
             model = (
                 "○ Model · choose a model"
                 if local and not self._draft.model_value.strip()
-                else "○ Model · not checked"
+                else (
+                    "○ Model · preset (not checked)"
+                    if local
+                    else "○ Model · not checked"
+                )
             )
             network = (
                 "! Network · draft reaches beyond this computer"
@@ -1638,52 +1661,16 @@ class VllmSetupView(VerticalScroll):
         if self._rendering:
             return
         input_contracts = {
-            "vllm-profile-name": (
-                "profile_name",
-                None,
-                "vllm-profile-name-help",
-            ),
-            "vllm-python-environment": (
-                "python_environment",
-                "python_environment",
-                "vllm-python-environment-help",
-            ),
-            "vllm-hf-model": (
-                "hugging_face_model",
-                "model_value",
-                "vllm-model-help",
-            ),
-            "vllm-local-model-directory": (
-                "local_model_directory",
-                "model_value",
-                "vllm-model-help",
-            ),
-            "vllm-bind-address": (
-                "bind_address",
-                "bind_address",
-                "vllm-bind-address-help",
-            ),
-            "vllm-existing-server-url": (
-                "existing_server_url",
-                "existing_server_url",
-                "vllm-existing-server-url-help",
-            ),
+            "vllm-profile-name": ("profile_name", None, "vllm-profile-name-help"),
+            "vllm-python-environment": ("python_environment", "python_environment", "vllm-python-environment-help"),
+            "vllm-hf-model": ("hugging_face_model", "model_value", "vllm-model-help"),
+            "vllm-local-model-directory": ("local_model_directory", "model_value", "vllm-model-help"),
+            "vllm-bind-address": ("bind_address", "bind_address", "vllm-bind-address-help"),
+            "vllm-existing-server-url": ("existing_server_url", "existing_server_url", "vllm-existing-server-url-help"),
             "vllm-port": ("port", "port", "vllm-port-help"),
-            "vllm-tensor-parallel-size": (
-                "tensor_parallel_size",
-                "tensor_parallel_size",
-                "vllm-tensor-parallel-size-help",
-            ),
-            "vllm-maximum-model-length": (
-                "maximum_model_length",
-                "maximum_model_length",
-                "vllm-maximum-model-length-help",
-            ),
-            "vllm-gpu-memory-utilization": (
-                "gpu_memory_utilization",
-                "gpu_memory_utilization",
-                "vllm-gpu-memory-utilization-help",
-            ),
+            "vllm-tensor-parallel-size": ("tensor_parallel_size", "tensor_parallel_size", "vllm-tensor-parallel-size-help"),
+            "vllm-maximum-model-length": ("maximum_model_length", "maximum_model_length", "vllm-maximum-model-length-help"),
+            "vllm-gpu-memory-utilization": ("gpu_memory_utilization", "gpu_memory_utilization", "vllm-gpu-memory-utilization-help"),
         }
         contract = input_contracts.get(event.input.id or "")
         if contract is None:

@@ -60,6 +60,10 @@ async def test_trust_dialog_text_and_validation_are_readable(
         assert modal.focused is modal.query_one(f"#{prefix}-input")
         await pilot.press("enter")
         await pilot.pause()
+        if bootstrap:
+            assert modal.focused is modal.query_one(f"#{prefix}-confirm-input")
+            await pilot.press("enter")
+            await pilot.pause()
         error = modal.query_one(f"#{prefix}-error", Static)
         assert str(error.renderable) == "Passphrase cannot be blank."
         for widget in (modal.query_one(f"#{prefix}-message"), error):
@@ -70,6 +74,7 @@ async def test_trust_dialog_text_and_validation_are_readable(
         if bootstrap:
             confirm = modal.query_one(f"#{prefix}-confirm-input", Input)
             confirm.value = "mismatch"
+            confirm.focus()
             await pilot.press("enter")
             await pilot.pause()
             assert str(error.renderable) == "Passphrases do not match."

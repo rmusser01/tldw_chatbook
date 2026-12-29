@@ -65,6 +65,8 @@ _COMMAND_DESCRIPTIONS: dict[str, str] = {
     "context": "Show current and next-send context (Ctrl+Shift+P)",
     "endpoint": "Create a named custom endpoint from a template",
     "compact": "Summarize older turns to free context now (one extra model call)",
+    "side": "Ask a side question about this conversation without interrupting the main reply",
+    "export": "Export the current conversation as Markdown",
 }
 
 #: Shown for a registered command with no ``_COMMAND_DESCRIPTIONS`` entry --

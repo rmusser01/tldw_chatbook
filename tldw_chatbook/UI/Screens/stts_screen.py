@@ -12,7 +12,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.events import Click, Key
 from textual.widget import Widget
-from textual.widgets import Button, Static
+from textual.widgets import Button, Input, Static, TextArea
 
 from ...TTS import TTSPlaygroundSelectionPreset
 from ...TTS.provider_ids import BUILT_IN_TTS_PROVIDER_IDS
@@ -51,7 +51,7 @@ SPEECH_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         (
             ("playground", "🎤 TTS Playground"),
             ("profiles", "🗣️ Voice Profiles"),
-            ("settings", "⚙️ Studio TTS Preferences"),
+            ("settings", "⚙️ Studio Preferences"),
             ("audiobook", "📚 AudioBook/Podcast"),
         ),
     ),
@@ -122,6 +122,12 @@ class STTSScreen(LabScreen):
         ("s", "stop"),
     )
 
+    #: Shown instead of single-letter shortcuts while a text input has focus.
+    STTS_INPUT_FOCUSED_SHORTCUTS: tuple[tuple[str, str], ...] = (
+        ("Ctrl+G", "generate"),
+        ("Ctrl+L", "clear"),
+    )
+
     # Screen-level plain-letter shortcuts for the mounted playground's
     # action_* methods (SpeechPlaybackMixin/SpeechSynthesisMixin), invoked
     # directly via `_playground()` rather than through the pane's own
@@ -157,6 +163,10 @@ class STTSScreen(LabScreen):
         self._restored_playground_axes: dict[str, str] = {}
         self._speech_local_dependencies = None
 
+    def _is_text_input_focused(self) -> bool:
+        """Return True while focus is inside an editable text field."""
+        return isinstance(self.focused, (Input, TextArea))
+
     def _lab_footer_registration(self) -> tuple[str, tuple]:
         """Register the Speech hints in place of the frame's plain set.
 
@@ -166,8 +176,27 @@ class STTSScreen(LabScreen):
         double-mounting the rail rows and crashing the app with
         ``DuplicateIds`` on every visit to Lab > Speech (TASK-2610).
         """
-        shortcuts = self.STTS_SHORTCUTS if self._playground() is not None else ()
+        if self._playground() is None:
+            shortcuts: tuple = ()
+        elif self._is_text_input_focused():
+            shortcuts = self.STTS_INPUT_FOCUSED_SHORTCUTS
+        else:
+            shortcuts = self.STTS_SHORTCUTS
         return ("stts", shortcuts + self.LAB_FOOTER_SHORTCUTS)
+
+    def _refresh_footer_for_focus(self) -> None:
+        """Keep single-letter footer hints honest when focus enters/leaves an editor."""
+        if not self.is_mounted or not self.is_current or self.stts_window is None:
+            return
+        source, shortcuts = self._lab_footer_registration()
+        self.register_footer_shortcuts(source=source, shortcuts=shortcuts)
+        self.refresh_bindings()
+
+    def on_descendant_focus(self) -> None:
+        self._refresh_footer_for_focus()
+
+    def on_descendant_blur(self) -> None:
+        self._refresh_footer_for_focus()
 
     async def recompose(self) -> None:
         """Retire cached target hints before the frame rebuilds its deferred body."""
@@ -210,9 +239,9 @@ class STTSScreen(LabScreen):
             return None
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        """Disable Playground mirrors without a current target; never start work."""
+        """Disable Playground mirrors without a current target or while typing."""
         if any(binding.action == action for binding in self.BINDINGS):
-            return self._playground() is not None
+            return self._playground() is not None and not self._is_text_input_focused()
         return super().check_action(action, parameters)
 
     @on(STTSWindow.ContentChanged)

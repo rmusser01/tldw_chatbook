@@ -178,29 +178,37 @@ async def test_panel_mounts_and_posts_run_requested():
 
 @pytest.mark.asyncio
 async def test_run_without_both_models_picks_posts_nothing():
-    """Run with no model picked must warn and post nothing -- the screen
-    must never receive a half-populated RunRequested it would have to
-    half-handle."""
+    """Run with no model picked must stay disabled with an inline readiness
+    hint and post nothing -- the screen must never receive a half-populated
+    RunRequested it would have to half-handle."""
+    from textual.widgets import Button
+
     app = _PanelHarness()
     async with app.run_test(size=_REALISTIC_SIZE) as pilot:
         panel = app.screen.query_one(SkillEvalPanel)
-        # A subject, so the press reaches the model guard rather than the
+        # A subject, so readiness reaches the model guard rather than the
         # subject guard that runs first.
         panel.set_subject("csv-cleaner", "store")
         panel.set_targets(_TARGETS)
         await pilot.pause()
 
-        await _press(pilot, "skill-eval-run", lambda: _toasts(app), "Run guard toast")
-
-        assert "Pick generator and judge models first." in _toasts(app)
+        run_btn = panel.query_one("#skill-eval-run", Button)
+        hint = str(panel.query_one("#skill-eval-readiness-hint").render())
+        assert run_btn.disabled is True
+        assert "Pick generator and judge models first." in hint
+        run_btn.press()
+        await pilot.pause()
         assert app.run_requested == []
 
 
 @pytest.mark.asyncio
 async def test_run_without_subject_posts_nothing():
-    """TASK-32885: Run with both models picked but no subject set must warn
-    and post nothing -- a subjectless RunRequested previously became a real
-    run that failed in the worker and left a failed row in the rail."""
+    """TASK-32885 / F-11: Run with both models picked but no subject set must
+    stay disabled with an inline readiness hint and post nothing -- a
+    subjectless RunRequested previously became a real run that failed in the
+    worker and left a failed row in the rail."""
+    from textual.widgets import Button
+
     app = _PanelHarness()
     async with app.run_test(size=_REALISTIC_SIZE) as pilot:
         panel = app.screen.query_one(SkillEvalPanel)
@@ -210,28 +218,35 @@ async def test_run_without_subject_posts_nothing():
         await _pick_via_overlay(pilot, "skill-eval-generator", downs=2)
         await _pick_via_overlay(pilot, "skill-eval-judge", downs=2)
         no_subject = "Pick a subject skill or type a directory path first."
-        await _press(pilot, "skill-eval-run", lambda: _toasts(app), "subject guard")
-        assert _toasts(app) == [no_subject]
+        run_btn = panel.query_one("#skill-eval-run", Button)
+        assert run_btn.disabled is True
+        assert no_subject in str(panel.query_one("#skill-eval-readiness-hint").render())
+        run_btn.press()
+        await pilot.pause()
         assert app.run_requested == []
 
         # The screen's remount sentinel must NOT count as a subject.
-        app.clear_notifications()
         panel.set_subject("(no subject set)", "store")
-        await _press(pilot, "skill-eval-run", lambda: _toasts(app), "subject guard")
-        assert _toasts(app) == [no_subject]
+        await pilot.pause()
+        assert run_btn.disabled is True
+        assert no_subject in str(panel.query_one("#skill-eval-readiness-hint").render())
         assert app.run_requested == []
 
         # A persisted subject remount makes Run dispatchable again.
         panel.set_subject("csv-cleaner", "store")
+        await pilot.pause()
+        assert run_btn.disabled is False
         await _press(pilot, "skill-eval-run", lambda: app.run_requested, "RunRequested")
         assert len(app.run_requested) == 1
 
 
 @pytest.mark.asyncio
 async def test_directory_path_subject_enables_run(tmp_path):
-    """TASK-32885: a typed directory path is as valid a subject as a store
-    pick -- the guard must accept it without a picker choice. An INVALID
+    """TASK-32885 / F-11: a typed directory path is as valid a subject as a
+    store pick -- readiness must accept it without a picker choice. An INVALID
     path must not arm the guard (Qodo review)."""
+    from textual.widgets import Button
+
     skill_dir = tmp_path / "csv"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text("# csv\n", encoding="utf-8")
@@ -242,14 +257,17 @@ async def test_directory_path_subject_enables_run(tmp_path):
         panel.set_targets(_TARGETS)
         await pilot.pause()
 
-        # Invalid first: no SKILL.md -> no subject, Run posts nothing.
+        # Invalid first: no SKILL.md -> no subject, Run stays disabled.
         directory = panel.query_one("#skill-eval-subject-dir")
         directory.value = str(tmp_path)
         await pilot.pause()
         await _pick_via_overlay(pilot, "skill-eval-generator", downs=2)
         await _pick_via_overlay(pilot, "skill-eval-judge", downs=2)
-        await _press(pilot, "skill-eval-run", lambda: _toasts(app), "subject guard")
-        assert "Pick a subject skill or type a directory path first." in _toasts(app)
+        run_btn = panel.query_one("#skill-eval-run", Button)
+        assert run_btn.disabled is True
+        assert "Pick a subject skill or type a directory path first." in str(
+            panel.query_one("#skill-eval-readiness-hint").render()
+        )
         assert app.run_requested == []
         directory.value = ""
         await pilot.pause()
@@ -263,6 +281,7 @@ async def test_directory_path_subject_enables_run(tmp_path):
             lambda: [m.subject_ref for m in app.subject_changed] == [str(skill_dir)],
             "directory subject",
         )
+        assert run_btn.disabled is False
         await _press(pilot, "skill-eval-run", lambda: app.run_requested, "RunRequested")
         assert len(app.run_requested) == 1
 
@@ -391,9 +410,10 @@ async def test_last_touched_wins_between_picker_and_directory_input(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_emptying_directory_input_posts_nothing(tmp_path):
-    """Emptying the Input is not a subject choice (and resurrects no cleared
-    store pick) -- the screen must never receive an empty-subject persist."""
+async def test_emptying_directory_input_clears_subject_and_posts_empty(tmp_path):
+    """Emptying the directory Input clears the active directory subject (and
+    resurrects no cleared store pick) and posts SubjectChanged('', '') once so
+    the owning screen clears the persisted subject and header display."""
     skill_dir = tmp_path / "my-skill"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text("# my skill\n", encoding="utf-8")
@@ -404,11 +424,22 @@ async def test_emptying_directory_input_posts_nothing(tmp_path):
         directory = panel.query_one("#skill-eval-subject-dir")
         directory.value = str(skill_dir)
         await pilot.pause()
-        assert len(app.subject_changed) == 1
+        assert [(m.subject_ref, m.subject_kind) for m in app.subject_changed] == [
+            (str(skill_dir), "directory"),
+        ]
 
         directory.value = ""
         await pilot.pause()
-        assert len(app.subject_changed) == 1
+        assert [(m.subject_ref, m.subject_kind) for m in app.subject_changed] == [
+            (str(skill_dir), "directory"),
+            ("", ""),
+        ]
+        assert str(panel.query_one("#skill-eval-subject").render()) == "No subject selected."
+
+        # Clearing an already-empty directory input does not post duplicate clears.
+        directory.value = "   "
+        await pilot.pause()
+        assert len(app.subject_changed) == 2
 
 
 @pytest.mark.asyncio
@@ -638,9 +669,11 @@ async def test_empty_model_pickers_show_bootstrap_guidance():
 
 @pytest.mark.asyncio
 async def test_run_guard_toast_teaches_the_fix_when_no_models_exist():
-    """TASK-32884: the Run guard's warning must name where eval models
-    come from when none exist -- 'pick models first' alone strands a user
-    who has nowhere to pick from."""
+    """TASK-32884 / F-11: the inline readiness hint must name where eval
+    models come from when none exist -- 'pick models first' alone strands a
+    user who has nowhere to pick from."""
+    from textual.widgets import Button
+
     app = _PanelHarness()
     async with app.run_test(size=_REALISTIC_SIZE) as pilot:
         panel = app.screen.query_one(SkillEvalPanel)
@@ -648,16 +681,17 @@ async def test_run_guard_toast_teaches_the_fix_when_no_models_exist():
         panel.set_targets([])
         await pilot.pause()
 
-        await _press(pilot, "skill-eval-run", lambda: _toasts(app), "Run guard toast")
-        messages = _toasts(app)
-        assert any("No eval models" in m and "target" in m for m in messages), messages
+        assert panel.query_one("#skill-eval-run", Button).disabled is True
+        hint = str(panel.query_one("#skill-eval-readiness-hint").render())
+        assert "No eval models" in hint and "target" in hint, hint
 
 
 @pytest.mark.asyncio
 async def test_run_guard_toast_stays_plain_when_models_exist():
-    """TASK-32884 guard: the bootstrap teaching belongs only to the
-    zero-models case -- with models available the original message
-    stands."""
+    """TASK-32884 / F-11 guard: the bootstrap teaching belongs only to the
+    zero-models case -- with models available the plain message stands."""
+    from textual.widgets import Button
+
     app = _PanelHarness()
     async with app.run_test(size=_REALISTIC_SIZE) as pilot:
         panel = app.screen.query_one(SkillEvalPanel)
@@ -665,9 +699,9 @@ async def test_run_guard_toast_stays_plain_when_models_exist():
         panel.set_targets(_TARGETS)
         await pilot.pause()
 
-        await _press(pilot, "skill-eval-run", lambda: _toasts(app), "Run guard toast")
-        messages = _toasts(app)
-        assert any("Pick generator and judge models first" in m for m in messages)
-        assert not any("No eval models" in m for m in messages)
+        assert panel.query_one("#skill-eval-run", Button).disabled is True
+        hint = str(panel.query_one("#skill-eval-readiness-hint").render())
+        assert "Pick generator and judge models first" in hint
+        assert "No eval models" not in hint
 
 

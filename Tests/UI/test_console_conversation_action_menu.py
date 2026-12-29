@@ -31,7 +31,7 @@ async def test_row_carries_one_right_conversation_icon(request) -> None:
         screen = pilot.app.screen
         opener = _opener(screen)
 
-        assert str(opener.label).strip() == "💬"
+        assert str(opener.label).strip() == "⋯"
         assert opener.disabled is False
         assert opener.region.height == 1, (
             "the action opener is still reserving full row height"

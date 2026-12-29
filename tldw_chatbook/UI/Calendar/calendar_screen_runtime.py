@@ -46,16 +46,75 @@ def select_item_by_title(screen: CalendarScreen, title: str) -> bool:
     return True
 
 
+def _current_width(screen: CalendarScreen) -> int:
+    width = screen.size.width if screen.size is not None else 0
+    if width <= 0:
+        width = screen._last_width
+    if width <= 0:
+        app = screen._safe_app()
+        if app is not None:
+            try:
+                app_size = app.size
+            except Exception:  # noqa: BLE001
+                app_size = None
+            if app_size is not None:
+                width = app_size.width
+    return max(0, int(width))
+
+
+def sync_responsive_panes(
+    screen: CalendarScreen,
+    *,
+    width: int | None = None,
+    initial: bool = False,
+) -> None:
+    """Auto-collapse Calendar sidebars at narrow widths and on grid views below 130 cols."""
+    from tldw_chatbook.UI.Calendar.calendar_screen import (
+        _GRID_VIEW_INSPECTOR_COLLAPSE_WIDTH,
+        _GRID_VIEW_MODES,
+        _NARROW_FILTER_COLLAPSE_WIDTH,
+    )
+
+    resolved_width = _current_width(screen) if width is None else int(width)
+    if resolved_width <= 0:
+        return
+    prev_width = screen._last_width
+    crossed_narrow = resolved_width < _NARROW_FILTER_COLLAPSE_WIDTH and (
+        initial or prev_width == 0 or prev_width >= _NARROW_FILTER_COLLAPSE_WIDTH
+    )
+    if crossed_narrow:
+        screen._filter_rail_open = False
+        if screen._inspector_open and not screen._inspector_user_toggled:
+            screen._inspector_auto_collapsed_for_grid = True
+        screen._inspector_open = False
+    elif (
+        resolved_width < _GRID_VIEW_INSPECTOR_COLLAPSE_WIDTH
+        and screen._view_mode in _GRID_VIEW_MODES
+        and not screen._inspector_user_toggled
+    ):
+        if screen._inspector_open:
+            screen._inspector_open = False
+            screen._inspector_auto_collapsed_for_grid = True
+    elif (
+        screen._inspector_auto_collapsed_for_grid
+        and not screen._inspector_user_toggled
+        and (
+            resolved_width >= _GRID_VIEW_INSPECTOR_COLLAPSE_WIDTH
+            or (
+                resolved_width >= _NARROW_FILTER_COLLAPSE_WIDTH
+                and screen._view_mode not in _GRID_VIEW_MODES
+            )
+        )
+    ):
+        screen._inspector_open = True
+        screen._inspector_auto_collapsed_for_grid = False
+    screen._last_width = resolved_width
+
+
 def on_mount(screen: CalendarScreen) -> None:
     """Initialize layout responsiveness, header, footer, focus, and initial refresh."""
-    from tldw_chatbook.UI.Calendar.calendar_screen import _NARROW_FILTER_COLLAPSE_WIDTH
-
     screen._runtime_identity_key = screen._current_runtime_identity_key()
-    width = screen.size.width
-    if width > 0:
-        screen._last_width = width
-        if width < _NARROW_FILTER_COLLAPSE_WIDTH:
-            screen._filter_rail_open = False
+    sync_responsive_panes(screen, initial=True)
     screen._sync_header()
     screen._sync_pane_visibility()
     screen._sync_footer_shortcuts()
@@ -65,17 +124,10 @@ def on_mount(screen: CalendarScreen) -> None:
 
 
 def on_resize(screen: CalendarScreen, event: Resize) -> None:
-    """Auto-collapse the filter rail when crossing below the narrow threshold."""
-    from tldw_chatbook.UI.Calendar.calendar_screen import _NARROW_FILTER_COLLAPSE_WIDTH
-
+    """Auto-collapse sidebars when crossing below the narrow or grid-view thresholds."""
     width = event.size.width
     if width > 0:
-        if width < _NARROW_FILTER_COLLAPSE_WIDTH and (
-            screen._last_width == 0
-            or screen._last_width >= _NARROW_FILTER_COLLAPSE_WIDTH
-        ):
-            screen._filter_rail_open = False
-        screen._last_width = width
+        sync_responsive_panes(screen, width=width)
     if screen.is_mounted:
         screen._sync_pane_visibility()
 

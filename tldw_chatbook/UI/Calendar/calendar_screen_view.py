@@ -804,7 +804,10 @@ def set_view(screen: CalendarScreen, mode: str) -> None:
     """Switch active view mode and refresh."""
     if mode not in _ALL_VIEW_MODES or screen._view_mode == mode:
         return
+    from tldw_chatbook.UI.Calendar import calendar_screen_runtime
+
     screen._view_mode = mode  # type: ignore[assignment]
+    calendar_screen_runtime.sync_responsive_panes(screen)
     screen._sync_header()
     screen._sync_pane_visibility()
     screen._sync_footer_shortcuts()

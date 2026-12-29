@@ -111,6 +111,14 @@ def _snapshot_header_summary(
             return f"{snapshot.override_count} disabled"
         return "Unavailable"
     summary = f"{snapshot.active_count}/{snapshot.toggleable_count} active"
+    locked_count = sum(
+        1
+        for group in snapshot.groups
+        for item in group.items
+        if not item.is_plumbing and item.lock_reason is not None
+    )
+    if locked_count > 0:
+        summary = f"{summary} · {locked_count} locked"
     if snapshot.override_count > 0:
         summary = f"{summary} · {snapshot.override_count} off"
     return summary
@@ -567,15 +575,17 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
     def _banner_text(self, snapshot: ConsoleToolInventorySnapshot) -> str:
         base = snapshot.surface_banner.strip()
         if not base:
-            if snapshot.status == "pending":
-                base = "Loading tool inventory…"
-            elif snapshot.status == "unavailable":
-                base = "Tool inventory unavailable"
+            if snapshot.status in ("pending", "unavailable"):
+                base = ""
             else:
                 base = "Tools"
         if snapshot.stale_override_count > 0:
             noun = "override" if snapshot.stale_override_count == 1 else "overrides"
-            return f"{base} · {snapshot.stale_override_count} inactive {noun}"
+            return (
+                f"{base} · {snapshot.stale_override_count} inactive {noun}"
+                if base
+                else f"{snapshot.stale_override_count} inactive {noun}"
+            )
         return base
 
     def _warning_text(self, snapshot: ConsoleToolInventorySnapshot) -> str:
@@ -747,7 +757,9 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
                     classes="console-tools-banner w-full h-1",
                     markup=False,
                 )
-                banner.tooltip = escape_markup(banner_text)
+                banner.tooltip = escape_markup(banner_text) if banner_text else None
+                if not banner_text:
+                    banner.display = False
                 yield banner
 
                 with HorizontalGroup(
@@ -1068,7 +1080,8 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
             banner_text = self._banner_text(snapshot)
             banner = self.query_one("#console-tools-banner", Static)
             banner.update(banner_text, layout=layout)
-            banner.tooltip = escape_markup(banner_text)
+            banner.tooltip = escape_markup(banner_text) if banner_text else None
+            set_display_under_console_rail(banner, bool(banner_text))
         except (NoMatches, QueryError):
             pass
 

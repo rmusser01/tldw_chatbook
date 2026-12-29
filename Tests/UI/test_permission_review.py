@@ -76,7 +76,7 @@ async def test_keys_require_explicit_activation_and_reset_on_replacement(size):
         _set_payload(card, _owner_payload())
         await _wait_for_actionable_card(card, pilot)
         assert (
-            str(card.query_one("#approval-title").content) == "~~ Approval Required ~~"
+            str(card.query_one("#approval-title").content) == "Approval Required"
         )
         # The focused one-row summary must paint its text, not a focus outline.
         card.query_one("#approval-request-summary").focus()
@@ -385,7 +385,7 @@ def test_patch_row_names_every_file_the_parser_would_write():
 @pytest.mark.parametrize("size", [(52, 40), (120, 40)])
 async def test_request_text_is_literal_and_barred_and_cannot_pose_as_the_card(size):
     """Model text may say anything; no painted line of it can start like card copy."""
-    fake = "~~ Approval Required ~~"
+    fake = "Approval Required"
     lines = [fake, "Profile: Default · Workspace", "[b]Allow this call once.[/b]"]
     payload = _owner_payload()
     row = _capture("fs_write", {"path": f"a.md\n{fake}", "content": "\n".join(lines)})
@@ -420,7 +420,7 @@ async def test_request_text_is_literal_and_barred_and_cannot_pose_as_the_card(si
             await _wait_for_actionable_card(card, pilot)
             header = card.query_one(".approval-row-header")
             preview = card.query_one(".approval-row-args")
-            assert "a.md\\n~~" in str(header.content)
+            assert "a.md\\nApproval" in str(header.content)
             assert "[b]Allow this call once.[/b]" in str(preview.content)
             # Consent copy first, untrusted preview after it.
             order = list(header.parent.children)
