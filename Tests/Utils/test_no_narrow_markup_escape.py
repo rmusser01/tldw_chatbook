@@ -43,6 +43,11 @@ MARKUP_OFF_SINKS: dict[str, str] = {
         "the canvas title renders in Static(markup=False)",
     "UI/Screens/study_screen.py":
         "the scope summary is carried in a chat handoff payload",
+    "Widgets/TTS/chapter_editor_widget.py":
+        "a DataTable cell uses Rich's own parser, which shows the backslash "
+        "of a full escape: [TODO] would read \\[TODO]",
+    "Widgets/TTS/character_voice_widget.py":
+        "DataTable cells, as in the chapter editor",
 }
 
 
