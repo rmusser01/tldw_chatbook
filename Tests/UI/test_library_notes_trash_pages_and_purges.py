@@ -161,10 +161,15 @@ async def _settled_on(pilot, host, screen, predicate, what) -> None:
             for worker in host.workers
         )
 
-    for _ in range(2):
+    held = 0
+    for _ in range(40):
         await _until(pilot, idle, what)
         await pilot.pause(0.05)
-    assert idle(), what() if callable(what) else what
+        # The read that a closed dialog starts can begin only now: wait again.
+        held = held + 1 if idle() else 0
+        if held == 2:
+            return
+    raise AssertionError(what() if callable(what) else what)
 
 
 async def _notes_tree_settled(host, pilot, screen, count: int = DELETED) -> None:
