@@ -25,7 +25,9 @@
   - Dropping `Mount` also skips every flag `on_mount` sets. Dictation's "ignore start-up events" flag was one, so leaving mid-mount saved settings nobody had changed. Set such a flag in `__init__` (TASK-48551).
   - While a test holds a widget mid-mount, poll with `until` from `Tests/UI/removal_window.py`. `pilot.pause()` waits for the held widget too, and the test timed out after 300 s (TASK-48547).
   - A child of a widget whose recompose is only queued is not `_pruning` yet, and focus placed on it is lost on recompose (TASK-40293).
-- **Do not `await widget.remove()` or `remove_children()` unshielded in an exclusive worker (TASK-48547).** Cancelling the worker cancels the message pumps the removal waits on, and the app's own. Two quick Speech rail presses stopped the app with no traceback. Use `await asyncio.shield(...)`.
+- **Do not `await widget.remove()` or `remove_children()` unshielded in an exclusive worker (TASK-48547).** Cancelling the worker cancels the message pumps the removal waits on, and the app's own. Two quick Speech rail presses stopped the app with no traceback. Use `finish_removal(...)` or `replace_children(...)` from `UI/Navigation/surface_swap_guard.py`.
+  - What the user sees depends on the removed widgets (TASK-54907). If one of them has children of its own, the app closes. If all are flat, the next worker repaints and nothing shows, but the area stays blank when no next worker comes.
+  - Shield the removal together with the mount, and check after the removal that the replacement is still the newest. The shielded one runs on beside its successor, and both would mount the same ids.
 - **Never name a widget method `_detach` (TASK-37960).** It silently shadows Textual's internal `_detach`.
 - **Shutdown paths must use the module logger, never `self.log`.** Once the app exits, `self.log` raises `NoActiveAppError`.
 

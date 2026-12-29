@@ -63,6 +63,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     tool_state_kind,
 )
 from tldw_chatbook.UI.MCP_Modules.mcp_schema_form import MCPSchemaForm, parse_schema
+from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
 from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 from tldw_chatbook.Widgets.detach_safe_text_area import DetachSafeTextArea
 
@@ -2107,7 +2108,7 @@ class MCPInspector(VerticalScroll):
                 # Retire focus before removal chooses an arbitrary sibling.
                 # A new user focus during the awaits below must remain theirs.
                 self.app.set_focus(None)
-            await container.remove_children()
+            await finish_removal(container.remove_children())
             # RAG-50 / task-2270: the empty-state badge's DISPLAY is owned
             # by `_sync_readiness_display()` (badge shows exactly when NO
             # detail view is displayed -- RAG-50 fixed Tools mode alone and
@@ -3083,6 +3084,11 @@ class MCPInspector(VerticalScroll):
         nonce = self.clear_test_preview()
         if nonce:
             self.post_message(self.ToolTestPreviewRevocationRequested(nonce))
+        # TASK-54907: a second Close press cancels this exclusive worker, and a
+        # cancel inside the panel's removal would end the app.
+        await finish_removal(self._remove_test_tool_panel())
+
+    async def _remove_test_tool_panel(self) -> None:
         try:
             panel = self.query_one("#mcp-inspector-test-panel", Vertical)
         except NoMatches:

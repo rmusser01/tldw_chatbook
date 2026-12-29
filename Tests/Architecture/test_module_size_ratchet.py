@@ -2468,7 +2468,10 @@ _BUDGETS: dict[str, int] = {
     # exact measurement 6,083.
     # 2026-12-23 batch merge (PR #3569 joined after the rows above): 6,089 and 6,083 were each
     # raised from 6,087; the merged file measures 6,085 (sum of both changes 6,085).
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6085,
+    # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): a package
+    # scan interrupted while it repaints finishes the repaint, and the repaint no longer
+    # cancels its own scan: 6085 -> 6097.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6097,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
@@ -2713,7 +2716,9 @@ _BUDGETS: dict[str, int] = {
     # change's own lines): the inspector answers for its Advanced payload: +8.
     # 2026-12-14, TASK-47110 review: 4182 -> 4173, finding_remediation moved
     # to mcp_audit_mode.py (paying for the removal guards).
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4173,
+    # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): closing the
+    # test panel twice in a row finishes the first removal: 4173 -> 4177.
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4177,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

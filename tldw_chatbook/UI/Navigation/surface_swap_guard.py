@@ -36,7 +36,7 @@ needs the surface swapped hands the swap to the screen -- ``screen.call_next``
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -157,6 +157,34 @@ async def finish_removal(removal: Awaitable[object]) -> None:
         # Nobody awaits the removal now; keep a failure from going unseen.
         inner.add_done_callback(_log_orphaned_removal_failure)
         raise
+
+
+async def replace_children(
+    parent: Widget, child: Widget, *, is_current: Callable[[], bool]
+) -> None:
+    """Swap everything in ``parent`` for ``child``, even if the caller is cancelled.
+
+    TASK-54907. For an exclusive worker, whose next start cancels it. Cancelled
+    inside a bare ``remove_children()``, it leaves ``parent`` blank, and when a
+    removed widget has children of its own, the cancel also ends the app: the
+    app's message loop waits for the same pumps. Shielded, the old swap runs on
+    beside the new one, so ``is_current`` decides which of them mounts.
+
+    Not for a caller running on the pump of a widget inside ``parent``.
+
+    Args:
+        parent: The container whose children are replaced.
+        child: The widget to mount.
+        is_current: Asked after the removal; false once a newer swap started or
+            the surface closed, and then nothing is mounted.
+    """
+
+    async def swap() -> None:
+        await parent.remove_children()
+        if is_current():
+            await parent.mount(child)
+
+    await finish_removal(swap())
 
 
 def _log_orphaned_removal_failure(task: asyncio.Future) -> None:
