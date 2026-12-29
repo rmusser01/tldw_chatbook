@@ -46,6 +46,7 @@ from tldw_chatbook.TTS.audio_cpp_supervisor import AudioCppSupervisor
 from tldw_chatbook.TTS.openai_compatible_config import (
     normalize_openai_compatible_endpoint,
     openai_destination_fingerprint,
+    openai_speech_shutdown_notice,
 )
 from tldw_chatbook.UI.Lab_Modules import lab_speech_status as lab_speech_status_module
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
@@ -685,6 +686,18 @@ async def test_scope_banner_points_to_the_two_profile_surfaces() -> None:
         assert str(note.renderable) == (
             "Voice profiles: Speech Lab (open it from the actions below). "
             "Per-character voices: the Roleplay character editor."
+        )
+
+
+@pytest.mark.asyncio
+async def test_openai_setup_says_when_its_speech_models_end() -> None:
+    """TASK-59126: Settings gives the date, and what keeps working after it."""
+    app = _PanelHarness(configure_provider="openai")
+    async with app.run_test(size=(150, 60)):
+        note = app.query_one("#settings-speech-openai-shutdown", Static)
+        assert str(note.renderable) == (
+            f"{openai_speech_shutdown_notice()} "
+            "A compatible server in Base URL keeps working."
         )
 
 

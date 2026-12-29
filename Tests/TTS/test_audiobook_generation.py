@@ -122,6 +122,70 @@ async def test_selected_voices_are_spoken_once_and_recorded(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("character_voices", [{}, {"Alice": "narrator"}])
+async def test_a_speaker_without_an_own_voice_is_read_by_the_narrator(character_voices):
+    backend = RecordingBackend()
+    await books.AudioBookGenerator(backend).generate_audiobook(
+        book(
+            content='Here. "Hello" said Alice',
+            multi_voice=True,
+            character_voices=character_voices,
+            narrator_voice="nova",
+        )
+    )
+    assert [r.voice for r in backend.calls] == ["nova", "nova"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content, readers",
+    [
+        # What stands before a colon is not always a speaker.
+        ('It came from the dark: "One," said Ann.', {"One": "Ann"}),
+        # After a line break, the name belongs to the next quote.
+        ('Ann smiled. "One?"\nBob replied, "Two."', {"One": None, "Two": "Bob"}),
+        ('"One."\n\nBob said, "Two."', {"One": None, "Two": "Bob"}),
+        # In text wrapped at a fixed width it can belong to the quote before.
+        ('Then she rose. "One,"\nAnn said, and left.', {"One": "Ann"}),
+        ('Ann said, "One." Bob replied, "Two."', {"One": "Ann", "Two": "Bob"}),
+        # A speech over several paragraphs leaves its first quotes open.
+        (
+            '"Zero.\n\n"One?" Ann replied.\n\nBob: "Two."\n\n"Three," said Cat.',
+            {"One": "Ann", "Two": "Bob", "Three": "Cat"},
+        ),
+        # The speaker can cut a line in two.
+        ('"One," Ann said, "Two."', {"One": "Ann", "Two": "Ann"}),
+        ('"One,"\nAnn said, "Two."', {"One": "Ann", "Two": "Ann"}),
+        (
+            '"One," said Ann, "Two." "Three."',
+            {"One": "Ann", "Two": "Ann", "Three": None},
+        ),
+        ('"One," said someone. "Two," she said.', {"One": None, "Two": None}),
+    ],
+)
+async def test_each_quote_is_read_by_the_speaker_named_beside_it(content, readers):
+    backend = RecordingBackend()
+    listed = books.CharacterDetector.detect_characters(content)
+    assert listed == sorted({name for name in readers.values() if name})
+    await books.AudioBookGenerator(backend).generate_audiobook(
+        book(
+            content=content,
+            multi_voice=True,
+            character_voices={name: f"voice of {name}" for name in listed},
+            narrator_voice="nova",
+        )
+    )
+    assert {
+        quote: request.voice
+        for quote in readers
+        for request in backend.calls
+        if quote in request.input
+    } == {q: f"voice of {name}" if name else "nova" for q, name in readers.items()}
+    spoken = "".join("".join(r.input for r in backend.calls).split())
+    assert spoken == "".join(content.split())
+
+
+@pytest.mark.asyncio
 async def test_long_chapter_respects_budget_without_extra_pauses():
     backend = RecordingBackend(limit=200)
     content = "abcd" * 2450

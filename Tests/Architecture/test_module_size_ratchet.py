@@ -2464,7 +2464,9 @@ _BUDGETS: dict[str, int] = {
     # exact measurement 6,083.
     # 2026-12-23 batch merge (PR #3569 joined after the rows above): 6,089 and 6,083 were each
     # raised from 6,087; the merged file measures 6,085 (sum of both changes 6,085).
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6085,
+    # 2026-12-29, TASK-59126 (owner rule: raise by the change's own lines):
+    # 6,085 -> 6,093 (+8) -- the OpenAI form says when its speech models end.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6093,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
@@ -2574,7 +2576,9 @@ _BUDGETS: dict[str, int] = {
     # result, a Stop during the ShellExecute window leaves the file to the
     # runner, and a regenerated clip waits out the replaced clip's retention.
     # 2026-12-07, PR #3742 (controlled audio ownership shrunk tts_events): 5,138 -> 4,943.
-    "tldw_chatbook/Event_Handlers/TTS_Events/tts_events.py": 4943,
+    # 2026-12-29, TASK-59126 (owner rule: raise by the change's own lines):
+    # 4,943 -> 4,947 (+4) -- a live PCM voice shows why OpenAI refused.
+    "tldw_chatbook/Event_Handlers/TTS_Events/tts_events.py": 4947,
     # owner decision 2026-10-04 (expand limits): TASK-34100.14 +43 -- the
     # cancelled download's stage discard (_discard_download_stage_for, run
     # while the session lease is still held) and its provision-continuation

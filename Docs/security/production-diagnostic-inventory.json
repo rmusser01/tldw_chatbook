@@ -3081,8 +3081,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 14,
-      "diagnostic_digest": "7a12de4ba1293121c991",
+      "call_count": 13,
+      "diagnostic_digest": "321559ecfa9f055b667c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/backends/openai.py",
       "reason": "remaining Chatbook production diagnostic owner"

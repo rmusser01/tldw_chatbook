@@ -3,6 +3,7 @@
 #
 # Imports
 from typing import AsyncGenerator, Optional, Dict, Any
+from uuid import uuid4
 import httpx
 from loguru import logger
 
@@ -14,10 +15,13 @@ from tldw_chatbook.TTS.base_backends import (
     APITTSBackend,
     TTSBackendConnectionError,
 )
+from tldw_chatbook.TTS.legacy_catalogs import LEGACY_MODELS, OPENAI_VOICES
 from tldw_chatbook.TTS.openai_compatible_config import (
     OpenAIAuthenticationMode,
+    is_openai_speech_shutdown,
     normalize_openai_authentication_mode,
     normalize_openai_compatible_endpoint,
+    openai_speech_shutdown_notice,
 )
 from tldw_chatbook.TTS.pocket_tts_native import (
     POCKET_TTS_WAV_ONLY_COPY,
@@ -183,19 +187,15 @@ class OpenAITTSBackend(APITTSBackend):
         if self.organization_id and not self.is_custom_endpoint:
             headers["OpenAI-Organization"] = self.organization_id
 
-        # Map internal model names to OpenAI model names if needed; custom
-        # endpoints define their own model names, so pass them through as-is.
         model = request.model
-        if self.is_custom_endpoint or model in ["tts-1", "tts-1-hd"]:
-            pass
-        else:
-            # Default to tts-1 for unknown models
-            logger.warning(f"Unknown model '{model}', defaulting to 'tts-1'")
-            model = "tts-1"
 
-        # Validate voice selection; custom endpoints define their own voices.
-        valid_voices = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]
-        if self.is_custom_endpoint or request.voice in valid_voices:
+        # Only the voices of tts-1 and tts-1-hd are known; custom endpoints and
+        # other models define their own.
+        if (
+            self.is_custom_endpoint
+            or model not in LEGACY_MODELS["openai"]
+            or request.voice in OPENAI_VOICES
+        ):
             voice = request.voice
         else:
             logger.warning(f"Invalid voice '{request.voice}', defaulting to 'alloy'")
@@ -243,7 +243,7 @@ class OpenAITTSBackend(APITTSBackend):
         else:
             body_kwargs = {"json": payload}
         native_body = bytearray()
-        safe_failure: ValueError | None = None
+        safe_failure: Exception | None = None
         try:
             async with self.client.stream(
                 "POST", self.base_url, headers=headers, **body_kwargs
@@ -312,6 +312,19 @@ class OpenAITTSBackend(APITTSBackend):
         except httpx.HTTPStatusError as error:
             status_code = error.response.status_code
             category, safe_failure = _http_status_failure(status_code)
+            if not self.is_custom_endpoint and is_openai_speech_shutdown(
+                model, status_code
+            ):
+                category = "model_ended"
+                safe_failure = TTSOperationError(
+                    code="model_invalid",
+                    message=f"{openai_speech_shutdown_notice()} Choose another "
+                    "provider or voice profile, or point OpenAI at a compatible "
+                    "server in Settings ▸ Speech & TTS.",
+                    retryable=False,
+                    operation_id=uuid4().hex,
+                    recovery_action="leave_openai_speech",
+                )
             logger.error(
                 "OpenAITTSBackend: Request failed "
                 f"(http_status={status_code}, category={category})"

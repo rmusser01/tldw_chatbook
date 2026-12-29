@@ -53,16 +53,6 @@ OFFICIAL_OPENAI_TTS_VOICE = "shimmer"
 
 _RESPONSE_FORMATS = frozenset({"mp3", "opus", "aac", "flac", "wav"})
 RESPONSE_FORMATS: tuple[str, ...] = ("mp3", "opus", "aac", "flac", "wav")
-#: The voices the OpenAI backend accepts on the official endpoint (any other
-#: name is replaced with "alloy" there, so the picker offers only these).
-OFFICIAL_OPENAI_TTS_VOICES: tuple[str, ...] = (
-    "alloy",
-    "echo",
-    "fable",
-    "onyx",
-    "nova",
-    "shimmer",
-)
 DEFAULT_SAMPLE_TEXT = "Hello from Chatbook."
 _MAX_IDENTIFIER_CHARACTERS = 512
 replace_draft = replace

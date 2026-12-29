@@ -125,6 +125,7 @@ from tldw_chatbook.TTS.legacy_catalogs import (
     LEGACY_MODELS,
     legacy_voice_options,
 )
+from tldw_chatbook.TTS.openai_compatible_config import openai_speech_shutdown_notice
 from tldw_chatbook.Third_Party.textual_fspicker import (
     FileOpen,
     Filters,
@@ -3444,6 +3445,13 @@ class SpeechTTSSettingsPanel(Vertical):
                 return
 
             if provider_id == "openai":
+                yield Static(
+                    f"{openai_speech_shutdown_notice()} "
+                    "A compatible server in Base URL keeps working.",
+                    id="settings-speech-openai-shutdown",
+                    classes="settings-detail-row",
+                    markup=False,
+                )
                 yield self._credential(provider_id)
                 yield self._select(
                     provider_id,

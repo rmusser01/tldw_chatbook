@@ -3381,7 +3381,9 @@ class TTSEventHandler:
         await self._post_tts_message(
             TTSCompleteEvent(
                 message_id=message_id,
-                error="TTS playback failed; retry",
+                error=self._tts_error_copy(result.error)
+                if isinstance(result.error, TTSOperationError)
+                else "TTS playback failed; retry",
                 playback_lifecycle=playback_lifecycle,
                 presentation=presentation,
             )
@@ -4096,6 +4098,8 @@ class TTSEventHandler:
                     "Kokoro encoded speech is limited to five minutes; "
                     "shorten the text or choose PCM for longer speech"
                 )
+            if error.recovery_action == "leave_openai_speech":
+                return str(error)
             if error.code in {"configuration_invalid", "not_configured"}:
                 return "TTS is not configured; open STTS Settings"
             if error.code == "contract_incompatible":

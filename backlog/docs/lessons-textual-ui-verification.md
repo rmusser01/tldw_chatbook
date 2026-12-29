@@ -145,3 +145,18 @@ The focused widget contained “Optional scripts” while the terminal frame
 omitted it. A left border and focus colors kept the text visible.
 `Tests/Watchlists/test_briefing_reading.py` now tabs to the explanation,
 waits for scrolling and checks the words in the rendered cells.
+
+## A screen pushed during the app's start-up shares its rows with the main container
+
+**TASK-55219, 2026-12-28.** A layout test for the audiobook pane built the app
+with `_build_test_app()`, pushed `STTSScreen` at once and measured it at 200×60.
+The pane had 49 rows at first and 21 a moment later, so a widget that fits on
+the real screen was reported as cut. When the splash screen closes, `app.py`
+mounts `Container#screen-container` with `self.mount(...)`, which puts it on the
+screen on top. That was the pushed one, and each took half of the free rows.
+Letting the app open the screen itself (`_build_test_app("stts")`, then waiting
+until `app.screen` is that screen) gave 49 rows in every look.
+
+**What to do.** For a test that counts rows, make the screen the app's start
+screen and wait for it. When a region is smaller than expected, print the
+children of the screen and their regions before changing any CSS.

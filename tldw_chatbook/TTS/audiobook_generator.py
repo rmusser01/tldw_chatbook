@@ -33,6 +33,9 @@ from ..Metrics.metrics_logger import log_counter, log_histogram
 #
 # Data Models
 
+#: What the voice lists store for "Use Narrator Voice"; never sent as a voice.
+NARRATOR = "narrator"
+
 
 @dataclass
 class Chapter:
@@ -304,12 +307,18 @@ class ChapterDetector:
 class CharacterDetector:
     """Detects characters and dialogue in text"""
 
+    # Between a quote and its speaker. On the next line, `Bob said, "Yes."` names
+    # the speaker of the quote that follows instead, unless a comma ends this one.
+    _GAP = r'(?:(?<=,")\s+|[^\S\n]+|[^\S\n]*\n[^\S\n]*(?!\w+\s+\w+,?\s*"))'
+    # The rest of a line that its speaker cuts in two: `"No," said Ann, "never."`
+    _REST = r'(?:,\s+"[^"]+")?'
     # The speaker may precede or follow the quoted passage.
     DIALOGUE_PATTERNS = [
-        r'"[^"]+"(?:\s+said\s+(?P<speaker>\w+))?',
-        r'"[^"]+"(?:\s+(?P<speaker>\w+)\s+said)?',
-        r'(?P<speaker>\w+)\s+said,?\s*"[^"]+"',
+        rf'"[^"]+"\s+said\s+(?P<speaker>\w+){_REST}',
+        rf'"[^"]+"{_GAP}(?P<speaker>\w+)\s+(?:said|replied){_REST}',
+        r'(?P<speaker>\w+)\s+(?:said|replied),?\s*"[^"]+"',
         r'"[^"]+,"\s+(?P<speaker>\w+)\s+\w+ed',
+        r'(?P<speaker>\w+):\s+"[^"]+"',
     ]
 
     @classmethod
@@ -319,7 +328,7 @@ class CharacterDetector:
             match["speaker"]
             for pattern in cls.DIALOGUE_PATTERNS
             for match in re.finditer(pattern, content)
-            if match["speaker"] and match["speaker"][0].isupper()
+            if match["speaker"][0].isupper()
         }
         return sorted(names)
 
@@ -346,6 +355,8 @@ class CharacterDetector:
         for pattern in cls.DIALOGUE_PATTERNS:
             matches = re.finditer(pattern, content)
             for match in matches:
+                if match["speaker"] not in character_voices:
+                    continue  # The narrator reads it, unless it names another speaker.
                 dialogue_sections.append(
                     {
                         "start": match.start(),
@@ -369,9 +380,7 @@ class CharacterDetector:
                     segments.append((narrator_text, narrator_voice))
 
             # Add dialogue with character voice
-            character = section["character"]
-            voice = character_voices.get(character, narrator_voice)
-            segments.append((section["text"], voice))
+            segments.append((section["text"], character_voices[section["character"]]))
 
             last_end = section["end"]
 
@@ -485,12 +494,12 @@ class AudioBookGenerator:
 
         characters = []
         if request.multi_voice:
-            for index, name in enumerate(
-                CharacterDetector.detect_characters("\n".join(chapter.content for chapter in chapters))
+            for name in CharacterDetector.detect_characters(
+                "\n".join(chapter.content for chapter in chapters)
             ):
-                voice = (request.character_voices or {}).get(
-                    name
-                ) or self._get_default_character_voice(index, request.provider)
+                voice = (request.character_voices or {}).get(name)
+                if not voice or voice == NARRATOR:
+                    voice = request.narrator_voice
                 characters.append(Character(name=name, voice=voice))
         self.progress.total_characters = len(characters)
         self.progress.total_chapters = len(chapters)
@@ -758,18 +767,6 @@ class AudioBookGenerator:
             return "local_chatterbox_default"
         else:
             return model
-
-    def _get_default_character_voice(self, index: int, provider: str) -> str:
-        """Get default voice for character based on index"""
-        if provider == "openai":
-            voices = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]
-            return voices[index % len(voices)]
-        elif provider == "elevenlabs":
-            # Use default ElevenLabs voices
-            voices = ["21m00Tcm4TlvDq8ikWAM", "AZnzlk1XvdvUeBnXmlld"]
-            return voices[index % len(voices)]
-        else:
-            return "default"
 
     async def cancel_generation(self):
         """Cancel ongoing generation"""

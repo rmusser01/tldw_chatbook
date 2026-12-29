@@ -609,3 +609,31 @@ the mixer, and the old entries are kept in it unchanged. A voice stored as
 and the AudioBook voice list show it as that mix. One exception: a
 Settings ▸ Speech & TTS default voice stored as `blend:<name>` shows there as
 "blend:<name> (custom)", and still speaks with the converted mix.
+
+## Speech: audiobooks
+
+In Lab ▸ **Speech**, choose **AudioBook/Podcast** in the rail.
+
+- **Bring in text.** Open **Import Content**, choose a text file, notes or a
+  conversation, and press the **Import Content** button. The text goes to
+  **Content Preview**, where you can edit it. With **Paste Text**, the button
+  only opens that box, and you paste the text there yourself.
+- **Check the chapters.** **Chapter Editor** lists each chapter with its length.
+  Highlight one and press Enter to read its text and change its title. **Split**
+  cuts it at the cursor's line in the chapter text, and **Merge** joins it with
+  the next one. Finish editing the text first: any change in **Content Preview**
+  detects the chapters again and replaces this list, with your changes to it.
+- **Give the speakers their own voices.** Open **Voice Assignment** and turn on
+  **Enable Multi-voice**; without it the narrator reads everything. **Detect
+  Characters** lists the speakers it finds in lines such as
+  `"Hello," said Anna.`, with straight quotes. While **Auto-detect characters** is
+  on, it also gives each of them a voice, until the provider's voices run out. To
+  change a voice, highlight the speaker and press Enter, choose a **Voice** and
+  press **Save Assignment**. Detecting again makes a new list, and while that
+  switch is on it also replaces the voices you saved.
+  The narrator reads for a speaker without a voice, and for one whose voice the
+  current **Provider** doesn't have; going back to the earlier provider brings that
+  voice back. **Preview Voice** and **Voice Settings** have no effect on the audio
+  yet.
+- **Generate.** **Generate AudioBook** and **Export AudioBook** stay at the top.
+  Generating scrolls down to **Generation Progress**, where you can follow it.

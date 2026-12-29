@@ -263,7 +263,11 @@ class AudioBookGenerationWidget(Widget):
     
     .audiobook-container {
         padding: 1;
-        height: 100%;
+        height: 1fr;
+    }
+    
+    #content-preview {
+        height: 12;
     }
     
     .chapter-list {
@@ -369,14 +373,7 @@ class AudioBookGenerationWidget(Widget):
                 with Horizontal(classes="form-row"):
                     yield Label("Narrator Voice:", classes="form-label")
                     yield Select(
-                        options=[
-                            ("Alloy", "alloy"),
-                            ("Echo", "echo"),
-                            ("Fable", "fable"),
-                            ("Onyx", "onyx"),
-                            ("Nova", "nova"),
-                            ("Shimmer", "shimmer"),
-                        ],
+                        options=legacy_voice_options("openai"),
                         id="narrator-voice-select",
                     )
 
@@ -1196,6 +1193,7 @@ class AudioBookGenerationWidget(Widget):
         log = self.query_one("#audiobook-generation-log", RichLog)
         log.clear()
         log.write("[bold yellow]Starting audiobook generation...[/bold yellow]")
+        log.scroll_visible()
         log.write(f"Provider: {provider}")
         log.write(f"Format: {audio_format}")
         log.write(f"Content length: {len(self.content_text)} characters")
@@ -1293,16 +1291,7 @@ class AudioBookGenerationWidget(Widget):
         previous = legacy_blend_selection(voice_select.value)
 
         if provider == "openai":
-            voice_select.set_options(
-                [
-                    ("Alloy", "alloy"),
-                    ("Echo", "echo"),
-                    ("Fable", "fable"),
-                    ("Onyx", "onyx"),
-                    ("Nova", "nova"),
-                    ("Shimmer", "shimmer"),
-                ]
-            )
+            voice_select.set_options(legacy_voice_options("openai"))
         elif provider == "elevenlabs":
             voice_select.set_options(
                 [
@@ -1377,11 +1366,15 @@ class AudioBookGenerationWidget(Widget):
 
             shutil.copy2(self.generated_audiobook_path, path)
             self.app.notify(
-                f"AudioBook exported to: {Path(path).name}", severity="information"
+                f"AudioBook exported to: {Path(path).name}",
+                severity="information",
+                markup=False,
             )
         except Exception as e:
             logger.error(f"Failed to export audiobook: {e}")
-            self.app.notify(f"Failed to export audiobook: {e}", severity="error")
+            self.app.notify(
+                f"Failed to export audiobook: {e}", severity="error", markup=False
+            )
 
     def audiobook_generation_complete(
         self, success: bool, path: Optional[Path] = None
