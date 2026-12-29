@@ -6,6 +6,7 @@ import asyncio
 import threading
 
 import pytest
+from textual._context import active_message_pump
 from textual.widgets import Button, Input, Static
 from textual.worker import WorkerCancelled
 
@@ -102,20 +103,19 @@ async def test_title_receipt_retires_when_the_tray_is_replaced(
         tray = chat.query_one("#console-workspace-context")
         pending = []
 
-        def hold_receipt(node, original):
+        def hold_receipt(original):
             def schedule(callback, *args, **kwargs):
                 if getattr(callback, "__name__", "") == "complete_refresh":
-                    pending.append((node, callback))
+                    # The pump that delivered it here, if one did.
+                    pending.append((active_message_pump.get(None), callback))
                     return True
                 return original(callback, *args, **kwargs)
 
             return schedule
 
+        monkeypatch.setattr(chat, "_invoke_later", hold_receipt(chat._invoke_later))
         monkeypatch.setattr(
-            chat, "call_after_refresh", hold_receipt(chat, chat.call_after_refresh)
-        )
-        monkeypatch.setattr(
-            tray, "call_after_refresh", hold_receipt(tray, tray.call_after_refresh)
+            tray, "call_after_refresh", hold_receipt(tray.call_after_refresh)
         )
         receipt = asyncio.create_task(tray.wait_for_publication())
         try:
