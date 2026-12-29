@@ -918,12 +918,13 @@ class OmniVoiceOnnxTTSBackend(LocalTTSBackend):
                 recovery_action="choose_supported_format",
             )
         if not self._conversion_available(target_format):
+            soundfile = " or soundfile" if target_format in _SOUNDFILE_FORMATS else ""
             raise TTSOperationError(
                 code="dependency_missing",
                 message=(
                     f"omnivoice: dependency_missing — encoding "
-                    f"{target_format!r} needs pydub (plus ffmpeg) or soundfile; "
-                    f"pip install pydub"
+                    f"{target_format!r} needs pydub and FFmpeg (plus audioop-lts on "
+                    f"Python 3.13+){soundfile}; install and restart, or choose WAV"
                 ),
                 retryable=False,
                 operation_id=_OPERATION_ID,

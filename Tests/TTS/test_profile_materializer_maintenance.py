@@ -308,7 +308,10 @@ async def _allocation_child(root, phase, outcome):
         for fd in returned:
             with pytest.raises(OSError):
                 os.fstat(fd)
-    if phase != "sweep":
+    if phase == "traversal" and outcome == "rejected":
+        # The walk opens a folder again if it was missing on the first look.
+        assert failure is None
+    elif phase != "sweep":
         assert failure is not None
 
 

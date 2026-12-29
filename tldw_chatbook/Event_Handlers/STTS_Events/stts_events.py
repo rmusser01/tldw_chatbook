@@ -16,11 +16,6 @@ from uuid import UUID
 
 from loguru import logger
 from tldw_chatbook.Utils.input_validation import escape_markup as escape
-# The narrow rich escape is kept for the call sites below whose value
-# reaches a markup-OFF sink, where any escape shows the reader a literal
-# backslash. Escaping there at all is the bug, and TASK-32802.4 owns it;
-# widening the escape would make that leak worse rather than fix it.
-from rich.markup import escape as _escape_for_markup_off_sink  # TASK-32802.4
 
 #
 # Third-party imports
@@ -1795,14 +1790,12 @@ class STTSEventHandler:
             log = playground.query_one("#tts-generation-log", RichLog)
             audio_duration = info.metrics.get("audio_duration")
             if isinstance(audio_duration, (int, float)):
-                log.write(f"[dim]Generated {audio_duration:.1f}s of audio[/dim]")
+                log.write(f"Generated {audio_duration:.1f}s of audio")
             elif info.processed is not None:
                 if info.total is None:
-                    log.write(f"[dim]Processed {info.processed} item(s)[/dim]")
+                    log.write(f"Processed {info.processed} item(s)")
                 else:
-                    log.write(
-                        f"[dim]Processed {info.processed}/{info.total} item(s)[/dim]"
-                    )
+                    log.write(f"Processed {info.processed}/{info.total} item(s)")
 
         self._invoke_playground(playground, update)
 
@@ -1819,7 +1812,7 @@ class STTSEventHandler:
 
         def deliver() -> None:
             playground.query_one("#tts-generation-log", RichLog).write(
-                "[bold green]Generation complete[/bold green]"
+                "Generation complete"
             )
             callback = getattr(playground, "_generation_complete", None)
             if accepted_clone_draft_revision is not None:
@@ -1852,7 +1845,7 @@ class STTSEventHandler:
 
         def deliver() -> None:
             playground.query_one("#tts-generation-log", RichLog).write(
-                f"[bold red]Generation failed: {_escape_for_markup_off_sink(message)}[/bold red]"
+                f"Generation failed: {message}"
             )
             callback = getattr(playground, "_generation_complete", None)
             if callable(callback):

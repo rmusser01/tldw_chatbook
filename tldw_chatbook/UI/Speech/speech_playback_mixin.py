@@ -128,7 +128,7 @@ class SpeechPlaybackMixin:
             self._profile_save_suppressed = True
             self._sync_save_profile_action()
             log = self.query_one("#tts-generation-log", RichLog)
-            log.write("[bold red]✗ TTS generation failed![/bold red]")
+            log.write("✗ TTS generation failed!")
             result_hook = getattr(self, "_on_generation_result", None)
             if callable(result_hook):
                 result_hook(None)
@@ -367,7 +367,7 @@ class SpeechPlaybackMixin:
         self._profile_save_suppressed = False
         if announce:
             self.query_one("#tts-generation-log", RichLog).write(
-                "[bold green]✓ TTS generation complete![/bold green]"
+                "✓ TTS generation complete!"
             )
         self._sync_idle_transport_actions()
         self.query_one("#audio-export-btn", Button).disabled = False

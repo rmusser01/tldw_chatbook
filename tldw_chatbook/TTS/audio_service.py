@@ -236,7 +236,8 @@ class AudioService:
             else:
                 raise RuntimeError(
                     f"Cannot convert from {source_format} to {target_format}. "
-                    "Please install pydub or soundfile for audio conversion."
+                    "Install pydub and FFmpeg (plus audioop-lts on Python 3.13+), or "
+                    "soundfile for FLAC, and restart. Or choose WAV."
                 )
 
     def _numpy_to_bytes(self, audio_array: "np.ndarray") -> bytes:
@@ -326,8 +327,11 @@ class AudioService:
             return output_buffer.getvalue()
 
         except Exception as e:
-            logger.error(f"Pydub conversion failed: {e}")
-            raise RuntimeError(f"Audio conversion failed: {e}")
+            # Its text can hold private paths, and callers log this error again.
+            kind = type(e).__name__
+            hint = "; FFmpeg may be missing" if kind == "FileNotFoundError" else ""
+            logger.error("Pydub conversion failed ({}){}", kind, hint)
+            raise RuntimeError(f"Audio conversion failed ({kind})") from None
 
     async def _convert_with_soundfile(
         self,
@@ -370,8 +374,10 @@ class AudioService:
             return output_buffer.getvalue()
 
         except Exception as e:
-            logger.error(f"Soundfile conversion failed: {e}")
-            raise RuntimeError(f"Audio conversion failed: {e}")
+            # Its text can hold private paths, and callers log this error again.
+            kind = type(e).__name__
+            logger.error("Soundfile conversion failed ({})", kind)
+            raise RuntimeError(f"Audio conversion failed ({kind})") from None
 
     def get_supported_formats(self) -> Dict[str, bool]:
         """Get dictionary of supported audio formats"""

@@ -7,11 +7,11 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Optional
 
 from loguru import logger
-from rich.markup import escape
 from rich.text import Text
 from textual.widgets import Input, Label, ListItem, ListView, Select, Static, TextArea
 
 from ...Study_Interop import LocalQuizService, QuizScopeService, ServerQuizService
+from ...Utils.input_validation import escape_markup as escape
 from ..Screens.study_scope_models import StudyScopeType
 
 if TYPE_CHECKING:

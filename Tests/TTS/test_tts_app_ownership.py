@@ -135,12 +135,6 @@ def _isolate_constructor_paths(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(
-        app_module,
-        "get_tts_profiles_db_path",
-        lambda: tmp_path / "tts_profiles.sqlite",
-        raising=False,
-    )
-    monkeypatch.setattr(
         "tldw_chatbook.app_service_wiring.get_library_collections_db_path",
         lambda: tmp_path / "library_collections.sqlite",
     )
@@ -162,7 +156,6 @@ def test_app_captures_profile_repository_path_without_constructing_owner(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    database_path = tmp_path / "missing-parent" / "profiles.sqlite"
     repositories: list[TTSProfileRepository] = []
 
     def build_repository(path: Path) -> TTSProfileRepository:
@@ -171,34 +164,23 @@ def test_app_captures_profile_repository_path_without_constructing_owner(
         return repository
 
     monkeypatch.setattr(
-        app_module,
-        "get_tts_profiles_db_path",
-        Mock(return_value=database_path),
-        raising=False,
-    )
-    monkeypatch.setattr(
         profile_repository_module,
         "TTSProfileRepository",
         build_repository,
         raising=False,
     )
     _isolate_constructor_paths(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        app_module,
-        "get_tts_profiles_db_path",
-        Mock(return_value=database_path),
-        raising=False,
-    )
 
     app = _build_test_app()
 
     assert repositories == []
     assert app._tts_profile_repository is None
-    assert app._tts_profile_repository_path == database_path
+    # The app factory points the app at a profile store in its own folder.
+    assert app._tts_profile_repository_path.name == "tts_profiles.sqlite"
     assert app._tts_profile_repository_close_requested is False
     assert app._tts_profile_repository_open_task is None
     assert app._tts_profile_repository_close_task is None
-    assert not database_path.parent.exists()
+    assert not app._tts_profile_repository_path.exists()
 
 
 @pytest.mark.asyncio
@@ -1265,6 +1247,11 @@ def test_profile_service_owns_only_existing_app_dependencies() -> None:
         "_sample_evidence_lock",
         "_sample_evidence_lifecycle",
         "_sample_evidence_epoch",
+        "_maintenance_admission_closed",
+        "_owner_loop",
+        "_service_calls",
+        "_native_operations",
+        "_configured_source",
     }
     for resource_name in (
         "_close_task",
@@ -1748,7 +1735,7 @@ async def test_stts_forwards_typed_progress_sink_to_service(
     assert scheduled
     status_text.update.assert_called_with("Generating")
     progress_bar.update.assert_any_call(progress=50.0)
-    generation_log.write.assert_any_call("[dim]Processed 1/2 item(s)[/dim]")
+    generation_log.write.assert_any_call("Processed 1/2 item(s)")
     assert created_tasks == []
     assert handler._current_audio_file is not None
     audio_file = handler._current_audio_file
