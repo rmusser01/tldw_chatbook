@@ -452,7 +452,7 @@ async def test_a_trace_card_retry_keeps_the_hook_context_and_the_next_sends(
 @pytest.mark.parametrize(
     "source_name", ["NOTES.md", "AGENTS.md"], ids=["bare", "agents-md"]
 )
-@pytest.mark.parametrize("hook_row", ["hook", "plain"])
+@pytest.mark.parametrize("hook_row", ["hook", "wake"])
 async def test_the_message_after_a_failed_turn_is_captured(
     tmp_path, monkeypatch, hook_file, source_name, hook_row
 ):
@@ -460,7 +460,7 @@ async def test_the_message_after_a_failed_turn_is_captured(
     the next message drops that context from the trace as the closed turn's
     own. Its user hangs off the failed turn's hook row, which the closed-turn
     proof now looks past (ADR-337 amendment 2026-11-30; TASK-33621.212's
-    shape). Negative control: the same row without its hook origin refuses."""
+    shape). Negative control: the same row as an agent wake's notice refuses."""
     from Tests.Chat.test_console_project_instruction_traces import _llama_failure
 
     async with _hooked_console(
@@ -472,10 +472,10 @@ async def test_the_message_after_a_failed_turn_is_captured(
     ) as app:
         await app.controller.submit_draft("Hello", session_id=app.session.id)
         assert _last(app, "assistant").status == "failed"
-        if hook_row == "plain":
+        if hook_row == "wake":
             connection = app.db.get_connection()
             cursor = connection.execute(
-                "UPDATE messages SET metadata_json = NULL "
+                "UPDATE messages SET metadata_json = '{\"origin\": \"agent_wake\"}' "
                 "WHERE conversation_id = ? AND content = ?",
                 (app.session.persisted_conversation_id, _context("Hello")),
             )
@@ -485,7 +485,7 @@ async def test_the_message_after_a_failed_turn_is_captured(
 
         result = await app.controller.submit_draft("Again", session_id=app.session.id)
 
-        if hook_row == "plain":
+        if hook_row == "wake":
             assert app.controller.run_state.status.value == "blocked"
             assert len(app.reservation_errors) == 1
             return
@@ -498,18 +498,18 @@ async def test_the_message_after_a_failed_turn_is_captured(
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
-async def test_only_a_hook_audit_row_is_skipped_between_turns(
+async def test_an_automatic_turns_notice_is_not_skipped_between_turns(
     tmp_path, monkeypatch, hook_file
 ):
     """Negative control for the saved-branch proof: the first turn's hook row
-    is skipped because it is a hook-origin System row, not because it is a
-    System row. Without its origin the same row stops Regenerate."""
+    is skipped because it is an ordinary saved notice, not because it is a
+    System row. As an agent wake's notice the same row stops Regenerate."""
     async with _hooked_console(tmp_path, monkeypatch, hook_file) as app:
         await _send(app, "Hello")
         await _send(app, "And now?")
         connection = app.db.get_connection()
         cursor = connection.execute(
-            "UPDATE messages SET metadata_json = NULL "
+            "UPDATE messages SET metadata_json = '{\"origin\": \"agent_wake\"}' "
             "WHERE conversation_id = ? AND content = ?",
             (app.session.persisted_conversation_id, _context("Hello")),
         )

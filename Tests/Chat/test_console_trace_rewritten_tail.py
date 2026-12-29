@@ -505,8 +505,11 @@ def _hook_row(branch, parent, **columns):
     ("columns", "passed"),
     [
         ({}, True),
+        ({"metadata_json": None}, True),
+        ({"metadata_json": '{"origin": ""}'}, True),
+        ({"metadata_json": "{}"}, True),
         ({"metadata_json": '{"origin": "agent_wake"}'}, False),
-        ({"metadata_json": None}, False),
+        ({"metadata_json": '{"origin": "goal_iteration"}'}, False),
         ({"metadata_json": "not json"}, False),
         ({"role": "user"}, False),
         ({"role": "assistant"}, False),
@@ -515,8 +518,11 @@ def _hook_row(branch, parent, **columns):
     ],
     ids=[
         "hook",
+        "no_metadata",
+        "empty_origin",
+        "no_origin",
         "wake",
-        "none",
+        "goal",
         "malformed",
         "user",
         "assistant",
@@ -525,14 +531,15 @@ def _hook_row(branch, parent, **columns):
     ],
 )
 @pytest.mark.parametrize("place", ["anchor", "chain"])
-def test_only_a_run_hooks_row_between_history_rows_is_passed_over(
+def test_only_a_saved_notice_between_history_rows_is_passed_over(
     branch, place, columns, passed
 ):
-    """A prompt hook's SYSTEM row (its context, the notice that it was withheld,
-    or "Send blocked by hook: ...") hangs between the rows a request carries and is in no request:
-    the proof passes over one or several, at the anchor and in the chain, when
-    the witness is built and when it is bound (ADR-337 amendment 2026-11-29).
-    Any other row there refuses it, as before."""
+    """A saved notice (a SYSTEM row: a prompt hook's, or an ordinary app notice
+    without an origin) hangs between the rows a request carries and is in no
+    request: the proof passes over one or several, at the anchor and in the
+    chain, when the witness is built and when it is bound (ADR-337 amendments
+    2026-11-29 and 2026-12-29). An automatic turn's notice is in that turn's
+    request; it and any other row there refuse the proof, as before."""
     parent, child = (
         (branch.a1, branch.q2_edit) if place == "anchor" else (branch.a2_edit, branch.q3)
     )
