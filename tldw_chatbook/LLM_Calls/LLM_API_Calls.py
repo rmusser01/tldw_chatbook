@@ -621,7 +621,9 @@ def chat_with_openai(
         # stores only api_key_env_var or an empty local fallback.
         openai_config["api_key"] = legacy_openai_config.get("api_key")
 
-    final_api_key = api_key or resolve_provider_api_key(openai_config.get("api_key"))
+    from tldw_chatbook.LLM_Calls.oauth_subscriptions import resolve_oauth_subscription_bearer
+    oauth_tok = None if api_key else resolve_oauth_subscription_bearer("openai", loaded_config_data)
+    final_api_key = api_key or oauth_tok or resolve_provider_api_key(openai_config.get("api_key"))
     if not final_api_key:
         logger.error("OpenAI: API key is missing.")
         raise ChatConfigurationError(
@@ -1602,6 +1604,7 @@ def chat_with_anthropic(
     # takes the first normalised table, so [api_settings.Anthropic] signs in
     # the way readiness reported it.
     from tldw_chatbook.Chat.provider_readiness import uses_claude_subscription
+    from tldw_chatbook.LLM_Calls.oauth_subscriptions import resolve_oauth_subscription_bearer
 
     if uses_claude_subscription("anthropic", loaded_config_data):
         _sub_cred = read_claude_code_credential()
@@ -1615,10 +1618,10 @@ def chat_with_anthropic(
             )
         subscription_token = _sub_cred.access_token
         logger.debug("Anthropic: using Claude subscription credential (read-only).")
+    elif not api_key and (oauth_tok := resolve_oauth_subscription_bearer("anthropic", loaded_config_data)):
+        subscription_token = oauth_tok
     elif not final_api_key:
-        raise ChatConfigurationError(
-            provider="anthropic", message="Anthropic API Key is required."
-        )
+        raise ChatConfigurationError(provider="anthropic", message="Anthropic API Key is required.")
     else:
         logger.debug("Anthropic: API key provided.")
 

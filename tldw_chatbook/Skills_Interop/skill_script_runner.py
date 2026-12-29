@@ -50,9 +50,16 @@ from loguru import logger
 SCRUBBED_PATH = "/usr/bin:/bin"
 
 _SANDBOX_UNSUPPORTED_MESSAGE = (
-    "Skill script execution is POSIX-only (macOS/Linux) and is not "
-    "available on this platform."
+    "Skill script execution requires POSIX process-group containment (macOS/Linux) "
+    "or Win32 Job Object containment (Windows), which is unavailable on this host."
 )
+
+
+def _scrubbed_path_for_platform() -> str:
+    if os.name == "nt":
+        sysroot = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
+        return f"{sysroot}\\System32;{sysroot}"
+    return SCRUBBED_PATH
 
 #: How long teardown may spend reaping the SIGKILLed child.
 _REAP_TIMEOUT_SECONDS = 2.0
@@ -136,18 +143,17 @@ class SandboxUnsupportedError(RuntimeError):
 
 
 def sandbox_supported() -> bool:
-    """Return whether this platform can run the skill-script sandbox at all.
+    """Return whether this platform can run the skill-script sandbox.
 
-    The containment this module provides (process-group teardown via
-    ``start_new_session``/``os.killpg``, and resource limits applied through
-    the ``resource`` module) is POSIX-only. There is no Windows equivalent
-    implemented here, so callers must treat script execution as entirely
-    unavailable -- never a degraded/unsandboxed fallback -- on Windows.
-
-    Returns:
-        False when ``os.name == "nt"`` (Windows); True otherwise.
+    Supports POSIX process groups + ``resource`` limits on macOS/Linux, and
+    Win32 Job Object containment with memory/CPU/process limits on Windows
+    when ``windows_job_object_available()`` succeeds (TASK-48307, ADR-427).
     """
-    return os.name != "nt"
+    if os.name != "nt":
+        return True
+    from tldw_chatbook.Utils.process_tree import windows_job_object_available
+
+    return windows_job_object_available()
 
 
 def memory_limit_enforced() -> bool:
@@ -198,7 +204,7 @@ def resolve_interpreter(name: str) -> str | None:
         return None
     if os.sep in name or (os.altsep and os.altsep in name):
         return None
-    return shutil.which(name, path=SCRUBBED_PATH)
+    return shutil.which(name, path=_scrubbed_path_for_platform())
 
 
 def _scrubbed_env(cwd: Path, home: Path | None = None) -> dict[str, str]:
@@ -219,6 +225,19 @@ def _scrubbed_env(cwd: Path, home: Path | None = None) -> dict[str, str]:
         The scrubbed environment mapping.
     """
     home_dir = home or cwd
+    if os.name == "nt":
+        env = {
+            "PATH": _scrubbed_path_for_platform(),
+            "HOME": str(home_dir),
+            "USERPROFILE": str(home_dir),
+            "TEMP": str(home_dir),
+            "TMP": str(home_dir),
+        }
+        for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"):
+            value = os.environ.get(key)
+            if value:
+                env[key] = value
+        return env
     env = {
         "PATH": SCRUBBED_PATH,
         "HOME": str(home_dir),
@@ -427,6 +446,92 @@ def run_script_subprocess(
             "bounded by CPU and wall-clock time but not by peak memory"
         )
 
+    if os.name == "nt":
+        from tldw_chatbook.Utils.process_tree import (
+            JobResourceLimits,
+            spawn_contained_subprocess,
+        )
+
+        out_sink = _CappedSink(limits.output_cap_bytes)
+        err_sink = _CappedSink(limits.output_cap_bytes)
+        home_dir = Path(tempfile.mkdtemp(prefix="tldw-skill-home-"))
+        try:
+            started = time.monotonic()
+            contained = spawn_contained_subprocess(
+                target_argv,
+                cwd=cwd,
+                env=_scrubbed_env(cwd, home=home_dir),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                resource_limits=JobResourceLimits(
+                    max_memory_bytes=limits.address_space_bytes,
+                    max_cpu_seconds=float(limits.cpu_seconds),
+                    max_active_processes=32,
+                ),
+            )
+            process = contained.process
+            streams = (process.stdout, process.stderr)
+            from tldw_chatbook.Agents.tool_output import current_tool_output_sink
+
+            output = current_tool_output_sink()
+            readers: list[threading.Thread] = []
+            try:
+                for stream, sink, channel in zip(
+                    streams, (out_sink, err_sink), ("stdout", "stderr"), strict=True
+                ):
+                    thread = threading.Thread(
+                        target=_read_capped,
+                        args=(stream, sink, output, channel),
+                        name="skill-script-reader",
+                        daemon=True,
+                    )
+                    thread.start()
+                    readers.append(thread)
+            except BaseException:
+                contained.terminate_and_prove_dead(term_timeout=0.5, kill_timeout=2.0)
+                for orphan in streams[len(readers) :]:
+                    _close_quietly(orphan)
+                for reader in readers:
+                    reader.join(timeout=_READER_JOIN_GRACE_SECONDS)
+                raise
+
+            timed_out = False
+            deadline = started + limits.wall_clock_seconds
+            while True:
+                if process.poll() is not None:
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    break
+                time.sleep(_POLL_INTERVAL_SECONDS)
+
+            proven = contained.terminate_and_prove_dead(
+                term_timeout=0.5, kill_timeout=_REAP_TIMEOUT_SECONDS
+            )
+            exit_code = process.poll() if not timed_out else None
+            if not proven:
+                warnings.append(
+                    "Windows Job Object teardown did not prove ActiveProcesses == 0"
+                )
+            for reader in readers:
+                reader.join(timeout=_READER_JOIN_GRACE_SECONDS)
+            stdout_bytes, stdout_capped = out_sink.snapshot()
+            stderr_bytes, stderr_capped = err_sink.snapshot()
+            return ScriptRunResult(
+                exit_code=exit_code,
+                stdout=stdout_bytes.decode("utf-8", errors="replace"),
+                stderr=stderr_bytes.decode("utf-8", errors="replace"),
+                timed_out=timed_out,
+                output_capped=bool(stdout_capped or stderr_capped),
+                duration_seconds=time.monotonic() - started,
+                truncated_stdout=stdout_capped,
+                truncated_stderr=stderr_capped,
+                sandbox_warnings=tuple(warnings),
+            )
+        finally:
+            shutil.rmtree(home_dir, ignore_errors=True)
+
     argv = [
         sys.executable,
         "-c",
@@ -471,7 +576,7 @@ def run_script_subprocess(
         readers: list[threading.Thread] = []
         try:
             for stream, sink, channel in zip(
-                streams, (out_sink, err_sink), ("stdout", "stderr")
+                streams, (out_sink, err_sink), ("stdout", "stderr"), strict=True
             ):
                 thread = threading.Thread(
                     target=_read_capped,

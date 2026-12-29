@@ -1001,7 +1001,12 @@ async def test_windows_command_refuses_before_root_access_or_launch(monkeypatch)
 
     try:
         with monkeypatch.context() as m:
+            from tldw_chatbook.Agents.hooks_v2 import command_executor as _ce
+            from tldw_chatbook.Utils import process_tree as _pt
+
             m.setattr(sys, "platform", "win32")
+            m.setattr(_pt, "windows_job_object_available", lambda: False)
+            m.setattr(_ce, "windows_job_object_available", lambda: False)
             m.setattr(budget.loop, "subprocess_exec", forbidden_launch)
             for _ in range(2):
                 result = await engine.fire_async(event())

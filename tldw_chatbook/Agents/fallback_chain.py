@@ -86,6 +86,8 @@ def resolve_fallback_chain(
     configured: Iterable[object] | None,
     primary: str,
     is_ready: Callable[[str], bool],
+    *,
+    cooldown_registry: object | None = None,
 ) -> list[FallbackCandidate]:
     """Resolve the configured chain into ordered, readiness-tagged candidates.
 
@@ -99,6 +101,8 @@ def resolve_fallback_chain(
         primary: The provider that just failed; never a fallback for itself.
         is_ready: Readiness probe, injected so this stays testable and so a
             broken probe cannot take the run down.
+        cooldown_registry: Optional ``RouteCooldownRegistry`` to skip routes
+            currently in 429/503/auth cooldown.
 
     Returns:
         Candidates in configured order, duplicates collapsed.
@@ -120,6 +124,21 @@ def resolve_fallback_chain(
         if key == primary_key or key in seen:
             continue
         seen.add(key)
+
+        cooling_check = getattr(cooldown_registry, "is_cooling_down", None)
+        ready_check = getattr(cooldown_registry, "is_ready", None)
+        if (callable(cooling_check) and bool(cooling_check(provider))) or (
+            callable(ready_check) and not bool(ready_check(provider))
+        ):
+            candidates.append(
+                FallbackCandidate(
+                    provider=provider,
+                    native=provider_supports_native_tools(provider),
+                    ready=False,
+                    skip_reason="route cooling down",
+                )
+            )
+            continue
 
         try:
             ready = bool(is_ready(provider))

@@ -73,6 +73,7 @@ _BASE_URL_INFERABLE_PROVIDER_KEYS = frozenset(
         "custom_2",
         "custom_openai_api",
         "custom_openai_api_2",
+        "deepseek",
         "llama_cpp",
         "strata",
         "polystrata",
