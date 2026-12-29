@@ -55,15 +55,16 @@ Reason: Direct implementation of accepted ADR-385 Rule 6 Gate 5 (POSIX signal/ha
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-- Added Unix-only `libc = "0.2"` (already locked at `0.2.192` in `shell-rs/Cargo.lock`) and implemented async-signal-safe `SIGHUP`/`SIGTERM`/`SIGCONT` handlers, `EINTR`-safe `event::poll`/`event::read`, `SIGTTOU`-safe `restore_terminal_safely()`, and `CHATBOOK_SHELL_PID` + `CHATBOOK_SHELL_START_HIDDEN=1` propagation in `shell-rs/src/main.rs`.
-- Added real POSIX PTY handoff & signal suite in `Tests/Logs/test_posix_shell_handoff_and_signals.py` (`3/3` passing on macOS: exact `termios` preservation across burst arrow escapes + quit, `SIGWINCH` + `SIGCONT` + raw `Ctrl+C` clean exit, and `SIGHUP` exit `129` with zero orphan Python host children).
-- Added repeatable ADR-385 Rule 9 Logs baseline harness in `scripts/terminal_qualification/measure_logs_rule9_baseline.py`.
-- Measured ADR-385 Rule 9 baseline on `macOS-26.5.2-arm64-arm-64bit` (Python 3.12.11, 5 runs, 500 records):
-  - `initial_render`: Textual `65.554 ms` vs Shell Bridge `3.477 ms` (`18.85x` faster, PASS)
-  - `level_errors`: Textual `63.459 ms` vs Shell Bridge `1.328 ms` (`47.79x` faster, PASS)
-  - `level_all`: Textual `23.001 ms` vs Shell Bridge `2.574 ms` (`8.94x` faster, PASS)
-  - `filter_apply`: Textual `22.405 ms` vs Shell Bridge `0.836 ms` (`26.80x` faster, PASS)
-  - `filter_clear`: Textual `22.729 ms` vs Shell Bridge `2.415 ms` (`9.41x` faster, PASS)
-  - `pause_toggle`: Textual `42.061 ms` vs Shell Bridge `2.547 ms` (`16.51x` faster, PASS)
-  - `copy_visible`: Textual `21.765 ms` vs Shell Bridge `0.530 ms` (`41.07x` faster, PASS)
+- Added Unix-only `libc = "0.2"` (already locked at `0.2.192` in `shell-rs/Cargo.lock`) and implemented async-signal-safe `SIGHUP`/`SIGTERM`/`SIGCONT` handlers, `EINTR`-safe `event::poll`/`event::read`/`try_accept_once`, `sigaction`-based `SIGTTOU`-safe `restore_terminal_safely()`, `Drop for ShellControlSession` (TCP `Shutdown::Both` so host sees immediate EOF), pre-attach graceful signaling + `HOST_SHUTDOWN_GRACE` (120 s), `--demo` signal exit codes (`128 + sig`), and `CHATBOOK_SHELL_PID` + `CHATBOOK_SHELL_START_HIDDEN=1` propagation in `shell-rs/src/main.rs` & `shell-rs/src/transport.rs`.
+- Added real POSIX PTY handoff & signal suite in `Tests/Logs/test_posix_shell_handoff_and_signals.py` (`5/5` passing on macOS: exact full `termios` including `c_cc` preservation across burst arrow escapes + quit, isolated `SIGWINCH` + isolated `SIGCONT` + raw `Ctrl+C` clean exit, parametrized `SIGHUP`/`SIGTERM` exit `128 + sig` + `CHATBOOK_SHELL_*` env assertions + zero orphan Python host children, and real `TIOCSCTTY` + `tcsetpgrp` background process-group `SIGTTOU` restore).
+- Added parity-verified ADR-385 Rule 9 Logs baseline harness in `scripts/terminal_qualification/measure_logs_rule9_baseline.py` (seeded via `LogsWindow.load_from_app()`, driving `#logs-filter-text` `Input.value`, matched `persist=False`, asserting identical rendered/copy counts across both arms).
+- Measured parity-verified ADR-385 Rule 9 baseline on `macOS-26.5.2-arm64-arm-64bit` (Python 3.12.11, 5 runs, 500 records):
+  - `initial_render` (500 rows): Textual `83.459 ms` vs Host Bridge RPC `2.516 ms` (`33.17x` faster, PASS)
+  - `level_errors` (100 rows): Textual `50.386 ms` vs Host Bridge RPC `0.822 ms` (`61.30x` faster, PASS)
+  - `level_all` (500 rows): Textual `75.276 ms` vs Host Bridge RPC `2.152 ms` (`34.98x` faster, PASS)
+  - `filter_apply` (38 rows): Textual `28.901 ms` vs Host Bridge RPC `0.720 ms` (`40.14x` faster, PASS)
+  - `filter_clear` (500 rows): Textual `71.483 ms` vs Host Bridge RPC `2.280 ms` (`31.35x` faster, PASS)
+  - `pause_toggle` (paused=1): Textual `23.158 ms` vs Host Bridge RPC `2.378 ms` (`9.74x` faster, PASS)
+  - `copy_visible` (34,325 chars): Textual `21.877 ms` vs Host Bridge RPC `0.541 ms` (`40.44x` faster, PASS)
+  - (Note: ratatui `shell-rs` `TestBackend` frame render is < 1 ms per frame in `cargo test --locked`.)
 <!-- SECTION:NOTES:END -->

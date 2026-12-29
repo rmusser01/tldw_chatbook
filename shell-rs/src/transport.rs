@@ -268,7 +268,12 @@ impl ShellControlBroker {
                     }
                 }
             }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.kind() == std::io::ErrorKind::Interrupted =>
+            {
+                Ok(None)
+            }
             Err(err) => Err(ProtocolError::new("transport_io_error", err.to_string())),
         }
     }
