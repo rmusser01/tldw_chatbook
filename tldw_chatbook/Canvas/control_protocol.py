@@ -241,11 +241,7 @@ _COALESCABLE_EVENT_TYPES = frozenset({"logs.changed"})
 # (ADR-236). `canvas.events` stays on `send_event`, which derives its request
 # id from the payload's own `event_id`.
 _RELAY_EVENT_TYPES = frozenset(
-    {
-        "relay.approval.raised",
-        "relay.approval.cleared",
-        "relay.run.status",
-    }
+    _CHILD_EVENT_TYPES - {"canvas.events"} - _COALESCABLE_EVENT_TYPES
 )
 
 
@@ -645,7 +641,7 @@ class _ChildState:
         default_factory=OrderedDict, repr=False
     )
     event_cursor: int = 0
-    coalesced_events: OrderedDict[str, ControlMessage] = field(
+    coalesced_events: OrderedDict[str, tuple[int, ControlMessage]] = field(
         default_factory=OrderedDict, repr=False
     )
     coalesced_ready: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
@@ -835,12 +831,20 @@ class CanvasControlBroker:
 
         async def observe() -> ControlMessage:
             while True:
-                if state.coalesced_events:
-                    _key, coalesced = state.coalesced_events.popitem(last=False)
-                    if not state.coalesced_events:
-                        state.coalesced_ready.clear()
-                    return coalesced
                 batch = state.host_events.read(state.event_cursor)
+                has_host_work = (
+                    (batch.reset_required and batch.sequence > state.event_cursor)
+                    or bool(batch.events)
+                )
+                if state.coalesced_events:
+                    first_key, (anchor, coalesced) = next(
+                        iter(state.coalesced_events.items())
+                    )
+                    if state.event_cursor >= anchor or not has_host_work:
+                        del state.coalesced_events[first_key]
+                        if not state.coalesced_events:
+                            state.coalesced_ready.clear()
+                        return coalesced
                 if batch.reset_required and batch.sequence > state.event_cursor:
                     state.event_cursor = batch.sequence
                     return ControlMessage(
@@ -956,7 +960,16 @@ class CanvasControlBroker:
                     raise ControlProtocolError("child_revoked")
                 if message.message_type in _CHILD_EVENT_TYPES:
                     if message.message_type in _COALESCABLE_EVENT_TYPES:
-                        state.coalesced_events[message.message_type] = message
+                        existing = state.coalesced_events.get(message.message_type)
+                        anchor = (
+                            existing[0]
+                            if existing is not None
+                            else state.host_events.sequence
+                        )
+                        state.coalesced_events[message.message_type] = (
+                            anchor,
+                            message,
+                        )
                         state.coalesced_ready.set()
                         continue
                     sequence = state.host_events.publish(
@@ -1399,6 +1412,7 @@ class CanvasControlClient:
 __all__ = [
     "CONTROL_PROTOCOL_VERSION",
     "MAX_CONTROL_FRAME_BYTES",
+    "MAX_CONTROL_VALUE_BYTES",
     "CanvasControlBroker",
     "CanvasControlClient",
     "ChildControlLaunch",

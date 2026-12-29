@@ -62,6 +62,14 @@
       "payload": {
         "action": "set_paused"
       }
+    },
+    {
+      "expected_error": "invalid_payload_field",
+      "name": "toggle_pause_null_paused",
+      "payload": {
+        "action": "toggle_pause",
+        "paused": null
+      }
     }
   ],
   "max_filter_text_chars": 1024,

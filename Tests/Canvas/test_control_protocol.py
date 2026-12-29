@@ -723,6 +723,7 @@ def test_child_sends_relay_events_through_the_control_client() -> None:
             await client.send_relay_event(
                 "relay.run.status", {"session_id": "session-a", "status": "completed"}
             )
+            await client.send_relay_event("console.changed", {"sequence": 1})
             expected = [
                 ("relay.approval.raised", dict(RELAY_APPROVAL_RAISED_PAYLOAD)),
                 (
@@ -730,13 +731,28 @@ def test_child_sends_relay_events_through_the_control_client() -> None:
                     {"round_id": "round-a", "resolution": "approved"},
                 ),
                 ("relay.run.status", {"session_id": "session-a", "status": "completed"}),
+                ("console.changed", {"sequence": 1}),
             ]
             for message_type, payload in expected:
                 event = await broker.next_event("child-a", timeout=1)
                 assert event.message_type == message_type
                 assert event.payload == payload
             # Only the relay kinds ride this path; canvas.events stays on
-            # send_event, and anything else is refused before the wire.
+            # send_event, logs.changed stays on send_logs_changed_event, and
+            # anything else is refused before the wire.
+            with pytest.raises(
+                ControlProtocolError, match="unsupported_relay_type"
+            ):
+                await client.send_relay_event(
+                    "logs.changed",
+                    {
+                        "revision": 1,
+                        "total_buffered": 1,
+                        "error_count": 0,
+                        "paused": False,
+                        "pending_while_paused": 0,
+                    },
+                )
             with pytest.raises(
                 ControlProtocolError, match="unsupported_relay_type"
             ):

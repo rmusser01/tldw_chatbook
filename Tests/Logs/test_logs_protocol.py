@@ -630,15 +630,238 @@ def test_logs_protocol_round_trips_over_control_broker_and_coalesces_overflow() 
                 await broker.next_event("logs-host-1", timeout=2.0),
                 await broker.next_event("logs-host-1", timeout=2.0),
             ]
-            assert drained[0].message_type == "logs.changed"
-            assert LogsChangedEvent.from_control_message(drained[0]).total_buffered == 13
-            assert [m.message_type for m in drained[1:]] == [
+            # Causal FIFO: canvas.events queued before logs.changed drain first.
+            assert [m.message_type for m in drained[:2]] == [
                 "canvas.events",
                 "canvas.events",
             ]
-            assert [m.payload["event_id"] for m in drained[1:]] == ["c1", "c2"]
+            assert [m.payload["event_id"] for m in drained[:2]] == ["c1", "c2"]
+            assert drained[2].message_type == "logs.changed"
+            assert LogsChangedEvent.from_control_message(drained[2]).total_buffered == 13
         finally:
             await client.aclose()
             await broker.aclose()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.loopback_network
+def test_continuous_logs_changed_never_starves_relay_or_console_events() -> None:
+    """FIFO-anchored coalescing prevents active logging from starving relay/console events."""
+
+    async def scenario() -> None:
+        service = LogsViewService(
+            read_setting=lambda _s, _k, default=None: default,
+            save_settings=lambda _u: None,
+        )
+        handler = LogsProtocolHandler(service)
+        broker = CanvasControlBroker(runtime_snapshot_id="b" * 64)
+        await broker.start()
+        launch = broker.issue_child("logs-host-fifo")
+        client = CanvasControlClient(
+            launch.environment,
+            runtime_snapshot_id="b" * 64,
+            handler=handler.handle_message_async,
+        )
+        try:
+            await client.start()
+            await client.send_relay_event(
+                "relay.approval.cleared",
+                {"round_id": "round-logs-non-starve", "resolution": "approved"},
+            )
+            await client.send_relay_event("console.changed", {"sequence": 1})
+            for idx in range(5):
+                spam_evt = handler.ingest_record(
+                    "INFO",
+                    "tldw.spam",
+                    f"2026-12-23 09:07:0{idx} - tldw.spam - INFO - burst {idx}",
+                )
+                assert spam_evt is not None
+                await client.send_logs_changed_event(spam_evt.to_payload())
+            await broker.request(
+                "logs-host-fifo", "logs.snapshot.request", {}, timeout=5.0
+            )
+            first = await broker.next_event("logs-host-fifo", timeout=2.0)
+            # Even if more logs arrive before the next poll, console.changed still drains next.
+            more_evt = handler.ingest_record(
+                "INFO", "tldw.spam", "2026-12-23 09:07:09 - tldw.spam - INFO - more"
+            )
+            assert more_evt is not None
+            await client.send_logs_changed_event(more_evt.to_payload())
+            await broker.request(
+                "logs-host-fifo", "logs.snapshot.request", {}, timeout=5.0
+            )
+            second = await broker.next_event("logs-host-fifo", timeout=2.0)
+            third = await broker.next_event("logs-host-fifo", timeout=2.0)
+            assert first.message_type == "relay.approval.cleared"
+            assert second.message_type == "console.changed"
+            assert third.message_type == "logs.changed"
+            assert LogsChangedEvent.from_control_message(third).total_buffered == 6
+        finally:
+            await client.aclose()
+            await broker.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.unit
+def test_pause_freezes_rendered_lines_until_resumed() -> None:
+    """Pause freezes rendered lines while live buffer/pending counts keep advancing."""
+    service = LogsViewService(max_records=100, max_rendered_lines=2)
+    service.set_level_chip("all")
+    for idx in range(4):
+        service.append_record("INFO", "app", f"line {idx}")
+    handler = LogsProtocolHandler(service)
+
+    paused_resp = handler.handle_command(
+        LogsCommandRequest(action="set_paused", paused=True)
+    )
+    assert paused_resp.snapshot is not None
+    assert [row.message for row in paused_resp.snapshot.rendered] == ["line 2", "line 3"]
+
+    handler.ingest_record("ERROR", "app", "paused line")
+    frozen_snap = handler.handle_snapshot(LogsSnapshotRequest(reseed=False))
+    assert frozen_snap.paused is True
+    assert frozen_snap.pending_while_paused == 1
+    assert frozen_snap.total_buffered == 5
+    assert frozen_snap.error_count == 1
+    assert [row.message for row in frozen_snap.rendered] == ["line 2", "line 3"]
+    assert "paused line" not in [row.message for row in frozen_snap.rendered]
+    assert "— paused, 1 new" in frozen_snap.status_line
+
+    # Copy visible while paused copies only from the frozen horizon.
+    copy_resp = handler.handle_command(LogsCommandRequest(action="copy_visible"))
+    assert copy_resp.copy is not None
+    assert "paused line" not in copy_resp.copy.text
+
+    resumed_resp = handler.handle_command(
+        LogsCommandRequest(action="set_paused", paused=False)
+    )
+    assert resumed_resp.snapshot is not None
+    assert resumed_resp.snapshot.paused is False
+    assert resumed_resp.snapshot.pending_while_paused == 0
+    assert [row.message for row in resumed_resp.snapshot.rendered] == [
+        "line 3",
+        "paused line",
+    ]
+
+
+@pytest.mark.unit
+def test_concurrent_async_reseed_and_revert_level_serialize_cleanly() -> None:
+    """Overlapping async reseed and revert-in-flight level writes must not race."""
+    import time
+
+    raw = tuple(("INFO", "app", f"rec {i}") for i in range(12))
+    saved_history: list[dict[str, str]] = []
+
+    def slow_save(updates: dict) -> None:
+        snap = dict(updates["logs"])
+        if snap.get("last_level_chip") == "error":
+            time.sleep(0.05)
+        saved_history.append(snap)
+
+    service = LogsViewService(
+        read_buffer_snapshot=lambda: (len(raw), raw),
+        read_all_lines=lambda: tuple(m for _, _, m in raw),
+        read_setting=lambda _s, k, d=None: {"last_level_chip": "info", "last_filter": ""}.get(k, d),
+        save_settings=slow_save,
+        mount_seed_records=3,
+        backfill_chunk_records=2,
+    )
+    handler = LogsProtocolHandler(service)
+
+    async def scenario() -> None:
+        # Overlapping reseed=True calls must never duplicate backfilled records.
+        snap1, snap2 = await asyncio.gather(
+            handler.handle_snapshot_async(LogsSnapshotRequest(reseed=True)),
+            handler.handle_snapshot_async(LogsSnapshotRequest(reseed=True)),
+        )
+        assert snap1.total_buffered == 12
+        assert snap2.total_buffered == 12
+        assert len(service.records) == 12
+
+        # Concurrent set_level("error") followed by revert set_level("info")
+        # must serialize so disk ends on "info" (TASK-21235).
+        r1, r2 = await asyncio.gather(
+            handler.handle_command_async(
+                LogsCommandRequest(action="set_level", level_chip="error", persist=True)
+            ),
+            handler.handle_command_async(
+                LogsCommandRequest(action="set_level", level_chip="info", persist=True)
+            ),
+        )
+        assert r1.persisted is True
+        assert r2.persisted is True
+        assert saved_history[-1]["last_level_chip"] == "info"
+        assert service.persisted_filter_state == {
+            "last_filter": "",
+            "last_level_chip": "info",
+        }
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.unit
+def test_oversized_saved_filter_and_rendered_lines_and_multiline_copy_stay_valid() -> None:
+    """Saved >1024-char filters sanitize cleanly, snapshots stay within frame cap, multiline copy counts stay honest."""
+    bad_filter = "x" * (MAX_LOGS_FILTER_TEXT_CHARS + 50) + "\x00tail"
+    raw = (("ERROR", "app.dump", "E" * 20_000),)
+    service = LogsViewService(
+        read_buffer_snapshot=lambda: (1, raw),
+        read_all_lines=lambda: (
+            "entry 1 line a\nentry 1 line b\nentry 1 line c",
+            "entry 2 line a\nentry 2 line b",
+        ),
+        read_setting=lambda _s, k, d=None: {"last_level_chip": "all", "last_filter": bad_filter}.get(k, d),
+        save_settings=lambda _u: None,
+    )
+    with pytest.raises(ValueError):
+        LogsProtocolHandler(service, max_copy_bytes=0)
+
+    handler = LogsProtocolHandler(service, max_copy_bytes=40)
+    snap = handler.handle_snapshot(LogsSnapshotRequest(reseed=True))
+    assert len(snap.filter_text) == MAX_LOGS_FILTER_TEXT_CHARS
+    assert "\x00" not in snap.filter_text
+
+    # Oversized single log line is clamped safely within frame ceiling.
+    handler.handle_command(LogsCommandRequest(action="set_filter", filter_text=""))
+    snap_all = handler.handle_snapshot(LogsSnapshotRequest(reseed=False))
+    assert len(snap_all.rendered) == 1
+    assert len(snap_all.rendered[0].message.encode("utf-8")) <= 8 * 1024
+    encode_control_frame(snap_all.to_control_message("big-1"))
+
+    # Multiline copy_all counts entries accurately (never kept > total).
+    copy_resp = handler.handle_command(LogsCommandRequest(action="copy_all"))
+    assert copy_resp.copy is not None
+    assert copy_resp.copy.count == 1
+    assert "1 of 2 log entries" in copy_resp.copy.notice
+
+    # Explicit null optional fields and impossible snapshot counts are rejected.
+    with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
+        LogsCommandRequest.from_payload({"action": "toggle_pause", "paused": None})
+    with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
+        LogsCommandResponse.from_payload(
+            {"action": "toggle_pause", "accepted": True, "revision": 1, "reason": None}
+        )
+    with pytest.raises(ControlProtocolError, match="^invalid_payload_field$"):
+        LogsSnapshotResponse(
+            schema_version=LOGS_PROTOCOL_SCHEMA_VERSION,
+            revision=1,
+            seeded_through=1,
+            is_empty=False,
+            rendered=(),
+            rendered_count=0,
+            visible_total=5,
+            total_buffered=2,
+            max_records=100,
+            level_chip="all",
+            filter_text="",
+            chip_counts={"all": 2, "info": 2, "warning": 0, "error": 0},
+            paused=False,
+            pending_while_paused=0,
+            status_line="Showing 0 of 2 lines",
+            error_count=0,
+            header_status="ready",
+            header_label="Listening",
+            error_row_indices=(),
+        )
