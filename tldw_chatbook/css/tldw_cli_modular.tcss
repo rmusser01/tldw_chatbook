@@ -14338,7 +14338,7 @@ SplashScreen, .splash-screen {
 
 #splash-display, .splash-display {
     width: $ds-width-full;
-    height: $ds-height-full;
+    height: $ds-height-fill;
     content-align: center middle;
     text-align: center;
     align: center middle;
@@ -14362,19 +14362,18 @@ SplashScreen, .splash-screen {
     text-style: dim;
 }
 
-#splash-progress-bar, .splash-progress-bar {
-    width: $ds-percent-80;
-    max-width: $ds-splash-progress-cap;
+#splash-progress, .splash-progress {
+    width: $ds-width-full;
     height: $ds-size-1;
     margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-0;
     align: center middle;
 }
 
-#splash-progress-bar Bar {
+#splash-progress Bar {
     color: $success;
 }
 
-#splash-progress-bar PercentageStatus {
+#splash-progress PercentageStatus {
     text-style: dim;
 }
 

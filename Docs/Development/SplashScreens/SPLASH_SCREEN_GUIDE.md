@@ -293,8 +293,8 @@ SplashScreen, .splash-screen {
 }
 
 /* Progress elements */
-#splash-progress-bar {
-    width: 60;
+#splash-progress {
+    width: 100%;
     align: center middle;
 }
 ```
@@ -372,17 +372,19 @@ def compose(self) -> ComposeResult:
 
 ### 2. Progress Updates
 
-During initialization, update the splash screen:
+Report only work that finishes while the splash is on screen. `on_mount` is
+synchronous, so only its last call is ever drawn; `_post_mount_setup` runs after
+the splash has closed, so it reports nothing. `app.py` therefore makes two calls:
 
 ```python
 def on_mount(self) -> None:
     if self.splash_screen_active and self._splash_screen_widget:
-        self._splash_screen_widget.update_progress(0.3, "Loading configuration...")
-        
-    # Do initialization work...
-    
+        self._splash_screen_widget.update_progress(0.5, "Loading user interface...")
+
+# Posted by the initial-screen pre-import thread when the module has loaded:
+def _complete_splash_progress(self) -> None:
     if self.splash_screen_active and self._splash_screen_widget:
-        self._splash_screen_widget.update_progress(0.7, "Connecting to services...")
+        self._splash_screen_widget.update_progress(1.0, "User interface loaded")
 ```
 
 ### 3. Splash Close Event

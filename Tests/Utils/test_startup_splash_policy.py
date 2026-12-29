@@ -113,7 +113,7 @@ def test_a_joke_card_still_plays_when_chosen_by_name() -> None:
 
 
 class _SplashHost(ConsolidatedCSSApp):
-    """The app's real stylesheet: #splash-display takes the full height there,
+    """The app's real stylesheet: #splash-display took the full height there,
     which pushed an in-flow hint off screen on the first build."""
 
     CSS_PATH = str(REPO_ROOT / "tldw_chatbook/css/tldw_cli_modular.tcss")
@@ -143,6 +143,45 @@ async def test_the_splash_draws_a_skip_hint_whenever_skip_works(skip: bool) -> N
             assert region.bottom <= pilot.app.size.height, "hint is off screen"
         else:
             assert hints == []
+
+
+@pytest.mark.parametrize("size", [(100, 30), (60, 16)])
+@pytest.mark.asyncio
+async def test_the_progress_bar_and_its_text_are_drawn(size: tuple[int, int]) -> None:
+    """They were laid out, but under the skip hint and below the screen."""
+    splash = SplashScreen(
+        card_name="default", duration=30, skip_on_keypress=True, show_progress=True
+    )
+    async with _SplashHost(splash).run_test(size=size) as pilot:
+        await pilot.pause()
+        splash.update_progress(0.5, "Loading user interface...")
+        await pilot.pause()
+        rows = [
+            "".join(segment.text for segment in strip)
+            for strip in pilot.app.screen._compositor.render_strips()
+        ]
+        (bar_row,) = [y for y, row in enumerate(rows) if "%" in row]
+        assert "Loading user interface..." in rows[bar_row + 1]
+        assert "Press any key to skip" in rows[-1]
+        bar = rows[bar_row]
+        margins = len(bar) - len(bar.lstrip()), len(bar) - len(bar.rstrip())
+        assert abs(margins[0] - margins[1]) <= 3, "the bar is not centred"
+
+
+@pytest.mark.parametrize("extras", [True, False])
+@pytest.mark.asyncio
+async def test_an_effect_is_as_tall_as_the_rows_it_is_drawn_in(extras: bool) -> None:
+    """Effects ask for their size before layout; a taller one loses its foot."""
+    splash = SplashScreen(
+        card_name="digital_rain",
+        duration=30,
+        skip_on_keypress=extras,
+        show_progress=extras,
+    )
+    async with _SplashHost(splash).run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        display = splash.query_one("#splash-display")
+        assert splash.effect_handler.height == display.size.height
 
 
 # -- AC#16: reduce motion from the environment ---------------------------------

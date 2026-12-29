@@ -1797,6 +1797,11 @@ fix the setting was inert: the splash was never focused, so it never saw a key.
 While the skip is on, the splash says so: a dim **Press any key to skip** line
 sits at its bottom edge.
 
+With **Show progress** on, the bar starts at 50% (the app itself is up) and
+goes to 100% when the first screen's code has loaded. If the splash ends or is
+skipped before that, if the code cannot be loaded, or if loading it early is
+switched off (`TLDW_SCREEN_PREIMPORT=0`), the bar never fills.
+
 A profile's very first launch plays no splash at all, so setup opens straight
 away; the splash starts with the next launch. Random picks never include the
 joke and persona cards (the "JULES" intro and character select, the arcade

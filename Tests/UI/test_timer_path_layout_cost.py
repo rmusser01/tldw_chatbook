@@ -309,8 +309,9 @@ async def test_splash_display_geometry_is_content_independent() -> None:
     """``#splash-display`` cannot be sized by its content, so skipping the
     layout pass cannot change where anything lands.
 
-    Both sheets that select it pin ``width: 100%; height: 100%``
-    (``features/_splash.tcss``, ``components/_settings_splash_theme.tcss``),
+    Both sheets that select it size it from its container: ``height: 1fr``
+    in ``features/_splash.tcss``, ``height: 100%`` in
+    ``components/_settings_splash_theme.tcss``,
     and the progress bar and progress label share the splash's vertical
     budget -- so they are carried as witnesses too.
     """
