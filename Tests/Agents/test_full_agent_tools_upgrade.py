@@ -2131,8 +2131,12 @@ async def test_a_remaining_workflow_phase_waits_for_the_check_then_proceeds(
 
     reached: list[bool] = []
 
+    stub_app = SimpleNamespace(console_runtime=runtime)
+    runtime._app = stub_app
+
     class _Controller:
-        app = object()
+        app = stub_app
+        _hooks_v2_runtime = runtime
 
         @property
         def _agent_bridge(self):
@@ -2163,10 +2167,12 @@ async def test_a_remaining_workflow_phase_the_check_outlasts_is_refused_by_name(
     _short_hold(monkeypatch)
     monkeypatch.setattr(runs, "native_workflow_qualified", lambda: True)
     runtime = _scope_runtime(_boot_gate("in_flight"))
+    app = SimpleNamespace(console_runtime=runtime)
+    runtime._app = app
     monkeypatch.setattr(runs, "read_console_runtime", lambda _app: runtime)
     with pytest.raises(AutomaticWorkRefused) as refused:
         await runs._accept_remaining_workflow_phase(
-            SimpleNamespace(app=object()),
+            SimpleNamespace(app=app, _hooks_v2_runtime=runtime),
             _workflow_decision(),
             command_id="c",
             session_id="s",
@@ -2231,14 +2237,17 @@ def _chat_start_rig(monkeypatch, runtime):
 
     runtime.wait_for_turn = wait_for_turn
     ledger = _SpyLedger()
+    app = SimpleNamespace(console_runtime=runtime)
+    runtime._app = app
     controller = SimpleNamespace(
         _agent_wake_turn_sessions=set(),
         _hooks_v2_runtime=runtime,
-        app=SimpleNamespace(console_runtime=runtime),
+        app=app,
         store=SimpleNamespace(preparation_for_session=lambda _s: None),
         _abandon_preparation=lambda _p: None,
         run_state_for=lambda _s: None,
     )
+    runtime._chat_controller = controller
     request = SimpleNamespace(
         session_id="s",
         conversation_id="c",

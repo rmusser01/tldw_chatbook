@@ -3572,7 +3572,7 @@ class ConsoleChatController:
             from .console_received_dispatch import resolve_received_provider
 
             return await asyncio.wait_for(
-                resolve_received_provider(self, selection),
+                resolve_received_provider(self, selection, app=self.app),
                 timeout=self.PROVIDER_VALIDATION_TIMEOUT_SECONDS,
             )
         except TimeoutError as exc:
@@ -21231,9 +21231,8 @@ class ConsoleChatController:
             store=store,
             prompt_scope_service=prompt_scope_service,
             persistence=persistence,
-            preparation_owner=self,
+            preparation_owner=self, app=self.app,
             settings_durability_owner=settings_durability_owner,
-            app=self.app,
         )
 
     async def capture_turn_configuration_snapshot(
@@ -21418,7 +21417,7 @@ class ConsoleChatController:
             try:
                 from .console_received_dispatch import capture_received_library_policy
 
-                policy = await capture_received_library_policy(self, coordinator, session_id)
+                policy = await capture_received_library_policy(self, coordinator, session_id, app=self.app)
             except Exception:  # noqa: BLE001 - authority always fails closed
                 policy = ConsoleLibraryPolicySnapshot(
                     auto_retrieve=ConsoleAutoRetrieve.NEVER,
@@ -24199,9 +24198,7 @@ class ConsoleChatController:
     async def _preflight_tool_surface(self, resolution, **kwargs):
         from .console_tool_surface_preview import owned_preflight_tool_surface
 
-        return await owned_preflight_tool_surface(
-            self, resolution, app=self.app, **kwargs
-        )
+        return await owned_preflight_tool_surface(self, resolution, app=self.app, **kwargs)
 
     def _assess_request_capacity_only(
         self,

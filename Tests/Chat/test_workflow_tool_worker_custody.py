@@ -83,9 +83,14 @@ def _coordinator(runs):
     from tldw_chatbook.Chat.console_workflow_runs import ConsoleWorkflowCoordinator
 
     coordinator = object.__new__(ConsoleWorkflowCoordinator)
-    runtime = SimpleNamespace(_workflow_waves=(), _workflow_coordinator=coordinator)
+    app = SimpleNamespace()
+    runtime = SimpleNamespace(
+        _app=app, _workflow_waves=(), _workflow_coordinator=coordinator
+    )
+    app.console_runtime = runtime
     coordinator.runtime = runtime
-    coordinator.controller = SimpleNamespace(app=SimpleNamespace(console_runtime=runtime))
+    coordinator._initial_app = app
+    coordinator.controller = SimpleNamespace(app=app, _hooks_v2_runtime=runtime)
     coordinator._subscribers, coordinator._commands = [], {}
     coordinator._metadata_cells, coordinator._pending_planning = {}, set()
     coordinator._runs = {f"w{index}": run for index, run in enumerate(runs)}

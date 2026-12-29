@@ -186,3 +186,139 @@ async def test_held_turn_ignores_controller_app_when_runtime_app_is_unchanged(
         ), rows
     finally:
         bind_app(h.controller, runtime_app)
+
+
+async def test_preparation_custody_refuses_mid_operation_app_config_swap(
+    custody_host, monkeypatch
+):
+    """TASK-36947.4.2 AC #2: replacing runtime._app.app_config mid-preparation refuses."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat.console_received_dispatch import preparation_native_runner
+
+    h = custody_host
+    runtime_app = h.runtime._app
+    sentinel_config = SimpleNamespace(marker="original")
+    monkeypatch.setattr(runtime_app, "app_config", sentinel_config, raising=False)
+
+    runner = preparation_native_runner(h.controller, h.session.id)
+
+    def swap_app_config_mid_read():
+        monkeypatch.setattr(
+            runtime_app, "app_config", SimpleNamespace(marker="replaced"), raising=False
+        )
+        return "should_be_refused"
+
+    with pytest.raises(RecoveryRequired, match="console_snapshot_owner_changed"):
+        await runner(swap_app_config_mid_read)
+
+
+async def test_workflow_custody_refuses_app_detachment_and_replacement(monkeypatch):
+    """Workflow custody refuses runtime._app=None, replacement app, and app.console_runtime=None."""
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+    from tldw_chatbook.Agents.workflow_task_scope import (
+        require_workflow_runtime,
+        require_workflow_runtime_for_controller,
+    )
+    from tldw_chatbook.Chat.console_workflow_runs import _attached_workflow_runtime
+
+    app = SimpleNamespace()
+    bridge = SimpleNamespace()
+    runtime = SimpleNamespace(_app=app, agent_bridge=bridge)
+    controller = SimpleNamespace(_hooks_v2_runtime=runtime, _agent_bridge=bridge)
+    runtime.chat_controller = controller
+    app.console_runtime = runtime
+    phase = SimpleNamespace(_controller=controller, _initial_app=app)
+
+    assert require_workflow_runtime(phase) is runtime
+    assert _attached_workflow_runtime(controller, expected_app=app) is runtime
+
+    # 1. Clearing app.console_runtime must be refused (even though attached is None).
+    monkeypatch.setattr(app, "console_runtime", None)
+    with pytest.raises(AutomaticWorkRefused):
+        require_workflow_runtime_for_controller(controller)
+    assert _attached_workflow_runtime(controller, expected_app=app) is None
+    monkeypatch.setattr(app, "console_runtime", runtime)
+
+    # 2. Replacing runtime._app with another app pointing back to runtime must be refused.
+    replacement_app = SimpleNamespace(console_runtime=runtime)
+    monkeypatch.setattr(runtime, "_app", replacement_app)
+    with pytest.raises(AutomaticWorkRefused):
+        require_workflow_runtime(phase)
+    assert _attached_workflow_runtime(controller, expected_app=app) is None
+
+    # 3. Clearing runtime._app to None mid-workflow must be refused.
+    monkeypatch.setattr(runtime, "_app", None)
+    with pytest.raises(AutomaticWorkRefused):
+        require_workflow_runtime(phase)
+    assert _attached_workflow_runtime(controller, expected_app=app) is None
+
+
+async def test_original_mcp_capture_matches_refuses_runtime_detachment_and_replacement(
+    monkeypatch,
+):
+    """original_mcp_capture_matches refuses detached or replaced runtime over the same _app."""
+    from tldw_chatbook.Chat import console_configuration_preparation as prep
+
+    app = SimpleNamespace()
+    runtime_1 = SimpleNamespace(_app=app)
+    runtime_2 = SimpleNamespace(_app=app)
+    session = SimpleNamespace(
+        id="s1",
+        workspace_id=None,
+        persisted_conversation_id=None,
+        ephemeral=False,
+        incarnation_id="inc-1",
+        conversation_binding_revision=0,
+        project_instruction_state=None,
+        assistant_kind="default",
+        assistant_id=None,
+        identity_revision=0,
+        settings_revision=0,
+        context_policy_revision=0,
+        generation_settings_revision=0,
+        settings=None,
+        prompt_mixin_preferences=SimpleNamespace(preferences=None),
+    )
+    store = SimpleNamespace(sessions=lambda: (session,))
+    controller = SimpleNamespace(
+        _hooks_v2_runtime=runtime_1,
+        store=store,
+        _scratch_spaces=None,
+        _provider_config=None,
+    )
+    configuration = SimpleNamespace(
+        mcp_capture_pending=True,
+        change_review_capture_pending=False,
+        skill_capture_pending=False,
+        mcp_definition_maximum={},
+        mcp_definition_sources=(),
+        tool_policy_profile_id="default",
+        persona_policy_rules=(),
+        mcp_definition_complete=False,
+        workspace_roots=(),
+        change_review_root_aliases=(),
+        change_review_skipped_roots=(),
+    )
+
+    prep.remember_pending_mcp_capture(controller, session, configuration)
+    assert prep.original_mcp_capture_matches(
+        controller, session, configuration, pending=True, require_complete=False
+    )
+
+    # Detaching controller._hooks_v2_runtime must fail verification.
+    monkeypatch.setattr(controller, "_hooks_v2_runtime", None)
+    assert not prep.original_mcp_capture_matches(
+        controller, session, configuration, pending=True, require_complete=False
+    )
+
+    # Replacing runtime_1 with runtime_2 over the SAME app must fail verification.
+    monkeypatch.setattr(controller, "_hooks_v2_runtime", runtime_2)
+    assert not prep.original_mcp_capture_matches(
+        controller, session, configuration, pending=True, require_complete=False
+    )
+
+    # Restoring runtime_1 restores match.
+    monkeypatch.setattr(controller, "_hooks_v2_runtime", runtime_1)
+    assert prep.original_mcp_capture_matches(
+        controller, session, configuration, pending=True, require_complete=False
+    )

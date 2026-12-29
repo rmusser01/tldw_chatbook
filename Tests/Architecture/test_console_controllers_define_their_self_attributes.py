@@ -570,6 +570,8 @@ def test_controller_app_scan_leaves_other_receivers(source: str) -> None:
 # --- TASK-36947.4.2: Console custody takes the app from the runtime ---
 
 _CUSTODY_MODULES = (
+    "tldw_chatbook/Agents/hooks_v2/native_commands.py",
+    "tldw_chatbook/Agents/legacy_hook_ownership.py",
     "tldw_chatbook/Agents/native_source_storage.py",
     "tldw_chatbook/Agents/ordinary_tree.py",
     "tldw_chatbook/Agents/workflow_phase.py",
@@ -578,13 +580,18 @@ _CUSTODY_MODULES = (
     "tldw_chatbook/Chat/console_chat_start.py",
     "tldw_chatbook/Chat/console_configuration_preparation.py",
     "tldw_chatbook/Chat/console_hook_preparation.py",
+    "tldw_chatbook/Chat/console_ordinary_tree.py",
     "tldw_chatbook/Chat/console_plugin_hook_preparation.py",
     "tldw_chatbook/Chat/console_plugin_tests.py",
+    "tldw_chatbook/Chat/console_preparation_reads.py",
+    "tldw_chatbook/Chat/console_project_index_preparation.py",
     "tldw_chatbook/Chat/console_prompt_mixin_service.py",
+    "tldw_chatbook/Chat/console_raw_cli_custody.py",
     "tldw_chatbook/Chat/console_received_dispatch.py",
     "tldw_chatbook/Chat/console_reference_preparation.py",
     "tldw_chatbook/Chat/console_run_start_tools.py",
     "tldw_chatbook/Chat/console_runtime.py",
+    "tldw_chatbook/Chat/console_ssh_custody.py",
     "tldw_chatbook/Chat/console_tool_surface_preview.py",
     "tldw_chatbook/Chat/console_workflow_preparation.py",
     "tldw_chatbook/Chat/console_workflow_runs.py",
