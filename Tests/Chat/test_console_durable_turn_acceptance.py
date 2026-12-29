@@ -84,6 +84,10 @@ def owned_acceptance_databases(request, monkeypatch, owned_console_databases):
     yield owned_console_databases
 
 
+#: Only ends a hung turn; one second also ended healthy ones on a busy machine.
+_TURN_WAIT_SECONDS = 30
+
+
 class _AcceptedCancellationGateway:
     """Hold after durable acceptance and dispatch ownership are observable."""
 
@@ -768,12 +772,17 @@ async def test_explicit_accepted_cancellation_settles_stopped_without_receipt(
     )
     owned_acceptance_databases(db, controller)
     task = asyncio.create_task(controller.submit_draft("accepted turn"))
-    await asyncio.wait_for(gateway.started.wait(), timeout=1)
+    await asyncio.wait_for(gateway.started.wait(), timeout=_TURN_WAIT_SECONDS)
     assistant_id = controller._active_assistant_message_ids[session.id]
     before = db.get_message_by_id(assistant_id)
     assert before is not None
     assert before["assistant_generation_state"] == "dispatch_started"
-    assert MessageMetadata.from_json(before["metadata_json"]) is None
+    # Accepting a turn marks its reply with the mix-in attempt, and nothing else.
+    accepted_metadata = MessageMetadata.from_json(before["metadata_json"])
+    assert accepted_metadata is not None and accepted_metadata.mixin_attempt_id
+    assert MessageMetadata() == dataclass_replace(
+        accepted_metadata, mixin_attempt_id=None, mixin_snapshot_schema_version=None
+    )
 
     if cancellation == "user_stop":
         assert controller.stop_active_run(record_user_stop=False) is True
@@ -781,14 +790,13 @@ async def test_explicit_accepted_cancellation_settles_stopped_without_receipt(
         close_controller_session(controller, session.id)
     else:
         await controller.shutdown()
-    result = await asyncio.wait_for(task, timeout=1)
+    result = await asyncio.wait_for(task, timeout=_TURN_WAIT_SECONDS)
 
     stored = db.get_message_by_id(assistant_id)
     assert result.accepted is True
     assert stored is not None
     assert stored["assistant_generation_state"] == "stopped"
-    metadata = MessageMetadata.from_json(stored["metadata_json"])
-    assert metadata is None or metadata.terminal_receipt_id == ""
+    assert MessageMetadata.from_json(stored["metadata_json"]) == accepted_metadata
     assert ConversationLocalMarksService(db).list_console_unseen_marks() == ()
 
 
@@ -814,11 +822,11 @@ async def test_reasonless_accepted_cancellation_settles_failed_with_receipt(
     )
     owned_acceptance_databases(db, controller)
     task = asyncio.create_task(controller.submit_draft("accepted turn"))
-    await asyncio.wait_for(gateway.started.wait(), timeout=1)
+    await asyncio.wait_for(gateway.started.wait(), timeout=_TURN_WAIT_SECONDS)
     assistant_id = controller._active_assistant_message_ids[session.id]
 
     task.cancel()
-    result = await asyncio.wait_for(task, timeout=1)
+    result = await asyncio.wait_for(task, timeout=_TURN_WAIT_SECONDS)
 
     stored = db.get_message_by_id(assistant_id)
     assert result.accepted is True

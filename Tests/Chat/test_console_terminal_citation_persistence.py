@@ -17,6 +17,7 @@ from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.citation_provenance_runtime import (
     CitationProvenanceRuntimePolicy,
 )
+from tldw_chatbook.Chat.citation_repair import CitationRepairContract
 from tldw_chatbook.Chat.citation_source_locators import CanonicalSourceKind
 from tldw_chatbook.Chat.citation_trace_builder import (
     CitationTraceBuilder,
@@ -30,6 +31,7 @@ from tldw_chatbook.Chat.citation_trace_identity import (
 )
 from tldw_chatbook.Chat.citation_trace_models import (
     ANSWER_ATTEMPT_BODY_UTF8_BYTES_MAX,
+    MarkerNamespace,
     PolicyCapability,
     RetrievalScoreKind,
     RetrievalScoreScale,
@@ -48,6 +50,8 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleCitationNoticeCode,
     ConsoleCitationPhase,
     ConsoleCitationPresentation,
+    ConsoleDispatchRecoveryKind,
+    ConsoleDispatchRecoveryState,
     ConsoleMessageRole,
     MessageAttachment,
 )
@@ -57,6 +61,7 @@ from tldw_chatbook.Chat.console_chat_store import (
     ConsoleChatStore,
     ConsoleDispatchSettlementError,
 )
+from tldw_chatbook.Chat.console_trace_provenance import ConsoleRequestRoute
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from Tests.console_provider_doubles import provider_resolution
 from Tests.Chat.console_controller_factory import bind_runtime_app
@@ -2454,10 +2459,13 @@ def test_one_terminal_write_ready_finalizer_fails_closed_to_ordinary_message() -
 # TASK-22617: does a settlement failure lose the citation trace?
 #
 # `resume_durable_postcommit`'s `except BaseException:` arm publishes a
-# recovery owner with `terminal_citation_finalizer=None` hard-coded, while the
-# enclosing continuation's finalizer IS in scope. Two readings were filed: the
-# same data-loss class as TASK-22302, or a deliberate guard against attributing
-# content whose delivery is unknown.
+# recovery owner without a finalizer, while the enclosing continuation's
+# finalizer IS in scope. It does so in two places: a turn that still has its
+# native owner goes through `publish_failed_turn_recovery_owner`, which is what
+# these tests run; one without it (an agent-started chat, or a later attempt)
+# has a publish of its own. Two readings were filed: the same data-loss class
+# as TASK-22302, or a deliberate guard against attributing content whose
+# delivery is unknown.
 #
 # These tests establish the answer empirically, one per ordering of failure vs
 # finalizer arming. The verdict is NOT data loss, and the mechanism is
@@ -2466,10 +2474,10 @@ def test_one_terminal_write_ready_finalizer_fails_closed_to_ordinary_message() -
 #   - `durable_owner_publication` -- the effect that ARMS the finalizer -- also
 #     registers the session's dispatch recovery (`publish_durable_turn_owners`
 #     -> `publish_durable_dispatch_checkpoint` -> `_dispatch_recoveries_by_
-#     session[...] = recovery`). The failure arm only publishes a recovery
-#     owner when no recovery exists, so the None publish is UNREACHABLE once a
-#     finalizer is armed. Instrumented: across both orderings it fired exactly
-#     once, in the pre-arming test.
+#     session[...] = recovery`). The helper publishes nothing when that
+#     recovery already names this reply, so the None publish is UNREACHABLE
+#     once a finalizer is armed. Instrumented: across both orderings it fired
+#     exactly once, in the pre-arming test.
 #   - In the one reachable ordering (failure BEFORE owner publication) nothing
 #     was ever armed, the continuation survives the failure, and the resume's
 #     owner-publication effect forwards `continuation.terminal_citation_
@@ -2560,6 +2568,121 @@ async def test_settlement_failure_before_arming_still_persists_the_trace(
     )
 
 
+def _fail_first_identity_publication(stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the first save's identity step, before anything owns the reply."""
+
+    original = stack.store.publish_durable_turn_identity
+    calls = 0
+
+    def fail_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("injected identity publication")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(stack.store, "publish_durable_turn_identity", fail_once)
+
+
+@pytest.mark.asyncio
+async def test_settlement_failure_before_arming_keeps_the_citation_repair(
+    real_citation_stack_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retry response may still replace the reply's body with the repaired one.
+
+    The failure arm creates the live reply here, not owner publication, and a
+    reply created without the deferral refuses `replace_deferred_terminal_body`:
+    the repair was paid for and thrown away, and the reply said "unavailable".
+    """
+
+    routes: list[ConsoleRequestRoute] = []
+
+    class _RepairingGateway(_RealDirectGateway):
+        async def stream_chat(self, _resolution, _messages, *, route, **_kwargs):
+            routes.append(route)
+            repair = route is ConsoleRequestRoute.CITATION_REPAIR
+            yield "A claim [S1]" if repair else "A claim [S9]"
+
+    evidence = f"[S1] MEDIA — {_TITLE_SENTINEL}\n{_SNAPSHOT_SENTINEL}"
+
+    async def capture(_draft: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            context=evidence,
+            citation_builder=None,
+            prompt_evidence_set_id=None,
+            citation_repair_contract=CitationRepairContract(
+                schema_version=1,
+                marker_namespace=MarkerNamespace.CHATBOOK_S_V1,
+                allowed_ordinals=(1,),
+                evidence_context=evidence,
+            ),
+        )
+
+    stack = real_citation_stack_factory("settle-repair")
+    controller = ConsoleChatController(
+        store=stack.store,
+        provider_gateway=_RepairingGateway(()),
+        rag_capture_provider=capture,
+        agent_runtime_enabled=False,
+    )
+    _fail_first_identity_publication(stack, monkeypatch)
+    publish_calls = _spy_recovery_publish(stack, monkeypatch)
+    first = await controller.submit_draft("question")
+    assert first.accepted is True, "harness precondition: the turn was accepted"
+    assert publish_calls == [False], (
+        "harness precondition: the failure arm created the live reply"
+    )
+
+    resumed = await controller.retry_dispatch_recovery(stack.store.active_session_id)
+
+    assert resumed.accepted is True, resumed.visible_copy
+    assert routes[-1] is ConsoleRequestRoute.CITATION_REPAIR, (
+        "harness precondition: the resumed turn ran its citation repair"
+    )
+    assistant = _real_assistant(stack.store)
+    assert assistant.content == "A claim [S1]", (
+        "the resumed reply refused its repaired body"
+    )
+    row = stack.db.get_message_by_id(assistant.persisted_message_id)
+    assert row is not None and row["content"] == "A claim [S1]"
+
+
+@pytest.mark.asyncio
+async def test_settlement_failure_before_arming_replaces_an_inert_card(
+    real_citation_stack_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale card with no checkpoint is not this turn's recovery owner.
+
+    It names another reply and offers no action (TASK-33621.30), so the failed
+    turn must still get a card of its own.
+    """
+
+    stack = real_citation_stack_factory("settle-inert")
+    builder, prompt_id = _real_captured_builder(stack.repository)
+    controller = _real_controller(stack, builder, prompt_id)
+    session_id = stack.store.active_session_id
+    stack.store._dispatch_recoveries_by_session[session_id] = (
+        ConsoleDispatchRecoveryState(
+            kind=ConsoleDispatchRecoveryKind.REMOTE_ACCEPTED,
+            assistant_message_id="another-reply",
+            conversation_id="another-conversation",
+            visible_copy="Unconfirmed. Send a new message to continue.",
+            actions=(),
+        )
+    )
+    _fail_first_identity_publication(stack, monkeypatch)
+
+    first = await controller.submit_draft("question")
+
+    assert first.accepted is True, "harness precondition: the turn was accepted"
+    recovery = stack.store.dispatch_recovery_for_presentation(session_id)
+    assert recovery is not None
+    assert recovery.assistant_message_id == first.assistant_message_id
+    assert recovery.actions, "the failed turn's card must offer a way on"
+
+
 @pytest.mark.asyncio
 async def test_settlement_failure_after_arming_keeps_the_armed_finalizer(
     real_citation_stack_factory,
@@ -2569,9 +2692,9 @@ async def test_settlement_failure_after_arming_keeps_the_armed_finalizer(
 
     The None publish in the failure arm is UNREACHABLE here, and that is the
     load-bearing fact this test pins: the same effect that armed the finalizer
-    already registered the dispatch recovery, so the arm's `dispatch_recovery_
-    for_session is None` gate skips the publish. The armed finalizer survives
-    untouched and fires when the resume completes the turn.
+    already registered this reply's dispatch recovery, so
+    `publish_failed_turn_recovery_owner` skips the publish. The armed finalizer
+    survives untouched and fires when the resume completes the turn.
     """
 
     stack = real_citation_stack_factory("settle-late")
