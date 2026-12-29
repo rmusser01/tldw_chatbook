@@ -21,7 +21,6 @@ use ratatui::{
 use crate::contract::{ResolvedPalette, ShellContract};
 use crate::protocol::{
     LogsChangedEvent, LogsCommandRequest, LogsCommandResponse, LogsSnapshotResponse,
-    MAX_LOGS_FILTER_TEXT_CHARS,
 };
 
 /// Default lifetime for transient status notices.
@@ -143,12 +142,18 @@ impl LogsViewState {
         self.pending_clipboard_text.take()
     }
 
-    /// Apply a fresh authoritative snapshot from the host.
+    /// Apply a fresh authoritative snapshot from the host, ignoring stale revisions.
     pub fn apply_snapshot(&mut self, snapshot: LogsSnapshotResponse) {
+        self.latest_known_revision = self.latest_known_revision.max(snapshot.revision);
+        if let Some(current) = &self.snapshot {
+            if snapshot.revision < current.revision {
+                self.pending_reconcile = self.latest_known_revision > current.revision;
+                return;
+            }
+        }
         if !self.filter_focused {
             self.filter_draft = snapshot.filter_text.clone();
         }
-        self.latest_known_revision = self.latest_known_revision.max(snapshot.revision);
         self.pending_reconcile = self.latest_known_revision > snapshot.revision;
 
         if snapshot.error_row_indices.is_empty() {
@@ -297,7 +302,7 @@ impl LogsViewState {
 
         // Filter editing mode consumes printable text first (matching LogsWindow.BINDINGS note).
         if self.filter_focused {
-            return self.handle_filter_key(key);
+            return self.handle_filter_key(key, contract);
         }
 
         // Match generated LogsWindow.BINDINGS actions from shell_contract.json.
@@ -328,12 +333,12 @@ impl LogsViewState {
                 LogsUiIntent::None
             }
             (KeyCode::PageUp, _) => {
-                let page = self.viewport_height.max(1) as isize;
+                let page = isize::try_from(self.viewport_height.max(1)).unwrap_or(isize::MAX);
                 self.scroll_by(-page);
                 LogsUiIntent::None
             }
             (KeyCode::PageDown, _) => {
-                let page = self.viewport_height.max(1) as isize;
+                let page = isize::try_from(self.viewport_height.max(1)).unwrap_or(isize::MAX);
                 self.scroll_by(page);
                 LogsUiIntent::None
             }
@@ -342,7 +347,7 @@ impl LogsViewState {
                 self.follow_tail = self.max_scroll_offset() == 0;
                 LogsUiIntent::None
             }
-            (KeyCode::End | KeyCode::Char('G'), _) => {
+            (KeyCode::End, _) | (KeyCode::Char('G'), KeyModifiers::SHIFT | KeyModifiers::NONE) => {
                 self.scroll_offset = self.max_scroll_offset();
                 self.follow_tail = true;
                 LogsUiIntent::None
@@ -351,7 +356,7 @@ impl LogsViewState {
         }
     }
 
-    fn handle_filter_key(&mut self, key: KeyEvent) -> LogsUiIntent {
+    fn handle_filter_key(&mut self, key: KeyEvent, contract: &ShellContract) -> LogsUiIntent {
         match key.code {
             KeyCode::Esc | KeyCode::Enter => {
                 self.filter_focused = false;
@@ -367,13 +372,21 @@ impl LogsViewState {
                     LogsUiIntent::None
                 }
             }
-            KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char(ch)
+                if !key.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::META,
+                ) =>
+            {
                 if ch == '\0' {
                     return LogsUiIntent::None;
                 }
-                if self.filter_draft.chars().count() >= MAX_LOGS_FILTER_TEXT_CHARS {
+                let max_chars = contract.protocol.max_logs_filter_text_chars;
+                if self.filter_draft.chars().count() >= max_chars {
                     self.notice = Some(TransientNotice::error(format!(
-                        "Filter capped at {MAX_LOGS_FILTER_TEXT_CHARS} characters"
+                        "Filter capped at {max_chars} characters"
                     )));
                     return LogsUiIntent::None;
                 }
@@ -474,11 +487,20 @@ fn clip_utf8_to_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
     if text.len() <= max_bytes {
         return (text, false);
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
+    // Preserve the MOST RECENT (tail) log lines on a UTF-8 char boundary,
+    // matching Python LogsCopyView.from_copy_payload.
+    let mut start = text.len().saturating_sub(max_bytes);
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
     }
-    (&text[..end], true)
+    if start > 0 {
+        if let Some(rel_nl) = text[start..].find('\n') {
+            if start + rel_nl + 1 < text.len() {
+                start += rel_nl + 1;
+            }
+        }
+    }
+    (&text[start..], true)
 }
 
 fn base64_encode(bytes: &[u8]) -> String {

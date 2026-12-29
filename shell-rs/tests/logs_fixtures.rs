@@ -477,3 +477,87 @@ fn scrolling_has_no_dead_zone_and_strips_terminal_escape_sequences() {
     assert_eq!(state.scroll_offset, 80);
     assert!(state.follow_tail);
 }
+
+#[test]
+fn protocol_envelope_validation_osc52_tail_clip_and_stale_snapshot_guard() {
+    let contract = ShellContract::load_embedded().expect("contract");
+
+    // 1. Envelope validation preserves Python wire error codes (missing_field, invalid_json, floats, null optionals).
+    assert_eq!(
+        decode_control_frame_body(b"not-json").unwrap_err().code,
+        "invalid_json"
+    );
+    let missing_deadline =
+        br#"{"version":3,"type":"logs.snapshot.request","request_id":"r1","payload":{}}"#;
+    assert_eq!(
+        decode_control_frame_body(missing_deadline)
+            .unwrap_err()
+            .code,
+        "missing_field"
+    );
+    let float_payload = br#"{"version":3,"type":"logs.snapshot.request","request_id":"r1","deadline_ms":null,"payload":{"reseed":1.5}}"#;
+    assert_eq!(
+        decode_control_frame_body(float_payload).unwrap_err().code,
+        "invalid_payload_value"
+    );
+    assert_eq!(
+        LogsCommandRequest::from_payload(&json!({"action": "toggle_pause", "paused": null}))
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    // 2. Stale-revision snapshot never rolls back newer state, and Alt+m never mutates filter_draft.
+    let raw = fs::read_to_string(fixtures_dir().join("logs_snapshot_response_populated.json"))
+        .expect("read populated");
+    let msg: ControlMessage = serde_json::from_str(&raw).expect("envelope");
+    let mut newer = LogsSnapshotResponse::from_control_message(&msg).expect("snap");
+    newer.revision = 5;
+    newer.filter_text = "newer".to_string();
+    let mut older = newer.clone();
+    older.revision = 4;
+    older.filter_text = "older".to_string();
+
+    let mut state = LogsViewState::new();
+    state.apply_snapshot(newer);
+    state.apply_snapshot(older);
+    assert_eq!(state.snapshot.as_ref().unwrap().revision, 5);
+    assert_eq!(state.filter_draft, "newer");
+
+    state.filter_focused = true;
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT),
+            &contract
+        ),
+        LogsUiIntent::None
+    );
+    assert_eq!(state.filter_draft, "newer");
+
+    // 3. OSC 52 clipboard truncation preserves the MOST RECENT (tail) lines, not oldest.
+    let mut big = String::new();
+    for idx in 0..2500 {
+        big.push_str(&format!("line-{idx:04}-payload-0123456789abcdef\n"));
+    }
+    state.apply_command_response(LogsCommandResponse {
+        action: "copy_all".to_string(),
+        accepted: true,
+        revision: 6,
+        snapshot: None,
+        copy: Some(LogsCopyView {
+            ok: true,
+            text: big,
+            count: 2500,
+            notice: "Copied 2500 log entries".to_string(),
+        }),
+        persisted: None,
+        reason: None,
+    });
+    let clipped = state.take_pending_clipboard().expect("clipped clipboard");
+    assert!(clipped.contains("line-2499"), "tail lines must be kept");
+    assert!(
+        !clipped.contains("line-0000"),
+        "oldest lines must be trimmed"
+    );
+    assert!(clipped.len() <= 74 * 1024);
+}

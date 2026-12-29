@@ -32,8 +32,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ratatui-shell-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
 
 jobs:
   rust-check:
@@ -59,7 +59,7 @@ jobs:
           sparse-checkout-cone-mode: true
 
       - name: Install pinned Rust toolchain from shell-rs/rust-toolchain.toml
-        run: rustup show active-toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Cache Cargo registry and target
         uses: Swatinem/rust-cache@v2

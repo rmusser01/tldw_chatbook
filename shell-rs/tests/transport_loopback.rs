@@ -257,11 +257,38 @@ fn broker_surfaces_host_control_error_and_sends_cancel_on_timeout() {
         .expect("err reply");
         write_control_frame(&mut stream, &err_reply).expect("write err reply");
 
-        // 2. Stall on req2 until the broker sends control.cancel.
+        // 2. Stall on req2 until the broker sends control.cancel, then send a late
+        //    deadline_exceeded control.error (simulating Python CanvasControlClient)
+        //    followed by a host relay event, and finally answer req3 cleanly.
         let req2 = read_control_frame(&mut stream).expect("read req2");
         let cancel = read_control_frame(&mut stream).expect("read cancel");
         assert_eq!(cancel.message_type, "control.cancel");
         assert_eq!(cancel.payload["request_id"], req2.request_id);
+        let late_err = ControlMessage::new(
+            "control.error",
+            req2.request_id,
+            None,
+            json!({"code": "deadline_exceeded"}),
+        )
+        .expect("late err");
+        write_control_frame(&mut stream, &late_err).expect("write late err");
+
+        // Valid host relay/console push events must not tear down the session.
+        let relay_evt = ControlMessage::new(
+            "console.changed",
+            "evt-console-1",
+            None,
+            json!({"sequence": 1}),
+        )
+        .expect("console.changed");
+        write_control_frame(&mut stream, &relay_evt).expect("write console.changed");
+
+        // 3. Session must still be alive for subsequent requests!
+        let req3 = read_control_frame(&mut stream).expect("read req3");
+        let snap3 = sample_snapshot(3, "all", 4)
+            .to_control_message(req3.request_id, None)
+            .expect("snap3");
+        write_control_frame(&mut stream, &snap3).expect("write snap3");
     });
 
     let session = broker
@@ -278,5 +305,138 @@ fn broker_surfaces_host_control_error_and_sends_cancel_on_timeout() {
         .expect_err("stalled request must time out");
     assert_eq!(timeout_err.code, "request_timeout");
 
+    // Late deadline_exceeded reply was absorbed via cancelled_ids; req3 succeeds!
+    let recovered = session
+        .request_logs_snapshot(false, Duration::from_secs(5))
+        .expect("session stays alive after timeout + late reply");
+    assert_eq!(recovered.revision, 3);
+
     child.join().expect("child exit");
+}
+
+#[test]
+fn broker_mints_valid_unique_host_identity_sends_auth_error_and_rejects_oversized_preauth() {
+    use std::io::Write;
+    use tldw_shell::protocol::validate_host_identity_component;
+
+    // child_id with '/' and '@' is a valid wire identifier but NOT a valid ConsoleHostIdentity;
+    // broker must mint its own ConsoleHostIdentity-safe server_epoch and console_id.
+    let broker1 = ShellControlBroker::bind(
+        "logs/child@1",
+        VALID_SECRET,
+        Some(VALID_SNAPSHOT_ID.to_string()),
+    )
+    .expect("bind broker1");
+    let broker2 = ShellControlBroker::bind("logs/child@1", VALID_SECRET, None).expect("bind2");
+    let launch1 = broker1.launch_env().clone();
+    let launch2 = broker2.launch_env().clone();
+
+    let child1 = thread::spawn(move || {
+        // 1. Pre-auth oversized frame (> 4096 bytes) gets rejected promptly with control.error.
+        {
+            let mut probe = TcpStream::connect((launch1.host.as_str(), launch1.port)).expect("c");
+            probe
+                .write_all(&(100_000u32).to_be_bytes())
+                .expect("write oversized header");
+            let err_frame = read_control_frame(&mut probe).expect("read frame_too_large");
+            assert_eq!(err_frame.message_type, "control.error");
+            assert_eq!(err_frame.payload["code"], "frame_too_large");
+        }
+        // 2. Snapshot mismatch receives control.error(runtime_snapshot_mismatch).
+        {
+            let mut probe = TcpStream::connect((launch1.host.as_str(), launch1.port)).expect("c");
+            let bad_snap = ControlMessage::new(
+                "auth.request",
+                "auth-bad-snap",
+                None,
+                json!({
+                    "child_id": launch1.child_id,
+                    "secret": launch1.secret,
+                    "runtime_snapshot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                }),
+            )
+            .expect("bad snap");
+            write_control_frame(&mut probe, &bad_snap).expect("write bad snap");
+            let err_frame = read_control_frame(&mut probe).expect("read snap mismatch");
+            assert_eq!(err_frame.message_type, "control.error");
+            assert_eq!(err_frame.payload["code"], "runtime_snapshot_mismatch");
+        }
+        // 3. Valid auth receives ConsoleHostIdentity-safe server_epoch & console_id.
+        let mut stream = TcpStream::connect((launch1.host.as_str(), launch1.port)).expect("c");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-ok-1",
+            None,
+            json!({
+                "child_id": launch1.child_id,
+                "secret": launch1.secret,
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
+            }),
+        )
+        .expect("auth");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let resp = read_control_frame(&mut stream).expect("read resp");
+        let epoch1 = resp.payload["host_identity"]["server_epoch"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let cid1 = resp.payload["host_identity"]["console_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        validate_host_identity_component(&epoch1).expect("valid server_epoch");
+        validate_host_identity_component(&cid1).expect("valid console_id");
+        // Wait for session drop to deliver EOF promptly.
+        let eof = read_control_frame(&mut stream);
+        assert!(eof.is_err(), "dropping session must deliver EOF to child");
+        (epoch1, cid1)
+    });
+
+    let child2 = thread::spawn(move || {
+        let mut stream = TcpStream::connect((launch2.host.as_str(), launch2.port)).expect("c");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-ok-2",
+            None,
+            json!({
+                "child_id": launch2.child_id,
+                "secret": launch2.secret,
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
+            }),
+        )
+        .expect("auth");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let resp = read_control_frame(&mut stream).expect("read resp");
+        (
+            resp.payload["host_identity"]["server_epoch"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+            resp.payload["host_identity"]["console_id"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        )
+    });
+
+    let session1 = broker1
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept1");
+    assert_eq!(
+        session1
+            .request_logs_snapshot(false, Duration::ZERO)
+            .unwrap_err()
+            .code,
+        "invalid_timeout"
+    );
+    drop(session1);
+    let session2 = broker2
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept2");
+    drop(session2);
+
+    let (epoch1, cid1) = child1.join().expect("child1");
+    let (epoch2, cid2) = child2.join().expect("child2");
+    assert_ne!(epoch1, epoch2);
+    assert_ne!(cid1, cid2);
 }

@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -24,6 +26,18 @@ pub const MAX_LOGS_FILTER_TEXT_CHARS: usize = 1024;
 /// Maximum length-prefixed JSON frame size matching `Canvas/control_protocol.py::MAX_CONTROL_FRAME_BYTES`.
 pub const MAX_CONTROL_FRAME_BYTES: usize = 14_308_696;
 
+/// Maximum JSON string byte length matching `Canvas/control_protocol.py::MAX_CONTROL_VALUE_BYTES`.
+pub const MAX_CONTROL_VALUE_BYTES: usize = 13_981_016;
+
+/// Maximum JSON nesting depth matching `Canvas/control_protocol.py::_validate_json`.
+pub const MAX_JSON_DEPTH: usize = 16;
+
+/// Maximum JSON array/object length matching `Canvas/control_protocol.py::_validate_json`.
+pub const MAX_JSON_COLLECTION_LEN: usize = 5_000;
+
+/// Maximum JSON object key length matching `Canvas/control_protocol.py::_validate_json`.
+pub const MAX_JSON_KEY_CHARS: usize = 100;
+
 /// Valid Logs level chip identifiers.
 pub const VALID_LEVEL_CHIPS: &[&str] = &["all", "info", "warning", "error"];
 
@@ -39,7 +53,8 @@ pub const VALID_LOGS_ACTIONS: &[&str] = &[
     "report_bug",
 ];
 
-/// Control message types supported by the Logs shell channel.
+/// Control message types supported by the Logs shell channel (including valid
+/// host child event types so hidden-host relay/console events never tear down the channel).
 pub const KNOWN_MESSAGE_TYPES: &[&str] = &[
     "auth.request",
     "auth.response",
@@ -54,7 +69,33 @@ pub const KNOWN_MESSAGE_TYPES: &[&str] = &[
     "logs.command.request",
     "logs.command.response",
     "logs.changed",
+    "canvas.events",
+    "console.changed",
+    "relay.approval.raised",
+    "relay.approval.cleared",
+    "relay.run.status",
 ];
+
+/// Validate a `HostIdentity` component (`1..=256` bytes in `[A-Za-z0-9_:.-]`,
+/// neither `"."` nor `".."`), matching Python `ConsoleHostIdentity`.
+pub fn validate_host_identity_component(value: &str) -> Result<(), ProtocolError> {
+    if value.is_empty() || value.len() > 256 || value == "." || value == ".." {
+        return Err(ProtocolError::new(
+            "invalid_host_identity",
+            "host_identity component must be 1..=256 valid characters and not '.' or '..'",
+        ));
+    }
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-'))
+    {
+        return Err(ProtocolError::new(
+            "invalid_host_identity",
+            "host_identity component contains invalid characters",
+        ));
+    }
+    Ok(())
+}
 
 /// Validate an opaque wire identifier (`1..=200` visible ASCII `0x21..=0x7E`),
 /// matching `Canvas/control_protocol.py::_identifier`.
@@ -191,8 +232,103 @@ impl ControlMessage {
                 "payload must be a JSON object",
             ));
         }
+        validate_json_value(&self.payload, 0)?;
         Ok(())
     }
+}
+
+/// Recursively enforce `Canvas/control_protocol.py::_validate_json` bounds:
+/// depth <= 16, arrays/objects <= 5,000 items, keys <= 100 chars, strings <=
+/// `MAX_CONTROL_VALUE_BYTES`, and no floating-point numbers.
+pub fn validate_json_value(value: &Value, depth: usize) -> Result<(), ProtocolError> {
+    if depth > MAX_JSON_DEPTH {
+        return Err(ProtocolError::new(
+            "payload_too_deep",
+            format!("JSON nesting depth exceeded {MAX_JSON_DEPTH}"),
+        ));
+    }
+    match value {
+        Value::Null | Value::Bool(_) => Ok(()),
+        Value::Number(num) => {
+            if num.is_f64() && num.as_i64().is_none() && num.as_u64().is_none() {
+                return Err(ProtocolError::new(
+                    "invalid_payload_value",
+                    "floating-point values are not permitted in control payloads",
+                ));
+            }
+            Ok(())
+        }
+        Value::String(s) => {
+            if s.len() > MAX_CONTROL_VALUE_BYTES {
+                return Err(ProtocolError::new(
+                    "payload_value_too_large",
+                    "string exceeds MAX_CONTROL_VALUE_BYTES",
+                ));
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            if items.len() > MAX_JSON_COLLECTION_LEN {
+                return Err(ProtocolError::new(
+                    "payload_collection_too_large",
+                    "array exceeds MAX_JSON_COLLECTION_LEN",
+                ));
+            }
+            for item in items {
+                validate_json_value(item, depth + 1)?;
+            }
+            Ok(())
+        }
+        Value::Object(map) => {
+            if map.len() > MAX_JSON_COLLECTION_LEN {
+                return Err(ProtocolError::new(
+                    "payload_collection_too_large",
+                    "object exceeds MAX_JSON_COLLECTION_LEN",
+                ));
+            }
+            for (k, v) in map {
+                if k.chars().count() > MAX_JSON_KEY_CHARS {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_key",
+                        "object key exceeds MAX_JSON_KEY_CHARS",
+                    ));
+                }
+                validate_json_value(v, depth + 1)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_payload_keys<'a>(
+    payload: &'a Value,
+    required: &[&str],
+    optional: &[&str],
+) -> Result<&'a Map<String, Value>, ProtocolError> {
+    let obj = payload
+        .as_object()
+        .ok_or_else(|| ProtocolError::new("invalid_payload", "expected JSON object"))?;
+    for key in obj.keys() {
+        if !required.contains(&key.as_str()) && !optional.contains(&key.as_str()) {
+            return Err(ProtocolError::new("unknown_payload_field", key));
+        }
+    }
+    for &req in required {
+        if !obj.contains_key(req) {
+            return Err(ProtocolError::new("missing_payload_field", req));
+        }
+    }
+    for &opt in optional {
+        if let Some(val) = obj.get(opt) {
+            if val.is_null() {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    format!("optional field '{opt}' must not be null"),
+                ));
+            }
+        }
+    }
+    Ok(obj)
 }
 
 /// Canonicalize a `serde_json::Value` with recursively sorted object keys so
@@ -240,7 +376,8 @@ pub fn encode_control_frame(message: &ControlMessage) -> Result<Vec<u8>, Protoco
     Ok(out)
 }
 
-/// Decode a JSON frame body (without the 4-byte length prefix) into a `ControlMessage`.
+/// Decode a JSON frame body (without the 4-byte length prefix) into a `ControlMessage`,
+/// preserving exact Python `Canvas/control_protocol.py` wire error codes.
 pub fn decode_control_frame_body(body: &[u8]) -> Result<ControlMessage, ProtocolError> {
     if body.len() > MAX_CONTROL_FRAME_BYTES {
         return Err(ProtocolError::new(
@@ -251,8 +388,57 @@ pub fn decode_control_frame_body(body: &[u8]) -> Result<ControlMessage, Protocol
             ),
         ));
     }
-    let msg: ControlMessage = serde_json::from_slice(body)
-        .map_err(|err| ProtocolError::new("invalid_frame", err.to_string()))?;
+    let raw: Value = serde_json::from_slice(body)
+        .map_err(|err| ProtocolError::new("invalid_json", err.to_string()))?;
+    let obj = raw
+        .as_object()
+        .ok_or_else(|| ProtocolError::new("invalid_envelope", "envelope must be a JSON object"))?;
+    const ENVELOPE_FIELDS: &[&str] = &["version", "type", "request_id", "deadline_ms", "payload"];
+    for key in obj.keys() {
+        if !ENVELOPE_FIELDS.contains(&key.as_str()) {
+            return Err(ProtocolError::new("unknown_field", key));
+        }
+    }
+    for &field in ENVELOPE_FIELDS {
+        if !obj.contains_key(field) {
+            return Err(ProtocolError::new("missing_field", field));
+        }
+    }
+    let version_u64 = obj["version"]
+        .as_u64()
+        .ok_or_else(|| ProtocolError::new("unsupported_version", "version must be an integer"))?;
+    let version = u32::try_from(version_u64)
+        .map_err(|_| ProtocolError::new("unsupported_version", "version overflow"))?;
+    let message_type = obj["type"]
+        .as_str()
+        .ok_or_else(|| ProtocolError::new("unsupported_type", "type must be a string"))?
+        .to_string();
+    let request_id = obj["request_id"]
+        .as_str()
+        .ok_or_else(|| ProtocolError::new("invalid_request_id", "request_id must be a string"))?
+        .to_string();
+    let deadline_ms = match &obj["deadline_ms"] {
+        Value::Null => None,
+        Value::Number(num) => {
+            let val = num.as_i64().ok_or_else(|| {
+                ProtocolError::new("invalid_deadline", "deadline_ms must be an integer")
+            })?;
+            Some(val)
+        }
+        _ => {
+            return Err(ProtocolError::new(
+                "invalid_deadline",
+                "deadline_ms must be null or integer",
+            ))
+        }
+    };
+    let msg = ControlMessage {
+        version,
+        message_type,
+        request_id,
+        deadline_ms,
+        payload: obj["payload"].clone(),
+    };
     msg.validate_envelope()?;
     Ok(msg)
 }
@@ -313,6 +499,78 @@ pub fn read_control_frame<R: Read>(reader: &mut R) -> Result<ControlMessage, Pro
     decode_control_frame_body(&body)
 }
 
+/// Read one length-prefixed `ControlMessage` frame from a `TcpStream` bounded by
+/// an absolute wall-clock `deadline` and tighter `max_bytes` ceiling (e.g. pre-auth).
+///
+/// Updates `SO_RCVTIMEO` before each `read()` syscall so a Slowloris peer dripping
+/// 1 byte at a time cannot extend past `deadline`.
+pub fn read_control_frame_with_deadline(
+    stream: &mut TcpStream,
+    max_bytes: usize,
+    deadline: Instant,
+) -> Result<ControlMessage, ProtocolError> {
+    let cap = max_bytes.min(MAX_CONTROL_FRAME_BYTES);
+    let mut header = [0u8; 4];
+    read_exact_with_deadline(stream, &mut header, deadline)?;
+    let declared = u32::from_be_bytes(header) as usize;
+    if declared > cap {
+        return Err(ProtocolError::new(
+            "frame_too_large",
+            format!("declared frame length {declared} exceeds {cap}"),
+        ));
+    }
+    let mut body = vec![0u8; declared];
+    read_exact_with_deadline(stream, &mut body, deadline)?;
+    decode_control_frame_body(&body)
+}
+
+fn read_exact_with_deadline(
+    stream: &mut TcpStream,
+    mut buf: &mut [u8],
+    deadline: Instant,
+) -> Result<(), ProtocolError> {
+    while !buf.is_empty() {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(ProtocolError::new(
+                "authentication_timeout",
+                "handshake deadline exceeded",
+            ));
+        };
+        if remaining.is_zero() {
+            return Err(ProtocolError::new(
+                "authentication_timeout",
+                "handshake deadline exceeded",
+            ));
+        }
+        stream
+            .set_read_timeout(Some(remaining.max(Duration::from_millis(1))))
+            .map_err(|err| ProtocolError::new("transport_io_error", err.to_string()))?;
+        match stream.read(buf) {
+            Ok(0) => {
+                return Err(ProtocolError::new(
+                    "transport_eof",
+                    "peer closed stream before frame completed",
+                ))
+            }
+            Ok(n) => buf = &mut buf[n..],
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(ProtocolError::new(
+                    "authentication_timeout",
+                    err.to_string(),
+                ));
+            }
+            Err(err) => return Err(ProtocolError::new("transport_eof", err.to_string())),
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Auth & control.error payloads
 // ---------------------------------------------------------------------------
@@ -332,6 +590,14 @@ pub struct HostIdentity {
     pub console_id: String,
 }
 
+impl HostIdentity {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        validate_host_identity_component(&self.server_epoch)?;
+        validate_host_identity_component(&self.console_id)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthResponsePayload {
@@ -343,6 +609,16 @@ pub struct AuthResponsePayload {
 #[serde(deny_unknown_fields)]
 pub struct ControlErrorPayload {
     pub code: String,
+}
+
+impl ControlErrorPayload {
+    pub fn from_value(payload: &Value) -> Result<Self, ProtocolError> {
+        validate_payload_keys(payload, &["code"], &[])?;
+        let parsed: Self = serde_json::from_value(payload.clone())
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        validate_identifier(&parsed.code, "invalid_payload_field")?;
+        Ok(parsed)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -392,6 +668,7 @@ impl LogsSnapshotRequest {
                 &message.message_type,
             ));
         }
+        validate_payload_keys(&message.payload, &[], &["reseed"])?;
         serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))
     }
@@ -505,6 +782,28 @@ impl LogsSnapshotResponse {
                 &message.message_type,
             ));
         }
+        const REQUIRED: &[&str] = &[
+            "schema_version",
+            "revision",
+            "seeded_through",
+            "is_empty",
+            "rendered",
+            "rendered_count",
+            "visible_total",
+            "total_buffered",
+            "max_records",
+            "level_chip",
+            "filter_text",
+            "chip_counts",
+            "paused",
+            "pending_while_paused",
+            "status_line",
+            "error_count",
+            "header_status",
+            "header_label",
+            "error_row_indices",
+        ];
+        validate_payload_keys(&message.payload, REQUIRED, &[])?;
         let parsed: Self = serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         parsed.validate()?;
@@ -654,18 +953,11 @@ impl LogsCommandRequest {
 
     /// Parse and validate a raw JSON payload, preserving exact Python error codes.
     pub fn from_payload(payload: &Value) -> Result<Self, ProtocolError> {
-        let obj = payload
-            .as_object()
-            .ok_or_else(|| ProtocolError::new("invalid_payload", "expected JSON object"))?;
-        const ALLOWED: &[&str] = &["action", "level_chip", "filter_text", "paused", "persist"];
-        for key in obj.keys() {
-            if !ALLOWED.contains(&key.as_str()) {
-                return Err(ProtocolError::new("unknown_payload_field", key));
-            }
-        }
-        if !obj.contains_key("action") {
-            return Err(ProtocolError::new("missing_payload_field", "action"));
-        }
+        validate_payload_keys(
+            payload,
+            &["action"],
+            &["level_chip", "filter_text", "paused", "persist"],
+        )?;
         let parsed: Self = serde_json::from_value(payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         parsed.validate()?;
@@ -728,6 +1020,11 @@ impl LogsCommandResponse {
                 &message.message_type,
             ));
         }
+        validate_payload_keys(
+            &message.payload,
+            &["action", "accepted", "revision"],
+            &["snapshot", "copy", "persisted", "reason"],
+        )?;
         let parsed: Self = serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         parsed.validate()?;
@@ -764,6 +1061,17 @@ impl LogsChangedEvent {
                 &message.message_type,
             ));
         }
+        validate_payload_keys(
+            &message.payload,
+            &[
+                "revision",
+                "total_buffered",
+                "error_count",
+                "paused",
+                "pending_while_paused",
+            ],
+            &[],
+        )?;
         serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))
     }

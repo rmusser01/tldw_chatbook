@@ -20,6 +20,14 @@ use tldw_shell::protocol::{ControlMessage, LogsSnapshotResponse};
 const DEMO_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/logs/logs_snapshot_response_populated.json");
 
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
+}
+
 fn run_demo(contract: &ShellContract) -> Result<(), String> {
     let palette = contract.resolved_palette()?;
     let msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
@@ -34,25 +42,34 @@ fn run_demo(contract: &ShellContract) -> Result<(), String> {
         false,
     ));
 
-    // ratatui::init() installs a panic hook that restores the terminal before printing panics.
-    let mut terminal = ratatui::init();
-    let result = (|| -> Result<(), String> {
-        loop {
-            state.expire_notice_if_needed(Instant::now());
+    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let _guard = TerminalGuard;
+    let mut dirty = true;
+    loop {
+        let before_notice = state.notice.is_some();
+        state.expire_notice_if_needed(Instant::now());
+        if before_notice && state.notice.is_none() {
+            dirty = true;
+        }
 
+        if dirty {
             terminal
                 .draw(|frame| render_logs_view(&mut state, contract, &palette, frame))
                 .map_err(|e| e.to_string())?;
+            dirty = false;
+        }
 
-            if let Some(text) = state.take_pending_clipboard() {
-                let seq = encode_osc52_clipboard(&text);
-                let mut stdout = io::stdout();
-                let _ = stdout.write_all(seq.as_bytes());
-                let _ = stdout.flush();
-            }
+        if let Some(text) = state.take_pending_clipboard() {
+            let seq = encode_osc52_clipboard(&text);
+            let mut stdout = io::stdout();
+            let _ = stdout.write_all(seq.as_bytes());
+            let _ = stdout.flush();
+        }
 
-            if event::poll(Duration::from_millis(50)).map_err(|e| e.to_string())? {
-                if let Event::Key(key) = event::read().map_err(|e| e.to_string())? {
+        if event::poll(Duration::from_millis(50)).map_err(|e| e.to_string())? {
+            match event::read().map_err(|e| e.to_string())? {
+                Event::Key(key) => {
+                    dirty = true;
                     match state.handle_key_event(key, contract) {
                         LogsUiIntent::Quit => break,
                         LogsUiIntent::SendCommand(cmd) => {
@@ -64,12 +81,14 @@ fn run_demo(contract: &ShellContract) -> Result<(), String> {
                         LogsUiIntent::RequestSnapshot { .. } | LogsUiIntent::None => {}
                     }
                 }
+                Event::Resize(_, _) => {
+                    dirty = true;
+                }
+                _ => {}
             }
         }
-        Ok(())
-    })();
-    ratatui::restore();
-    result
+    }
+    Ok(())
 }
 
 fn main() {
