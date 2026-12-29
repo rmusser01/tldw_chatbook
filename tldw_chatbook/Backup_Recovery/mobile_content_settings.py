@@ -184,6 +184,7 @@ def _dictionary_shape(encoded):
 
 def _metadata(builder, row, successor):
     from tldw_chatbook.Chat.console_generation_settings_metadata import (
+        CONSOLE_GENERATION_EXPLICIT_FIELDS_KEY as EXPLICIT_FIELDS,
         ConsoleGenerationSettingsReadStatus,
         parse_console_generation_settings,
     )
@@ -203,6 +204,7 @@ def _metadata(builder, row, successor):
     known = {
         "console_session_settings",
         "console_generation_settings",
+        EXPLICIT_FIELDS,
         "console_roleplay_context",
         "console_speech",
         "pinned_response_prefill",
@@ -232,6 +234,13 @@ def _metadata(builder, row, successor):
         is not ConsoleGenerationSettingsReadStatus.VALID
     ):
         raise ValueError("invalid_generation_settings")
+    if EXPLICIT_FIELDS in value:
+        # The fields a user set on the chat, as its one writer stores them:
+        # beside a valid v1 snapshot, sorted, unique, known and never empty.
+        snapshot = parse_console_generation_settings(value).snapshot
+        fields = value[EXPLICIT_FIELDS]
+        if not fields or snapshot is None or list(snapshot.explicit_fields) != fields:
+            raise ValueError("invalid_generation_explicit_fields")
     if "console_roleplay_context" in value:
         context = value["console_roleplay_context"]
         if (

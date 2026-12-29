@@ -326,6 +326,7 @@ def _detached_selection(
         min_p=selection.min_p,
         top_k=selection.top_k,
         max_tokens=selection.max_tokens,
+        max_tokens_auto=selection.max_tokens_auto,
         seed=selection.seed,
         presence_penalty=selection.presence_penalty,
         frequency_penalty=selection.frequency_penalty,

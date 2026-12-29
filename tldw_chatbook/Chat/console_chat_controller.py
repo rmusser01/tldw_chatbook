@@ -334,11 +334,14 @@ from tldw_chatbook.Chat.console_session_settings import (
     configured_provider_model,
     console_provider_settings,
     build_target_default_console_session_settings,
-    normalize_llamacpp_base_url,
     normalize_console_model_value,
     normalized_console_model_profile_overrides,
 )
-from tldw_chatbook.Chat.console_provider_support import supported_generation_fields
+from tldw_chatbook.Chat.console_provider_support import (
+    reasoning_reply_max_tokens,
+    server_accepted_effort,
+    supported_generation_fields,
+)
 from tldw_chatbook.Chat.custom_endpoint_registry import provider_identity_key
 from tldw_chatbook.Chat.console_settings_apply import (
     FULL_MODEL_DEFAULT_FIELDS,
@@ -349,7 +352,7 @@ from tldw_chatbook.Chat.console_settings_apply import (
     quick_blank_field_default,
     rebased_endpoint,
 )
-from tldw_chatbook.Chat.console_provider_endpoints import first_configured_endpoint
+from tldw_chatbook.Chat.console_provider_endpoints import console_send_endpoint
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
     fingerprint_canonical_locator,
@@ -716,10 +719,6 @@ def resolve_console_selection_core(
         (controller and screen alike).
     """
 
-    def section(value: Any, key: str) -> Mapping[str, Any]:
-        child = value.get(key, {}) if isinstance(value, Mapping) else {}
-        return child if isinstance(child, Mapping) else {}
-
     def selected(value: Any) -> str | None:
         text = str(value).strip() if value is not None else ""
         return text if text and text.lower() not in {"none", "null"} else None
@@ -736,19 +735,9 @@ def resolve_console_selection_core(
     if selected(legacy_model) is None and explicit_model == configured_model:
         explicit_model = None
 
-    base_url: str | None = None
-    if provider in {"llama_cpp", "local_llamacpp"}:
-        console_config = section(app_config, "console")
-        fallback_url = (
-            os.environ.get("TLDW_CONSOLE_LLAMA_CPP_BASE_URL")
-            or console_config.get("llama_cpp_base_url_override")
-            or first_configured_endpoint(provider_config)
-        )
-        base_url = normalize_llamacpp_base_url(
-            selected(settings.base_url) or selected(fallback_url)
-        )
-    elif selected(settings.base_url) is not None:
-        base_url = selected(settings.base_url)
+    base_url = selected(settings.base_url)
+    if provider in {"llama_cpp", "local_llamacpp"}:  # the gateway takes it as given
+        base_url = console_send_endpoint(app_config, provider, base_url)
     return ConsoleSelectionCore(
         provider=provider,
         explicit_model=explicit_model,
@@ -795,6 +784,13 @@ def build_console_provider_selection_from_settings(
         and endpoint_policy.provider == settings.provider
         and endpoint_policy.model == settings.model
     )
+    # The URL the send reaches, which the gateway resolves itself for a chat
+    # with no Endpoint: the /props report the editors show is read under it.
+    endpoint = console_send_endpoint(app_config, core.provider, core.base_url)
+    model = core.explicit_model or core.configured_model
+    max_tokens = reasoning_reply_max_tokens(  # TASK-47851
+        settings, app_config, provider=core.provider, model=model, endpoint=endpoint
+    )
     return ConsoleProviderSelection(
         provider=core.provider,
         base_url=core.base_url,
@@ -810,11 +806,15 @@ def build_console_provider_selection_from_settings(
         top_p=settings.top_p,
         min_p=settings.min_p,
         top_k=settings.top_k,
-        max_tokens=settings.max_tokens,
+        max_tokens=max_tokens,
+        max_tokens_auto=max_tokens != settings.max_tokens,  # the reasoning default
         seed=settings.seed,
         presence_penalty=settings.presence_penalty,
         frequency_penalty=settings.frequency_penalty,
-        reasoning_effort=settings.reasoning_effort,
+        # TASK-47850: never send a level the server reported it rejects.
+        reasoning_effort=server_accepted_effort(
+            settings.reasoning_effort, endpoint, model
+        ),
         reasoning_summary=settings.reasoning_summary,
         verbosity=settings.verbosity,
         thinking_effort=settings.thinking_effort,

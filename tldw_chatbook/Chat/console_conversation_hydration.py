@@ -502,6 +502,7 @@ def hydrate_console_generation_settings(
             thinking_effort=snapshot.thinking_effort,
             thinking_budget_tokens=snapshot.thinking_budget_tokens,
             streaming=snapshot.streaming,
+            explicit_fields=snapshot.explicit_fields,
         )
     settings = apply_resume_settings_overrides(settings, conversation)
     return ConsoleGenerationSettingsHydration(

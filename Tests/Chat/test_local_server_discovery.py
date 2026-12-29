@@ -2309,7 +2309,6 @@ async def test_a_saved_chat_with_a_remote_schemeless_llamacpp_endpoint_sends_not
     ``gpu-box.lan:8080`` as its session endpoint. Its next send probed that
     host as ``http://``, and its Endpoint row read "Not configured"."""
     import json
-    from dataclasses import asdict
 
     from tldw_chatbook.Chat.console_provider_endpoints import (
         invalid_llamacpp_base_url_copy,
@@ -2318,6 +2317,7 @@ async def test_a_saved_chat_with_a_remote_schemeless_llamacpp_endpoint_sends_not
         ConsoleSettingsContextEstimate,
         build_console_settings_readiness,
         build_console_settings_summary_state,
+        console_settings_v1_values,
         parse_persisted_console_session_settings,
     )
 
@@ -2326,7 +2326,9 @@ async def test_a_saved_chat_with_a_remote_schemeless_llamacpp_endpoint_sends_not
         provider="llama_cpp", model="m", base_url="gpu-box.lan:8080"
     )
     settings = parse_persisted_console_session_settings(
-        json.dumps({"console_session_settings": {"version": 1, **asdict(stored)}})
+        json.dumps(
+            {"console_session_settings": {"version": 1, **console_settings_v1_values(stored)}}
+        )
     )
     assert settings == stored
     config = {"api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:9099"}}}

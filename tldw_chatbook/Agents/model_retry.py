@@ -28,6 +28,7 @@ from tldw_chatbook.Provider_Contract import (
     ChatConfigurationError,
     ChatProviderError,
     ChatRateLimitError,
+    ChatToolCallTooLargeError,
     ChatUnreadableReplyError,
 )
 
@@ -38,6 +39,7 @@ _TERMINAL_TYPES: tuple[type[Exception], ...] = (
     ChatAuthenticationError,
     ChatBadRequestError,
     ChatConfigurationError,
+    ChatToolCallTooLargeError,  # TASK-47845: a retry can stream the cap again
     ChatUnreadableReplyError,
 )
 

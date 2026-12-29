@@ -537,6 +537,9 @@ def _valid_snapshot_settings_mapping(source: Mapping[str, object]) -> bool:
         elif name == "streaming":
             if type(value) is not bool:
                 return False
+        elif name == "explicit_fields":  # the fields the chat set itself
+            if not isinstance(value, (tuple, list)):
+                return False
         else:
             return False
     try:
@@ -4584,6 +4587,7 @@ class ConsoleSettingsModal(
         self._sync_model_discover_controls(self._active_provider)
         self._sync_readiness_display()
         self._sync_default_readiness()
+        self._relist_reasoning_effort()
 
     @on(Select.Changed, "#console-context-compaction-representation")
     def _compaction_representation_changed(self, _event: Select.Changed) -> None:
@@ -5636,6 +5640,7 @@ class ConsoleSettingsModal(
             system_prompt=self._settings.system_prompt,
             source=self._settings.source,
             pinned_prefill=self._settings.pinned_prefill,
+            explicit_fields=self._settings.explicit_fields,
         )
 
     def _set_provider_model_draft(self, provider: str, value: object) -> None:
@@ -5689,6 +5694,17 @@ class ConsoleSettingsModal(
             # readiness identities, or the saved settings.
             return None
         return self.query_one("#console-settings-base-url", Input).value.strip() or None
+
+    def _applied_endpoint(self, provider: str) -> str | None:
+        """The Endpoint Apply stores on the chat: the field as it reads.
+
+        PR #4333 review round 3: Apply stores it even as a shown default (TASK-56389);
+        a cleared field is stored blank, so the send reads the override.
+        """
+        try:
+            return self._discovery_endpoint_value(provider)
+        except (NoMatches, QueryError):  # composing: the field shows its default
+            return self._base_url_for_provider(provider)
 
     def _base_url_for_provider(self, provider: str) -> str | None:
         if not self._provider_uses_base_url(provider):

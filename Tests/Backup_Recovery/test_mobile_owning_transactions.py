@@ -1540,9 +1540,9 @@ try:
         assert module.parse_console_generation_settings({}).status is module.ConsoleGenerationSettingsReadStatus.ABSENT
         assert module.parse_console_generation_settings({'console_generation_settings': {'version': 1}}).status is module.ConsoleGenerationSettingsReadStatus.INVALID
     elif sys.argv[1].endswith('console_session_settings'):
-        import dataclasses, json
+        import json
         settings = module.ConsoleSessionSettings(provider='openai')
-        payload = {'console_session_settings': {'version': 1, **dataclasses.asdict(settings)}}
+        payload = {'console_session_settings': {'version': 1, **module.console_settings_v1_values(settings)}}
         assert module.parse_persisted_console_session_settings(json.dumps(payload)) == settings
         payload['console_session_settings']['unknown'] = True
         assert module.parse_persisted_console_session_settings(json.dumps(payload)) is None

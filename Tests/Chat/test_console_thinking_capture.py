@@ -70,6 +70,24 @@ def test_tool_boundary_advances_round_and_preserves_order() -> None:
     assert settled.envelope.blocks[0].block_id != settled.envelope.blocks[1].block_id
 
 
+def test_tool_call_progress_is_activity_and_captures_nothing() -> None:
+    """PR #4319 review: the direct-reply consumer passes every non-str chunk
+    here, and a streaming tool call's progress item (TASK-47845) raised
+    ``TypeError``. It is activity only: no block, no boundary, no envelope."""
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCallProgress
+
+    capture = ThinkingCapture(assistant_owner_id="assistant-1")
+    capture.observe(_delta("plan"))
+
+    update = capture.observe(ProviderToolCallProgress("fs_write", 4096, 4096))
+    capture.observe(_delta(" more"))
+    settled = capture.settle("complete")
+
+    assert update.envelope is None and update.changed_block_id is None
+    assert update.collapse_boundary_reached is False
+    assert [block.text for block in settled.envelope.blocks] == ["plan more"]
+
+
 def test_proprietary_occurrence_is_deduplicated_per_round_without_text() -> None:
     capture = ThinkingCapture(assistant_owner_id="assistant-1")
 

@@ -1102,6 +1102,9 @@ class ConsoleProviderSelection:
     min_p: float | None = None
     top_k: int | None = None
     max_tokens: int | None = None
+    #: ``max_tokens`` is the reasoning default (TASK-47851), not a value the
+    #: user set, so the gateway holds it to the window the send uses.
+    max_tokens_auto: bool = field(default=False, kw_only=True)
     seed: int | None = None
     presence_penalty: float | None = None
     frequency_penalty: float | None = None

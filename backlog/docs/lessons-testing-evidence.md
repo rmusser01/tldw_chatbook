@@ -33,6 +33,7 @@
 - **Check a Console send in both lanes, and read the captured call, not only the reply (TASK-49393).** The agent lane sends the live messages, and the direct lane sends the frozen trace request. A fix for plugin skill text passed in the real app and in a test, both on the agent lane; the direct lane also answered, but its trace recorded an omission instead of the text.
 - **A read between Review and Confirm must not open live SQLite (TASK-34100.16.1.3).** It touches `-shm`/`-wal` files, and the reviewed restore plan then fails as `target_changed`. Pass `private_sqlite=True`, and compare `restore_plan._observed` before and after the new step.
 - **When one stage predicts a later one, call the later stage's own selection code (TASK-34100.16.1.3).** A hand-made copy missed an input that fresh-profile fixtures never have. Prove it end to end: acknowledge exactly what was predicted and require the later stage to pass, on a profile that holds every kind of input.
+- **A timeout at a consumption boundary sees only what crosses that boundary (TASK-47845).** The stall watchdog's docstring said tool-call deltas reset its clock, but the gateway kept them, so a 642 s `fs_write` stream failed as a 90 s stall. When a timeout lists the item kinds that keep it alive, test each kind through the real producer, with gaps shorter than the window and a total longer than it, plus a negative control that goes silent. Size the first-item window separately: request setup can take over 0.6 s on a loaded machine.
 
 ## UI, Layout & State Evidence
 
@@ -60,6 +61,7 @@
   - Record failing line numbers (`traceback.extract_tb`) when `sys.monitoring` swallows bare `AssertionError`.
 - **An assertion you change behind an inherited red never runs (TASK-34100.16.1.3).** Disable only the earlier red for one local run, check that your block executed, and record the run as such.
 - **Run big directories with `-o tmp_path_retention_policy=failed` (TASK-34100.16.1.3).** Passing tests' temp folders filled the shared disk. Read a wall of `E` on one xdist worker as one cascade, not as many failures.
+- **A runner that resets its scratch HOME and `--basetemp` is single-use while it runs (TASK-47844).** A second call, even for one file, deleted the profile under a background sweep's workers, and about an hour of results (5,401 setup errors) had to be thrown away. Read the running sweep's own log for an early look; give a parallel run its own runner and home.
 
 ## Static Censuses, Benchmarks & Assertions
 

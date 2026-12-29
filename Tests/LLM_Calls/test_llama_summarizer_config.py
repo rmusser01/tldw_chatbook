@@ -8,7 +8,8 @@ the unified chat dispatch (``analyze`` -> ``_summarize_via_chat_api`` ->
 ``chat_api_call``); the per-provider functions are gone. What stays pinned
 here is the seam the deep-search pipeline actually calls: the modern-table
 token budget (task-17382) reaching the request and the reasoning-only
-empty-completion diagnostic (task-17384) surfacing through ``analyze``.
+empty completion's diagnostic (task-17384; since TASK-47844 the transport's
+max-tokens error) surfacing through ``analyze``.
 """
 
 
@@ -134,4 +135,7 @@ def test_budget_and_diagnostic_reach_the_public_analyze_boundary(monkeypatch):
 
     assert seen["max_tokens"] == 16384, seen
     assert _is_summary_failure(result), result
-    assert "reasoning" in result.lower() and "length" in result.lower(), result
+    # TASK-47844: the shared local transport now reports a reply spent on
+    # reasoning as the max-tokens error (as hosted presets do), before the
+    # summarizer's own empty-completion detail would run.
+    assert "max-tokens limit" in result and "reasoning" in result.lower(), result
