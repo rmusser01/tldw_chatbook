@@ -415,13 +415,13 @@ def test_a_full_canvas_notes_task_owns_the_pane_width():
         """A screen stub carrying the REAL sibling predicate, not a stand-in.
 
         task-32250 (landed first) added `_import_review_owns_the_pane`, a
-        narrower and stronger rule checked ahead of this one. Binding the
-        real method is what makes this test see the ordering between them;
-        a stubbed `False` would pass while the two rules shadowed each
-        other.
+        narrower and stronger rule. Binding the real method is what makes
+        this test see how the two combine; a stubbed `False` would pass
+        while the two rules shadowed each other.
         """
         fake = SimpleNamespace(
             _library_notes_view=view,
+            _notes_state=SimpleNamespace(page_list_open=False),
             _library_notes_work_session_phase=None,
             _library_note_import_snapshot=SimpleNamespace(phase=import_phase),
         )

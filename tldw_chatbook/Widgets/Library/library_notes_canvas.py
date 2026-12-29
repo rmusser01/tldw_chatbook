@@ -60,6 +60,7 @@ from tldw_chatbook.Widgets.Library.library_rail import LibraryRailSearchInput
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
     library_row_button,
+    put_list_back,
 )
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
     compose_library_choice_strip,
@@ -1620,6 +1621,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         """
         self._children_ready = True
         self._apply_post_compose_state()
+        put_list_back(self)
         focus_id = self._tree_pager_focus_id
         guard = self._tree_pager_focus_guard
         generation = self._tree_pager_focus_generation

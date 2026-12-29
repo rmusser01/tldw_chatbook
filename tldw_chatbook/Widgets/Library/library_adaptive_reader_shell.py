@@ -166,6 +166,7 @@ def resolve_adaptive_workbench_focus_targets(
     base_targets: tuple[WorkbenchPaneTarget, ...],
     *,
     preferences: AdaptiveReaderLayoutPreferences | None = None,
+    page_open: bool = False,
 ) -> tuple[WorkbenchPaneTarget, ...]:
     """Substitute viewport-collapsed grips into an adaptive reader's F6 cycle.
 
@@ -174,6 +175,9 @@ def resolve_adaptive_workbench_focus_targets(
     when a narrow viewport (80x24 / 100x30) auto-collapses the Library rail or
     Items pane, while still skipping panes the user explicitly collapsed via
     their grip at wider sizes.
+
+    TASK-56843: with ``page_open`` the Work pane holds a page to come back to. While
+    the list covers it, the list's grip stands in: closing the list shows the page.
     """
     if len(base_targets) < 2:
         return base_targets
@@ -219,7 +223,12 @@ def resolve_adaptive_workbench_focus_targets(
         items_target = WorkbenchPaneTarget(
             shell.items_grip.id, (shell.items_grip.id,)
         )
-    return (rail_target, items_target, *base_targets[2:])
+    work_targets = base_targets[2:]
+    if page_open and shell.items.display and not shell.work.display:
+        work_targets = (
+            WorkbenchPaneTarget(shell.items_grip.id, (shell.items_grip.id,)),
+        )
+    return (rail_target, items_target, *work_targets)
 
 
 def resolve_library_workbench_focus_targets(
@@ -236,6 +245,9 @@ def resolve_library_workbench_focus_targets(
         LIBRARY_ROW_CREATE_NOTE,
         LIBRARY_ROW_CREATE_PROMPT,
         LIBRARY_ROW_CREATE_SKILL,
+    )
+    from tldw_chatbook.UI.Library_Modules.screen_constants import (
+        LIBRARY_NOTES_FULL_CANVAS_VIEWS,
     )
 
     row_id = screen._library_selected_row_id
@@ -299,7 +311,12 @@ def resolve_library_workbench_focus_targets(
     entry = adaptive_map.get(row_id)
     if entry is not None:
         base, prefs = entry
+        notes_view = getattr(getattr(screen, "_notes_state", None), "view", None)
         return resolve_adaptive_workbench_focus_targets(
-            screen, base, preferences=prefs
+            screen,
+            base,
+            preferences=prefs,
+            page_open=base is screen._NOTES_WORKBENCH_FOCUS_TARGETS
+            and notes_view in LIBRARY_NOTES_FULL_CANVAS_VIEWS,
         )
     return screen._WORKBENCH_FOCUS_TARGETS

@@ -250,7 +250,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from textual.timer import Timer
@@ -283,6 +283,7 @@ from ...Utils.adaptive_reader_state import (
 from .library_notes_work_session import NotesWorkSessionPhase
 from .screen_constants import (
     LIBRARY_FILE_NOTES_READER_PROFILE,
+    LIBRARY_NOTES_FULL_CANVAS_VIEWS,
     LIBRARY_NOTES_READER_PROFILE,
     LIBRARY_NOTES_SOURCE_DATABASE,
 )
@@ -379,6 +380,90 @@ def uses_server_notes_source(surface: Any) -> bool:
     return getattr(state, "active_source", None) == "server"
 
 
+def notes_keys_region(screen: Any) -> str:
+    """Name the region whose keys act now, for Escape and for the footer.
+
+    That is the region in view, but not while the reader is in select mode or in
+    the Sort chooser of the list beside a full-pane page: Escape ends those first,
+    as in the plain list. Pressed on the page itself, it is the way back.
+
+    Args:
+        screen: The Library screen, or a controller that holds it.
+    """
+    region = screen._library_notes_focus_region()
+    state = screen._notes_state
+    if (
+        region in LIBRARY_NOTES_FULL_CANVAS_VIEWS
+        and (state.select_mode or state.sort_choices_visible)
+        and screen.focused is not None
+        and any(node.id == "library-notes-canvas" for node in screen.focused.ancestors)
+    ):
+        return "navigator"
+    return region
+
+
+def list_answers_escape(screen: Any) -> bool:
+    """Whether Escape ends the list's select mode or Sort chooser, if one is on.
+
+    Args:
+        screen: The Library screen, or a controller that holds it.
+    """
+    return notes_keys_region(screen) not in LIBRARY_NOTES_FULL_CANVAS_VIEWS
+
+
+def run_stale_filter_again(screen: Any) -> None:
+    """Search again if the notes were read anew after the filter had run.
+
+    Args:
+        screen: The Library screen.
+    """
+    state = screen._notes_state
+    found, epoch = state.tree_filter_state, state.tree_topology_epoch
+    if found is not None and found.topology_epoch != epoch:
+        # Keep what it had found in the list until the new answer is there.
+        state.tree_filter_state = replace(found, topology_epoch=epoch)
+        screen.run_worker(
+            screen._run_library_notes_filter(
+                found.query, navigation_generation=state.navigation_generation
+            ),
+            exclusive=True,
+            group="library_notes_filter",
+        )
+
+
+def open_notes_page(state: LibraryNotesState, view: str) -> None:
+    """Show the full-pane page the reader chose; the list beside it closes.
+
+    A page that only goes on to its next step sets ``view`` instead, which
+    leaves the list as the reader has it.
+    """
+    state.view = view
+    state.page_list_open = False
+
+
+def notes_grip_pressed(screen: Any, pane: str, opening: bool) -> bool:
+    """Act on a press on a pane's grip, up to the saving of the choice.
+
+    Args:
+        screen: The Library screen.
+        pane: The pane whose grip it is, ``library`` or ``items``.
+        opening: Whether the press opens the pane.
+
+    Returns:
+        True if the caller has nothing left to do. That is so for the list
+        beside a full-pane page: whether it is open there is never saved.
+    """
+    state = screen._notes_state
+    if pane == "items" or not opening:
+        state.stage = "notes"  # Escape in the list had made it "rail"
+    if pane != "items" or not state.page_open:
+        return False
+    state.page_list_open = opening
+    shown = "items" if opening else None
+    screen._sync_library_notes_reader_layout_from_shell(shown, manual_reopen=shown)
+    return True
+
+
 @dataclass
 class LibraryNotesState:
     """Every field the Notes subsystem exclusively owns."""
@@ -428,6 +513,9 @@ class LibraryNotesState:
     )
 
     view: str = "list"
+    #: The reader opened the list beside a full-pane page, which had closed it.
+    #: Counts on these pages only, until they close it or open one; never saved.
+    page_list_open: bool = False
     lasting_origin: str | None = None
     select_mode: bool = False
     row_selection: RowSelection = field(
@@ -734,6 +822,11 @@ class LibraryNotesState:
     # Sync now run. None = not edited this panel visit; fall back to the
     # persisted config value.
     sync_folder_text: str | None = None
+
+    @property
+    def page_open(self) -> bool:
+        """Whether ``view`` is one of the full-pane pages."""
+        return self.view in LIBRARY_NOTES_FULL_CANVAS_VIEWS
 
     def mark_vetoed_field(self, field: str, message: str = "") -> None:
         """Record the field a validation veto named and its reason.

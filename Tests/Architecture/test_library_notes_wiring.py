@@ -135,7 +135,9 @@ from tldw_chatbook.UI.Library_Modules.library_notes_state import (
 #: **120**: TASK-34000.29 polish-1b task 8 (2026-10-27) -- ``trash_page``,
 #: the Recently deleted page the view asked for, which every Trash reload
 #: re-reads (clamped read-side to the last page) (119 + 1 = 120).
-_EXPECTED_NOTES_STATE_FIELD_COUNT = 120
+#: **121**: TASK-56843 (2026-12-28) -- ``page_list_open``, whether the reader
+#: opened the list beside a full-pane page, which had closed it (120 + 1 = 121).
+_EXPECTED_NOTES_STATE_FIELD_COUNT = 121
 
 #: The 3 WIRING attributes the state PR deliberately left on ``LibraryScreen``
 #: (the ``_conversation_reader_controller``/``_library_media_browse_

@@ -355,3 +355,117 @@ def library_row_button(*args: Any, **kwargs: Any) -> Button:
     button = Button(*args, **kwargs)
     button.active_effect_duration = 0
     return button
+
+
+def keep_list_focus(
+    screen: Any,
+    canvas: Any,
+    work: Any,
+    carrier: Any,
+    follow_up: Optional[Callable[[], Any]],
+    landing: bool,
+) -> tuple[Any, Optional[Callable[[], Any]]]:
+    """Let the Notes list settle its focus before the full-pane page beside it does.
+
+    TASK-56843: a sync repaints both, each by itself and in any order, and its
+    follow-up is queued on the Work pane. If that runs while the list is being
+    rebuilt, it finds no row and goes on to the page's own control, such as
+    Import. And a page that updates in place never runs it. So a list that the
+    reader has open there puts focus back itself, and the follow-up waits for that.
+    It also keeps its own place: the follow-up knows the page's scroll offset only.
+
+    Args:
+        screen: The Library screen, or a controller that holds it.
+        canvas: The Notes list.
+        work: The Work pane, which shows the page.
+        carrier: The one of the two that is to run the follow-up.
+        follow_up: The follow-up, if the sync has one.
+        landing: Whether the follow-up may put focus on a row of the new list.
+
+    Returns:
+        The pane to queue a follow-up on, and that follow-up.
+    """
+    owner = getattr(screen, "_screen", screen)
+    place = getattr(owner, "focus_place", None)
+    removed, *_ = canvas.focus_before_prune or (None,)  # by a rebuild still going on
+    in_list = place is not None and (place is removed or canvas in place.ancestors)
+    identity = screen._capture_library_notes_focus_identity()
+    if identity.scroll_offset is None:  # the page is being rebuilt
+        # Without one, the restore would scroll the list to the focus.
+        identity = dataclasses.replace(identity, scroll_offset=(0, 0))
+    follow = follow_notes_focus(screen)
+    for listing in canvas.query("#library-notes-list"):
+        if listing.size:
+            in_view = (
+                place is None
+                or listing not in place.ancestors
+                # ``can_view_partial`` denies it for a row that is being removed,
+                # and right after a scroll ``region`` is still the old place.
+                or place.virtual_region.overlaps(listing.window_region)
+            )
+            canvas.list_place = (listing, in_view)
+        elif given := getattr(listing, "list_place", None):
+            canvas.list_place = given  # no layout yet: what it was to do itself
+
+    def restore() -> None:
+        newer = follow(identity)
+        if owner._library_notes_role_target(newer) is None:
+            newer = dataclasses.replace(newer, semantic_role="filter")  # row gone
+        screen._restore_library_notes_after_targeted_sync(newer)
+        # Focus selects a box's text, and the next letter would take its place.
+        old, *_ = canvas.focus_before_prune or (None,)
+        box = owner.focused
+        if hasattr(old, "selection") and box is not None and box.id == old.id:
+            box.call_later(setattr, box, "selection", old.selection)
+
+    def restore_then_follow_up() -> None:
+        try:
+            restore()
+        finally:
+            if follow_up is not None:
+                follow_up()
+
+    def follow_up_after_the_list() -> None:
+        listed = canvas._post_recompose_callback
+        if listed is None:
+            follow_up()
+        else:  # it is not rebuilt yet: run behind what it has queued
+            canvas.queue_after_recompose(follow_up)
+            canvas.queue_default_after_recompose(listed)
+
+    if in_list or landing:
+        if not (work._recompose_required or work.recompose_in_flight):
+            return canvas, restore_then_follow_up  # the page updates in place
+        canvas.queue_default_after_recompose(restore)
+    return carrier, follow_up and follow_up_after_the_list
+
+
+def put_list_back(canvas: Any) -> None:
+    """Scroll a rebuilt Notes list to where the reader had left the one before.
+
+    TASK-56843: ``keep_list_focus`` says which one that is. The new list has no
+    layout yet, and a rebuild of the Work pane beside it can hold that up.
+
+    Args:
+        canvas: The Notes list canvas, which calls this after each rebuild.
+    """
+    place = getattr(canvas, "list_place", None)
+    if not canvas._recompose_required:  # else the next rebuild needs it as well
+        canvas.list_place = None
+    listing = next(iter(canvas.query("#library-notes-list")), None)
+    if place is None or listing is None:
+        return
+    listing.list_place = place
+
+    def settle() -> None:
+        if listing.list_place is None or not listing.size:
+            return
+        before, follows = listing.list_place
+        listing.list_place = None
+        now = {"animate": False, "immediate": True, "force": True}  # no scrollbar yet
+        listing.scroll_to(y=before.scroll_offset.y, **now)
+        focused = canvas.screen.focused
+        if follows and focused is not None and listing in focused.ancestors:
+            listing.scroll_to_widget(focused, **now)
+
+    canvas.watch(listing, "virtual_size", settle)

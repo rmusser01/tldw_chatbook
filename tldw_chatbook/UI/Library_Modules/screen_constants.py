@@ -347,8 +347,24 @@ LIBRARY_NOTES_SOURCE_STRIP_CANVAS_KINDS = frozenset(
 #: The Notes views that are a whole TASK rather than a second reading
 #: surface (task-32259 AC#2). While one of these is in hand the Items list
 #: it is not about closes to its grip, so the task owns the pane width --
-#: the notes list is not a companion to an import review.
+#: the notes list is not a companion to an import review. One the reader opens
+#: there with its grip stays open (``LibraryNotesState.page_list_open``).
 LIBRARY_NOTES_FULL_CANVAS_VIEWS = frozenset({"import", "lasting_add", "lasting_roots"})
+
+#: Where F6 lands on those views: the first of these that is on the page and
+#: can take focus. A page's own arrival control, so that Enter right after F6
+#: applies or imports nothing; its text where a step has none.
+LIBRARY_NOTES_PAGE_FOCUS_IDS = (
+    "notes-add-import-once",
+    "notes-sync-display-name",
+    "notes-sync-check-again",
+    "notes-sync-history-return",
+    "notes-sync-back",
+    "notes-sync-body",
+    "note-import-add-source",
+    "note-import-body",
+    "notes-sync-roots-back",
+)
 
 #: The rail rows that land on the Database-Notes route. Named (phase-C task
 #: 2.5) because the rail-switch handler has to ask "is this press LEAVING
