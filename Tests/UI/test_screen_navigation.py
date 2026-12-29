@@ -1780,6 +1780,54 @@ async def test_navigation_keypress_during_splash_is_safely_ignored():
             assert app.screen.is_running
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("quit_lands_after", "flag"),
+    [
+        ("remove", "_exit"),  # What App.exit and TldwCli._shutdown set.
+        ("mount", "_exit"),
+        ("remove", "_shutting_down"),  # An approved quit, still cleaning up.
+        ("mount", "_shutting_down"),
+    ],
+)
+async def test_a_quit_landing_while_the_splash_closes_starts_nothing(
+    quit_lands_after, flag
+):
+    """TASK-57183: the splash's `Closed` handler stops once the app is exiting.
+
+    It takes the splash down and mounts the main UI, waiting for each. A quit
+    landing in the first wait could make the mount raise `MountError`; any other
+    built the whole initial screen for an app that was going away.
+    """
+    from tldw_chatbook.Widgets.splash_screen import SplashScreen
+
+    app = _build_test_app()
+
+    def long_splash(section, key=None, default=None):
+        return 120.0 if (section, key) == ("splash_screen", "duration") else default
+
+    with patch_app_global("get_cli_setting", side_effect=long_splash):
+        async with app.run_test(size=(120, 35)) as pilot:
+            assert await _settle(
+                pilot, lambda: app.query("#app-splash-screen") and app.focused
+            ), "the splash never came up"
+            owner = app if quit_lands_after == "mount" else app._splash_screen_widget
+            step = getattr(owner, quit_lands_after)
+
+            async def step_then_quit(*args):
+                await step(*args)
+                setattr(app, flag, True)
+
+            setattr(owner, quit_lands_after, step_then_quit)
+            try:
+                await app.on_splash_screen_closed(SplashScreen.Closed())
+                quit_landed = getattr(app, flag)
+            finally:
+                setattr(app, flag, False)  # Let run_test tear down as usual.
+            assert quit_landed, "the handler never reached the held step"
+            assert not app._initial_screen_pushed
+
+
 # The shared app factory moved to Tests/UI/app_factory.py (task-1458) so a
 # test module no longer hosts suite-wide infrastructure and its temp dirs
 # get drained after every test. Re-exported here for in-flight branches

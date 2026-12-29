@@ -5656,6 +5656,9 @@ class TldwCli(
         if self._splash_screen_widget:
             await self._splash_screen_widget.remove()
             self._splash_screen_widget = None
+            # A quit can land in either wait; mounting then raises (TASK-57183).
+            if self._shutting_down or self._exit:
+                return
 
         # Mount the shared app chrome before pushing the first screen so
         # persistent navigation is available after splash startup too.
@@ -5670,6 +5673,8 @@ class TldwCli(
 
         if widgets_to_mount:
             await self.mount(*widgets_to_mount)
+            if self._shutting_down or self._exit:
+                return
 
         # Push the initial screen after the shared navigation is mounted.
         await self._push_initial_screen()

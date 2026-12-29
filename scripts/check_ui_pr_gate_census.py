@@ -1741,6 +1741,8 @@ MINIMUM_FILES = 3489
 MINIMUM_FILES = 3492
 # TASK-52147 (PR #4549): append the Console custody privacy test, one node; 3492 + 1.
 MINIMUM_FILES = 3493
+# TASK-57183: +1, a quit landing while the start-up splash closes.
+MINIMUM_FILES = 3494
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
