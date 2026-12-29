@@ -102,20 +102,24 @@ async def _reveal_held_behind_the_landing(screen, pilot) -> None:
     )
 
 
-def _shorten_the_landing_window(monkeypatch) -> None:
-    """The first-row landing's settle window: 2.0 s in production."""
+def _hold_the_landing_window_open(monkeypatch) -> None:
+    """Keep the first-row landing's settle window (2.0 s in production) open.
+
+    A slow machine can take longer than any short window to mount the rows, and
+    a window that closes first puts focus on New or the filter, not on the row.
+    """
     monkeypatch.setattr(
-        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 0.2
+        library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 60.0
     )
 
 
-async def _landing_window_closed(screen, pilot) -> None:
-    """Wait out the window with no input: the timer alone disarms it."""
-    await _wait(
-        pilot,
-        lambda: not screen._library_pending_list_entry_focus,
-        "the landing's settle window to close",
+def _close_the_landing_window(screen) -> None:
+    """Close the window with no input, by what its timer runs when it is up."""
+    assert screen._library_pending_list_entry_focus, (
+        f"the landing was already disarmed: focused={screen.focused!r}"
     )
+    screen._expire_library_list_entry_focus()
+    assert not screen._library_pending_list_entry_focus
 
 
 async def _click_settled(host, pilot, selector: str, *, held: str = "") -> None:
@@ -378,7 +382,7 @@ async def test_a_reveal_that_outlasts_the_landing_window_still_focuses_the_note(
     settle window has closed with no input at all. RED before the fix: that
     timer cleared the flag the reveal read as "the user moved".
     """
-    _shorten_the_landing_window(monkeypatch)
+    _hold_the_landing_window_open(monkeypatch)
     host, tree = _mounted(tmp_path)
     folder_id, note_ids = _seed_import(tree)
     gate = _hold_locator(tree, monkeypatch)
@@ -386,7 +390,7 @@ async def test_a_reveal_that_outlasts_the_landing_window_still_focuses_the_note(
         screen = await _notes_collapsed(host, pilot)
         await _view_imported(host, screen, pilot, note_ids, (folder_id,))
         await _reveal_held_behind_the_landing(screen, pilot)
-        await _landing_window_closed(screen, pilot)
+        _close_the_landing_window(screen)
         gate.set()
         await _wait(
             pilot,
@@ -426,12 +430,7 @@ async def test_a_user_who_moves_during_the_reveal_keeps_their_focus(
     lands on the imported note, focus stays where the input put it, and the
     folder still opens.
     """
-    if window == "closed-tab":
-        _shorten_the_landing_window(monkeypatch)
-    else:  # the click waits for the screen to settle; the window must outlast it
-        monkeypatch.setattr(
-            library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 60.0
-        )
+    _hold_the_landing_window_open(monkeypatch)
     host, tree = _mounted(tmp_path)
     folder_id, note_ids = _seed_import(tree)
     gate = _hold_locator(tree, monkeypatch)
@@ -450,7 +449,7 @@ async def test_a_user_who_moves_during_the_reveal_keeps_their_focus(
                 lambda: f"the click to focus the filter: {screen.focused!r}",
             )
         else:
-            await _landing_window_closed(screen, pilot)
+            _close_the_landing_window(screen)
             landed = _focus_key(screen.focused)
             await pilot.press("tab")
             await _wait(
