@@ -5033,7 +5033,7 @@ class ConsoleProviderGateway:
         )
         # TASK-47849: a caller that handles tool calls hears one it never offered.
         tool_accumulator = (
-            _ToolCallAccumulator("llama_cpp")
+            _ToolCallAccumulator(provider)
             if payload.get("tools") or accept_tool_calls
             else None
         )
@@ -5541,7 +5541,7 @@ class ConsoleProviderGateway:
                     else _LocalCompletionResult(items=(content,) if content else ())
                 )
                 if payload.get("tools") or accept_tool_calls:
-                    accumulator = _ToolCallAccumulator("llama_cpp")
+                    accumulator = _ToolCallAccumulator(provider)
                     accumulator.feed_payload(
                         decoded, native=native_prefill_request is not None
                     )
