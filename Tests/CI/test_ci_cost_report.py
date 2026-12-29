@@ -203,17 +203,12 @@ def test_empty_sample_is_unavailable():
 
 #: TASK-43230 review M4: each tier's preflight outputs, and its warning budget.
 _TIERS = {
-    "light": ({"CI_TIER_FULL": "false", "CI_TIER_LIGHT": "true", "CI_TIER_UI": "false"}, 60),
-    "light with the UI lane": (
-        {"CI_TIER_FULL": "false", "CI_TIER_LIGHT": "true", "CI_TIER_UI": "true"},
-        750,
-    ),
-    "full": ({"CI_TIER_FULL": "true", "CI_TIER_LIGHT": "false", "CI_TIER_UI": "false"}, 1000),
-    "nightly": ({"CI_TIER_FULL": "true", "CI_TIER_LIGHT": "true", "CI_TIER_UI": "false"}, 1500),
-    "release qualification": (
-        {"CI_TIER_FULL": "true", "CI_TIER_LIGHT": "false", "CI_TIER_RELEASE": "true"},
-        1500,
-    ),
+    "light": ({"CI_TIER_FULL": "false", "CI_TIER_UI": "false"}, 60),
+    "light with the UI lane": ({"CI_TIER_FULL": "false", "CI_TIER_UI": "true"}, 750),
+    # `inputs.nightly` is empty on a pull request, 'false' on another dispatch.
+    "full": ({"CI_TIER_FULL": "true", "CI_TIER_UI": "false", "CI_TIER_NIGHTLY": ""}, 1100),
+    "nightly": ({"CI_TIER_FULL": "true", "CI_TIER_NIGHTLY": "true"}, 1500),
+    "release qualification": ({"CI_TIER_FULL": "true", "CI_TIER_RELEASE": "true"}, 1500),
     # Missing outputs (a failed preflight) read as light, the smallest budget.
     "light (unknown)": ({}, 60),
 }
@@ -248,11 +243,13 @@ def test_a_ui_source_dev_pr_stays_under_its_budget():
     assert 12.5 < _TIERS["light"][1] < 538
 
 
-def test_the_budget_reads_the_tier_from_preflight_outputs_only():
+def test_the_budget_reads_the_tier_from_preflight_outputs_and_the_event():
     env = _report()["env"]
     assert env["CI_TIER_FULL"] == "${{ needs.preflight.outputs.full }}"
-    assert env["CI_TIER_LIGHT"] == "${{ needs.preflight.outputs.light }}"
     assert env["CI_TIER_UI"] == "${{ needs.preflight.outputs.ui }}"
+    # TASK-60143: both outputs are true on a dev PR labelled ci:full as well, so
+    # only the dispatch input tells a nightly.
+    assert env["CI_TIER_NIGHTLY"] == "${{ inputs.nightly }}"
     # The release condition is the one that requires release qualification.
     verdict = next(
         step for step in _job()["steps"]

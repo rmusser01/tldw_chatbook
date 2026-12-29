@@ -22,10 +22,11 @@ run-name: ${{ inputs.release && 'Release candidate qualification' || inputs.nigh
 # TASK-43230 (owner decision 2026-11-29; ADR-366's third amendment): a PR into
 # dev is a sanity check. It runs preflight and the light job (dev-light), plus
 # the UI Fast Lane when it changes UI source (scripts/ci/tier_policy.py,
-# UI_SOURCE_PREFIXES, the `ui` output), and never the full lane set. PRs into
-# main, the nightly run, `ci:full`, and a manual dispatch with `release`,
-# `nightly` or `pr` (or off dev) run every lane; the merge queue's kick, a
-# dispatch on dev with none of them, runs no lane.
+# UI_SOURCE_PREFIXES, the `ui` output), and never the full lane set, unless it
+# carries `ci:full`, which adds every lane to that (TASK-60143). PRs into
+# main, the nightly run, and a manual dispatch with `release`, `nightly` or
+# `pr` (or off dev) run every lane; the merge queue's kick, a dispatch on dev
+# with none of them, runs no lane.
 
 on:
   pull_request:
@@ -306,7 +307,7 @@ jobs:
     runs-on: ubuntu-latest
     # TASK-42521: the light tier now also runs the PR's own changed test files.
     # TASK-43230: every PR into dev runs here and never the full lanes, unless
-    # it carries `ci:full`.
+    # it carries `ci:full`: then it runs both (TASK-60143).
     # TASK-33621.93: allow both trace suites to finish when selected together.
     timeout-minutes: 40
     # TASK-47841 (owner decision 2026-12-19: split the job, keep the 40
@@ -2933,14 +2934,15 @@ jobs:
       - name: Require valid tier decision
         if: ${{ !cancelled() }}
         env:
-          NIGHTLY: ${{ inputs.nightly }}
           FULL: ${{ needs.preflight.outputs.full }}
           LIGHT: ${{ needs.preflight.outputs.light }}
           UI: ${{ needs.preflight.outputs.ui }}
         run: |
+          # Both are true on the nightly and on a dev PR labelled ci:full
+          # (TASK-60143): the strictest case, as every verdict below then applies.
           if ! { [ "$FULL" = true ] && [ "$LIGHT" = false ]; } &&
              ! { [ "$FULL" = false ] && [ "$LIGHT" = true ]; } &&
-             ! { [ "$NIGHTLY" = true ] && [ "$FULL" = true ] && [ "$LIGHT" = true ]; }; then
+             ! { [ "$FULL" = true ] && [ "$LIGHT" = true ]; }; then
             echo '::error::Missing or inconsistent test selection'
             exit 1
           fi
@@ -3109,7 +3111,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           CI_TIER_FULL: ${{ needs.preflight.outputs.full }}
-          CI_TIER_LIGHT: ${{ needs.preflight.outputs.light }}
+          CI_TIER_NIGHTLY: ${{ inputs.nightly }}
           CI_TIER_UI: ${{ needs.preflight.outputs.ui }}
           CI_TIER_RELEASE: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') || (github.event_name == 'workflow_dispatch' && (inputs.release || (github.ref == 'refs/heads/main' && inputs.pr != ''))) }}
         with:
@@ -3177,10 +3179,12 @@ jobs:
               // Per-tier budgets, above each tier's median at 2026-11-29: light 12.5,
               // light with the UI lane 538, full 826, release qualification about 1,214
               // runner-minutes. Unknown outputs read as light, the smallest budget.
+              // TASK-60143: full was 1000; its median is now 948, and `ci:full` adds
+              // the light job (about 7 to 40).
               const on = name => process.env[name] === 'true';
               const [tier, budget] = on('CI_TIER_RELEASE') ? ['release qualification', 1500]
-                : on('CI_TIER_FULL') && on('CI_TIER_LIGHT') ? ['nightly', 1500]
-                : on('CI_TIER_FULL') ? ['full', 1000]
+                : on('CI_TIER_NIGHTLY') ? ['nightly', 1500]
+                : on('CI_TIER_FULL') ? ['full', 1100]
                 : on('CI_TIER_UI') ? ['light with the UI lane', 750]
                 : ['light', 60];
               core.summary.addRaw(`\nWarning budget for the ${tier} tier: ${budget} cumulative ` +

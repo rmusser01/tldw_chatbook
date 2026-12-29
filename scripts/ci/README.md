@@ -12,7 +12,7 @@ runners. The owner canceled the entire self-hosted CI effort and benchmark on
 | PR into dev, opt-in unset | Existing artifact preflight and broad PR regression census | Existing Derived artifacts context |
 | PR into dev, opt-in true | Preflight, CI contracts, core smoke, the PR's changed test files with a capped sample of their importers, the UI-gate test files that import a changed application module (within 120 s of recorded time), and smoke nodes for changed Chat/UI/Widgets/Notes/CSS sources; never the full lanes. A change that used to force the full run is a `broad input` note | Same context, fail-closed |
 | PR into dev that changes UI source (`tldw_chatbook/UI/`, `Widgets/`, `css/`) or edits the `ui-fast-lane` job | The above plus the UI Fast Lane (all census shards) | Same context; the UI lane must pass |
-| Dev PR labelled `ci:full` | Existing broad census; no test command removed | Same context |
+| Dev PR labelled `ci:full`, opt-in true | What the PR runs without the label (the rows above), plus the existing broad census; no test command removed | Same context; the lanes and the light job must pass |
 | Protected dev push, opt-in true | Preflight, CI contracts and core smoke on the merged tree | Push result; does not rerun every PR matrix |
 | Nightly, changed dev | Existing broad census, all smoke selections, Library shell matrix and Backup_Recovery owner suites | Nightly regression **workflow conclusion**, including Library shell |
 | PR into main | Broad regression, comprehensive core/UI suite, native lease contracts, package build and installed-distribution checks | Stable Derived context and release-only qualification verdict |
@@ -105,7 +105,7 @@ the release run covers it). A removed `tldw_chatbook/` module runs the Tests
 files that still import or name it, as a sample. Preflight annotates each
 broad input with a "Broad input (consider ci:full)" warning and writes the
 tier, its reason and the UI lane decision to the job summary. Only `ci:full`
-selects the broad run on a dev PR.
+runs the broad lanes on a dev PR, next to this selection (TASK-60143).
 
 Everything else runs light:
 - preflight, `Tests/CI`, the smoke set and a touched subsystem's smoke nodes;
@@ -177,8 +177,12 @@ workflow remains available.
 For a CI, harness or schema change that should prove itself on the full run,
 and for semantic high-risk changes whose filenames do not reveal their effect,
 apply `ci:full` before the next push or reopen the PR after applying it. The label
-forces broad coverage when the next normal PR event runs; applying a label alone
+adds the broad lanes when the next normal PR event runs; applying a label alone
 does not start another run. Do not dispatch a gate to satisfy PR protection.
+The lanes run fixed lists of tests. A changed test file that is on none of them
+and that the light job leaves out (past the 20-file cap, or one it cannot run)
+still does not run. The job summary names those files, at most five of the ones
+past the cap.
 
 ## Nightly and immutable evidence
 
@@ -241,9 +245,9 @@ planned activation record and the checklist for re-enabling it after a rollback.
    Enable `CI_TIERED_ENABLED=true` only after these checks pass. Verify normal
    mapped-source PR selection; a former broad input staying light with its
    `broad input` note, annotation and job summary; the UI lane on a UI-source
-   PR and not on others; `ci:full` selecting the full run; and post-merge
-   smoke. Compare measured wall time with the broad baseline. Clear the flag
-   if cutover fails.
+   PR and not on others; `ci:full` running the full lanes and the light job;
+   and post-merge smoke. Compare measured wall time with the broad baseline.
+   Clear the flag if cutover fails.
 
 Clearing `CI_TIERED_ENABLED` restores broad dev PR gating and the former dev-push
 Library shell cadence. Existing runs keep their original selection. Keep nightly
