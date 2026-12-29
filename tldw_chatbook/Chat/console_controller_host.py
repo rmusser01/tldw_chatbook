@@ -120,6 +120,11 @@ class ConsoleControllerHost:
         """The app's current configuration mapping (duck-typed reader)."""
         return self.read_app_config(None)
 
+    @property
+    def console_runtime(self) -> Any:
+        """The app's current console runtime (duck-typed reader)."""
+        return self.read_console_runtime()
+
 
 def is_console_controller_host(value: Any) -> bool:
     """Whether ``value`` is a ``ConsoleControllerHost`` or a host-shaped proxy."""

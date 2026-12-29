@@ -239,3 +239,68 @@ def test_fork_chat_fails_closed_without_call_from_thread(tmp_path) -> None:
         assert after == before
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_standalone_controller_host_forwards_custody_and_refuses_swaps() -> None:
+    """PR #4345: standalone no-runtime controllers forward host services and refuse swaps."""
+    from Tests.Chat.console_controller_factory import bind_app
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat.console_received_dispatch import preparation_native_runner
+    from tldw_chatbook.Chat.console_reference_preparation import _ReferenceRead
+
+    store = ConsoleChatStore()
+    session = store.create_session()
+    registry = SimpleNamespace(db=object())
+    cfg = {"console": {}}
+    runtime_stub = object()
+    app = SimpleNamespace(
+        app_config=cfg,
+        workspace_registry_service=registry,
+        console_runtime=runtime_stub,
+    )
+    controller = ConsoleChatController(store=store, provider_gateway=None)
+    bind_app(controller, app)
+
+    # 1. preparation_native_runner sees app_config through host and refuses config/host swap.
+    run = preparation_native_runner(controller, session.id, app=controller._host)
+    assert await run(lambda: "ok") == "ok"
+    app.app_config = {"console": {"changed": True}}
+    with pytest.raises(RecoveryRequired):
+        await run(lambda: "ok")
+    app.app_config = cfg
+    assert await run(lambda: "ok") == "ok"
+    bind_app(controller, SimpleNamespace(app_config=cfg))
+    with pytest.raises(RecoveryRequired):
+        await run(lambda: "ok")
+
+    # 2. _ReferenceRead sees registry/config/runtime through host and refuses swaps.
+    bind_app(controller, app)
+    read = _ReferenceRead(
+        controller,
+        session,
+        SimpleNamespace(automatic=False),
+        "hello",
+        (),
+        app=controller._host,
+    )
+    assert read.registry is registry
+    assert read.registry_db is registry.db
+    assert read.app_config is cfg
+    assert read.app_runtime is runtime_stub
+    read.check_memory()
+    app.workspace_registry_service = SimpleNamespace(db=object())
+    with pytest.raises(RuntimeError):
+        read.check_memory()
+    app.workspace_registry_service = registry
+    read.check_memory()
+    bind_app(
+        controller,
+        SimpleNamespace(
+            app_config=cfg,
+            workspace_registry_service=registry,
+            console_runtime=runtime_stub,
+        ),
+    )
+    with pytest.raises(RuntimeError):
+        read.check_memory()

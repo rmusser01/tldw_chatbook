@@ -3572,7 +3572,7 @@ class ConsoleChatController:
             from .console_received_dispatch import resolve_received_provider
 
             return await asyncio.wait_for(
-                resolve_received_provider(self, selection),
+                resolve_received_provider(self, selection, app=self._host),
                 timeout=self.PROVIDER_VALIDATION_TIMEOUT_SECONDS,
             )
         except TimeoutError as exc:
@@ -21406,7 +21406,9 @@ class ConsoleChatController:
             try:
                 from .console_received_dispatch import capture_received_library_policy
 
-                policy = await capture_received_library_policy(self, coordinator, session_id)
+                policy = await capture_received_library_policy(
+                    self, coordinator, session_id, app=self._host
+                )
             except Exception:  # noqa: BLE001 - authority always fails closed
                 policy = ConsoleLibraryPolicySnapshot(
                     auto_retrieve=ConsoleAutoRetrieve.NEVER,

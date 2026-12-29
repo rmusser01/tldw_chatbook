@@ -667,31 +667,45 @@ def _iter_assign_targets(target: ast.AST):
         yield target
 
 
-def _host_write_receiver(node: ast.AST) -> ast.AST | None:
-    """The receiver when ``node`` writes or deletes ``_host`` or ``host``."""
+def _function_param_names(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> set[str]:
+    names = {
+        a.arg
+        for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+    }
+    if node.args.vararg is not None:
+        names.add(node.args.vararg.arg)
+    if node.args.kwarg is not None:
+        names.add(node.args.kwarg.arg)
+    return names
+
+
+def _host_write_receivers(node: ast.AST):
+    """Yield every receiver when ``node`` writes or deletes ``_host`` or ``host``."""
     if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         for target in targets:
             for leaf in _iter_assign_targets(target):
                 if isinstance(leaf, ast.Attribute) and leaf.attr in _HOST_ATTR_NAMES:
-                    return leaf.value
-                if isinstance(leaf, ast.Subscript) and _is_host_key(leaf.slice):
+                    yield leaf.value
+                elif isinstance(leaf, ast.Subscript) and _is_host_key(leaf.slice):
                     owner = _instance_dict_owner(leaf.value)
                     if owner is not None:
-                        return owner
-        return None
+                        yield owner
+        return
     if isinstance(node, ast.Delete):
         for target in node.targets:
             for leaf in _iter_assign_targets(target):
                 if isinstance(leaf, ast.Attribute) and leaf.attr in _HOST_ATTR_NAMES:
-                    return leaf.value
-                if isinstance(leaf, ast.Subscript) and _is_host_key(leaf.slice):
+                    yield leaf.value
+                elif isinstance(leaf, ast.Subscript) and _is_host_key(leaf.slice):
                     owner = _instance_dict_owner(leaf.value)
                     if owner is not None:
-                        return owner
-        return None
+                        yield owner
+        return
     if not isinstance(node, ast.Call):
-        return None
+        return
     func = node.func
     if (
         isinstance(func, ast.Attribute)
@@ -699,17 +713,22 @@ def _host_write_receiver(node: ast.AST) -> ast.AST | None:
         and node.args
         and _is_host_key(node.args[0])
     ):
-        return _instance_dict_owner(func.value)
+        owner = _instance_dict_owner(func.value)
+        if owner is not None:
+            yield owner
+        return
     if (
         isinstance(func, ast.Attribute)
         and func.attr == "update"
         and _instance_dict_owner(func.value) is not None
     ):
         if any(kw.arg in _HOST_ATTR_NAMES for kw in node.keywords):
-            return _instance_dict_owner(func.value)
+            yield _instance_dict_owner(func.value)
+            return
         if node.args and isinstance(node.args[0], ast.Dict):
             if any(k is not None and _is_host_key(k) for k in node.args[0].keys):
-                return _instance_dict_owner(func.value)
+                yield _instance_dict_owner(func.value)
+                return
     if (
         isinstance(func, ast.Attribute)
         and func.attr == "__setattr__"
@@ -717,21 +736,23 @@ def _host_write_receiver(node: ast.AST) -> ast.AST | None:
         and _is_host_key(node.args[0])
     ):
         # controller.__setattr__("_host", h)
-        return func.value
+        yield func.value
+        return
     if (
         len(node.args) > 1
         and _is_host_key(node.args[1])
     ):
         if isinstance(func, ast.Name) and func.id in {"setattr", "delattr"}:
-            return node.args[0]
+            yield node.args[0]
+            return
         if isinstance(func, ast.Attribute) and func.attr in {
             "setattr",
             "delattr",
             "__setattr__",
             "object",  # unittest.mock's patch.object
         }:
-            return node.args[0]
-    return None
+            yield node.args[0]
+            return
 
 
 def _controller_host_writes(
@@ -753,8 +774,10 @@ def _controller_host_writes(
         nodes = _scope_nodes(scope)
         aliases = _scope_aliases(nodes, inherited)
         for node in nodes:
-            receiver = _host_write_receiver(node)
-            if receiver is not None and _is_controller(receiver, aliases):
+            if any(
+                _is_controller(receiver, aliases)
+                for receiver in _host_write_receivers(node)
+            ):
                 lines.append(node.lineno)
             if isinstance(node, ast.ClassDef):
                 visit(
@@ -764,6 +787,7 @@ def _controller_host_writes(
                 )
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fn_aliases = set(aliases)
+                params = _function_param_names(node)
                 has_self = bool(node.args.args and node.args.args[0].arg == "self")
                 if in_controller_class and has_self:
                     if node.name == "__init__":
@@ -772,7 +796,7 @@ def _controller_host_writes(
                         fn_aliases.add("self")
                 elif top_level and controller_helpers and has_self:
                     fn_aliases.add("self")
-                else:
+                elif "self" in params:
                     fn_aliases.discard("self")
                 visit(node, fn_aliases)
             elif isinstance(node, _SCOPES):
@@ -815,15 +839,17 @@ def _chat_controller_app_sites(
                 )
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fn_aliases = set(aliases)
+                params = _function_param_names(node)
                 has_self = bool(node.args.args and node.args.args[0].arg == "self")
                 is_init = in_controller_class and node.name == "__init__"
                 if is_init:
                     init_count += 1
                 if (in_controller_class or (top_level and controller_helpers)) and has_self:
                     fn_aliases.add("self")
-                else:
+                elif "self" in params:
                     fn_aliases.discard("self")
-                visit(node, fn_aliases, in_controller_init=is_init)
+                next_in_init = is_init or (in_controller_init and "self" not in params)
+                visit(node, fn_aliases, in_controller_init=next_in_init)
             elif isinstance(node, _SCOPES):
                 visit(node, aliases, in_controller_init=in_controller_init)
 
@@ -880,6 +906,7 @@ def test_controller_and_moved_methods_read_host_not_app() -> None:
         "def helper(controller):\n    return vars(controller).get('app')\n",
         "def helper(controller):\n    return controller.__dict__['app']\n",
         "def helper(runtime):\n    ctrl = runtime.ensure_chat_controller()\n    return ctrl.app\n",
+        "class ConsoleChatController:\n    def outer(self):\n        def inner():\n            return self.app\n",
     ],
     ids=[
         "controller-self-attr",
@@ -889,6 +916,7 @@ def test_controller_and_moved_methods_read_host_not_app() -> None:
         "vars-get",
         "dunder-dict",
         "local-alias",
+        "nested-closure",
     ],
 )
 def test_controller_host_app_scan_flags_each_shape(source: str) -> None:
@@ -940,6 +968,8 @@ def test_nothing_rebinds_the_console_controllers_host() -> None:
         "patch.object(controller, '_host', host)",
         "ctrl = runtime.ensure_chat_controller()\nctrl._host = host",
         "class ConsoleChatController:\n    def rebind(self):\n        self._host = h",
+        "class ConsoleChatController:\n    def outer(self):\n        def inner():\n            self._host = h",
+        "other.host, controller._host = 1, 2",
         "def moved(self):\n    self._host = h",
     ],
     ids=[
@@ -957,6 +987,8 @@ def test_nothing_rebinds_the_console_controllers_host() -> None:
         "patch-object",
         "local-alias",
         "method-rebind",
+        "nested-closure",
+        "tuple-target-rebind",
         "moved-helper-rebind",
     ],
 )

@@ -250,6 +250,7 @@ class _ReferenceRead:
             controller.store,
             session,
         )
+        self.host = getattr(controller, "_host", None)
         self.runtime = getattr(controller, "_hooks_v2_runtime", None)
         self.app = (
             self.runtime._app
@@ -286,6 +287,7 @@ class _ReferenceRead:
         c, r = self.controller, self.runtime
         if (
             c.store is not self.store
+            or getattr(c, "_host", None) is not self.host
             or getattr(c, "_hooks_v2_runtime", None) is not r
             or read_console_runtime(self.app) is not self.app_runtime
             or self.store._sessions.get(self.session.id) is not self.session
