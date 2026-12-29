@@ -379,9 +379,10 @@ async def test_a_link_to_a_missing_chat_during_another_link_shows_the_list(monke
         service = host.app_instance.chat_conversation_scope_service
         look_up = service.locate_conversation_page
 
-        async def look_up_slowly(*args, **kwargs):
-            await asyncio.sleep(0.02)
-            return await look_up(*args, **kwargs)
+        async def look_up_slowly(chat_id, **kwargs):
+            if chat_id == "deleted-chat":
+                await asyncio.sleep(0.02)
+            return await look_up(chat_id, **kwargs)
 
         monkeypatch.setattr(service, "locate_conversation_page", look_up_slowly)
 
@@ -395,6 +396,7 @@ async def test_a_link_to_a_missing_chat_during_another_link_shows_the_list(monke
 
         old = screen.query_one("#library-conversations-canvas")
         async with leaving(old.children[0], lambda: follow("chat-2")):
+            assert old._pruning  # The swap, not a repaint inside the canvas.
             follow("deleted-chat")
             await until(
                 lambda: (
@@ -579,7 +581,7 @@ async def test_saving_the_open_character_twice_keeps_the_preview_chat(
             {"role": "assistant", "content": "hello"},
         ]
         await screen.preview.restore_conversation(
-            greeting="Welcome.", history=turns, seeded_for=opened
+            greeting="", history=turns, seeded_for=opened  # The card has none.
         )
         await settle(pilot)
         transcript = screen.query_one("#personas-preview-transcript")
@@ -591,7 +593,7 @@ async def test_saving_the_open_character_twice_keeps_the_preview_chat(
         await settle(pilot)
 
         assert screen.preview.history == turns
-        assert len(transcript.children) == 3
+        assert len(transcript.children) == 2
 
 
 async def test_clearing_a_search_twice_keeps_the_empty_list_message():
