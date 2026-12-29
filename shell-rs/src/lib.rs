@@ -7,6 +7,7 @@
 
 pub mod chrome;
 pub mod console_protocol;
+pub mod console_view;
 pub mod contract;
 pub mod logs_view;
 pub mod protocol;

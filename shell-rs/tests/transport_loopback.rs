@@ -226,6 +226,96 @@ fn broker_survives_attacker_probe_authenticates_host_and_coalesces_burst() {
 }
 
 #[test]
+fn broker_coalesces_console_changed_preserving_reset_and_isolates_logs_wait() {
+    let broker = ShellControlBroker::bind("console-child-4", VALID_SECRET, None).expect("bind");
+    let launch = broker.launch_env().clone();
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect((launch.host.as_str(), launch.port)).expect("connect");
+        let auth_req = ControlMessage::new(
+            "auth.request",
+            "auth-4",
+            None,
+            json!({
+                "child_id": launch.child_id,
+                "secret": launch.secret,
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
+            }),
+        )
+        .expect("auth msg");
+        write_control_frame(&mut stream, &auth_req).expect("write auth");
+        let _ = read_control_frame(&mut stream).expect("read auth resp");
+
+        // Burst: first sets reset_required=true, later events omit it -> must remain Some(true).
+        let ev1 = ControlMessage::new(
+            "console.changed",
+            "cevt-1",
+            None,
+            json!({ "sequence": 4, "reset_required": true }),
+        )
+        .expect("cevt-1");
+        let ev2 = ControlMessage::new("console.changed", "cevt-2", None, json!({ "sequence": 9 }))
+            .expect("cevt-2");
+        write_control_frame(&mut stream, &ev1).expect("write ev1");
+        write_control_frame(&mut stream, &ev2).expect("write ev2");
+
+        // Barrier health request proves both console.changed frames were processed.
+        let req = read_control_frame(&mut stream).expect("read health req");
+        let resp = ControlMessage::new(
+            "health.response",
+            req.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("health resp");
+        write_control_frame(&mut stream, &resp).expect("write health resp");
+
+        // Send a logs.changed slightly later while parent calls wait_logs_changed alongside console traffic.
+        thread::sleep(Duration::from_millis(30));
+        let ev3 = ControlMessage::new("console.changed", "cevt-3", None, json!({ "sequence": 10 }))
+            .expect("cevt-3");
+        write_control_frame(&mut stream, &ev3).expect("write ev3");
+        thread::sleep(Duration::from_millis(30));
+        let logs_ev = LogsChangedEvent {
+            revision: 7,
+            total_buffered: 3,
+            error_count: 0,
+            paused: false,
+            pending_while_paused: 0,
+        }
+        .to_control_message("levt-1", None)
+        .expect("levt-1");
+        write_control_frame(&mut stream, &logs_ev).expect("write logs_ev");
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    session
+        .send_health_check(Duration::from_secs(5))
+        .expect("barrier health");
+
+    let coalesced = session
+        .take_console_changed()
+        .expect("coalesced console.changed");
+    assert_eq!(coalesced.sequence, 9);
+    assert_eq!(coalesced.reset_required, Some(true));
+
+    // wait_logs_changed must NOT wake early and return None when console.changed arrives first.
+    let logs_evt = session
+        .wait_logs_changed(Duration::from_secs(2))
+        .expect("logs.changed must not be preempted by console.changed");
+    assert_eq!(logs_evt.revision, 7);
+
+    let later_console = session
+        .take_console_changed()
+        .expect("console.changed slot stays intact after wait_logs_changed");
+    assert_eq!(later_console.sequence, 10);
+
+    child.join().expect("child exit");
+}
+
+#[test]
 fn broker_surfaces_host_control_error_and_sends_cancel_on_timeout() {
     let broker = ShellControlBroker::bind("logs-child-3", VALID_SECRET, None).expect("bind");
     let launch = broker.launch_env().clone();

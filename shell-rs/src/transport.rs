@@ -28,6 +28,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Serialize, Serializer};
 use serde_json::json;
 
+use crate::console_protocol::{
+    ConsoleChangedEvent, ConsoleCommandRequest, ConsoleEventBatch, ConsoleEventsRequest,
+    ConsoleReceipt, ConsoleReceiptRequest, ConsoleReplyTail, ConsoleReplyTailRequest,
+    ConsoleSnapshot, ConsoleSnapshotRequest, ConsoleTicket, ConsoleTicketRequest,
+};
 use crate::protocol::{
     read_control_frame, read_control_frame_with_deadline, validate_identifier,
     validate_runtime_snapshot_id, validate_secret, write_control_frame, AuthRequestPayload,
@@ -246,6 +251,10 @@ impl ShellControlBroker {
                         Ok(Some(ShellControlSession::spawn(
                             stream,
                             runtime_snapshot_id,
+                            HostIdentity {
+                                server_epoch: self.server_epoch.clone(),
+                                console_id: self.console_id.clone(),
+                            },
                         )?))
                     }
                     Err(err) => {
@@ -401,12 +410,15 @@ type CancelledIds = Arc<Mutex<VecDeque<String>>>;
 /// Live authenticated session between the Rust parent shell and Python host child.
 pub struct ShellControlSession {
     runtime_snapshot_id: String,
+    host_identity: HostIdentity,
     writer: Arc<Mutex<TcpStream>>,
     pending: PendingReplies,
     cancelled_ids: CancelledIds,
     coalesced_logs_changed: Arc<Mutex<Option<LogsChangedEvent>>>,
+    coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>>,
     closed: Arc<AtomicBool>,
-    notify_rx: Receiver<()>,
+    logs_notify_rx: Receiver<()>,
+    console_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
 
@@ -417,7 +429,11 @@ impl Drop for ShellControlSession {
 }
 
 impl ShellControlSession {
-    fn spawn(stream: TcpStream, runtime_snapshot_id: String) -> Result<Self, ProtocolError> {
+    fn spawn(
+        stream: TcpStream,
+        runtime_snapshot_id: String,
+        host_identity: HostIdentity,
+    ) -> Result<Self, ProtocolError> {
         let mut reader_stream = stream
             .try_clone()
             .map_err(|err| ProtocolError::new("transport_io_error", err.to_string()))?;
@@ -426,12 +442,16 @@ impl ShellControlSession {
         let cancelled_ids: CancelledIds = Arc::new(Mutex::new(VecDeque::new()));
         let coalesced_logs_changed: Arc<Mutex<Option<LogsChangedEvent>>> =
             Arc::new(Mutex::new(None));
+        let coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>> =
+            Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
-        let (notify_tx, notify_rx) = mpsc::channel::<()>();
+        let (logs_notify_tx, logs_notify_rx) = mpsc::channel::<()>();
+        let (console_notify_tx, console_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
         let cancelled_bg = Arc::clone(&cancelled_ids);
         let coalesced_bg = Arc::clone(&coalesced_logs_changed);
+        let coalesced_console_bg = Arc::clone(&coalesced_console_changed);
         let closed_bg = Arc::clone(&closed);
 
         thread::spawn(move || {
@@ -445,7 +465,34 @@ impl ShellControlSession {
                                         // Latest-wins coalescing: overflow is never a fault (ADR-385 Rule 4).
                                         *slot = Some(evt);
                                     }
-                                    let _ = notify_tx.send(());
+                                    let _ = logs_notify_tx.send(());
+                                }
+                                Err(err) => break err,
+                            }
+                            continue;
+                        }
+                        if msg.message_type == "console.changed" {
+                            match ConsoleChangedEvent::from_control_message(&msg) {
+                                Ok(evt) => {
+                                    if let Ok(mut slot) = coalesced_console_bg.lock() {
+                                        // Latest-wins coalescing preserving `reset_required: Some(true)`
+                                        // across bursts until the UI drains the slot (ADR-385 Rule 4/Q6).
+                                        let merged = match slot.take() {
+                                            Some(prev) => ConsoleChangedEvent {
+                                                sequence: prev.sequence.max(evt.sequence),
+                                                reset_required: if prev.reset_required == Some(true)
+                                                    || evt.reset_required == Some(true)
+                                                {
+                                                    Some(true)
+                                                } else {
+                                                    evt.reset_required.or(prev.reset_required)
+                                                },
+                                            },
+                                            None => evt,
+                                        };
+                                        *slot = Some(merged);
+                                    }
+                                    let _ = console_notify_tx.send(());
                                 }
                                 Err(err) => break err,
                             }
@@ -454,13 +501,12 @@ impl ShellControlSession {
                         if matches!(
                             msg.message_type.as_str(),
                             "canvas.events"
-                                | "console.changed"
                                 | "relay.approval.raised"
                                 | "relay.approval.cleared"
                                 | "relay.run.status"
                         ) {
                             // Valid host child push events from other destinations must not
-                            // tear down the Logs shell control channel.
+                            // tear down the shell control channel.
                             continue;
                         }
                         if msg.message_type == "control.error"
@@ -526,19 +572,28 @@ impl ShellControlSession {
                     let _ = tx.send(Err(close_err.clone()));
                 }
             }
-            let _ = notify_tx.send(());
+            let _ = logs_notify_tx.send(());
+            let _ = console_notify_tx.send(());
         });
 
         Ok(Self {
             runtime_snapshot_id,
+            host_identity,
             writer,
             pending,
             cancelled_ids,
             coalesced_logs_changed,
+            coalesced_console_changed,
             closed,
-            notify_rx,
+            logs_notify_rx,
+            console_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
+    }
+
+    /// Return the broker-minted `HostIdentity` sent in `auth.response`.
+    pub fn host_identity(&self) -> &HostIdentity {
+        &self.host_identity
     }
 
     /// Close the control socket immediately, delivering TCP FIN to the host and
@@ -561,7 +616,7 @@ impl ShellControlSession {
 
     /// Take the latest coalesced `logs.changed` event, if any arrived since last check.
     pub fn take_logs_changed(&self) -> Option<LogsChangedEvent> {
-        while self.notify_rx.try_recv().is_ok() {}
+        while self.logs_notify_rx.try_recv().is_ok() {}
         self.coalesced_logs_changed
             .lock()
             .ok()
@@ -573,8 +628,152 @@ impl ShellControlSession {
         if let Some(evt) = self.take_logs_changed() {
             return Some(evt);
         }
-        let _ = self.notify_rx.recv_timeout(timeout);
-        self.take_logs_changed()
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_logs_changed();
+            }
+            if self.logs_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_logs_changed();
+            }
+            if let Some(evt) = self.take_logs_changed() {
+                return Some(evt);
+            }
+        }
+    }
+
+    /// Take the latest coalesced `console.changed` event, if any arrived since last check.
+    pub fn take_console_changed(&self) -> Option<ConsoleChangedEvent> {
+        while self.console_notify_rx.try_recv().is_ok() {}
+        self.coalesced_console_changed
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Wait up to `timeout` for a coalesced `console.changed` event.
+    pub fn wait_console_changed(&self, timeout: Duration) -> Option<ConsoleChangedEvent> {
+        if let Some(evt) = self.take_console_changed() {
+            return Some(evt);
+        }
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_console_changed();
+            }
+            if self.console_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_console_changed();
+            }
+            if let Some(evt) = self.take_console_changed() {
+                return Some(evt);
+            }
+        }
+    }
+
+    /// Send one `console.snapshot.request` and return the validated `ConsoleSnapshot`.
+    pub fn request_console_snapshot(
+        &self,
+        request: &ConsoleSnapshotRequest,
+        timeout: Duration,
+    ) -> Result<ConsoleSnapshot, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("console-snap");
+        let msg = request.to_control_message(req_id, deadline_ms)?;
+        let reply = self.send_request(msg, timeout)?;
+        ConsoleSnapshot::from_control_message(&reply)
+    }
+
+    /// Send one `console.reply_tail.request` (ADR-385 Q6) and return the validated `ConsoleReplyTail`.
+    pub fn request_console_reply_tail(
+        &self,
+        request: &ConsoleReplyTailRequest,
+        timeout: Duration,
+    ) -> Result<ConsoleReplyTail, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("console-tail");
+        let msg = request.to_control_message(req_id, deadline_ms)?;
+        let reply = self.send_request(msg, timeout)?;
+        ConsoleReplyTail::from_control_message(&reply)
+    }
+
+    /// Send one `console.events.request` and return the validated `ConsoleEventBatch`.
+    pub fn request_console_events(
+        &self,
+        request: &ConsoleEventsRequest,
+        timeout: Duration,
+    ) -> Result<ConsoleEventBatch, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("console-ev");
+        let msg = request.to_control_message(req_id, deadline_ms)?;
+        let reply = self.send_request(msg, timeout)?;
+        ConsoleEventBatch::from_control_message(&reply)
+    }
+
+    /// Issue a one-use host-authenticated command ticket (`console.ticket.request`).
+    pub fn request_console_ticket(
+        &self,
+        request: &ConsoleTicketRequest,
+        timeout: Duration,
+    ) -> Result<ConsoleTicket, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("console-tkt");
+        let msg = request.to_control_message(req_id, deadline_ms)?;
+        let reply = self.send_request(msg, timeout)?;
+        ConsoleTicket::from_control_message(&reply)
+    }
+
+    /// Submit a ticketed Console command (`console.command.request`) and return its receipt.
+    pub fn send_console_command(
+        &self,
+        request: &ConsoleCommandRequest,
+        timeout: Duration,
+    ) -> Result<ConsoleReceipt, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("console-cmd");
+        let msg = request.to_control_message(req_id, deadline_ms)?;
+        let reply = self.send_request(msg, timeout)?;
+        if reply.message_type != "console.command.response" {
+            return Err(ProtocolError::new(
+                "out_of_order_reply",
+                format!(
+                    "expected console.command.response, got {}",
+                    reply.message_type
+                ),
+            ));
+        }
+        ConsoleReceipt::from_control_message(&reply)?.ok_or_else(|| {
+            ProtocolError::new(
+                "invalid_payload_field",
+                "console.command.response receipt was null",
+            )
+        })
+    }
+
+    /// Query a durable command receipt by `command_id` (`console.receipt.request`).
+    pub fn request_console_receipt(
+        &self,
+        command_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Option<ConsoleReceipt>, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("console-rcpt");
+        let req = ConsoleReceiptRequest {
+            command_id: command_id.into(),
+        };
+        let msg = req.to_control_message(req_id, deadline_ms)?;
+        let reply = self.send_request(msg, timeout)?;
+        if reply.message_type != "console.receipt.response" {
+            return Err(ProtocolError::new(
+                "out_of_order_reply",
+                format!(
+                    "expected console.receipt.response, got {}",
+                    reply.message_type
+                ),
+            ));
+        }
+        ConsoleReceipt::from_control_message(&reply)
     }
 
     /// Send one `logs.snapshot.request` and return the validated `LogsSnapshotResponse`.
