@@ -1277,6 +1277,7 @@ async def test_console_agent_reply_forwards_session_disabled_tools_to_bridge(
             local_chat_conversation_service=ChatConversationService(chat),
         )
     )
+    runtime._app.console_runtime = runtime
     runtime._chat_store = store
     runtime.set_agent_bridge(bridge)
     controller = runtime.ensure_chat_controller(
@@ -1385,6 +1386,7 @@ def _build_lightweight_workflow_host(tmp_path, monkeypatch):
             local_chat_conversation_service=ChatConversationService(chat),
         )
     )
+    runtime._app.console_runtime = runtime
     runtime._chat_store = store
     runtime.set_agent_bridge(bridge)
     controller = runtime.ensure_chat_controller(

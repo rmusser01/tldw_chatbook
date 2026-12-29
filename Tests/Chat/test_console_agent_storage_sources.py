@@ -966,9 +966,13 @@ def _config_checked_sources(monkeypatch):
 
     monkeypatch.setattr(_AgentSources, "_check_original_bindings", lambda self: None)
     store = SimpleNamespace(persistence=SimpleNamespace(db=None))
+    app = SimpleNamespace()
+    runtime = SimpleNamespace(_app=app)
     return _AgentSources(
-        SimpleNamespace(app=SimpleNamespace(), store=store, _scratch_spaces=None),
-        None,
+        SimpleNamespace(
+            app=app, _hooks_v2_runtime=runtime, store=store, _scratch_spaces=None
+        ),
+        runtime,
         SimpleNamespace(_db=None),
         SimpleNamespace(workspace_id=None, incarnation_id="incarnation"),
         SimpleNamespace(scratch_space=None),

@@ -326,6 +326,8 @@ async def owned_preflight_tool_surface(
         def current():
             if (
                 controller._agent_bridge is not bridge
+                or getattr(controller, "_hooks_v2_runtime", None) is not runtime
+                or (runtime is not None and runtime._app is not app)
                 or bridge._tool_kill_switch is not callback
                 or not stock_switch()
                 or vars(app).get("unified_mcp_service") is not service

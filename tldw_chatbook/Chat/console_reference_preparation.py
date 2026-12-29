@@ -235,10 +235,13 @@ def _session_identity(session):
     )
 
 
+_UNSET = object()
+
+
 class _ReferenceRead:
     required_writes = ()
 
-    def __init__(self, controller, session, origin, text, candidates):
+    def __init__(self, controller, session, origin, text, candidates, *, app=_UNSET):
         from . import console_references as refs
         from tldw_chatbook.Utils.platform_files import supports_native_process_groups
 
@@ -248,7 +251,11 @@ class _ReferenceRead:
             session,
         )
         self.runtime = getattr(controller, "_hooks_v2_runtime", None)
-        self.app = self.runtime._app if self.runtime is not None else None
+        self.app = (
+            self.runtime._app
+            if self.runtime is not None
+            else (None if app is _UNSET else app)
+        )
         self.app_runtime = read_console_runtime(self.app)
         self.app_config = read_app_config(self.app)
         self.persistence = getattr(self.store, "persistence", None)
@@ -448,7 +455,7 @@ def _finish_after_late_proof(request, callback):
 
 @asynccontextmanager
 async def prepare_reference_expansion(
-    controller, session, origin, text, candidates, *, excluded_candidate=None
+    controller, session, origin, text, candidates, *, excluded_candidate=None, app=_UNSET
 ):
     """Retain the original worker and native operation through host assignment."""
     from .console_ordinary_tree import current_ordinary_tree
@@ -456,7 +463,9 @@ async def prepare_reference_expansion(
     tree = current_ordinary_tree(controller)
     request = tree.reference if tree is not None else None
     if request is None:
-        request = _ReferenceRead(controller, session, origin, text, candidates)
+        request = _ReferenceRead(
+            controller, session, origin, text, candidates, app=app
+        )
     elif request.text != text or request.candidates != candidates:
         raise RuntimeError("original reference input changed")
     read = ConsolePreparationRead(

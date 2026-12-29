@@ -1365,7 +1365,7 @@ def publish_received_acceptance(
         _publish_accepted_layout(record, controller)
 
 
-def resolve_received_provider(controller, selection):
+def resolve_received_provider(controller, selection, *, app=_UNSET):
     """Retain only stock provider readiness through its existing native owner."""
     from .console_provider_gateway import _CONSOLE_PROVIDER_RESOLUTION_NATIVE_METHODS
 
@@ -1382,12 +1382,14 @@ def resolve_received_provider(controller, selection):
                 raise RuntimeError("Console provider owner changed.")
 
         kwargs["_run_native"] = preparation_native_runner(
-            controller, session_id, require_current=current_gateway
+            controller, session_id, require_current=current_gateway, app=app
         )
     return gateway.resolve_for_send(selection, **kwargs)
 
 
-async def capture_received_library_policy(controller, coordinator, session_id):
+async def capture_received_library_policy(
+    controller, coordinator, session_id, *, app=_UNSET
+):
     """Capture the original repository and DB for one stock execution read."""
     from .console_library_policy_coordinator import (
         _CONSOLE_LIBRARY_EXECUTION_NATIVE_METHODS,
@@ -1410,7 +1412,7 @@ async def capture_received_library_policy(controller, coordinator, session_id):
                 raise RuntimeError("Console Library owner changed.")
 
         kwargs["_run_native"] = preparation_native_runner(
-            controller, session_id, require_current=current_library
+            controller, session_id, require_current=current_library, app=app
         )
     return await coordinator.capture_for_execution(session_id, **kwargs)
 

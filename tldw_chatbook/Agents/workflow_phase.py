@@ -137,6 +137,9 @@ class WorkflowPhaseAuthorization:
         if _key is not _PHASE_KEY:
             raise PermissionError("workflow authority is coordinator-internal")
         self._controller = controller
+        self._initial_app = getattr(
+            getattr(controller, "_hooks_v2_runtime", None), "_app", None
+        )
         self._task_scope_lock = RLock()
         self._task_scopes = {}
         self._control_lock = RLock()
@@ -176,6 +179,9 @@ class WorkflowPhaseAuthorization:
             raise AutomaticWorkRefused("workflow_database_changed")
         if session is not self._session:
             raise AutomaticWorkRefused("workflow_session_changed")
+        runtime = getattr(self._controller, "_hooks_v2_runtime", None)
+        if getattr(runtime, "_app", None) is not self._initial_app:
+            raise AutomaticWorkRefused("workflow_authority_changed")
 
     def check(self) -> None:
         """Strict new-work check; a paused phase never authorizes preparation."""

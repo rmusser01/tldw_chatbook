@@ -1778,11 +1778,11 @@ async def capture_console_turn_configuration_owned(
             or getattr(creator, "_disposed", False)
             or getattr(creator, "store", store) is not store
             or config.current_config_identity() != config_identity
+            or getattr(creator, "_hooks_v2_runtime", None) is not runtime
             or (
                 runtime is not None
                 and (
-                    getattr(creator, "_hooks_v2_runtime", None) is not runtime
-                    or runtime._app is not app
+                    runtime._app is not app
                     or runtime._disposed
                     or runtime._chat_store is not runtime_store
                     or runtime._chat_controller is not runtime_controller
@@ -1982,7 +1982,7 @@ async def capture_console_turn_configuration_owned(
         _mcp_capture_witness.set(
             (
                 creator,
-                app,
+                (runtime, app),
                 store,
                 session,
                 _configuration_session_identity(session),
@@ -2134,7 +2134,7 @@ def original_mcp_capture_matches(
         return False
     (
         creator,
-        app,
+        captured_owner,
         store,
         captured_session,
         identity,
@@ -2147,10 +2147,14 @@ def original_mcp_capture_matches(
         consent_source,
         mcp_source,
     ) = witness
+    if type(captured_owner) is not tuple or len(captured_owner) != 2:
+        return False
+    captured_runtime, app = captured_owner
     runtime = getattr(controller, "_hooks_v2_runtime", None)
     if (
         creator is not controller
-        or (runtime is not None and runtime._app is not app)
+        or runtime is not captured_runtime
+        or (captured_runtime is not None and captured_runtime._app is not app)
         or store is not controller.store
         or captured_session is not session
         or not _same_configuration_session(identity, session)
@@ -2323,7 +2327,7 @@ def remember_pending_mcp_capture(controller, session, configuration, *, app=_UNS
     _mcp_capture_witness.set(
         (
             controller,
-            resolved_app,
+            (runtime, resolved_app),
             store,
             session,
             _configuration_session_identity(session),
@@ -2950,6 +2954,7 @@ async def _controller_capture_turn_configuration_snapshot(
             screen_owner,
             provider,
             require_current=require_current,
+            app=app,
         ) if stock_mcp or unbound_console_sources(service) else None
         if captured is not None:
             return captured

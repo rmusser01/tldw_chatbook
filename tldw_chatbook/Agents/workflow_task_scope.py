@@ -66,9 +66,19 @@ def _refuse(reason: str) -> None:
     raise AutomaticWorkRefused(f"workflow_task_{reason}")
 
 
+_NO_INITIAL_APP = object()
+
+
 def require_workflow_runtime(phase: WorkflowPhaseAuthorization) -> WorkflowRuntime:
     """Return the phase controller’s current attached runtime or refuse."""
-    return require_workflow_runtime_for_controller(phase._controller)
+    runtime = require_workflow_runtime_for_controller(phase._controller)
+    initial_app = getattr(phase, "_initial_app", _NO_INITIAL_APP)
+    if (
+        initial_app is not _NO_INITIAL_APP
+        and getattr(runtime, "_app", None) is not initial_app
+    ):
+        _refuse("runtime_changed")
+    return runtime
 
 
 def require_workflow_runtime_for_controller(controller) -> WorkflowRuntime:
@@ -80,7 +90,7 @@ def require_workflow_runtime_for_controller(controller) -> WorkflowRuntime:
     attached = read_console_runtime(app)
     if (
         runtime is None
-        or (attached is not None and attached is not runtime)
+        or (app is not None and attached is not runtime)
         or runtime.chat_controller is not controller
         or runtime.agent_bridge is not controller._agent_bridge
     ):

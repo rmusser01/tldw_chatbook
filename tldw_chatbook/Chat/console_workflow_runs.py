@@ -37,12 +37,17 @@ if TYPE_CHECKING:
 _check_remaining_unused = require_remaining_unused
 
 
-def _attached_workflow_runtime(controller):
+_NO_INITIAL_APP = object()
+
+
+def _attached_workflow_runtime(controller, *, expected_app=_NO_INITIAL_APP):
     """Return the runtime attached to ``controller`` when its app still owns it."""
     runtime = getattr(controller, "_hooks_v2_runtime", None)
     if runtime is None:
         return None
     app = getattr(runtime, "_app", None)
+    if expected_app is not _NO_INITIAL_APP and app is not expected_app:
+        return None
     if app is not None and read_console_runtime(app) is not runtime:
         return None
     return runtime
@@ -165,6 +170,9 @@ async def _accept_remaining_workflow_phase(
     if not native_workflow_qualified():
         raise AutomaticWorkRefused("workflow_platform_unqualified")
     runtime = _attached_workflow_runtime(controller)
+    if runtime is None:
+        raise AutomaticWorkRefused("workflow_runtime_changed")
+    initial_app = getattr(runtime, "_app", None)
     # TASK-43755: before any claim or cell exists, so a timeout leaves nothing
     # to clean up; the sync source scope below cannot wait.
     await runtime.hold_automatic_work_for_tools_check()
@@ -214,7 +222,8 @@ async def _accept_remaining_workflow_phase(
 
     def originals():
         if (
-            _attached_workflow_runtime(controller) is not runtime
+            _attached_workflow_runtime(controller, expected_app=initial_app)
+            is not runtime
             or runtime.chat_controller is not controller
             or runtime.agent_bridge is not bridge
             or controller._agent_bridge is not bridge
@@ -685,7 +694,11 @@ def _quiescence_source(cell):
         or coordinator._runs.get(run.workflow_id) is not run
         or run.phase is not phase
         or phase._quiescence is not cell
-        or _attached_workflow_runtime(coordinator.controller) is not coordinator.runtime
+        or _attached_workflow_runtime(
+            coordinator.controller,
+            expected_app=getattr(coordinator, "_initial_app", _NO_INITIAL_APP),
+        )
+        is not coordinator.runtime
         or coordinator.runtime._workflow_coordinator is not coordinator
         or coordinator.runtime._workflow_service is not coordinator.service
         or coordinator.runtime.chat_controller is not coordinator.controller
@@ -884,6 +897,7 @@ class ConsoleWorkflowCoordinator:
 
         self.controller, self.service = controller, service
         self.runtime = _attached_workflow_runtime(controller)
+        self._initial_app = getattr(self.runtime, "_app", None)
         self.loop = asyncio.get_running_loop()
         self._runs = {}
         self._commands = {}
@@ -984,7 +998,11 @@ class ConsoleWorkflowCoordinator:
             _metadata_source(self)
             if (
                 type(self) is not _COORDINATOR_CLASS
-                or _attached_workflow_runtime(controller) is not runtime
+                or _attached_workflow_runtime(
+                    controller,
+                    expected_app=getattr(self, "_initial_app", _NO_INITIAL_APP),
+                )
+                is not runtime
                 or runtime._workflow_coordinator is not self
                 or runtime.chat_controller is not controller
                 or runtime.agent_bridge is not bridge
@@ -1201,7 +1219,11 @@ class ConsoleWorkflowCoordinator:
             # The identity checks `_metadata` makes that hold without a read cell.
             if (
                 type(self) is not _COORDINATOR_CLASS
-                or _attached_workflow_runtime(controller) is not runtime
+                or _attached_workflow_runtime(
+                    controller,
+                    expected_app=getattr(self, "_initial_app", _NO_INITIAL_APP),
+                )
+                is not runtime
                 or runtime.agent_bridge is not bridge
                 or controller.store is not bridge._store
                 or service.db is not bridge.runs_db
@@ -1308,7 +1330,11 @@ class ConsoleWorkflowCoordinator:
             or type(run) is not _WorkflowRun
             or run not in self._pending_planning
             or self.runtime._workflow_coordinator is not self
-            or _attached_workflow_runtime(self.controller) is not self.runtime
+            or _attached_workflow_runtime(
+                self.controller,
+                expected_app=getattr(self, "_initial_app", _NO_INITIAL_APP),
+            )
+            is not self.runtime
             or self.runtime.chat_controller is not self.controller
             or self.runtime._workflow_service is not self.service
             or run.issuing is None
@@ -2465,7 +2491,11 @@ class ConsoleWorkflowCoordinator:
 
         def current():
             if (
-                _attached_workflow_runtime(controller) is not runtime
+                _attached_workflow_runtime(
+                    controller,
+                    expected_app=getattr(self, "_initial_app", _NO_INITIAL_APP),
+                )
+                is not runtime
                 or runtime._workflow_coordinator is not self
                 or runtime.chat_controller is not controller
                 or controller._agent_bridge is not bridge
@@ -2844,7 +2874,11 @@ class ConsoleWorkflowCoordinator:
 
         if _runtime_disposal is not None and (
             _runtime_disposal is not self.runtime
-            or _attached_workflow_runtime(self.controller) is not _runtime_disposal
+            or _attached_workflow_runtime(
+                self.controller,
+                expected_app=getattr(self, "_initial_app", _NO_INITIAL_APP),
+            )
+            is not _runtime_disposal
             or _runtime_disposal._workflow_coordinator is not self
         ):
             raise PermissionError("original workflow disposal runtime required")
