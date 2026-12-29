@@ -151,20 +151,6 @@ global_search_engines = [
     "yandex",
 ]
 
-openai_tts_voices = [
-    "alloy",
-    "ash",
-    "ballad",
-    "coral",
-    "echo",
-    "fable",
-    "nova",
-    "onyx",
-    "sage",
-    "shimmer",
-    "verse",
-]
-
 
 
 #

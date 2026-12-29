@@ -225,6 +225,65 @@ async def test_all_parts_show_the_character_and_voice_the_buttons_act_on() -> No
         assert sample.text == "My own words."
 
 
+@pytest.mark.asyncio
+async def test_a_voice_the_new_provider_lacks_gives_way_to_the_narrator() -> None:
+    """The Voice list kept the previous speaker's value, which Save then stored,
+    and the old provider's voice still went to the new one."""
+    app = _CharacterVoiceWidgetTestApp()
+    async with app.run_test() as pilot:
+        widget = _widget(pilot)
+        voice = pilot.app.query_one("#character-voice-select", Select)
+
+        async def shown() -> tuple:
+            await pilot.pause()
+            table = _table(pilot)
+            return (
+                voice.value,
+                [table.get_row_at(i)[2] for i in range(table.row_count)],
+                str(pilot.app.query_one("#assignment-summary").render()),
+                widget.get_voice_assignments(),
+            )
+
+        widget.characters = [
+            Character(name=n, voice="narrator") for n in ("Ann", "Bob")
+        ]
+        widget.voice_assignments = {"Ann": "nova", "Bob": "echo"}
+        widget.selected_character_index = 0
+        with_openai = (
+            "nova",
+            ["Nova", "Echo"],
+            "• Ann: Nova\n• Bob: Echo",
+            {"Ann": "nova", "Bob": "echo"},
+        )
+        await pilot.pause()
+
+        widget.provider = "elevenlabs"
+        await pilot.pause()
+        voice.value = rachel = "21m00Tcm4TlvDq8ikWAM"
+        widget._save_voice_assignment()
+        widget.selected_character_index = 1
+        assert await shown() == (
+            "narrator",
+            ["Rachel", "📖 Narrator"],
+            "• Ann: Rachel\n• Bob: 📖 Narrator",
+            {"Ann": rachel, "Bob": "narrator"},
+        )
+
+        # Going back brings back the voices that were not replaced meanwhile.
+        widget.provider = "openai"
+        assert await shown() == (
+            "echo",
+            ["📖 Narrator", "Echo"],
+            "• Ann: 📖 Narrator\n• Bob: Echo",
+            {"Ann": "narrator", "Bob": "echo"},
+        )
+        widget.selected_character_index = 0
+        await pilot.pause()
+        voice.value = "nova"
+        widget._save_voice_assignment()
+        assert await shown() == with_openai
+
+
 # ---------------------------------------------------------------------------
 # task-15772 review follow-up: `_update_voice_options`'s dynamic voice list
 # and `#voice-style-select` were also composed backwards -- (id, label)
