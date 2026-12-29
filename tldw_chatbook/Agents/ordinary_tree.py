@@ -90,6 +90,7 @@ class OrdinaryTurn:
         self.workspace = session.workspace_id
         self.conversation = session.persisted_conversation_id
         self.launch_key = self.conversation or session.id
+        self.temporary = session.ephemeral
         self.origin = WorkOrigin.AUTOMATIC if origin.automatic else WorkOrigin.MANUAL
         self.capacity, self.activity = (
             self.runtime.execution_capacity,
@@ -145,6 +146,9 @@ class OrdinaryTurn:
         self.external_file_route = None
 
     def check(self):
+        if self.temporary and self.conversation is None:
+            # TASK-55873: a save keeps the temporary chat; only its id is new.
+            self.conversation = self.session.persisted_conversation_id
         if (
             self.controller._hooks_v2_runtime is not self.runtime
             or self.runtime._chat_controller is not self.controller

@@ -286,6 +286,150 @@ async def test_a_chat_saved_while_its_held_question_is_checked_again(monkeypatch
         assert question and reply.parent_message_id == question
 
 
+@pytest.mark.parametrize("route", ["composer", "direct"])
+@pytest.mark.parametrize(
+    "step", ["_resolve_for_send_bounded", "_compaction_admission_check"]
+)
+async def test_a_chat_saved_while_a_new_send_is_checked_gets_its_reply(
+    monkeypatch, step, route
+):
+    """The send began as a temporary chat's, and commits as a saved chat's.
+
+    ``direct`` is how queued prompts and Buddy replies send: without the
+    composer's received-turn claim.
+    """
+    async with _received_console_case(
+        monkeypatch, f"temporary-save-{step}-{route}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        original = getattr(case.controller, step)
+        checking, checked = asyncio.Event(), asyncio.Event()
+
+        async def slow_step(*args, **kwargs):
+            checking.set()
+            await checked.wait()
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(case.controller, step, slow_step)
+        sending = None
+        if route == "composer":
+            await _send_draft(case, "First question")
+        else:
+            sending = asyncio.create_task(
+                case.controller.submit_draft("First question", session_id=session_id)
+            )
+        assert await _until(checking.is_set, 20)
+
+        await case.console._session._promote_console_temporary_session()
+
+        assert not store.session_is_ephemeral(session_id)
+        checked.set()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        if sending is not None:
+            assert (await sending).accepted
+        else:  # the text that was sent leaves the message box
+            composer = case.console._console_composer_or_none()
+            assert await _until(lambda: composer.draft_text() == "", 5)
+        assert await _until(
+            lambda: store.preparation_for_session(session_id) is None, 10
+        )
+        # Capture Off: with it On, this setup refuses the second message of any
+        # saved chat, also of one that never was temporary.
+        await case.controller.replace_conversation_trace_privacy(
+            session_id,
+            capture_enabled=False,
+            pii_redaction_enabled=None,
+            expected_policy_revision=case.controller.capture_policy_snapshot(
+                session_id
+            ).policy_revision,
+        )
+        second = await case.controller.submit_draft(
+            "Second question", session_id=session_id
+        )
+        assert second.accepted, second.visible_copy
+        assert await _until(lambda: len(case.provider_calls) == 2, 20)
+        assert await _until(
+            lambda: (
+                case.controller.run_state_for(session_id).status
+                is ConsoleRunStatus.COMPLETED
+            ),
+            20,
+        ), case.controller.run_state_for(session_id)
+        rows = store.persistence.db.get_messages_for_conversation(
+            store._sessions[session_id].persisted_conversation_id
+        )
+        assert [row["content"] for row in rows] == [
+            "First question",
+            _REPLY,
+            "Second question",
+            _REPLY,
+        ]
+        assert [row["parent_message_id"] for row in rows] == [
+            None,
+            *(row["id"] for row in rows[:-1]),
+        ]
+
+
+@pytest.mark.parametrize("target", ["question", "reply"])
+async def test_a_chat_with_a_reply_under_its_held_question_can_be_saved(
+    monkeypatch, target
+):
+    """Continue sent the held question, so the save keeps it; the card still works."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-continued-{target}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _send_draft(case, "First question")
+        assert await _until(lambda: _replied(case, session_id), 20)
+        assert await _until(
+            lambda: (
+                store.dispatch_recovery_for_session(session_id) is None
+                and store.preparation_for_session(session_id) is None
+            ),
+            10,
+        )
+        first_reply = store.messages_for_session(session_id)[-1]
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        await case.controller.replace_conversation_trace_privacy(
+            session_id,
+            capture_enabled=False,
+            pii_redaction_enabled=None,
+            expected_policy_revision=case.controller.capture_policy_snapshot(
+                session_id
+            ).policy_revision,
+        )
+        continued = await case.controller.continue_from_message(
+            held.id if target == "question" else first_reply.id
+        )
+        assert continued.accepted, continued.visible_copy
+        assert await _until(
+            lambda: store.dispatch_recovery_for_session(session_id) is None, 10
+        )
+
+        assert store.promote_ephemeral_session(session_id)
+
+        rows = store.messages_for_session(session_id)
+        assert [row.content for row in rows] == [
+            "First question",
+            _REPLY,
+            "Held question",
+            _REPLY,
+        ]
+        assert [row.parent_message_id for row in rows] == [
+            None,
+            *(row.persisted_message_id for row in rows[:-1]),
+        ]
+        preparation = store.preparation_for_session(session_id)
+        sent = await case.controller.send_without_capture(preparation.preparation_id)
+        assert sent.accepted, sent.visible_copy
+        assert sent.terminal_status is ConsoleRunStatus.COMPLETED, sent
+
+
 def _unsent_turns(runtime, session_id: str) -> list:
     """Every unsent turn the runtime keeps for the chat, offered or not."""
     return [

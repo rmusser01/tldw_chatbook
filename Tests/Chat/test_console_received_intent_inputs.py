@@ -109,6 +109,7 @@ def test_legacy_clear_retype_still_invalidates_received_input(input_store):
 @pytest.mark.parametrize("change", ["binding", "ephemeral", "incarnation", "foreign"])
 def test_input_checks_and_clear_refuse_changed_session_owner(input_store, change):
     store, session = input_store
+    session.ephemeral = change != "ephemeral"
     store.set_session_draft(session.id, "original")
     captured = store.session_input_snapshot(session.id)
     target = store
@@ -116,7 +117,7 @@ def test_input_checks_and_clear_refuse_changed_session_owner(input_store, change
     if change == "binding":
         session.conversation_binding_revision += 1
     elif change == "ephemeral":
-        session.ephemeral = False
+        session.ephemeral = True
     elif change == "incarnation":
         store.close_session(session.id)
         store.create_session(session_id=session.id, ephemeral=True)
@@ -134,6 +135,18 @@ def test_input_checks_and_clear_refuse_changed_session_owner(input_store, change
         if other_store is not None:
             other_store.close_session(session.id)
             other_store.end_app_runtime()
+
+
+def test_a_save_of_the_temporary_chat_keeps_the_received_input(input_store):
+    """TASK-55873: the chat is the same one after its save."""
+    store, session = input_store
+    store.set_session_draft(session.id, "original")
+    captured = store.session_input_snapshot(session.id)
+    session.ephemeral = False
+
+    assert store.session_inputs_are_current(captured) is True
+    assert store.commit_session_input_draft(captured) is True
+    assert store.session_draft(session.id) == ""
 
 
 @pytest.mark.parametrize("mutation", ["append", "remove", "clear_rearm", "replace"])

@@ -10690,15 +10690,8 @@ class ConsoleChatController:
         library_authority = (
             resumed_preparation.execution_context.library_authority
             if resumed_preparation is not None
-            and (session.ephemeral or not resumed_preparation.ephemeral)
             else await self._capture_turn_library_authority(session.id, configuration)
         )
-        if resumed_preparation is not None:
-            # Saved since it was prepared as temporary: the durable commit takes
-            # only the saved chat's own authority, under the same attempt.
-            library_authority = replace(
-                library_authority, attempt_id=resumed_preparation.attempt_id
-            )
         if _prompt_mixin_capture is not None:
             _prompt_mixin_capture[2]()
         existing_preparation = self.store.preparation_for_session(session.id)
@@ -11005,7 +10998,6 @@ class ConsoleChatController:
         if resumed_preparation is not None:
             turn_context = replace(
                 resumed_preparation.execution_context,
-                library_authority=library_authority,
                 configuration=replace(
                     resumed_preparation.execution_context.configuration,
                     skill_context_maximum=configuration.skill_context_maximum,
@@ -11866,6 +11858,30 @@ class ConsoleChatController:
             )
             if stop is not None:
                 return stop
+        if library_authority.policy.source == "temporary" and not session.ephemeral:
+            # The chat was saved since this send began: commit it as a saved
+            # chat's send, with that chat's authority under the same attempt.
+            try:
+                saved_authority = await self._capture_turn_library_authority(
+                    session.id, configuration
+                )
+            except BaseException:
+                self._release_send_cancelled_before_acceptance(
+                    session.id, echoed_user, preparation, origin
+                )
+                raise
+            turn_context = replace(
+                turn_context,
+                library_authority=replace(
+                    saved_authority, attempt_id=library_authority.attempt_id
+                ),
+            )
+            staged_title = session.title
+            durable_turn = origin in {
+                ConsoleSubmissionOrigin.MANUAL,
+                ConsoleSubmissionOrigin.QUEUED,
+                ConsoleSubmissionOrigin.AGENT_CHAT_START,
+            }
         require_mixin_current()
         if preparation is not None:
             current_preparation = self._preparation_by_id(preparation.preparation_id)

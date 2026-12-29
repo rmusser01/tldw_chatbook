@@ -18933,10 +18933,20 @@ class ConsoleChatStore(
             ):
                 raise RuntimeError("Only the unsent active USER leaf may be excluded.")
         from .console_message_actions import is_pending_echo, is_refused_echo
+        # A refused question stays on screen, unsaved: a restore loads every
+        # saved row as sent (TASK-485). One refused only after its turn was
+        # accepted has a recorded attempt, and is saved as in a saved chat.
+        accepted = {
+            batch.user_message_id for batch in session.prompt_mixin_attempts.values()
+        }
         # A question still being checked is saved once its send is accepted. The
         # notes under it stay unsaved: a saved one would become the reply's
         # parent, and cut the question off after a restore.
-        pending = {message.id for message in all_messages if is_pending_echo(message)}
+        pending = {
+            message.id
+            for message in all_messages
+            if is_pending_echo(message) and message.id not in accepted
+        }
         left_out = set(pending)
         for message in all_messages:  # parents come first
             if (
@@ -18944,12 +18954,6 @@ class ConsoleChatStore(
                 and self._native_parent_by_message.get(message.id) in left_out
             ):
                 left_out.add(message.id)
-        # A refused question stays on screen, unsaved: a restore loads every
-        # saved row as sent (TASK-485). One refused only after its turn was
-        # accepted has a recorded attempt, and is saved as in a saved chat.
-        accepted = {
-            batch.user_message_id for batch in session.prompt_mixin_attempts.values()
-        }
         messages = tuple(
             message
             for message in all_messages
