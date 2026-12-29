@@ -1231,6 +1231,64 @@ async def test_modal_geometry_keeps_important_actions_in_bounds(
             assert shell.region.contains_region(widget.region)
 
 
+def _composited_text(app: App, widget: Any) -> str:
+    """Return the text on screen in ``widget``'s region, outline included."""
+    region = widget.region
+    strips = app.screen._compositor.render_strips(app.size)
+    return "\n".join(
+        strips[y].crop(region.x, region.right).text
+        for y in range(region.y, region.bottom)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(235, 60), (80, 24)])
+async def test_focused_buttons_keep_their_label_readable(size: tuple[int, int]) -> None:
+    """TASK-56453: a full heavy outline painted over one-row button labels."""
+    backend = _PromptBackend(
+        pages={2: {"items": [_brief()], "page": 2, "total_pages": 3, "total_items": 21}}
+    )
+    app = _StyledHarness(backend)
+
+    async def assert_labels_survive_focus(*selectors: str) -> None:
+        for selector in selectors:
+            button = await _mounted(app.screen, selector)
+            button.focus()
+            await pilot.pause()
+            assert app.focused is button
+            painted = _composited_text(app, button)
+            for line in str(button.label).splitlines():
+                assert line in painted, f"{selector} at {size}: {painted!r}"
+            # The rails are the focus cue that does not depend on colour.
+            assert "┃" in painted, f"{selector} at {size}: {painted!r}"
+
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        modal = app.screen
+        modal.query_one(ConsolePromptsBrowse).post_message(
+            ConsolePromptsBrowse.PageRequested(2)
+        )
+        previous = modal.query_one("#console-prompts-previous", Button)
+        assert await until(lambda: not previous.disabled, 10), "page 2 never loaded"
+        await assert_labels_survive_focus(
+            "#console-prompts-mixins",
+            "#console-prompts-improve",
+            "#console-prompts-result-prompt-1",
+            "#console-prompts-previous",
+            "#console-prompts-next",
+            "#console-prompts-back",
+            "#console-prompts-close",
+        )
+
+        modal.query_one("#console-prompts-improve", Button).press()
+        (await _mounted(modal, "#console-prompts-structured-recipe")).press()
+        await assert_labels_survive_focus(
+            "#console-prompts-recipe-outcome-first",
+            "#console-prompts-recipe-saved",
+            "#console-prompts-recipe-blank",
+        )
+
+
 @pytest.mark.asyncio
 async def test_root_escape_dismisses_and_restores_composer_focus() -> None:
     backend = _PromptBackend()
