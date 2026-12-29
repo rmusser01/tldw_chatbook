@@ -286,9 +286,6 @@ async def test_repeat_action_keeps_admitted_write_and_truthful_outcome(
                 await _wait(pilot, lambda: isinstance(host.screen, ModalScreen))
         finally:
             release.set()
-            if isinstance(host.screen, ModalScreen):
-                await pilot.press("escape")
-            await _settle_workers(host)
             owner = getattr(app, "_tool_profile_operations", None)
             if owner is not None:
                 await owner.close_and_drain()

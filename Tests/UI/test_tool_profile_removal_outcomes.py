@@ -122,7 +122,6 @@ async def test_removal_outcome_is_truthful_current_and_visible(
                 _visible(host, focused)
         finally:
             release.set()
-            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
@@ -179,7 +178,6 @@ async def test_removal_refusal_and_unknown_outcomes_offer_a_current_continuation
             assert not receipt._render_markup
         finally:
             release.set()
-            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
@@ -230,9 +228,6 @@ async def test_late_removal_outcome_does_not_move_newer_navigation(request, depa
             _visible(host, host.focused)
         finally:
             release.set()
-            if isinstance(host.screen, ConfirmationDialog):
-                await pilot.press("escape")
-            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
@@ -273,4 +268,3 @@ async def test_refusal_after_confirmation_refresh_keeps_feedback_and_fallback_vi
             _visible(host, host.focused)
         finally:
             release.set()
-            await _settle_workers(host)

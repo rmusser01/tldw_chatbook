@@ -84,14 +84,19 @@ async def _settle_workers(app) -> None:
     starts the render. ``workers.wait_for_complete()`` joins only the workers that exist
     when it is called, so on a busy machine the profile buttons are not there yet.
     Cancelled workers are skipped: every newer list request cancels a running one.
+    A worker that waits for a dialog never ends, so after 30 s this fails and names it.
     """
-    while workers := list(app.workers):
-        waits = (worker.wait() for worker in workers)
-        for outcome in await asyncio.gather(*waits, return_exceptions=True):
-            if isinstance(outcome, Exception) and not isinstance(
-                outcome, WorkerCancelled
-            ):
-                raise outcome
+    try:
+        async with asyncio.timeout(30):
+            while workers := list(app.workers):
+                waits = (worker.wait() for worker in workers)
+                for outcome in await asyncio.gather(*waits, return_exceptions=True):
+                    if isinstance(outcome, Exception) and not isinstance(
+                        outcome, WorkerCancelled
+                    ):
+                        raise outcome
+    except TimeoutError:
+        pytest.fail(f"Gave up after 30 s and cancelled what still ran of: {workers}")
 
 
 async def _wait_for_result(pilot, screen) -> None:

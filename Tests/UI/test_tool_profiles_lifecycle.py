@@ -52,10 +52,12 @@ async def test_queued_action_cannot_acquire_refreshed_profile(action, change):
     async with host.run_test() as pilot:
         old_button = panel.query_one(f"#tool-profile-{action}-0", Button)
         old_button.press()
-        await asyncio.wait_for(panel.entered.wait(), 2)
-        await panel.apply_listing(ToolProfileListing(profiles=(current,)))
-        assert not old_button.is_attached
-        panel.release.set()
+        try:
+            await asyncio.wait_for(panel.entered.wait(), 2)
+            await panel.apply_listing(ToolProfileListing(profiles=(current,)))
+            assert not old_button.is_attached
+        finally:
+            panel.release.set()
         await pilot.pause()
         assert host.events == []
 

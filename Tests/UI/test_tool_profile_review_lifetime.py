@@ -36,7 +36,8 @@ async def _activate(pilot, selector):
     button = pilot.app.screen.query_one(selector, Button)
     button.focus()
     button.scroll_visible(animate=False, immediate=True)
-    await pilot.pause()
+    # Textual's button ignores a press for 0.2 s after the last one.
+    await _wait(pilot, lambda: not button.has_class("-active"))
     await pilot.press("enter")
 
 
@@ -163,16 +164,6 @@ async def test_delayed_review_cannot_outlive_its_initiating_visit(
             assert not any(call[0] in {"import", "publish"} for call in service.calls)
         finally:
             release.set()
-            if isinstance(
-                host.screen,
-                (
-                    ToolPackImportReviewModal,
-                    ToolPackExportReviewModal,
-                    ToolPackImportOptionsModal,
-                ),
-            ):
-                await pilot.press("escape")
-            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
