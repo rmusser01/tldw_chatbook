@@ -57,7 +57,7 @@ def _decode_arguments(raw: Any) -> Any:
         return {}
     try:
         return json.loads(raw)
-    except (json.JSONDecodeError, ValueError):
+    except (RecursionError, ValueError):  # TASK-48414: too deep is malformed too
         # Preserve rather than lose it: the fence body keeps the raw text, and
         # the receiving side reports a malformed argument the same way it
         # would have for a native call.
@@ -250,7 +250,7 @@ def _segment_assistant_content(
     for match in matches:
         try:
             payload = json.loads(match.group(1))
-        except (json.JSONDecodeError, ValueError):
+        except (RecursionError, ValueError):  # TASK-48414
             continue
         if not isinstance(payload, dict):
             continue

@@ -1971,6 +1971,197 @@ def test_subagent_result_is_capped(db, inline_spawns):
     assert len(capped["result"]) < 300
 
 
+#: TASK-48402 review round 13: a child's reply cut off inside a call, alone
+#: or after prose, and what its parent hears.
+_CHILD_CUT_OFF = '```tool_call\n{"name": "calculator", "argu'
+_CHILD_PROSE = "I'll write the file now."
+#: A child's reply limit is its own stack's, not Chat settings', so its parent
+#: model hears what it can do, and no UI path (reviewer, round 13).
+_CHILD_CUT_OFF_REASON = (
+    "The reply from provider 'llama_cpp' model 'm' stopped partway through a "
+    "tool call, usually at its output limit, so the call did not run; split "
+    "the task into smaller sub-tasks"
+)
+_CHILD_REPLIES = pytest.mark.parametrize(
+    ("reply", "why"),
+    [
+        (_CHILD_CUT_OFF, _CHILD_CUT_OFF_REASON),
+        (
+            f"{_CHILD_PROSE}\n{_CHILD_CUT_OFF}",
+            f"{_CHILD_CUT_OFF_REASON}\n\n{_CHILD_PROSE}",
+        ),
+    ],
+    ids=["cut-off", "prose-and-cut-off"],
+)
+
+
+@_CHILD_REPLIES
+def test_a_child_whose_reply_is_cut_off_inside_a_call_fails_its_spawn(
+    db, inline_spawns, reply, why
+):
+    """TASK-48402 review round 11: such a reply was cut to no text and ended the
+    child done, so the parent got an empty successful result. Round 12: the
+    failure says why, as the Console row does. Round 13: one such reply stops
+    the child, and prose before the call follows the reason."""
+    service, _ = make_service(
+        db, [fence(SPAWN_TOOL_NAME, {"task": "t"}), reply, "done"]
+    )
+    config = AgentConfig(model="m", system_prompt="s", allowed_tools=(SPAWN_TOOL_NAME,))
+    _, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="llama_cpp",
+    )
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "done"
+    runs = db.list_runs("c", include_superseded=False)
+    child = next(r for r in runs if r["agent_kind"] == "subagent")
+    parent = next(r for r in runs if r["agent_kind"] == "primary")
+    (result,) = [s for s in parent["steps"] if s["kind"] == "tool_result"]
+    assert child["status"] == RUN_STUCK
+    assert (result["tool_outcome"], result["result"]) == (
+        "failed",
+        f"ERROR: sub-agent stuck: {why}",
+    )
+    assert "Ctrl+O" not in result["result"]
+
+
+@_CHILD_REPLIES
+def test_a_fleet_child_whose_reply_is_cut_off_inside_a_call_reports_why(db, reply, why):
+    """TASK-48402 review round 12: under the fleet, wait_agents showed only
+    'sub-agent stuck' for a child that stopped with no answer. Round 13: a
+    child that kept prose showed the prose alone, as if it had finished."""
+    chat = FleetChat(
+        [
+            fence(SPAWN_TOOL_NAME, {"task": "t"}),
+            fence(WAIT_AGENTS_TOOL_NAME, {}),
+            "done",
+        ],
+        {"t": [reply]},  # a second turn would go unasked
+    )
+    service = _service_with(db, chat)
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=(SPAWN_TOOL_NAME,),
+        budget=RunBudget(max_steps=16),
+    )
+    _, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="llama_cpp",
+    )
+
+    assert outcome.status == RUN_DONE
+    runs = db.list_runs("c", include_superseded=False)
+    parent = next(r for r in runs if r["agent_kind"] == "primary")
+    (waited,) = [
+        s["result"]
+        for s in parent["steps"]
+        if s["kind"] == "tool_result" and s["tool_name"] == WAIT_AGENTS_TOOL_NAME
+    ]
+    assert waited.endswith(f" — stuck\nsub-agent stuck: {why}")
+    assert "Ctrl+O" not in waited and "Chat settings" not in waited
+
+
+_CHILD_LOOP_REASON = (
+    "sub-agent stuck: it kept calling calculator with the same arguments "
+    "(3 times) without making progress."
+)
+
+
+def test_a_looping_child_s_reason_has_one_lead_in(db, inline_spawns):
+    """TASK-48402 review round 13 (Nit): the loop guard's own "Agent stopped: "
+    followed "sub-agent stuck: " in the spawn's result."""
+    loop = fence("calculator", {"expression": "1+1"})
+    service, _ = make_service(
+        db, [fence(SPAWN_TOOL_NAME, {"task": "t"}), loop, loop, loop, "done"]
+    )
+    config = AgentConfig(
+        model="m", system_prompt="s", allowed_tools=(SPAWN_TOOL_NAME, "calculator")
+    )
+    _, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="llama_cpp",
+    )
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "done"
+    parent = next(
+        r
+        for r in db.list_runs("c", include_superseded=False)
+        if r["agent_kind"] == "primary"
+    )
+    (result,) = [
+        s["result"]
+        for s in parent["steps"]
+        if s["kind"] == "tool_result" and s["tool_name"] == SPAWN_TOOL_NAME
+    ]
+    assert result == f"ERROR: {_CHILD_LOOP_REASON}"
+
+
+def _stopped_by(breaker):
+    """A real run the emergency stop or the denial breaker ends, on its own
+    summary (round 14: the tails were hand-copied, so nothing caught drift)."""
+    from tldw_chatbook.Agents.agent_models import (
+        ModelTurn,
+        RunBudget,
+        ToolLoadSelection,
+        ToolResult,
+    )
+    from tldw_chatbook.Agents.agent_runtime import LoopDeps, run_agent_loop
+
+    # Distinct arguments, so the loop guard never ends the run first.
+    script = [fence("calculator", {"expression": f"{n}+1"}) for n in range(4)]
+    deps = LoopDeps(
+        call_model=lambda messages, schemas: ModelTurn(text=script.pop(0)),
+        invoke_tool=lambda call: ToolResult.blocked("no", approval_decision="denied"),
+        spawn=lambda task: ToolResult(ok=True),
+        find_tools=lambda query: [],
+        load_schemas=lambda ids, messages, call: ToolLoadSelection(),
+        should_cancel=lambda: False,
+        clock=lambda: 0,
+        emergency_stop_refusal=(
+            (lambda: "The emergency stop is on.") if breaker == "stop" else None
+        ),
+    )
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=("calculator",),
+        native_tools=False,
+        budget=RunBudget(max_steps=100, denial_circuit_breaker_limit=3),
+    )
+    return run_agent_loop(config, [{"role": "user", "content": "go"}], [], deps)
+
+
+@pytest.mark.parametrize(
+    ("breaker", "heard"),
+    [
+        (
+            "stop",
+            "the emergency stop held its tool calls 2 turns in a row, so the run "
+            "ended without running them.",
+        ),
+        ("denials", "3 consecutive tool calls were denied."),
+    ],
+    ids=["emergency-stop", "denials"],
+)
+def test_a_parent_model_is_not_sent_advice_for_the_user(breaker, heard):
+    """Round 13 (Nit): a stuck child's reason drops the Console's lead-in and
+    the closing advice only the user can act on."""
+    outcome = _stopped_by(breaker)
+    (summary,) = [s.summary for s in outcome.steps if s.kind == "error"]
+
+    assert outcome.status == RUN_STUCK
+    assert summary.startswith("Agent stopped: ")
+    assert summary != f"Agent stopped: {heard}"  # the user's advice is cut
+    assert outcome.stuck_reason == heard
+
+
 def test_subagent_result_is_capped_under_the_fleet(db):
     """The same cap, on the threaded carrier: `wait_agents`.
 
@@ -2753,6 +2944,327 @@ def test_replacement_updates_permission_set_in_lockstep(db):
     assert "load_tools" in t0_after["result"]
     assert t0_after["tool_outcome"] == "blocked"
     assert t1_result["result"] == "invoked fake:t1"
+
+
+def test_load_tools_beside_another_call_says_what_to_resend(db):
+    """TASK-47848: the batched load_tools refusal reaches the model in full."""
+    registry = ToolCatalogRegistry()
+    registry.register_provider(FakeBigProvider())
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=("t0",),
+        budget=RunBudget(max_steps=10),
+        native_tools=True,
+    )
+    batch = {
+        "content": "",
+        "tool_calls": [
+            native_call(LOAD_TOOLS_NAME, {"ids": ["fake:t0"]}, "c1"),
+            native_call(FIND_TOOLS_NAME, {"query": "t0"}, "c2"),
+        ],
+    }
+    chat = ScriptedChat([batch, "done"])
+    service = AgentService(db=db, registry=registry, chat_call=chat)
+    run_id, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="groq",
+        first_request_schema_plan=_forced_discovery_plan(),
+    )
+
+    assert outcome.status == RUN_DONE
+    results = [s for s in db.get_run(run_id)["steps"] if s["kind"] == "tool_result"]
+    load, find = results
+    expected = (
+        "Nothing was loaded: call load_tools alone in its own tool batch. "
+        "The other 1 call(s) in this batch were handled separately; see their own results. "
+        'Next turn, call load_tools alone with ids ["fake:t0"].'
+    )
+    assert expected in load["result"]
+    assert "fake:t0" in find["result"] and "Nothing was loaded" not in find["result"]
+    sent = {m.get("tool_call_id"): m["content"] for m in chat.calls[1]["messages_payload"]}
+    assert expected in sent["c1"] and "Nothing was loaded" not in sent["c2"]
+
+
+def _no_tools_plan() -> FirstRequestSchemaPlan:
+    """The plan a send gets when no tool fits: nothing is offered."""
+    return FirstRequestSchemaPlan(
+        active_schemas=(),
+        runtime_schemas=(),
+        offer_find_load=False,
+        log_active=False,
+        system_prompt="s",
+    )
+
+
+_UNOFFERED_T0 = (
+    "Tool not available: t0. This request offered no tools, so nothing ran. "
+    "Answer in plain text."
+)
+_UNOFFERED_STOP = (
+    "Agent stopped: the model called t0 on 2 turns without answering in text, "
+    "but this request offered no tools, so nothing ran."
+)
+
+
+def _run_no_tools(db, replies, shape, allowed_tools=("t0",), max_steps=10):
+    registry = ToolCatalogRegistry()
+    registry.register_provider(FakeBigProvider())
+    config = AgentConfig(
+        model="m",
+        system_prompt="s",
+        allowed_tools=allowed_tools,
+        budget=RunBudget(max_steps=max_steps),
+        native_tools=shape == "native",
+    )
+    chat = ScriptedChat(replies)
+    service = AgentService(db=db, registry=registry, chat_call=chat)
+    run_id, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[{"role": "user", "content": "q"}],
+        config=config,
+        api_endpoint="groq",
+        first_request_schema_plan=_no_tools_plan(),
+    )
+    return db.get_run(run_id), outcome, chat
+
+
+_DEEP_ARGUMENTS = '{"expression": ' + "[" * 20000 + "]" * 20000 + "}"
+
+
+@pytest.mark.parametrize("shape", ["fenced", "native"])
+def test_a_call_nested_too_deeply_to_decode_does_not_fail_the_run(db, shape):
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError, and the run ended as 'unexpected provider error
+    (maximum recursion depth ...)'."""
+    if shape == "native":
+        function = {"name": "calculator", "arguments": _DEEP_ARGUMENTS}
+        reply = {"content": None, "tool_calls": [{"id": "c1", "function": function}]}
+    else:
+        call = f'{{"name": "calculator", "arguments": {_DEEP_ARGUMENTS}}}'
+        reply = f"The answer is 42.\n```tool_call\n{call}\n```"
+    service, _chat = make_service(db, [reply, "done"])
+    _run_id, outcome = service.run_turn(
+        conversation_id=f"c-deep-{shape}",
+        messages=[{"role": "user", "content": "go"}],
+        config=dataclasses.replace(CFG, native_tools=shape == "native"),
+        api_endpoint="openai",
+    )
+
+    assert outcome.status == RUN_DONE
+    assert outcome.final_text == ("done" if shape == "native" else reply)
+
+
+#: How a model calls a tool: native, a fence in its text, or (review round 1)
+#: structured tool-call data on a fenced request.
+_SHAPES = ("native", "fenced", "fenced-structured")
+
+
+def _hallucinated(shape, *names):
+    """One reply calling ``names`` (default t0) in ``shape``."""
+    names = names or ("t0",)
+    if shape == "fenced":
+        (name,) = names
+        return fence(name, {})
+    calls = [native_call(name, {}, f"c{i}") for i, name in enumerate(names)]
+    return {"content": "", "tool_calls": calls}
+
+
+def _answered(shape, prose):
+    """One reply carrying ``prose`` beside a t0 call in ``shape``."""
+    if shape == "fenced":
+        return f"{prose}\n{fence('t0', {})}"
+    return {"content": prose, "tool_calls": [native_call("t0", {}, "c9")]}
+
+
+def _results(run):
+    return [s["result"] for s in run["steps"] if s["kind"] == "tool_result"]
+
+
+def _stop_summary(run):
+    (error,) = [s for s in run["steps"] if s["kind"] == "error"]
+    return error["summary"]
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_call_to_a_tool_the_request_never_offered_is_answered(db, shape):
+    """TASK-47849: a model called fs_write on a request with no tools. The
+    call is answered as unavailable, so the model can reply in text."""
+    run, outcome, chat = _run_no_tools(db, [_hallucinated(shape), "in text"], shape)
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "in text"
+    assert "tools" not in chat.calls[0]
+    (result,) = [s for s in run["steps"] if s["kind"] == "tool_result"]
+    assert result["result"] == _UNOFFERED_T0
+    assert result["tool_outcome"] == "blocked"
+    assert _UNOFFERED_T0 in json.dumps(chat.calls[1]["messages_payload"])
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_second_turn_of_unoffered_calls_stops_and_names_the_tool(db, shape):
+    """TASK-47849 AC#2: the stop names the tool and why it was unavailable."""
+    replies = [_hallucinated(shape), _hallucinated(shape), "unused"]
+    run, outcome, chat = _run_no_tools(db, replies, shape)
+
+    assert outcome.status == RUN_STUCK
+    assert len(chat.calls) == 2
+    assert _stop_summary(run) == _UNOFFERED_STOP
+
+
+@pytest.mark.parametrize("shape", ["native", "fenced"])
+def test_the_stop_names_every_tool_the_streak_called(db, shape):
+    """TASK-47849 review: the stop named only the last turn's tools."""
+    replies = [_hallucinated(shape, "t0"), _hallucinated(shape, "t1"), "unused"]
+    run, outcome, _chat = _run_no_tools(db, replies, shape, allowed_tools=("t0", "t1"))
+
+    assert outcome.status == RUN_STUCK
+    assert _stop_summary(run).startswith("Agent stopped: the model called t0, t1 on 2 turns")
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_an_empty_reply_between_unoffered_calls_does_not_restart_the_streak(db, shape):
+    """TASK-47849 review round 2: calls and empty replies in turn never
+    stopped (13 model calls in the probe): each empty reply restarted the
+    streak, and each call the empty count. Neither answers in text."""
+    replies = [_hallucinated(shape), ""] * 6 + ["final"]
+    run, outcome, chat = _run_no_tools(db, replies, shape)
+
+    assert outcome.status == RUN_STUCK and len(chat.calls) == 3
+    assert _stop_summary(run) == _UNOFFERED_STOP
+
+
+@pytest.mark.parametrize("ending", ["repeat", "empties"])
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_an_answer_beside_an_unoffered_call_survives_the_stop(db, shape, ending):
+    """TASK-47849 review round 2: "The answer is 42." beside a call was the
+    reply before the call was answered; a second call or two empty replies
+    then ended the run on the stop copy alone."""
+    later = [_hallucinated(shape)] if ending == "repeat" else ["", ""]
+    replies = [_answered(shape, "The answer is 42."), *later, "unused"]
+    _run, outcome, _chat = _run_no_tools(db, replies, shape)
+
+    assert outcome.status == RUN_STUCK
+    assert outcome.final_text == "The answer is 42."
+
+
+@pytest.mark.parametrize("batch", ["mixed", "cycle"])
+def test_an_answer_beside_calls_that_never_ran_survives_any_stop(db, batch):
+    """TASK-47849 review round 3: a "Tool not permitted" call beside the
+    unoffered one cleared the answer although nothing ran, and the cycle
+    detector's stop ended without it."""
+    second = "t9" if batch == "mixed" else "t0"
+    replies = [
+        {
+            "content": "The answer is 42.",
+            "tool_calls": [native_call("t0", {}, "c1"), native_call(second, {}, "c2")],
+        },
+        {"content": "", "tool_calls": [native_call("t0", {}, "c3")]},
+        "unused",
+    ]
+    run, outcome, _chat = _run_no_tools(db, replies, "native")
+
+    assert outcome.status == RUN_STUCK
+    assert outcome.final_text == "The answer is 42."
+    stop = _stop_summary(run)
+    assert stop.startswith("Agent stopped: it kept calling t0") == (batch == "cycle")
+
+
+def test_a_stop_mid_batch_ends_on_that_batch_s_answer(db):
+    """TASK-47849 review round 4: the kept answer was taken only after the
+    batch, so the cycle detector stopping mid-batch ended on the previous
+    batch's "42"."""
+    replies = [
+        {"content": "The answer is 42.", "tool_calls": [native_call("t0", {}, "c1")]},
+        {
+            "content": "Correction: the answer is 43.",
+            "tool_calls": [native_call("t0", {}, "c2"), native_call("t0", {}, "c3")],
+        },
+        "unused",
+    ]
+    run, outcome, _chat = _run_no_tools(db, replies, "native")
+
+    assert outcome.status == RUN_STUCK
+    assert outcome.final_text == "Correction: the answer is 43."
+    assert _stop_summary(run).startswith("Agent stopped: it kept calling t0")
+
+
+@pytest.mark.parametrize("batch", ["repeats", "then-t0"])
+def test_a_call_that_ran_lets_older_prose_go_at_a_mid_batch_stop(db, batch):
+    """TASK-47849 review round 4: check_agents ran, then the cycle detector
+    stopped mid-batch (on check_agents itself, or on a repeated unoffered t0),
+    and the run ended on the previous batch's "42" as if nothing had run."""
+    if batch == "repeats":
+        prose = "Checking."
+        calls = [native_call("check_agents", {}, f"k{i}") for i in range(3)]
+    else:
+        prose = ""
+        calls = [native_call("check_agents", {}, "k1")]
+        calls += [native_call("t0", {"y": 1}, f"c{i}") for i in range(3)]
+    replies = [
+        {"content": "The answer is 42.", "tool_calls": [native_call("t0", {}, "c0")]},
+        {"content": prose, "tool_calls": calls},
+        "unused",
+    ]
+    run, outcome, _chat = _run_no_tools(db, replies, "native", max_steps=200)
+
+    assert outcome.status == RUN_STUCK and outcome.final_text == ""
+    assert "check_agents" in [s.get("tool_name") for s in run["steps"]]
+
+
+def test_a_thousand_fences_end_on_the_answer_not_a_provider_error(db):
+    """TASK-48402 review round 7: through the service, the RecursionError from
+    1200 fences ended the run RUN_ERROR, "unexpected provider error"."""
+    replies = ["The answer is 42.\n" + "\n".join([fence("t0", {})] * 1200), "", ""]
+    _run, outcome, _chat = _run_no_tools(db, [*replies, "unused"], "fenced")
+
+    assert outcome.status == RUN_STUCK and outcome.final_text == "The answer is 42."
+
+
+def test_a_fence_beside_a_structured_call_is_answered_too(db):
+    """TASK-47849 review round 2: a fenced tool-less turn carrying a fence and
+    structured call data answered only the structured call; the fence's call
+    went unanswered."""
+    text = "Let me write it.\n" + fence("t1", {"p": 1})
+    replies = [{"content": text, "tool_calls": [native_call("t0", {}, "c1")]}, "in text"]
+    run, outcome, _chat = _run_no_tools(
+        db, replies, "fenced-structured", allowed_tools=("t0", "t1")
+    )
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "in text"
+    assert _results(run) == [_UNOFFERED_T0, _UNOFFERED_T0.replace("t0", "t1")]
+
+
+@pytest.mark.parametrize("shape", ["native", "fenced-structured"])
+def test_a_mixed_batch_answers_each_call_and_counts_the_allowed_one(db, shape):
+    """TASK-47849 review: one allowed and one never-allowed call on a
+    tool-less request: each keeps its own answer, and only the allowed tool
+    counts toward (and is named by) the stop. (t9 then t8: the same pair
+    twice is the cycle breaker's.)"""
+    replies = [_hallucinated(shape, "t0", "t9"), _hallucinated(shape, "t0", "t8"), "unused"]
+    run, outcome, _chat = _run_no_tools(db, replies, shape)
+
+    assert outcome.status == RUN_STUCK
+    assert _results(run) == [
+        _UNOFFERED_T0,
+        "ERROR: Tool not permitted: t9",
+        _UNOFFERED_T0,
+        "ERROR: Tool not permitted: t8",
+    ]
+    assert _stop_summary(run).startswith("Agent stopped: the model called t0 on 2 turns")
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_tool_the_run_never_allowed_keeps_its_not_permitted_refusal(db, shape):
+    """TASK-47849 review: a tool-less sub-agent calling calculator heard
+    "Tool not permitted" before; the unoffered-tool answer must not replace
+    it, and repeated refusals stay the existing breakers' business."""
+    replies = [_hallucinated(shape), _hallucinated(shape), "in text"]
+    run, outcome, _chat = _run_no_tools(db, replies, shape, allowed_tools=("t1",))
+
+    assert outcome.status == RUN_DONE
+    assert _results(run) == ["ERROR: Tool not permitted: t0"] * 2
 
 
 # --- Q7: disclosure (initial active set, find_tools, load_tools) must
@@ -3612,7 +4124,14 @@ def test_service_native_turn_reaches_batch_barrier_only_with_exact_raw_arguments
             ),
         ),
     )
-    turn = dataclasses.replace(turn, provider_continuation=checkpoint)
+    # The call model was built with no schemas; this batch's call is meant to
+    # run, so the turn says calculator was offered (TASK-47849 answers a call
+    # on a request that offered none).
+    turn = dataclasses.replace(
+        turn,
+        provider_continuation=checkpoint,
+        offered_tool_names=frozenset({"calculator"}),
+    )
     events = []
     deps = LoopDeps(
         call_model=lambda messages, active: turn,

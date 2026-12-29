@@ -1,6 +1,9 @@
 """Fence-first text protocol: parse, split, sniff, render."""
 
 import json
+import time
+
+import pytest
 
 from tldw_chatbook.Agents.agent_models import ToolSchema
 from tldw_chatbook.Agents.agent_runtime import (
@@ -12,6 +15,8 @@ from tldw_chatbook.Agents.agent_runtime import (
     render_tool_protocol,
     split_visible_text_and_tool_call,
     stream_prefix_verdict,
+    strip_trailing_open_fence,
+    text_beside_tool_fence,
 )
 
 GOOD = '```tool_call\n{"name": "calculator", "arguments": {"expression": "6*7"}}\n```'
@@ -98,6 +103,96 @@ def test_split_only_bad_fence_tag_returns_text_unchanged():
     text = 'Here is the schema: ```tool_calls\n{"name": "x", "arguments": {}}\n```'
     visible, call = split_visible_text_and_tool_call(text)
     assert call is None and visible == text
+
+
+_UNPARSED = {
+    "bad-json": ("```tool_call\n{bad}\n```\n", 64_000),
+    "look-alike": ('```tool_calls\n{"name": "x", "arguments": {}}\n```\n', 64_000),
+    "no-line-end": ("```tool_call", 128_000),
+    # PR #4418 review: fences are decoded first; a decode error's cost must
+    # stay its fence's, here a code block in a string the next tag line ends.
+    "in-string": ('```tool_call\n{"c": "```bash\n', 64_000),
+}
+
+
+@pytest.mark.parametrize(
+    ("unit", "count"), list(_UNPARSED.values()), ids=list(_UNPARSED)
+)
+def test_split_of_many_unparsed_fences_is_linear(unit, count):
+    """TASK-48413: each tag that did not parse re-parsed the whole rest of the
+    reply, so each of these took 4 s or more, four times longer per doubling."""
+    text = unit * count
+    started = time.perf_counter()
+    assert split_visible_text_and_tool_call(text) == (text, None)
+    assert time.perf_counter() - started < 1.0  # linear: 0.2 s at most
+
+    visible, call = split_visible_text_and_tool_call(text + GOOD)
+    assert call is not None and call.name == "calculator"
+    assert visible == text.rstrip()
+
+
+def test_split_of_a_fence_nested_too_deeply_to_decode_is_text():
+    """TASK-48414: 20,000 nested brackets raised RecursionError out of the JSON
+    decoder, and with it out of every caller of the split."""
+    text = "A.\n```tool_call\n" + "[" * 20000 + "\n```"
+    assert split_visible_text_and_tool_call(text) == (text, None)
+
+
+#: PR #4418 review: a string argument carrying a Markdown code block.
+_BLOCK_ARGS = {"path": "README.md", "content": "# T\n\n```bash\nmake install\n```\n"}
+_BLOCK_JSON = json.dumps({"name": "fs_write", "arguments": _BLOCK_ARGS})
+
+
+def test_a_fence_with_backticks_inside_a_string_argument_parses():
+    """PR #4418 review: the first ``` after the tag line closed the fence, even
+    inside a JSON string, so a call writing a code block never parsed."""
+    text = f"I'll write the README.\n{FENCE_OPEN}\n{_BLOCK_JSON}\n```\nDone."
+    visible, call = split_visible_text_and_tool_call(text)
+
+    assert visible == "I'll write the README."
+    assert call is not None and call.name == "fs_write" and call.args == _BLOCK_ARGS
+    assert json.loads(call.raw_arguments) == _BLOCK_ARGS
+    assert parse_fenced_tool_call(text.partition("\n")[2]) == call
+    assert text_beside_tool_fence(text) == "I'll write the README.\n\nDone."
+
+
+@pytest.mark.parametrize(
+    "cut",
+    [
+        '"content": "# T\\n\\n```bash\\nmake install\\n',  # inside the string
+        '"content": "# T\\n```bash\\n"',  # after the string
+        '"content": "# T\\n```bash\\n", "overwrite": tr',  # inside a literal
+    ],
+    ids=["in-string", "after-string", "in-literal"],
+)
+def test_a_cut_off_fence_with_backticks_in_its_arguments_is_dangling(cut):
+    """PR #4418 review: backticks inside a cut-off call's arguments read as its
+    close, so the fragment was kept as text instead of cut."""
+    head = '{"name": "fs_write", "arguments": {'
+    text = f"I'll write the README.\n{FENCE_OPEN}\n{head}{cut}"
+
+    assert split_visible_text_and_tool_call(text) == (text, None)
+    assert strip_trailing_open_fence(text) == "I'll write the README."
+
+
+def test_the_cut_finds_the_dangling_fence_not_a_tag_inside_its_string():
+    """A cut-off call whose content names the tag ends on that tag: the cut is
+    the outer fence's, not the last tag's."""
+    inner = 'say ```tool_call\\n{\\"name\\": \\"x\\"} then ```tool_call'
+    text = f'Before.\n{FENCE_OPEN}\n{{"name": "fs_write", "arguments": {{"c": "{inner}'
+
+    assert strip_trailing_open_fence(text) == "Before."
+
+
+def test_a_call_the_parser_refuses_does_not_hide_the_dangling_fence_after_it():
+    """The cut skips a close's backticks only for a fence the parser takes. A
+    tag ending in a bare CR never parses, so the tag its close abuts is still
+    the dangling one, cut as before this review."""
+    refused = f'{FENCE_OPEN}\r{{"name": "t", "arguments": {{}}}}'
+    text = f'So far: 43.\n{refused}{FENCE_OPEN}\n{{"name": "t", "argu'
+
+    assert split_visible_text_and_tool_call(text) == (text, None)
+    assert strip_trailing_open_fence(text) == f"So far: 43.\n{refused}"
 
 
 def test_stream_sniff_verdicts():

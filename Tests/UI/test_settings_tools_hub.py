@@ -803,7 +803,7 @@ async def test_tools_category_gate_rows_carry_the_shared_effect_scope_suffix(
             for button in pane.query("#mcp-detail-tool-gates Button")
         ]
         assert labels, "the built-in detail must render one Button per gate"
-        assert any("(next chat)" in label for label in labels), labels
+        assert any("(next send)" in label for label in labels), labels
         deep = [
             label
             for label in labels

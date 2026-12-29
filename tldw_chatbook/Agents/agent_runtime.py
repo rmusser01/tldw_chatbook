@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -57,7 +58,9 @@ from .agent_models import (
     SEND_TO_PEER_TOOL_NAME,
     CHECK_AGENTS_TOOL_NAME,
     PluginContextText, carry_plugin_context, special_tool_session_refusal,
+    DENIAL_USER_TAIL,
     DISCARD_AGENT_WORKTREE_TOOL_NAME,
+    EMERGENCY_STOP_USER_TAIL,
     FENCE_TOOL_RESULT_PREFIX,
     FIND_TOOLS_NAME,
     FORK_CHAT_TOOL_NAME,
@@ -164,6 +167,12 @@ def safe_utc_timestamp(wall_clock: Callable[[], datetime]) -> str:
 
 FENCE_OPEN = "```tool_call"
 _FENCE_CLOSE = "```"
+_TAG_LINE_END = re.compile(r"[^\S\n]*\n")  # the parser's rule: whitespace, then LF
+TAG_PADDING = re.compile(r"[^\S\r\n]*")  # StreamGate's, and the cut-off fence's:
+_OPEN_TAG_END = re.compile(TAG_PADDING.pattern + r"+(?=[\r\n]|\Z)")  # then a line end
+_NEXT_TAG = re.compile(re.escape(FENCE_OPEN) + _OPEN_TAG_END.pattern)
+_SPACE = re.compile(r"\s*")  # what str.strip() takes from around a fence's body
+_DECODER = json.JSONDecoder()
 
 STREAM_TOOL_CALL = "tool_call"
 STREAM_TEXT = "text"
@@ -222,26 +231,53 @@ def parse_fenced_tool_call(text: str) -> ToolCall | None:
     stripped = text.lstrip()
     if not stripped.startswith(FENCE_OPEN):
         return None
-    after = stripped[len(FENCE_OPEN) :]
-    newline = after.find("\n")
-    if newline == -1:
-        return None
     # The character right after FENCE_OPEN must end the tag line (only
     # whitespace may follow before the newline). Otherwise this is a
     # look-alike tag such as ```tool_calls or ```tool_call_schema, not a
     # real fence, and must not be parsed as a tool call.
-    tag_line_rest = after[:newline]
-    if tag_line_rest.strip():
-        return None
-    body_and_rest = after[newline + 1 :]
-    close = body_and_rest.find(_FENCE_CLOSE)
-    if close == -1:
-        return None
-    raw = body_and_rest[:close].strip()
+    line = _TAG_LINE_END.match(stripped, len(FENCE_OPEN))
+    return None if line is None else _close_fence(stripped, line.end())[1]
+
+
+def _close_fence(text: str, start: int) -> tuple[int, ToolCall | None]:
+    """Close the fence whose body starts at ``start``: ``(end, call)``.
+
+    PR #4418 review: the body's JSON is decoded before its close is sought, so
+    backticks inside a string argument (a code block being written) do not end
+    the fence. ``end`` is just past the close, or -1 for a fence that never
+    closes: its JSON runs out with the text (a reply cut off mid-call), or no
+    close follows. ``call`` is set only for a body that is one JSON value the
+    parser takes, with nothing but whitespace between it and its close.
+    """
+    begin = _past_space(text, start)
+    # The decode stops by the next tag line's end (no JSON string holds a raw
+    # line end, and a backtick outside one fails), so it reads only that far:
+    # a decode error counts the lines before it, quadratic over a whole reply.
+    ahead = _NEXT_TAG.search(text, begin)
+    body = text[begin : ahead.end() + 1] if ahead else text[begin:]
     try:
-        payload = json.loads(raw)
-    except (json.JSONDecodeError, ValueError):
-        return None
+        payload, stop = _DECODER.raw_decode(body)
+    except json.JSONDecodeError as error:
+        if error.msg.startswith("Unterminated string"):  # it ran out mid-string
+            return -1, None
+        stop = error.pos
+    except (RecursionError, ValueError):  # TASK-48414: too deep; or an int too long
+        stop = 0
+    else:
+        close = _past_space(text, begin + stop)
+        if text.startswith(_FENCE_CLOSE, close):
+            return close + len(_FENCE_CLOSE), _tool_call_from(payload, body[:stop])
+    close = text.find(_FENCE_CLOSE, begin + stop)
+    return (-1 if close == -1 else close + len(_FENCE_CLOSE)), None
+
+
+def _past_space(text: str, pos: int) -> int:
+    match = _SPACE.match(text, pos)  # always matches; the check is for mypy
+    return match.end() if match else pos
+
+
+def _tool_call_from(payload: Any, raw: str) -> ToolCall | None:
+    """The call a fence body decoded to ``payload`` from ``raw`` names, or None."""
     if not isinstance(payload, dict):
         return None
     name = payload.get("name")
@@ -308,15 +344,37 @@ def split_visible_text_and_tool_call(text: str) -> tuple[str, ToolCall | None]:
         the text preceding the fence (right-stripped) and ``tool_call`` is
         the parsed call.
     """
+    for idx, _end, call in _parsed_fences(text):
+        return text[:idx].rstrip(), call
+    return text, None
+
+
+def _parsed_fences(text: str) -> Iterator[tuple[int, int, ToolCall]]:
+    """Yield ``(start, end, call)`` for each fence the parser takes, in order.
+
+    TASK-48402/48413: one linear pass. A tag is parsed only after a tag line
+    the parser takes, and its body's decode stops at the next tag's backtick
+    or line end (no JSON string holds a raw line end), so no tag costs more
+    than its own fence, however many fences fail to parse.
+    """
     start = 0
-    while True:
-        idx = text.find(FENCE_OPEN, start)
-        if idx == -1:
-            return text, None
-        call = parse_fenced_tool_call(text[idx:])
-        if call is not None:
-            return text[:idx].rstrip(), call
+    while (idx := text.find(FENCE_OPEN, start)) != -1:
         start = idx + len(FENCE_OPEN)
+        line = _TAG_LINE_END.match(text, start)  # a tag line the parser takes
+        end, call = (-1, None) if line is None else _close_fence(text, line.end())
+        if call is not None:
+            yield idx, end, call
+            start = end
+
+
+def text_beside_tool_fence(text: str) -> str:
+    """The text with its parsed tool fences cut out, what surrounds them kept."""
+    parts, cut = [], 0
+    for idx, end, _call in _parsed_fences(text):
+        parts.append(text[cut:idx].strip())
+        cut = end
+    parts.append(text[cut:].strip())
+    return "\n\n".join(part for part in parts if part)
 
 
 def strip_trailing_open_fence(text: str) -> str:
@@ -326,19 +384,24 @@ def strip_trailing_open_fence(text: str) -> str:
     plus partial JSON with no closing fence. Shipping that as assistant
     context baits the model into resuming the call the user just cancelled.
     Only the dangling-open case is truncated: a look-alike tag
-    (```tool_call_schema in prose) has a non-line-end character right after
-    the tag and stays; a CLOSED fence (parseable or not) stays -- the
+    (```tool_call_schema in prose) has a non-line-end character after the
+    tag's padding and stays; a CLOSED fence (parseable or not) stays -- the
     caller's ``split_visible_text_and_tool_call`` already decided its fate.
+    PR #4418 review: a fence closes only after its JSON (``_close_fence``), so
+    backticks in a cut-off call's arguments are not its close, and the scan
+    runs forward, so a tag inside that call's string is not taken for it.
     """
-    idx = text.rfind(FENCE_OPEN)
-    if idx == -1:
-        return text
-    after = text[idx + len(FENCE_OPEN) :]
-    if after[:1] not in ("", "\n", "\r"):
-        return text
-    if _FENCE_CLOSE in after.lstrip("\r\n"):
-        return text
-    return text[:idx].rstrip()
+    start = 0
+    while (idx := text.find(FENCE_OPEN, start)) != -1:
+        start = idx + len(FENCE_OPEN)
+        if (line := _OPEN_TAG_END.match(text, start)) is None:
+            continue  # a look-alike tag
+        end, call = _close_fence(text, line.end())
+        if end == -1:
+            return text[:idx].rstrip()
+        if call is not None and _TAG_LINE_END.match(text, start):  # the parser's
+            start = end  # its close's backticks start no tag (TASK-48402 round 9)
+    return text
 
 
 def stream_prefix_verdict(prefix: str) -> str:
@@ -1188,6 +1251,12 @@ class LoopState:
     #: TASK-33620.1.12: consecutive tool turns whose every call the emergency
     #: stop held (``_phase_emergency_stop_breaker``).
     consecutive_stop_held_turns: int = 0
+    consecutive_unoffered_turns: int = 0  # TASK-47849
+    unoffered_streak_names: tuple[str, ...] = ()
+    #: TASK-47849 review rounds 2-5: the prose of the newest batch a request
+    #: that offered no tools proposed; a stuck run or a fallback-copy reply
+    #: ends on it. A call that runs, or steering, clears it.
+    kept_answer: str = ""
     context_trace_reserved: bool = False
     # --- This turn. ---
     turn: ModelTurn | None = None
@@ -1453,12 +1522,6 @@ def _dispatch_find_tools(call: ToolCall, state: LoopState) -> Any:
 def _dispatch_load_tools(call: ToolCall, state: LoopState) -> Any:
     deps = state.deps
     state.add(STEP_TOOL_CALL, tool_name=call.name, args=state.display_call_arguments)
-    if not state.load_batch_exclusive:
-        return ToolResult(
-            ok=False,
-            error="call load_tools alone in its own tool batch",
-            dispatch_state="not_started",
-        )
     # A bare string is one id, never a sequence of chars.
     raw_ids = call.args.get("ids")
     if isinstance(raw_ids, str):
@@ -1467,6 +1530,19 @@ def _dispatch_load_tools(call: ToolCall, state: LoopState) -> Any:
         ids = [str(item) for item in raw_ids]
     else:
         ids = []
+    if not state.load_batch_exclusive:
+        # TASK-47848: say nothing loaded, that the rest are separate, what to resend.
+        others = sum(other.name != LOAD_TOOLS_NAME for other in state.calls)
+        handled = (
+            f" The other {others} call(s) in this batch were handled separately;"
+            " see their own results."
+        )
+        resend = f"with ids {json.dumps(ids)}" if ids else "with the ids you need"
+        error = (
+            "Nothing was loaded: call load_tools alone in its own tool batch."
+            f"{handled if others else ''} Next turn, call load_tools alone {resend}."
+        )
+        return ToolResult(ok=False, error=error, dispatch_state="not_started")
     selection = deps.load_schemas(ids, state.messages, call)
     if not isinstance(selection, ToolLoadSelection):
         selection = ToolLoadSelection(invalid_inputs=tuple(ids))
@@ -1710,6 +1786,7 @@ def run_agent_loop(
             _phase_dispatch,
             _phase_denial_breaker,
             _phase_emergency_stop_breaker,
+            _phase_unoffered_tool_breaker,
         ):
             result = phase(state)
             if result is NEXT_TURN:
@@ -1814,6 +1891,8 @@ def _loop_outcome(
             if assistant_message is not None
             else {"role": "assistant", "content": kw.get("final_text", "")}
         ]
+    if status == RUN_STUCK and not kw.get("final_text"):
+        kw["final_text"] = state.kept_answer  # TASK-47849: every stuck ending
     kw.setdefault(
         "termination_reason",
         {
@@ -2354,13 +2433,13 @@ def _budget_fractions(state: LoopState) -> dict:
 
 
 def _exhausted(state: LoopState, kind: str) -> RunOutcome:
-    """One tools-stripped summary call, then an honest RUN_STUCK.
+    """One summary call without catalog tools, then an honest RUN_STUCK.
 
     TASK-26001. The error step is recorded FIRST so an exhausted run stays
     distinguishable from success whatever the wrap-up does (AC#6). The
-    wrap-up is a single call with no tool schemas -- any tool call in its
-    response is ignored, so it cannot loop or spawn (AC#4) -- and a failure
-    inside it costs only the summary, never the honest termination (AC#5).
+    wrap-up is one call with no catalog schemas (runtime tools stay) -- any
+    tool call in its response is ignored, so it cannot loop or spawn (AC#4)
+    -- and a failure inside it costs only the summary, never the termination (AC#5).
     Skipped mid-continuation: a wrap-up request without the in-flight
     checkpoint would trip provider-continuation validation.
     """
@@ -2407,8 +2486,11 @@ def _exhausted(state: LoopState, kind: str) -> RunOutcome:
             else state.active_call_model(wrap_messages, ())
         )
         state.total_tokens += getattr(wrap_turn, "tokens", 0) or 0
-        summary_text = str(getattr(wrap_turn, "text", "") or "").strip()
-        if summary_text:
+        # TASK-48402: a fence in the wrap-up reply is a call it cannot make.
+        summary_text = strip_trailing_open_fence(
+            text_beside_tool_fence(str(getattr(wrap_turn, "text", "") or ""))
+        )
+        if summary_text and getattr(wrap_turn, "synthetic_text", False) is not True:
             return _loop_outcome(
                 state, RUN_STUCK, termination_reason=reason, final_text=summary_text
             )
@@ -2507,6 +2589,9 @@ def _append_steering(state: LoopState, entries) -> None:
     """Append drained mailbox entries as user turns, each with its step and record."""
     from tldw_chatbook.Chat.local_reasoning import EXCHANGE_CONTINUATION_KEY
 
+    if entries:  # TASK-47849: a correction starts fresh
+        state.kept_answer, state.consecutive_unoffered_turns = "", 0
+        state.unoffered_streak_names = ()
     for steer_source, steer_text, source_event_id in entries:
         # TASK-28227 AC#4: a redirect that missed its model
         # call (tool was executing) degrades to the pre-call drain,
@@ -2675,8 +2760,8 @@ def _phase_model_turn(state: LoopState) -> RunOutcome | object | None:
     calls = list(turn.tool_calls)
     if calls:
         # ADR-332: native turns -- the assistant text of the same
-        # turn is the rationale for every call in it.
-        calls = list(with_preamble_rationale(calls, turn.text))
+        # turn (less any fence call in it) is the rationale for every call.
+        calls = list(with_preamble_rationale(calls, text_beside_tool_fence(turn.text)))
     state.calls = calls
     return None
 
@@ -3004,10 +3089,13 @@ def _phase_persist_tool_batch(state: LoopState) -> RunOutcome | None:
 
 
 def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
-    """A turn without tool calls: late Stop, empty-turn guard, final continuation."""
+    """A turn without tool calls: late Stop, cut-off call, empty-turn guard,
+    final continuation."""
     if state.calls:
         return None
     deps, turn, config = state.deps, state.turn, state.config
+    assert turn is not None  # the model step ran before this phase
+    text = strip_trailing_open_fence(turn.text or "")
     # A Stop can land while this (tool-call-free) turn was still
     # streaming. There is no further step/tool-call boundary ahead.
     if deps.should_cancel():
@@ -3021,7 +3109,32 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
             parent_step_index=state.model_response_step.index,
             source_step_index=state.model_request_step.index,
         )
-        return _loop_outcome(state, RUN_CANCELLED, final_text=turn.text)
+        return _loop_outcome(state, RUN_CANCELLED, final_text=text)
+    # TASK-48402 review round 13: a reply that ends inside a call it never
+    # finished is not an answer. It almost always hit the output limit, so it
+    # stops here, before anything about it is recorded, and is not retried (a
+    # retry repeats the same long reply). Prose before the call is kept. The
+    # summary is for the model and the run log; each consumer adds its advice.
+    if text != (turn.text or ""):
+        summary = (
+            f"The reply from provider '{state.active_provider}' model "
+            f"'{config.model}' stopped partway through a tool call, usually "
+            "at its output limit, so the call did not run"
+        )
+        state.add(
+            STEP_ERROR,
+            summary=summary,
+            status=RunTerminationReason.REPLY_CUT_OFF.value,  # the Console shows it
+        )
+        # Round 15: the run log explains the stop, as the other stops' do; the
+        # cut turn itself gets no record, so its fragment stays unsearchable.
+        _emit_record(deps, "error", content=summary, status=RUN_STUCK)
+        return _loop_outcome(
+            state,
+            RUN_STUCK,
+            final_text=text,
+            termination_reason=RunTerminationReason.REPLY_CUT_OFF,
+        )
     # TASK-26002 + review I2 (2026-08-31): an empty turn is a provider
     # fault and must be classified BEFORE anything about it is
     # persisted. Previously the state="complete" continuation branch
@@ -3139,14 +3252,17 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
             call_id="",
         )
     if not calls:
-        # Emptiness was already classified by `_phase_settle_text_turn`
-        # (review I2), so a turn reaching here has real text.
+        # Emptiness and cut-off calls were already classified by
+        # `_phase_settle_text_turn` (review I2), so this turn has real text.
         state.consecutive_empty_turns = 0
+        assert turn is not None  # a text turn always has its model turn
+        kept = turn.synthetic_text and state.kept_answer  # fallback copy loses
         return _loop_outcome(
             state,
             RUN_DONE,
-            final_text=turn.text,
-            assistant_message=turn.assistant_message,
+            final_text=kept or turn.text,
+            assistant_message=None if kept else turn.assistant_message,
+            console_replace_stream=bool(kept),
         )
     if not state.restoring_batch:
         assistant_row = dict(
@@ -3175,9 +3291,21 @@ def _phase_prepare(state: LoopState) -> RunOutcome | object | None:
     # `_dispatch_call` asks again before each call executes.
     held = _emergency_stop_refusal(state)
     state.stop_held = {id(call) for call in calls} if held is not None else set()
+    turn = state.turn
+    if (
+        turn is not None
+        and turn.offered_tool_names == frozenset()
+        and not turn.synthetic_text
+    ):  # TASK-47849: kept before any call (held or not), so every stop ends on it
+        kept = strip_trailing_open_fence(text_beside_tool_fence(turn.text))
+        state.kept_answer = kept or state.kept_answer
     for call in calls:
         if held is not None:
             scope_refusals[id(call)] = held
+            continue
+        unoffered = _unoffered_refusal(state, call)
+        if unoffered is not None:
+            scope_refusals[id(call)] = unoffered
             continue
         try:
             deps.validate_tool_call(call)
@@ -3868,6 +3996,10 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
                 )
             else:
                 result = deps.invoke_tool(call)
+    # TASK-47849: a call that ran lets older prose go; a refusal from the
+    # tool's own gate ("Tool not permitted") ran nothing.
+    if result.dispatch_state != "not_started":
+        state.kept_answer = ""
 
     tool_outcome = (
         TOOL_OUTCOME_SUCCESS
@@ -4176,13 +4308,74 @@ def _phase_emergency_stop_breaker(state: LoopState) -> RunOutcome | None:
     summary = (
         "Agent stopped: the emergency stop held its tool calls "
         f"{state.consecutive_stop_held_turns} turns in a row, so the run ended "
-        "without running them. Send again once the stop is cleared."
+        f"without running them.{EMERGENCY_STOP_USER_TAIL}"
     )
     state.add(STEP_ERROR, summary=summary)
     _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)
     return _loop_outcome(
         state, RUN_STUCK, termination_reason=RunTerminationReason.EMERGENCY_STOP
     )
+
+
+def _unoffered_refusal(state: LoopState, call: ToolCall) -> str | None:
+    """TASK-47849: the answer to a call of a run tool its request did not offer.
+
+    A tool the run does not allow keeps its "Tool not permitted" refusal, and
+    a request that offered load_tools keeps its load-it-first hint. ``None``
+    when the turn's offer is unknown (a restored batch).
+    """
+    offered = None if state.turn is None else state.turn.offered_tool_names
+    if (
+        offered is None
+        or call.name in offered
+        or LOAD_TOOLS_NAME in offered
+        or call.name not in state.config.allowed_tools
+    ):
+        return None
+    if not offered:
+        return (
+            f"Tool not available: {call.name}. This request offered no tools, "
+            "so nothing ran. Answer in plain text."
+        )
+    return (
+        f"Tool not available: {call.name}. This request did not offer it, so "
+        "nothing ran. Use only the tools this request offered."
+    )
+
+
+def _phase_unoffered_tool_breaker(state: LoopState) -> RunOutcome | None:
+    """After the batch: a second turn of calls no request offered ends the run.
+
+    The first such turn hands the refusal to the model, its chance to answer
+    in text; a second one shows it will keep calling (TASK-47849), and an
+    empty reply between them does not reset the count. Only a request that
+    offered no tools at all counts; the stop names every tool the streak
+    called and ends on the prose kept beside them.
+    """
+    turn = state.turn
+    names = (
+        []
+        if state.stop_held or turn is None or turn.offered_tool_names != frozenset()
+        else [call.name for call in state.calls if _unoffered_refusal(state, call)]
+    )
+    if not names:
+        state.consecutive_unoffered_turns, state.unoffered_streak_names = 0, ()
+        return None
+    state.consecutive_unoffered_turns += 1
+    state.unoffered_streak_names = tuple(
+        dict.fromkeys((*state.unoffered_streak_names, *names))
+    )
+    if state.consecutive_unoffered_turns < EMERGENCY_STOP_HELD_TURN_LIMIT:
+        return None
+    state.coherent_len = len(state.messages)
+    summary = (
+        f"Agent stopped: the model called {', '.join(state.unoffered_streak_names)} "
+        f"on {state.consecutive_unoffered_turns} turns without answering in text, "
+        "but this request offered no tools, so nothing ran."
+    )
+    state.add(STEP_ERROR, summary=summary)
+    _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)
+    return _loop_outcome(state, RUN_STUCK)
 
 
 def _phase_denial_breaker(state: LoopState) -> RunOutcome | None:
@@ -4200,7 +4393,7 @@ def _phase_denial_breaker(state: LoopState) -> RunOutcome | None:
         state.coherent_len = len(state.messages)
         summary = (
             f"Agent stopped: {state.consecutive_denials} consecutive tool calls "
-            "were denied. Review the denial reasons or rephrase, then retry."
+            f"were denied.{DENIAL_USER_TAIL}"
         )
         state.add(STEP_ERROR, summary=summary)
         _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)

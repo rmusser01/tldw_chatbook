@@ -422,3 +422,24 @@ def test_two_call_batch_round_trips_both_calls():
         m["content"] for m in back if m.get("role") == "tool"
     )
     assert tool_contents == ["first", "second"]
+
+
+_DEEP = '{"expression": ' + "[" * 20000 + "]" * 20000 + "}"
+
+
+def test_a_call_nested_too_deeply_to_decode_still_projects():
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError out of a projection, which a provider fallback does
+    not catch, so the switch failed the run. They project like bad JSON."""
+    function = {"name": "calculator", "arguments": _DEEP}
+    native = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [{"id": "c1", "function": function}],
+    }
+    body = f'{{"name": "calculator", "arguments": {_DEEP}}}'
+    fenced = {"role": "assistant", "content": f"```tool_call\n{body}\n```"}
+
+    (to_fence,) = project_history_for_protocol([native], native=False)
+    assert json.dumps(_DEEP) in to_fence["content"]
+    assert project_history_for_protocol([fenced], native=True) == [fenced]

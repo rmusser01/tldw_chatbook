@@ -263,6 +263,98 @@ async def test_unknown_effect_saves_evidence_but_retains_recovery_attempt(
 
 
 @pytest.mark.asyncio
+async def test_an_iteration_cut_off_inside_a_tool_call_pauses_the_goal(
+    stores, monkeypatch, tmp_path
+):
+    """PR #4418 review: a reply cut off inside a call (REPLY_CUT_OFF) counted as
+    an ordinary failure, so the goal ran the iteration again, up to three
+    times, and each try repeated the same long reply. It pauses at once, as a
+    limit does, naming the cut-off."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Agents.agent_models import RunTerminationReason
+
+    coordinator, _goal, result, *_ = await run_verifier(stores, monkeypatch, tmp_path)
+    result = replace(result, termination_reason=RunTerminationReason.REPLY_CUT_OFF)
+    saved = coordinator.service.checkpoint(result)
+
+    assert saved.checkpoints[-1].decision.action == "pause"
+    assert (saved.status, saved.pause_reason) == ("paused", "iteration_reply_cut_off")
+
+
+#: The gateway's sentence for a native call cut off by Max tokens (PR #4319).
+NATIVE_CUT_OFF_COPY = (
+    "Stopped at Max tokens while writing run_skill_script. Raise Max tokens "
+    "(Chat settings ▸ Model and generation, Ctrl+O), then send again."
+)
+
+
+async def _native_cut_off_iteration(stores, monkeypatch):
+    """One goal iteration whose streamed native call stops on Max tokens."""
+
+    def cut_off(**_kwargs):
+        function = {"name": "run_skill_script", "arguments": '{"skill_name": "ver'}
+        call = {"index": 0, "id": "check", "type": "function", "function": function}
+        for delta, finish in (({"tool_calls": [call]}, None), ({}, "length")):
+            frame = {"choices": [{"delta": delta, "finish_reason": finish}]}
+            if finish:  # without usage the goal's accounting goes to recovery
+                frame["usage"] = {"prompt_tokens": 7, "completion_tokens": 3}
+            yield f"data: {json.dumps(frame)}"
+        yield "data: [DONE]"
+
+    goal, store, session, _controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch, cut_off
+    )
+    try:
+        result = await coordinator.dispatch_once(goal.id)
+    finally:
+        await gateway.aclose()
+    assert len(calls) == 1
+    return coordinator, store, session, result
+
+
+@pytest.mark.asyncio
+async def test_an_iteration_whose_native_tool_call_is_cut_off_pauses_the_goal(
+    stores, monkeypatch
+):
+    """PR #4418 review round 2, 2026-12-26: a native call cut off by Max
+    tokens (``ChatToolCallCutOffError``) ended the run as an unknown effect,
+    which sent the goal to recovery. It is the same stop as a cut-off fence
+    and pauses the goal the same way."""
+    from tldw_chatbook.Agents.agent_models import RUN_ERROR, RunTerminationReason
+
+    coordinator, _store, _session, result = await _native_cut_off_iteration(
+        stores, monkeypatch
+    )
+    assert result.outcome.status == RUN_ERROR
+    assert result.termination_reason is RunTerminationReason.REPLY_CUT_OFF
+    saved = coordinator.service.checkpoint(result)
+
+    assert saved.checkpoints[-1].decision.action == "pause"
+    assert (saved.status, saved.pause_reason) == ("paused", "iteration_reply_cut_off")
+
+
+@pytest.mark.asyncio
+async def test_a_native_tool_call_cut_off_shows_the_gateway_sentence_once(
+    stores, monkeypatch
+):
+    """PR #4418 review round 2, 2026-12-26: marking the run REPLY_CUT_OFF
+    must not swap in the fence cut-off's advice or add it beside the
+    gateway's own sentence: the chat shows that sentence once, as the row."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+    _coordinator, store, session, _result = await _native_cut_off_iteration(
+        stores, monkeypatch
+    )
+    rows = store.messages_for_session(session.id)
+    shown = [row for row in rows if "Max tokens" in (row.content or "")]
+    assert [(row.role, row.content) for row in shown] == [
+        (ConsoleMessageRole.SYSTEM, NATIVE_CUT_OFF_COPY)
+    ]
+    assert not any("partway through a tool call" in (row.content or "") for row in rows)
+
+
+@pytest.mark.asyncio
 async def test_foreign_references_and_reused_unchanged_observation_do_not_complete_or_reset_progress(
     stores, monkeypatch, tmp_path
 ):

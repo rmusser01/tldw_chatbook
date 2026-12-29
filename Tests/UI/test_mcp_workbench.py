@@ -401,7 +401,7 @@ async def test_workbench_at_100x30_keeps_server_master_switch_reachable(monkeypa
         # shared `effect_scope` field, before the state.
         assert str(master_row.label) == (
             "Local workspace, web, and Watchlists tools (master switch)"
-            " (next chat): on ▸"
+            " (next send): on ▸"
         )
         master_row.scroll_visible(animate=False, force=True, immediate=True)
         master_row.focus()

@@ -35,7 +35,8 @@ MAX_TOOL_CALL_STREAM_BYTES = 16 * 1024 * 1024
 class ProviderToolCallProgress:
     """A native tool call's arguments are still streaming (TASK-47845).
 
-    Yielded by ``stream_chat`` only for requests carrying tools, at most once
+    Yielded by ``stream_chat`` for requests carrying tools, or whose caller
+    accepts tool calls (``accept_tool_calls``, TASK-47849), at most once
     per ``_TOOL_CALL_PROGRESS_INTERVAL_SECONDS`` while the arguments grow, so
     the content-stall watchdog counts a long tool call as activity. It is
     never text and never traced; the merged call is still the final
@@ -64,7 +65,8 @@ class _ToolCallAccumulator:
     """Merges OpenAI streaming ``delta.tool_calls`` fragments (and
     non-streaming ``message.tool_calls`` entries) into complete calls."""
 
-    def __init__(self) -> None:
+    def __init__(self, provider: str | None = None) -> None:
+        self._provider = provider  # named on a cut-off call (PR #4418 round 3)
         self._by_index: dict[int, dict] = {}
         # Argument fragments are joined once, in calls(): appending to one
         # string re-copied it on every delta (quadratic, TASK-47845 review).
@@ -187,7 +189,7 @@ class _ToolCallAccumulator:
             ids.add(call["id"])
             try:
                 arguments = json.loads(call["function"]["arguments"])
-            except (ValueError, TypeError):
+            except (RecursionError, TypeError, ValueError):  # TASK-48414
                 valid = False
             else:
                 valid = valid and isinstance(arguments, dict)
@@ -218,8 +220,12 @@ class _ToolCallAccumulator:
         for call in calls if self._length_stopped else ():
             try:
                 json.loads(call["function"]["arguments"])
-            except ValueError:
-                raise ChatToolCallCutOffError(call["function"]["name"]) from None
+                continue
+            except (RecursionError, ValueError):  # TASK-48414, PR #4418 round 2
+                pass
+            # Raised outside the except (round 3): the decoder's error holds
+            # the argument text (.doc), so it must not ride as __context__.
+            raise ChatToolCallCutOffError(call["function"]["name"], self._provider)
         return calls
 
 

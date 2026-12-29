@@ -944,7 +944,7 @@ async def test_tool_gate_buttons_render_under_builtin_detail_with_subheadings_an
 
         first_entry = _GATEABLE_BUILTINS[0]
         first_button = app.query_one(f"#mcp-gate-{first_builtin_key}", Button)
-        assert str(first_button.label) == f"{first_entry.title} (next chat): on ▸"
+        assert str(first_button.label) == f"{first_entry.title} (next send): on ▸"
         assert str(first_button.tooltip) == first_entry.blurb
 
         master_button = app.query_one("#mcp-gate-local_tools_enabled", Button)
@@ -952,7 +952,7 @@ async def test_tool_gate_buttons_render_under_builtin_detail_with_subheadings_an
         assert "Local workspace, web, and Watchlists tools (master switch)" in str(
             master_button.label
         )
-        assert "(next chat)" in str(master_button.label)
+        assert "(next send)" in str(master_button.label)
 
         web_deep_search_button = app.query_one(
             f"#mcp-gate-{WEB_DEEP_SEARCH_GATE_KEY}", Button

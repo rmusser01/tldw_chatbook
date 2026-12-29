@@ -7126,7 +7126,10 @@ class AgentService:
                 )
             except Exception as exc:  # noqa: BLE001 — a run never raises out
                 persist_failure("agents", "agent_run_failed", exc)
-                from tldw_chatbook.Provider_Contract import ChatAPIError
+                from tldw_chatbook.Provider_Contract import (
+                    ChatAPIError,
+                    ChatToolCallCutOffError,
+                )
                 from tldw_chatbook.Chat.console_trace_service import (
                     TraceCallPersistenceError,
                 )
@@ -7165,6 +7168,9 @@ class AgentService:
                         if isinstance(exc, PreEffectRateLimitError)
                         else RunTerminationReason.PRE_EFFECT_PERMANENT
                         if isinstance(exc, PreEffectPermanentError)
+                        # PR #4418 review round 2: a goal pauses, as for a fence.
+                        else RunTerminationReason.REPLY_CUT_OFF
+                        if isinstance(exc, ChatToolCallCutOffError)
                         else RunTerminationReason.UNKNOWN_EFFECT
                     ),
                     steps=[error_step],

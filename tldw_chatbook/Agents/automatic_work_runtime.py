@@ -132,6 +132,9 @@ class AutomaticWorkContext:
     _accepted: threading.Event = field(
         default_factory=threading.Event, init=False, repr=False, compare=False
     )
+    _root_policy: list[str] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
 
     @contextmanager
     def _bound_scope(self) -> Iterator[AutomaticWorkContext]:
@@ -174,9 +177,19 @@ class AutomaticWorkContext:
             else {"accepted", "completed"}
         )
 
-    @_owned_goal_call
     def policy_kind(self) -> str:
-        """Policy follows the immutable allowance root, including child chats."""
+        """Policy follows the immutable allowance root, including child chats.
+
+        Read from the ledger once (PR #4418 review): the run's first admitted
+        call reads it on its worker thread, so a later reader on the loop, the
+        Console's cut-off advice, reuses that value instead of the ledger.
+        """
+        if not self._root_policy:
+            self._root_policy.append(self._read_policy_kind())
+        return self._root_policy[0]
+
+    @_owned_goal_call
+    def _read_policy_kind(self) -> str:
         return self.ledger.policy_kind(self.chain_id)
 
     @_owned_goal_call

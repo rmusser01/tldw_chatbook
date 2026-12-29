@@ -366,7 +366,7 @@ def parse_native_tool_calls(message: dict | None) -> tuple[ToolCall, ...]:
         elif isinstance(raw_args, str) and raw_args.strip():
             try:
                 parsed = json.loads(raw_args)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):  # TASK-48414
                 parsed = None
             if isinstance(parsed, dict):
                 args = parsed

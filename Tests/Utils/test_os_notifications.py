@@ -504,7 +504,7 @@ def test_thread_start_failure_preserves_viewed_failure_toast(monkeypatch) -> Non
 
     chat_screen.ChatScreen._notify_console_run_failure(screen, visible_copy)
 
-    assert toasts == [(visible_copy, {"severity": "error"})]
+    assert toasts == [(visible_copy, {"severity": "error", "markup": False})]
     assert sends == [], "thread startup failure must not run the sender synchronously"
     assert len(logs) == 1
     assert "RuntimeError" in logs[0]
@@ -516,3 +516,35 @@ def test_thread_start_failure_preserves_viewed_failure_toast(monkeypatch) -> Non
         workspace_name,
     ):
         assert private_text not in logs[0]
+
+
+@pytest.mark.parametrize(
+    "visible_copy",
+    [
+        "Agent run stuck: The reply from vLLM · m stopped partway through a tool "
+        "call, probably because it hit the reply limit, so the call did not run. "
+        "In an automatic run each reply is capped by Max tokens in Chat settings "
+        "▸ Model and generation (Ctrl+O) and by max_autowake_output_tokens in the "
+        "[agents] section of config.toml: ask for smaller steps, or raise the "
+        "lower one.",
+        "Agent run stuck: it called fetch[/]x, a tool this request did not offer.",
+    ],
+    ids=["fleet-wake-advice", "closing-tag-in-a-tool-name"],
+)
+def test_the_run_failure_toast_shows_its_copy_as_written(visible_copy) -> None:
+    """TASK-48402 review round 14: the toast parsed the copy as markup, so the
+    "[agents]" section name vanished and a model-chosen tool name holding "[/]"
+    raised (the TASK-1513 crash shape)."""
+    from textual.app import App
+    from textual.widgets._toast import Toast
+
+    from tldw_chatbook.UI.Screens import chat_screen
+
+    app, posted = App(), []
+    app.post_message = posted.append  # App.notify posts the Notification
+    screen = SimpleNamespace(_console_chat_controller=None, app_instance=app)
+
+    chat_screen.ChatScreen._notify_console_run_failure(screen, visible_copy)
+
+    (message,) = posted
+    assert Toast(message.notification).render().plain == visible_copy

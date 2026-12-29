@@ -263,8 +263,8 @@ Select the built-in server's row in Servers mode; its detail pane has a
 **Tool gates** group under the existing enable/expose checkboxes (a checkbox
 whose change cannot be saved says so and goes back to what is saved). Each gate
 is a button that spells its own state out in text — `Read file (next
-chat): off ▸`, `Read file (next chat): on ▸` — with the parenthesized
-suffix naming when the gate takes effect (next chat, or restart to apply
+send): off ▸`, `Read file (next send): on ▸` — with the parenthesized
+suffix naming when the gate takes effect (next send, or restart to apply
 for `web_deep_search`); presses toggle it the same optimistic-then-revert
 way the local master switch above does; the tool's plain-language name
 and one-line description are the same copy the first-run setup wizard
@@ -282,7 +282,10 @@ subheadings:
   cards, Canvas, chat forks and chatbook's own MCP tools on the next send,
   except a built-in MCP tool whose own switch is off (`create_note` while
   **Create note** is off; `create_character`/`update_character` while
-  character tools or the local master are off).
+  character tools or the local master are off). Turning it off works the
+  same way, with one exception the row's note states: a turn running a skill
+  (`$name`), or a chat whose sub-agents are still running or have reports
+  nobody has read, keeps the full set until that work ends.
   A profile from before the light tool surface that already used agent
   features finds it switched on after the upgrade ([how that is
   decided](console/agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface)).
@@ -317,8 +320,9 @@ Every gate here saves immediately and reads back the real config value
 after saving — the label you end up looking at is what is really stored,
 never an optimistic guess. **When a change takes effect:** every gate in
 this group applies to the *next Console agent run* — each run builds its
-tool catalog fresh — so no app restart is needed; that is what each row's
-`(next chat)` suffix states. The one caveat, called
+tool catalog fresh — so no app restart is needed, and a chat that is
+already open picks the change up at its next send; no new chat is needed.
+That is what each row's `(next send)` suffix states. The one caveat, called
 out in its own note under the group and in its row's `(restart to apply)`
 suffix, is `web_deep_search`: when `[mcp]
 expose_local_tools` is on, it is also published to *external* MCP clients,
