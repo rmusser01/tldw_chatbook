@@ -216,8 +216,15 @@ impl ConsoleViewState {
             }
         }
 
-        self.latest_known_sequence = self.latest_known_sequence.max(snapshot.sequence);
-        self.pending_snapshot_refresh = self.latest_known_sequence > snapshot.sequence;
+        if snapshot.reset_required {
+            // Authoritative reset snapshot establishes the new sequence baseline so
+            // mismatched upstream publisher counters cannot leave `pending_snapshot_refresh` stuck.
+            self.latest_known_sequence = snapshot.sequence;
+            self.pending_snapshot_refresh = false;
+        } else {
+            self.latest_known_sequence = self.latest_known_sequence.max(snapshot.sequence);
+            self.pending_snapshot_refresh = self.latest_known_sequence > snapshot.sequence;
+        }
 
         let is_discovery = self.pending_discovery_refresh
             || self.discovered_chats.is_empty()
@@ -652,9 +659,9 @@ impl ConsoleViewState {
             return ConsoleUiIntent::Quit;
         }
 
-        // Global destination shortcuts (F1..F8 / ctrl+N) switch destinations even while focused.
+        // Global destination shortcuts (from shell_contract.json) switch destinations even while focused.
         if let Some(dest_id) = resolve_destination_shortcut(key, contract) {
-            if dest_id != "chat" {
+            if dest_id != "console" {
                 return ConsoleUiIntent::SwitchDestination(dest_id.to_string());
             }
             return ConsoleUiIntent::None;
@@ -945,6 +952,18 @@ pub fn render_console_view(
     palette: &ResolvedPalette,
     frame: &mut Frame<'_>,
 ) {
+    render_console_view_with_attention(state, None, contract, palette, frame);
+}
+
+/// Render the Ratatui Console destination with an optional shell-wide attention
+/// badge override (e.g. Logs error count when Console has no pending approvals).
+pub fn render_console_view_with_attention(
+    state: &mut ConsoleViewState,
+    global_attention: Option<&str>,
+    contract: &ShellContract,
+    palette: &ResolvedPalette,
+    frame: &mut Frame<'_>,
+) {
     let area = frame.area();
     let vertical = Layout::vertical([
         Constraint::Length(1), // Shared top nav bar
@@ -955,14 +974,8 @@ pub fn render_console_view(
     ])
     .split(area);
 
-    render_shell_nav_bar(
-        "chat",
-        state.attention_badge.as_deref(),
-        contract,
-        palette,
-        frame,
-        vertical[0],
-    );
+    let badge = state.attention_badge.as_deref().or(global_attention);
+    render_shell_nav_bar("console", badge, contract, palette, frame, vertical[0]);
 
     // Responsive split: show chat rail when width >= 72, full-width transcript below.
     let transcript_area = if vertical[1].width >= 72 {

@@ -36,6 +36,7 @@ pub enum LogsUiIntent {
     None,
     SendCommand(LogsCommandRequest),
     RequestSnapshot { reseed: bool },
+    SwitchDestination(String),
     Quit,
 }
 
@@ -84,6 +85,8 @@ pub struct LogsViewState {
     pub follow_tail: bool,
     pub selected_error_pos: Option<usize>,
     pub latest_known_revision: u64,
+    /// Latest known error count from snapshots or `logs.changed` pushes (keeps global badge live).
+    pub latest_error_count: usize,
     pub pending_reconcile: bool,
     pub notice: Option<TransientNotice>,
     pub pending_clipboard_text: Option<String>,
@@ -100,6 +103,7 @@ impl Default for LogsViewState {
             follow_tail: true,
             selected_error_pos: None,
             latest_known_revision: 0,
+            latest_error_count: 0,
             pending_reconcile: false,
             notice: None,
             pending_clipboard_text: None,
@@ -150,6 +154,9 @@ impl LogsViewState {
                 self.pending_reconcile = self.latest_known_revision > current.revision;
                 return;
             }
+        }
+        if snapshot.revision >= self.latest_known_revision {
+            self.latest_error_count = snapshot.error_count;
         }
         if !self.filter_focused {
             self.filter_draft = snapshot.filter_text.clone();
@@ -214,8 +221,9 @@ impl LogsViewState {
     /// Returns `true` when the client should fetch a reconciling snapshot.
     pub fn note_changed_event(&mut self, event: &LogsChangedEvent) -> bool {
         let current_rev = self.snapshot.as_ref().map_or(0, |s| s.revision);
-        if event.revision > self.latest_known_revision {
+        if event.revision >= self.latest_known_revision {
             self.latest_known_revision = event.revision;
+            self.latest_error_count = event.error_count;
         }
         if event.revision > current_rev {
             self.pending_reconcile = true;
@@ -293,11 +301,20 @@ impl LogsViewState {
         }
 
         // Global quit shortcut (from shell_contract.keybindings.global, e.g. ctrl+q)
-        // plus Ctrl+C in Step 3 standalone raw mode (Step 4 hands Ctrl+C signals to the host per Rule 2/3).
+        // plus Ctrl+C in standalone raw mode.
         if matches_binding_key(&key, quit_shortcut(contract))
             || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
         {
             return LogsUiIntent::Quit;
+        }
+
+        // Global destination shortcuts (e.g. Ctrl+2 Console, F3 Logs) switch destinations
+        // even when filter input is focused (matching Console view behavior).
+        if let Some(dest_id) = crate::chrome::resolve_destination_shortcut(key, contract) {
+            if dest_id != "logs" {
+                return LogsUiIntent::SwitchDestination(dest_id.to_string());
+            }
+            return LogsUiIntent::None;
         }
 
         // Filter editing mode consumes printable text first (matching LogsWindow.BINDINGS note).
@@ -596,6 +613,18 @@ pub fn render_logs_view(
     palette: &ResolvedPalette,
     frame: &mut Frame<'_>,
 ) {
+    render_logs_view_with_attention(state, None, contract, palette, frame);
+}
+
+/// Render the Logs destination view with an optional shell-wide attention badge
+/// override (for example pending Console approval decisions raised while viewing Logs).
+pub fn render_logs_view_with_attention(
+    state: &mut LogsViewState,
+    global_attention: Option<&str>,
+    contract: &ShellContract,
+    palette: &ResolvedPalette,
+    frame: &mut Frame<'_>,
+) {
     let area = frame.area();
     let root_bg = Style::default()
         .bg(palette.background)
@@ -605,19 +634,13 @@ pub fn render_logs_view(
     let show_nav = area.height >= 12;
     let body_area = if show_nav {
         let outer = Layout::vertical([Constraint::Length(1), Constraint::Min(8)]).split(area);
-        let attention = state
+        let local_attention = state
             .snapshot
             .as_ref()
             .filter(|s| s.error_count > 0)
             .map(|s| format!("{} err", s.error_count));
-        crate::chrome::render_shell_nav_bar(
-            "logs",
-            attention.as_deref(),
-            contract,
-            palette,
-            frame,
-            outer[0],
-        );
+        let badge = global_attention.or(local_attention.as_deref());
+        crate::chrome::render_shell_nav_bar("logs", badge, contract, palette, frame, outer[0]);
         outer[1]
     } else {
         area
