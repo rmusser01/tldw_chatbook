@@ -18988,8 +18988,8 @@ class ConsoleChatStore(
                     attachment_display_name,
                     message.trace_turn_id,
                 )
-                if session.fork_projection
-                # The column holds one of the two; only a copy needs the fork record.
+                if session.fork_projection and message.status != "discarded"
+                # Saved as in any chat: a discarded reply, and own facts unless copied.
                 and (message.fork_copy or not has_own_metadata)
                 else None
             )
