@@ -17,7 +17,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-ADR-385 lets a terminal shell hide the application behind held updates. Rule 3 asks for a check that hides every route for 10 s and fails if a loop runs, and rule 6 makes that a gate before the shell is offered. TASK-47241 fixed the one loop then known, in Console's bounded sections, but the check was never built. Reading for it found the same loop one level up: Console's right rail asks to run again after every refresh for as long as one of its sections is scheduled, and a section that waits for a layout now stays scheduled until one comes. In today's application, with no hold, ordinary content changes behind covering screens caused bursts of passes but no endless loop, so no user-visible fault is claimed.
+ADR-385 lets a terminal shell hide the application behind held updates. Rule 3 asks for a check that hides every route for 10 s and fails if a loop runs, and rule 6 makes that a gate before the shell is offered. TASK-47241 fixed the one loop then known, in Console's bounded sections, but the check was never built. Reading for it found the same loop one level up: Console's right rail asks to run again after every refresh for as long as one of its sections is scheduled, and a section that waits for a layout now stays scheduled until one comes. In today's application, with no hold, ordinary content changes behind covering screens caused bursts of passes and no confirmed endless loop, so no user-visible fault is claimed.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
