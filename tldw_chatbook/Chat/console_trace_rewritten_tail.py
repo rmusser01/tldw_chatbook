@@ -11,8 +11,9 @@ This module admits that one shape only when the replacement rows are the
 current branch's exact saved history: each row's message is the direct parent
 of the next, the last row is the current user, and the oldest row hangs off a
 proven anchor (the last retained saved row, the active conversation memory's
-boundary, or the conversation root). A run hook's SYSTEM row between two of
-them is not history (no request carries it) and is passed over. It reads
+boundary, or the conversation root). A saved notice (a SYSTEM row) between two
+of them is not history (no request carries it) and is passed over, except the
+notice of an automatic turn, which that turn's request carries. It reads
 messages and memory records only; it writes nothing.
 """
 
@@ -51,10 +52,12 @@ def _conversation_id(
 
 _PARENTS_SQL = """SELECT id, parent_message_id FROM messages
  WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})"""
-_HOOK_PARENTS_SQL = (
+# A notice without metadata, or without an origin, is an ordinary app notice.
+_NOTICE_PARENTS_SQL = (
     _PARENTS_SQL
-    + """ AND role = 'system' AND CASE WHEN json_valid(metadata_json)
-  THEN json_extract(metadata_json, '$.origin') END = 'hook'"""
+    + """ AND role = 'system' AND CASE WHEN metadata_json IS NULL THEN 1
+  WHEN json_valid(metadata_json)
+  THEN COALESCE(json_extract(metadata_json, '$.origin'), '') IN ('', 'hook') END"""
 )
 
 
@@ -63,10 +66,10 @@ def history_parents(
 ) -> dict[str, str | None] | None:
     """Map each undeleted message to its history parent.
 
-    That is its parent, or the first ancestor past the run hook's SYSTEM rows
-    above it: the context a prompt hook printed, the notice that it was
-    withheld, and "Send blocked by hook: ...". No request carries them
-    (ADR-337 amendment 2026-11-29).
+    That is its parent, or the first ancestor past the saved notices (SYSTEM
+    rows) above it: a run hook's, "Citation repair canceled by user.", and any
+    other but an automatic turn's. No request carries them (ADR-337 amendments
+    2026-11-29 and 2026-12-29).
 
     Args:
         cursor: Cursor in the caller-owned transaction.
@@ -87,19 +90,19 @@ def history_parents(
     parents = read(_PARENTS_SQL, message_ids)
     if len(parents) != len(set(message_ids)):
         return None
-    # Most parents are among the messages; the others may be hook rows, and
-    # each round finds the hook rows directly above the ones it has.
-    hooks: dict[str, str | None] = {}
+    # Most parents are among the messages; the others may be notices, and
+    # each round finds the notices directly above the ones it has.
+    notices: dict[str, str | None] = {}
     above = set(parents.values()) - {None, *parents}
     while above:
-        found = read(_HOOK_PARENTS_SQL, above)
-        hooks |= found
-        above = set(found.values()) - {None, *parents, *hooks}
+        found = read(_NOTICE_PARENTS_SQL, above)
+        notices |= found
+        above = set(found.values()) - {None, *parents, *notices}
     for message_id, parent in parents.items():
         passed = set()
-        while parent in hooks and parent not in passed:  # a cycle proves nothing
+        while parent in notices and parent not in passed:  # a cycle proves nothing
             passed.add(parent)
-            parent = hooks[parent]
+            parent = notices[parent]
         parents[message_id] = parent
     return parents
 

@@ -1511,7 +1511,7 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   parent. A run hook's SYSTEM row (the context it printed, that notice, or "Send
   blocked by hook: ...") is saved below the reply it follows, and the next user
   message below it; no request carries it. The proof passes over these three, and
-  over no other row. Before, every Regenerate,
+  over no other row (widened by the amendment of 2026-12-29). Before, every Regenerate,
   Edit & resend, Continue and Retry was refused from the chat's second message on.
 
 - **A crash or a Stop during a Retry (owner decisions 2026-11-29: the documented
@@ -2714,3 +2714,33 @@ the deleted reply's call stays in the trace untouched.
    4 of 4 on dev 69c2bc04d5, captured 4 of 4. The deleted reply of the message
    after a deleted message: AGENTS.md, mix-ins, both, refused 3 of 3, captured
    3 of 3; the bare agent chat was captured before and after.
+
+### Amendment recorded 2026-12-29 (owner-approved): the proof passes over every ordinary saved notice (TASK-56408)
+
+The owner chose "All ordinary notices (Recommended)". The question, verbatim:
+"With Capture On, once a chat holds a saved notice such as "Citation repair
+canceled by user.", the message after Compact now and every Regenerate or Edit &
+resend below that notice is refused (measured on dev today). The model never
+receives these notices. ADR-337 lets the trace check pass over a prompt hook's
+notices "and over no other row". The image-edit failure note and /help notes in a
+saved temporary chat are stored the same way. Which saved notices may the check
+pass over?" The option, verbatim: "Every saved app notice, including ones already
+in chats. Notices of automatic turns (agent wake, goal) stay refused, because a
+request does carry those. Forks already pass over saved notices this way. About 2
+changed lines, no schema change."
+
+1. **Rule.** This widens "A run hook's rows in the branch" (2026-11-29). A
+   message's history parent is its parent, or the first ancestor past the saved
+   SYSTEM rows above it whose metadata names the origin `hook`, an empty origin or
+   none, or that have no metadata. The rows must be undeleted and in the same
+   conversation, as before.
+2. **Still refused.** A SYSTEM row with any other origin (`agent_wake`,
+   `goal_iteration` and the rest), or with metadata that cannot be read; a user or
+   assistant row; a deleted row; a row of another chat.
+3. **What the trace says.** Nothing about the notice, as for a hook's row: it is in
+   no request. The call records exactly its request.
+4. **Measured** (real controller and store, agent path, only the provider faked; a
+   citation notice after the third of four turns). The message after Compact now,
+   Regenerate, and Edit & resend: refused 3 of 3 on dev 0af25831b4
+   (`unsupported_surface_change`), captured 3 of 3, and so are the two messages
+   after each. A plain next message was captured before and after.
