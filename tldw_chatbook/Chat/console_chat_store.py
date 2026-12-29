@@ -18872,22 +18872,11 @@ class ConsoleChatStore(
         """Stage the promotable transcript and publish after commit only."""
         from .console_reasoning_store import staged_reasoning_prefill_metadata
 
-        from .console_prompt_mixin_service import (
-            MixinAttemptContribution,
-            MixinHistoryContribution,
-        )
+        from .console_prompt_mixin_service import saved_attempt_contributions
 
         contributions = (
             *contributions,
-            *(
-                (MixinHistoryContribution(session.prompt_mixin_history),)
-                if session.prompt_mixin_history is not None
-                else ()
-            ),
-            *(
-                MixinAttemptContribution(batch)
-                for batch in session.prompt_mixin_attempts.values()
-            ),
+            *saved_attempt_contributions(session, self._nodes_by_session[session.id]),
         )
         mixin_preferences = session.prompt_mixin_preferences.preferences
         if mixin_preferences is None:
