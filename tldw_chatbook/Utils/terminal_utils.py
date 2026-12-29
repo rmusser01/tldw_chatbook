@@ -78,9 +78,20 @@ def warm_up_image_protocol() -> bool:
                 )
                 return False
             if shell_hidden:
-                # Neutralize lazy check_dependency("textual_image") callers so no
-                # later import can query the shell's terminal while hidden (Carbon C1).
+                # Neutralize both check_dependency("textual_image") and direct lazy
+                # `from textual_image.widget import Image` sites by poisoning the
+                # module slots so no later import can query the shell's terminal (Carbon R2-2).
+                import sys
+                from typing import Any, cast
+
                 optional_deps.DEPENDENCIES_AVAILABLE["textual_image"] = False
+                modules_map = cast(dict[str, Any], sys.modules)
+                for _mod in (
+                    "textual_image",
+                    "textual_image.renderable",
+                    "textual_image.widget",
+                ):
+                    modules_map[_mod] = None
                 logger.warning(
                     "Skipping textual_image protocol warm-up while hidden under shell "
                     "(seed_reason={}); falling back to mosaic/pixels rendering.",

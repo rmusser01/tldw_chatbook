@@ -217,7 +217,7 @@ def test_warm_up_image_protocol_seeds_textual_image_without_terminal_query(
 
     assert terminal_utils.warm_up_image_protocol() is True
     assert recorded["imported"] == "textual_image.widget"
-    seeded = getattr(_fake_probe, "_result")
+    seeded = _fake_probe._result  # type: ignore[attr-defined]
     assert seeded.tgp is True
     assert seeded.sixel is False
     assert (seeded.cell.w, seeded.cell.h) == (9, 18)
@@ -321,8 +321,15 @@ def test_warm_up_image_protocol_neutralizes_optional_deps_on_unsupported_seam(
         "import_module",
         lambda _name: (_ for _ in ()).throw(AssertionError("must not query terminal")),
     )
+    # Save/restore sys.modules slots poisoned by unsupported_seam fallback.
+    for mod in ("textual_image", "textual_image.renderable", "textual_image.widget"):
+        monkeypatch.setitem(sys.modules, mod, sys.modules.get(mod))  # type: ignore[arg-type]
     assert terminal_utils.warm_up_image_protocol() is False
     assert optional_deps.DEPENDENCIES_AVAILABLE["textual_image"] is False
+    assert sys.modules["textual_image"] is None
+    assert sys.modules["textual_image.widget"] is None
+    with pytest.raises(ImportError):
+        __import__("textual_image.widget")
 
 
 @pytest.mark.unit
@@ -583,7 +590,7 @@ def test_startup_unlock_reset_outcome_copy_reaches_borrowed_terminal_not_start_l
     orig_stderr = sys.stderr
     orig_dunder_stderr = sys.__stderr__
     sys.stderr = real_stderr
-    setattr(sys, "__stderr__", real_stderr)
+    sys.__dict__["__stderr__"] = real_stderr
     handoff_events: list[tuple[str, str]] = []
     try:
         qs.activate_quiet_start(
@@ -622,4 +629,4 @@ def test_startup_unlock_reset_outcome_copy_reaches_borrowed_terminal_not_start_l
     finally:
         qs._reset_quiet_start_for_tests()
         sys.stderr = orig_stderr
-        setattr(sys, "__stderr__", orig_dunder_stderr)
+        sys.__dict__["__stderr__"] = orig_dunder_stderr

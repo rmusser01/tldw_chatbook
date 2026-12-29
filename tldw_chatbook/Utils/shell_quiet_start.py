@@ -464,16 +464,19 @@ def _restore_windows_console_modes(modes: tuple[int, int]) -> bool:
 def restore_terminal_modes_safely(stream: TextIO | None = None) -> bool:
     """Best-effort terminal mode reset that never hangs on background ``SIGTTOU``.
 
-    Uses per-thread ``signal.pthread_sigmask`` on POSIX so it is safe to call from
-    background watchdog threads, and restores shell-supplied Windows console modes
-    when ``CHATBOOK_SHELL_TERM_START_MODES`` was provided (ADR-385 Rule 2).
+    Uses per-thread ``signal.pthread_sigmask`` (restoring the caller's exact
+    prior mask) on POSIX so it is safe to call from background watchdog threads.
+    On Windows classic ``conhost.exe``, enables ``ENABLE_VIRTUAL_TERMINAL_PROCESSING``
+    before writing ``MODE_RESET``, then restores shell-supplied ``start_modes``
+    in ``finally`` (ADR-385 Rules 2 & 3).
     """
     with _STATE_LOCK:
         start_modes = _STATE.start_console_modes
 
     if sys.platform == "win32" and start_modes is not None:
+        # Ensure VT processing (0x0004) is active while MODE_RESET is emitted.
         with contextlib.suppress(Exception):
-            _restore_windows_console_modes(start_modes)
+            _restore_windows_console_modes((start_modes[0], start_modes[1] | 0x0004))
 
     target = stream
     if target is None:
@@ -496,14 +499,16 @@ def restore_terminal_modes_safely(stream: TextIO | None = None) -> bool:
             raw0 = sys.__stdout__
             target = raw0.real_stream if isinstance(raw0, HeldConsoleStream) else raw0
     if target is None:
+        if sys.platform == "win32" and start_modes is not None:
+            with contextlib.suppress(Exception):
+                _restore_windows_console_modes(start_modes)
         return False
 
     has_pthread_sigmask = hasattr(signal, "pthread_sigmask") and hasattr(signal, "SIGTTOU")
-    blocked_sigttou = False
+    prev_mask: set[int] | None = None
     if has_pthread_sigmask:
         with contextlib.suppress(OSError, ValueError):
-            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
-            blocked_sigttou = True
+            prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
     try:
         target.write(MODE_RESET)
         target.flush()
@@ -511,9 +516,12 @@ def restore_terminal_modes_safely(stream: TextIO | None = None) -> bool:
     except Exception:  # noqa: BLE001 -- best-effort terminal cleanup on shell loss
         return False
     finally:
-        if blocked_sigttou:
+        if prev_mask is not None:
             with contextlib.suppress(OSError, ValueError):
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTTOU})
+                signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+        if sys.platform == "win32" and start_modes is not None:
+            with contextlib.suppress(Exception):
+                _restore_windows_console_modes(start_modes)
 
 
 def _watch_shell_from_start(
@@ -622,7 +630,7 @@ def activate_quiet_start(
             else:
                 held = HeldConsoleStream(sys.__stdout__)
                 _STATE.console_stream = held
-                setattr(sys, "__stdout__", held)
+                sys.__dict__["__stdout__"] = held
 
         shell_pid = parse_shell_pid(source)
         _STATE.shell_pid = shell_pid
@@ -719,20 +727,20 @@ def seed_textual_image_capabilities(
         try:
             get_cell_size_fn._result = cell_cls(caps.cell_width, caps.cell_height)  # type: ignore[attr-defined]
             saved_dunder_stdout = sys.__stdout__
-            setattr(sys, "__stdout__", io.StringIO())
+            sys.__dict__["__stdout__"] = io.StringIO()
             try:
                 import importlib
 
-                renderable = importlib.import_module("textual_image.renderable")
+                renderable: Any = importlib.import_module("textual_image.renderable")
             finally:
-                setattr(sys, "__stdout__", saved_dunder_stdout)
+                sys.__dict__["__stdout__"] = saved_dunder_stdout
 
             if caps.sixel and hasattr(renderable, "SixelImage"):
-                setattr(renderable, "Image", getattr(renderable, "SixelImage"))
+                renderable.Image = renderable.SixelImage
             elif caps.tgp and hasattr(renderable, "TGPImage"):
-                setattr(renderable, "Image", getattr(renderable, "TGPImage"))
+                renderable.Image = renderable.TGPImage
             elif hasattr(renderable, "HalfcellImage"):
-                setattr(renderable, "Image", getattr(renderable, "HalfcellImage"))
+                renderable.Image = renderable.HalfcellImage
             else:
                 return False, "unsupported_seam"
             return True, "seeded_v08"
@@ -879,7 +887,7 @@ def _reset_quiet_start_for_tests() -> None:
         if _STATE.original_stderr is not None:
             sys.stderr = _STATE.original_stderr
         if _STATE.console_stream is not None and sys.__stdout__ is _STATE.console_stream:
-            setattr(sys, "__stdout__", _STATE.console_stream.real_stream)
+            sys.__dict__["__stdout__"] = _STATE.console_stream.real_stream
         _STATE.active = False
         _STATE.start_hidden = False
         _STATE.log_path = None
