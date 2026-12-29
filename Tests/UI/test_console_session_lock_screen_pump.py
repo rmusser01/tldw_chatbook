@@ -40,6 +40,10 @@ from Tests.UI.test_console_tab_publication_maintenance import (
     _publication_quiet,
     _quiet,
 )
+from Tests.UI.test_console_tab_publication_read_barrier import (
+    _busy_config_lock,
+    _own_config_locks,
+)
 
 # CPython's asyncio.Lock frames for `async with lock` (checked on 3.12). If a
 # release renames them, the chain checks below time out loudly; they cannot
@@ -87,18 +91,20 @@ async def test_tab_holder_finishes_while_the_screen_pump_waits_for_it(request):
             assert await console._sync_native_console_chat_ui() is False
             assert console._console_sync_requested
             # The resume replays the coalesced request on a worker: the holder.
-            console._console_sync_maintenance_resume()
-            holder = next(
-                worker
-                for worker in console.app.workers
-                if worker.node is console
-                and worker.group == "console-sync"
-                and not worker.is_finished
-            )
-            assert await _loop_wait(
-                lambda: _awaiting(holder._task)[-3:]
-                == ["ConsoleSessionSurface.sync_sessions", *_AWAITING_LOCK]
-            ), f"holder never reached the surface lock: {_awaiting(holder._task)}"
+            _busy_config_lock()
+            with _own_config_locks():
+                console._console_sync_maintenance_resume()
+                holder = next(
+                    worker
+                    for worker in console.app.workers
+                    if worker.node is console
+                    and worker.group == "console-sync"
+                    and not worker.is_finished
+                )
+                assert await _loop_wait(
+                    lambda: _awaiting(holder._task)[-3:]
+                    == ["ConsoleSessionSurface.sync_sessions", *_AWAITING_LOCK]
+                ), f"holder never reached the surface lock: {_awaiting(holder._task)}"
             assert console._console_session_tabs_sync_lock.locked()
             # Queue a whole sync exactly as the view start does.
             assert console.call_after_refresh(console._sync_native_console_chat_ui)
