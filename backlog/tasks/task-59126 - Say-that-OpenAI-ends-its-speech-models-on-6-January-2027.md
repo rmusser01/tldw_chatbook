@@ -56,7 +56,7 @@ From 6 January 2027, someone with an OpenAI voice reads "OpenAI ended its speech
 - **Model names are no longer replaced** at the official endpoint. The voice check stays for `tts-1` and `tts-1-hd`, the only models whose voices are known.
 - **Defaults stay as they are.** OpenAI has no better model for this endpoint, and the wizard starts on "No voice for now". Which service new users should start with is the user's decision.
 - **Checked** in the running app (scratch profile, clock set, OpenAI replaced by a local answer, no sound): Console, the Speech Lab and the wizard after the date, and the wizard before it.
-- **Known limits:** after the date, a 400 or 403 with another cause is also reported as the shutdown. Hands-free conversation goes on as text without a reason, as it does for every speech failure.
+- **Known limits:** after the date, a 400 or 403 with another cause is also reported as the shutdown. So is a mistyped model name in the wizard. Any other OpenAI address than `api.openai.com` counts as a custom server, as before, and keeps the old messages. Hands-free conversation goes on as text without a reason, as it does for every speech failure.
 - **Not part of this:** the Realtime API needs a WebSocket client, and OpenAI warns that its models may change the wording. OpenAI's transcription and realtime voice models end later (26 February and 20 January 2027).
 
 Modified: `TTS/openai_compatible_config.py`, `TTS/backends/openai.py`, `Audio/streaming_sink.py`, `Event_Handlers/TTS_Events/tts_events.py`, `UI/Wizards/first_run_voice_status.py`, `Widgets/Settings_Widgets/speech_tts_settings_panel.py`, their tests, two size limits (+4 and +8 lines) and the user guide pages `openai-compatible-tts.md`, `First_Run_Setup.md` and `settings.md`.
