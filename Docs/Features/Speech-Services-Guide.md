@@ -996,7 +996,7 @@ pip install "tldw_chatbook[realtime]"   # from a release
 [realtime]
 enabled = true                # off by default; explicit opt-in only
 provider = "openai"           # the only supported value today
-# model = "gpt-realtime"      # optional override; OpenAI's current default
+# model = "gpt-realtime-2.1"  # optional override; this is the default
 # voice = "marin"             # optional; unset uses the provider's default voice
 idle_timeout_minutes = 5      # cost guard -- ends an unattended session
 turn_detection = "semantic_vad"  # or "server_vad"; see "Turn detection" above

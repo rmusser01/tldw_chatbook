@@ -21,6 +21,7 @@ import math
 import threading
 import time
 from contextlib import ExitStack, contextmanager
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -41,6 +42,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     _visible_text,
 )
 
+from tldw_chatbook.Chat import console_voice_input as voice_input
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.Persona_Buddy.controller import PersonaBuddyController
@@ -1692,6 +1694,66 @@ async def test_connect_failure_falls_back_to_the_pipeline_loop_loudly(monkeypatc
         ), notifications
         # The tap is released when the realtime attempt is abandoned.
         assert rig.recorder.stop_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ended", [True, False])
+async def test_a_refused_model_that_openai_ended_names_its_replacement(
+    monkeypatch, ended
+):
+    """The refusal alone reads "server rejected WebSocket connection"."""
+    _patch_availability(monkeypatch)
+    _install_streaming_session(monkeypatch, FakeDictationService())
+    _patch_realtime_config(monkeypatch)
+    today = voice_input._ENDING_REALTIME_MODELS["gpt-realtime"][0]
+    monkeypatch.setattr(
+        voice_input,
+        "_utc_today",
+        lambda: today if ended else today - timedelta(days=1),
+    )
+    app = _build_test_app()
+    rig = _install_realtime_fakes(app)
+    rig.connect_error = RuntimeError("server rejected WebSocket connection: HTTP 404")
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(140, 42)) as pilot:
+        console = await _mounted_console(host, pilot)
+        notifications = _capture_notifications(console)
+
+        console._hands_free.action_toggle_console_hands_free()
+        await _wait_for(lambda: console._console_hands_free is not None, pilot)
+
+        joined = " ".join(message for message, _kwargs in notifications)
+        # The provider's own reason stays first: OpenAI may move the date.
+        assert "(server rejected WebSocket connection" in joined, joined
+        assert (
+            "OpenAI ended gpt-realtime on 20 January 2027: choose "
+            "gpt-realtime-2.1 instead, in Settings ▸ Speech & TTS" in joined
+        ) is ended, joined
+
+
+@pytest.mark.asyncio
+async def test_a_missing_key_is_not_blamed_on_a_model_that_openai_ended(monkeypatch):
+    """Nothing was asked of OpenAI, so its end date is not the reason."""
+    _patch_availability(monkeypatch)
+    _install_streaming_session(monkeypatch, FakeDictationService())
+    _patch_realtime_config(monkeypatch, api_key="")
+    today = voice_input._ENDING_REALTIME_MODELS["gpt-realtime"][0]
+    monkeypatch.setattr(voice_input, "_utc_today", lambda: today)
+    app = _build_test_app()
+    _install_realtime_fakes(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(140, 42)) as pilot:
+        console = await _mounted_console(host, pilot)
+        notifications = _capture_notifications(console)
+
+        console._hands_free.action_toggle_console_hands_free()
+        await _wait_for(lambda: console._console_hands_free is not None, pilot)
+
+        joined = " ".join(message for message, _kwargs in notifications)
+        assert "API key is configured" in joined, joined
+        assert "OpenAI ended" not in joined, joined
 
 
 @pytest.mark.asyncio

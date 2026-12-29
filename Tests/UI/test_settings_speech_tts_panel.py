@@ -1733,6 +1733,43 @@ async def test_category_reloads_the_latest_runtime_config_snapshot(monkeypatch) 
 
 
 @pytest.mark.asyncio
+async def test_settings_shows_the_saved_realtime_values_not_the_defaults(
+    monkeypatch,
+) -> None:
+    """Settings showed the defaults here, and Save then wrote them over yours.
+
+    The runtime snapshot carries `[realtime]` and `[dictation]` only inside
+    the raw config, as `config.load_settings` builds it.
+    """
+    monkeypatch.setattr(
+        settings_screen_module,
+        "get_runtime_config_snapshot",
+        lambda: SimpleNamespace(
+            values={
+                "COMPREHENSIVE_CONFIG_RAW": {
+                    "app_tts": {"default_provider": "openai"},
+                    "realtime": {"model": "gpt-realtime", "voice": "marin"},
+                    "dictation": {"response_eagerness_ms": 1200},
+                }
+            }
+        ),
+    )
+    host = DestinationHarness(_build_test_app(), "settings")
+
+    async with host.run_test(size=(190, 55)) as pilot:
+        screen = await _open_speech_tts(host, pilot)
+
+        def value(name: str) -> str:
+            return screen.query_one(f"#settings-speech-{name}", Input).value
+
+        assert value("realtime-model") == "gpt-realtime"
+        assert value("realtime-voice") == "marin"
+        assert value("pipeline-response-eagerness-ms") == "1200"
+        notice = screen.query_one("#settings-speech-realtime-model-notice", Static)
+        assert notice.display is True
+
+
+@pytest.mark.asyncio
 async def test_each_provider_form_mounts_its_complete_bounded_inventory() -> None:
     host = DestinationHarness(_build_test_app(), "settings")
     async with host.run_test(size=(220, 80)) as pilot:
@@ -3755,6 +3792,36 @@ async def test_realtime_block_renders_with_config_defaults() -> None:
         assert voice.value == ""
         assert idle_timeout.value == str(DEFAULT_REALTIME_IDLE_TIMEOUT_MINUTES)
         assert engine.value == "auto"
+        notice = app.query_one("#settings-speech-realtime-model-notice", Static)
+        assert notice.display is False
+
+
+@pytest.mark.asyncio
+async def test_a_saved_realtime_model_openai_ends_is_named_and_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        speech_tts_settings_panel_module,
+        "_read_realtime_model",
+        lambda config=None: "gpt-realtime",
+    )
+    app = _PanelHarness(configure_provider="audio_cpp")
+    async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        await _settle(pilot)
+        model = app.query_one("#settings-speech-realtime-model", Input)
+        notice = app.query_one("#settings-speech-realtime-model-notice", Static)
+
+        assert notice.display is True
+        assert "gpt-realtime on 20 January 2027: choose gpt-realtime-2.1" in str(
+            notice.render()
+        )
+        assert model.value == "gpt-realtime"
+        assert panel.has_unsaved_changes() is False
+
+        model.value = "gpt-realtime-2.1"
+        await pilot.pause()
+        assert notice.display is False
 
 
 @pytest.mark.asyncio

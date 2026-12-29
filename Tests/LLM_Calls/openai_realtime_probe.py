@@ -69,7 +69,7 @@ import websockets
 API_KEY_PATH = Path(
     "/Users/macbook-dev/Documents/GitHub/tldw_chatbook/openai-api-key.txt"
 )
-MODEL = "gpt-realtime"
+MODEL = "gpt-realtime-2.1"
 REALTIME_URL = f"wss://api.openai.com/v1/realtime?model={MODEL}"
 SAMPLE_RATE = 24000
 #: Bounds the whole probe run -- an interactive script that never returns is
