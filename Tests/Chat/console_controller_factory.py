@@ -28,6 +28,7 @@ from tldw_chatbook.Chat.console_controller_host import (
 MEMBER_NAMES = (*MEMBER_SOURCES, "raw_cli_runtime")
 
 _BOUND: "weakref.WeakKeyDictionary[Any, Any]" = weakref.WeakKeyDictionary()
+_UNBOUND = object()
 
 
 def host_for_app(app: Any) -> ConsoleControllerHost | None:
@@ -78,12 +79,12 @@ def bind_app(controller: Any, app: Any) -> None:
     if not isinstance(getattr(type(controller), "host", None), property):
         controller.host = controller._host
     try:
-        if app is None:
-            _BOUND.pop(controller, None)
-        else:
-            _BOUND[controller] = app
+        _BOUND[controller] = _UNBOUND if app is None else app
     except TypeError:
-        pass
+        try:
+            controller._bound_app_unbound = app is None
+        except (AttributeError, TypeError):
+            pass
 
 
 def bound_app(controller: Any) -> Any:
@@ -93,14 +94,22 @@ def bound_app(controller: Any) -> Any:
         controller: A ``ConsoleChatController`` or a test double of one.
 
     Returns:
-        The app, or ``None`` when none is bound.
+        The app, or ``None`` when none is bound (or explicitly unbound).
     """
     try:
         bound = _BOUND.get(controller)
     except TypeError:
         bound = None
+    if bound is _UNBOUND:
+        return None
     if bound is not None:
         return bound
+    host = getattr(controller, "_host", None)
+    base = host._base if isinstance(host, _MarksHost) else host
+    if isinstance(base, _LiveHost):
+        return base._fake_app
+    if getattr(controller, "_bound_app_unbound", False):
+        return None
     runtime = getattr(controller, "_hooks_v2_runtime", None)
     return getattr(runtime, "_app", None)
 
@@ -123,7 +132,6 @@ def update_app(controller: Any, **attributes: Any) -> None:
         raise AttributeError("controller holds no app")
     host = getattr(controller, "_host", None)
     if isinstance(host, _MarksHost):
-        controller.app = app
         if not isinstance(host._base, _LiveHost):
             host._base = _LiveHost(app)
         try:

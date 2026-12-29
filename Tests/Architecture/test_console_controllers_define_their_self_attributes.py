@@ -636,6 +636,7 @@ _CUSTODY_MODULES = (
     "tldw_chatbook/Chat/console_raw_cli_custody.py",
     "tldw_chatbook/Chat/console_received_dispatch.py",
     "tldw_chatbook/Chat/console_reference_preparation.py",
+    "tldw_chatbook/Chat/console_remote_commands.py",
     "tldw_chatbook/Chat/console_run_start_tools.py",
     "tldw_chatbook/Chat/console_runtime.py",
     "tldw_chatbook/Chat/console_ssh_custody.py",
@@ -663,16 +664,8 @@ def test_no_custody_module_reads_the_console_controllers_app() -> None:
 
 # --- TASK-36947.4.3: ConsoleChatController uses ConsoleControllerHost ---
 
-#: Chat/ modules whose controller.app references are intentionally deferred to
-#: TASK-36947.4.4 (interrupt rounds / fleet wake) or TASK-36947.4.6 (closeout).
-_DEFERRED_CHAT_APP_MODULES = frozenset(
-    {
-        "tldw_chatbook/Chat/console_launch_wake.py",
-        "tldw_chatbook/Chat/console_remote_commands.py",
-        "tldw_chatbook/Chat/console_runtime.py",
-        "tldw_chatbook/Chat/archive_recovery/runtime.py",
-    }
-)
+#: No Chat/ modules retain deferred controller.app references after TASK-36947.4.6.
+_DEFERRED_CHAT_APP_MODULES: frozenset[str] = frozenset()
 
 #: No controller ``self.app`` lines remain after TASK-36947.4.6.
 _DEFERRED_CONTROLLER_APP_LINES: frozenset[str] = frozenset()
@@ -1191,27 +1184,15 @@ def test_interrupt_host_and_fleet_wake_hold_and_receive_no_app() -> None:
         )
 
 
-def _ui_controller_app_offenders(source: str, *, allow_wiring_write: bool = False) -> list[int]:
+def _ui_controller_app_offenders(source: str) -> list[int]:
     """Lines in UI/Widgets touching controller.app via #3476's full AST scan."""
-    lines: list[int] = []
-    source_lines = source.splitlines()
-    for node in controller_app_sites(source):
-        if (
-            allow_wiring_write
-            and isinstance(node, ast.Attribute)
-            and isinstance(node.ctx, ast.Store)
-            and source_lines[node.lineno - 1].strip() == "controller.app = app"
-        ):
-            continue
-        lines.append(node.lineno)
-    return sorted(set(lines))
+    return sorted({node.lineno for node in controller_app_sites(source)})
 
 
 def test_no_ui_or_widgets_module_reads_the_console_controllers_app() -> None:
-    """No module under UI/ or Widgets/ reads a Console controller's ``app`` (TASK-36947.4.4 AC #2)."""
+    """No module under UI/ or Widgets/ touches a Console controller's ``app`` (TASK-36947.4.4/.6)."""
 
     offenders: list[str] = []
-    wiring_writes = 0
     for root_name in ("UI", "Widgets"):
         root = _REPO_ROOT / "tldw_chatbook" / root_name
         for path in sorted(root.rglob("*.py")):
@@ -1220,27 +1201,13 @@ def test_no_ui_or_widgets_module_reads_the_console_controllers_app() -> None:
                 continue
             text = path.read_text(encoding="utf-8")
             if _MENTIONS_APP.search(text):
-                is_wiring = rel == "tldw_chatbook/UI/Console_Modules/wiring.py"
-                if is_wiring:
-                    wiring_writes += sum(
-                        1
-                        for n in controller_app_sites(text)
-                        if isinstance(n, ast.Attribute)
-                        and isinstance(n.ctx, ast.Store)
-                        and text.splitlines()[n.lineno - 1].strip()
-                        == "controller.app = app"
-                    )
                 offenders += [
-                    f"{rel}:{line}"
-                    for line in _ui_controller_app_offenders(
-                        text, allow_wiring_write=is_wiring
-                    )
+                    f"{rel}:{line}" for line in _ui_controller_app_offenders(text)
                 ]
     assert not offenders, (
         f"{offenders} touch a Console controller's ``app`` under UI/ or Widgets/; "
-        "read from controller.host or the runtime instead (TASK-36947.4.4)"
+        "read from controller.host or the runtime instead (TASK-36947.4.4/.6)"
     )
-    assert wiring_writes == 1, f"expected single deferred wiring.py write, saw {wiring_writes}"
 
 
 @pytest.mark.parametrize(
@@ -1631,9 +1598,7 @@ _HELD_ORDINARY_TURN_CUSTODY_HOLDERS: frozenset[str] = frozenset(
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
-async def test_held_ordinary_turn_reaches_only_named_custody_app_holders(
-    tmp_path: Path,
-) -> None:
+async def test_held_ordinary_turn_reaches_only_named_custody_app_holders() -> None:
     """With an ordinary turn held, only the named custody classes hold the app (TASK-36947.4.6 AC #2)."""
     import asyncio
     import threading
@@ -1641,6 +1606,11 @@ async def test_held_ordinary_turn_reaches_only_named_custody_app_holders(
     from Tests.Chat.test_console_skill_substitution import _RecordingGateway
     from Tests.UI.app_factory import _build_test_app, attach_chachanotes_db
     from tldw_chatbook import config as config_module
+    from tldw_chatbook.Chat.console_runtime import dispose_console_runtime
+    from tldw_chatbook.Utils.platform_files import supports_native_process_groups
+
+    if not supports_native_process_groups():
+        pytest.skip("POSIX process-group custody only")
 
     entered = threading.Event()
     release = threading.Event()
@@ -1716,31 +1686,36 @@ async def test_held_ordinary_turn_reaches_only_named_custody_app_holders(
             "Settled ordinary turn must release all custody app holders:\n  "
             + "\n  ".join(after)
         )
-        # Negative control: an unlisted object holding the app (even inside a
-        # tuple) is attributed to its owning module.QualName and rejected.
+        # Negative controls: an unlisted object holding the app (inside a tuple
+        # or behind a bound method) is attributed to its module.QualName and rejected.
         class _UnexpectedHolder:
             def __init__(self, hidden: object) -> None:
                 self.bag = (hidden,)
 
-        controller._unexpected_probe_holder = _UnexpectedHolder(app)
-        try:
-            extra = {
-                entry.split(": ", 1)[0]
-                for entry in (
-                    set(
-                        _bounded_walk_app_holders(
-                            controller, app, stop_at=(runtime,), max_depth=10
+            def method(self) -> None:
+                pass
+
+        for attr_value in (_UnexpectedHolder(app), _UnexpectedHolder(app).method):
+            controller._unexpected_probe_holder = attr_value
+            try:
+                extra = {
+                    entry.split(": ", 1)[0]
+                    for entry in (
+                        set(
+                            _bounded_walk_app_holders(
+                                controller, app, stop_at=(runtime,), max_depth=10
+                            )
                         )
+                        - _PINNED_RUNTIME_APP_PARTIALS
                     )
-                    - _PINNED_RUNTIME_APP_PARTIALS
-                )
-            }
-            assert extra == {
-                f"{_UnexpectedHolder.__module__}.{_UnexpectedHolder.__qualname__}"
-            }, extra
-            assert not (extra <= _HELD_ORDINARY_TURN_CUSTODY_HOLDERS), extra
-        finally:
-            del controller._unexpected_probe_holder
+                }
+                assert extra == {
+                    f"{_UnexpectedHolder.__module__}.{_UnexpectedHolder.__qualname__}"
+                }, extra
+                assert not (extra <= _HELD_ORDINARY_TURN_CUSTODY_HOLDERS), extra
+            finally:
+                del controller._unexpected_probe_holder
     finally:
+        await dispose_console_runtime(app)
         if getattr(app, "chachanotes_db", None) is not None:
             app.chachanotes_db.close()

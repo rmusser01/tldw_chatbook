@@ -834,9 +834,9 @@ class _CanvasNativeViewBinding:
 #: on the STORE, not the controller. Each still holds the dead screen
 #: transitively.
 #:
-#: `controller.app` is deliberately absent: it is the APP, which outlives
-#: every view, and clearing it would break the `call_from_thread` bridge a
-#: surviving turn still needs.
+#: `controller._host` is deliberately absent: it carries the app-owned
+#: services and `call_from_thread` bridge that outlive every view and that
+#: a surviving turn still needs.
 #:
 #: **Task 4's rule for `viewless_default`.** Every entry now carries a
 #: `why` naming the production read site that makes its value correct.
@@ -966,8 +966,9 @@ CONSOLE_VIEW_HOOK_SLOTS: tuple[ConsoleViewHookSlot, ...] = (
     ConsoleViewHookSlot(
         "complete_agent_chat_create",
         "controller",
-        why="Guarded (`if self.app is not None and self.complete_agent_"
-        "chat_create is not None`) in `execute_agent_chat_create`. It is an "
+        why="Guarded (`if self._host.call_from_thread is not None and "
+        "self.complete_agent_chat_create is not None`) in "
+        "`execute_agent_chat_create`. It is an "
         "observer (ADR-219), not a gate: fork_chat/new_chat are offered "
         "without it, since a remembered grant needs no card. The durable "
         "conversation row is complete before the callback is consulted, so "

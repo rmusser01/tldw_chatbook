@@ -606,7 +606,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-27 (TASK-49401): the rest of a failed queued or agent-started turn's
     # closing moved to console_native_commit: 28,945, exact.
     # 2026-12-28 (TASK-36947.4.6 rebase onto dev 51c7766b23): controller.app removed: 28,940, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28940,
+    "tldw_chatbook/Chat/console_chat_controller.py": 28928,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2265,7 +2265,7 @@ _BUDGETS: dict[str, int] = {
     # (code review, Minor 4): a public console_local_marks_service wrapper
     # for the setup probe. 7229, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_runtime.py": 7209,
+    "tldw_chatbook/Chat/console_runtime.py": 7207,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
