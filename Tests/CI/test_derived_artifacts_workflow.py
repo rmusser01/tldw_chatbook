@@ -627,7 +627,12 @@ _TIERS = {
         {"full": "false", "light": "true", "ui": "true"},
         {"dev-light", "ui-fast-lane"},
     ),
-    "main PR, or ci:full": (
+    "dev PR, ci:full": (  # TASK-60143: every lane and the PR's own selection
+        {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge"},
+        {"full": "true", "light": "true", "ui": "false"},
+        {"dev-light", *VERDICTS} - {"ui-fast-lane-hybrid"},
+    ),
+    "main PR": (
         {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge"},
         {"full": "true", "light": "false", "ui": "false"},
         set(VERDICTS) - {"ui-fast-lane-hybrid"},

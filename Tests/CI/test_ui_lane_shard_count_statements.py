@@ -55,7 +55,8 @@ def _counts() -> dict[str, int]:
     reject unknown matrices.
     """
     jobs = _jobs(WORKFLOW)
-    # Count the broad dev tier. The light job is mutually exclusive on PRs;
+    # Count the broad lanes. The light job joins them only on the nightly and on
+    # a dev PR labelled ci:full (TASK-60143), sized by the PR's selection;
     # release qualification runs only for main promotion and has its own matrix.
     # TASK-43400: the hybrid UI lane replaces ui-fast-lane only with
     # UI_LANE_MODE=hybrid (and on the nightly); the counts are the default mode's.
