@@ -562,6 +562,12 @@ ordinary sends with agent runtime disabled. The capture acknowledges that native
 resource receipt once, retaining path/binding and other-source checks without
 permission-store implementation attestation. A replaced source or lost original
 capture context still refuses before effects.
+The app builds this store at start-up, beside the local MCP store and the MCP
+context store, so a turn meets the cold path only when that build failed. It used
+to be built on first read. Any reader, for example the Console's access display or
+the workspace set-up timer just after start, could then build it while a Send was
+being prepared, and the Send was refused as if its permission source had changed
+(TASK-49013).
 
 Native Library construction uses the resource registered by that Console runtime.
 Bounded admission captures it and rechecks its runtime/app ownership before
