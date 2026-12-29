@@ -341,6 +341,9 @@ class ConsoleForkConfigurationSnapshot:
     tool_overrides: ConsoleSessionToolOverrides = field(
         default_factory=ConsoleSessionToolOverrides
     )
+    # The chat's own trace choices; None follows the global default (ADR-337 §11).
+    capture_enabled: bool | None = None
+    pii_redaction_enabled: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -773,6 +776,8 @@ def fingerprint_console_fork_configuration(
             "user_display_name_override": (str, type(None)),
             "character_system_template": (str, type(None)),
             "thinking_history_policy": (str,),
+            "capture_enabled": (bool, type(None)),
+            "pii_redaction_enabled": (bool, type(None)),
         },
     )
     if (
@@ -1008,6 +1013,8 @@ def fingerprint_console_fork_configuration(
             "revision": tool_overrides.revision,
             "read_status": tool_overrides.read_status.value,
         },
+        "capture_enabled": configuration.capture_enabled,
+        "pii_redaction_enabled": configuration.pii_redaction_enabled,
     }
     return _fingerprint_console_fork_payload("configuration", payload)
 

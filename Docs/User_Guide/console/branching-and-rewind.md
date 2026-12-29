@@ -85,6 +85,9 @@ then closes on the new fork as usual).
   fresh ownership. A durable fork can retain a currently valid governed
   citation owner link; a temporary fork keeps citation markers such as `[S1]`
   only as message text and has no copied source-inspector provenance.
+- The chat's own Capture and PII masking choices are copied too, so a fork of a
+  Capture Off chat records no traces. See
+  [What a fork inherits](semantic-trace-capture.md#what-a-fork-inherits).
 - Runs, queues, tool history, drafts, staged files/evidence, scratch files and
   leases, approvals, permissions/tool grants, provider continuation, recovery,
   derived context, usage/cost accounting, and resolved project-instruction

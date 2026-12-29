@@ -105,8 +105,9 @@ reconstruct it.
 
 It also copies declarative future-turn configuration: role/persona identity, system
 prompt, provider/model and compatible parameters, speech preferences, runtime mode,
-source/RAG/item-scope settings, effective Library policy values, and declarative
-project-binding selection. The fork stays in Default Chats or the same named Workspace.
+source/RAG/item-scope settings, effective Library policy values, declarative
+project-binding selection, and the chat's own Capture and PII choices (ADR-337
+decision 11). The fork stays in Default Chats or the same named Workspace.
 
 Snapshot construction fails before publication when required in-scope content cannot
 be cloned honestly. New sidecar or generation-envelope types are excluded until
