@@ -1659,7 +1659,7 @@ class ConsoleSessionController:
         self._sync_console_settings_summary()
         self._sync_console_control_bar()
         self.run_worker(
-            self._resync_console_after_first_chat_rollback(prior_focused_widget),
+            partial(self._resync_console_after_first_chat_rollback, prior_focused_widget),
             group="console-first-chat-rollback",
             exit_on_error=False,
         )

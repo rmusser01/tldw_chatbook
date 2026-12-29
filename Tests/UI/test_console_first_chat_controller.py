@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import tldw_chatbook.UI.Console_Modules.session as session_module
+from Tests.UI.console_controller_stubs import stub_session_controller
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
@@ -66,44 +67,31 @@ def _controller(
     async def sync_native() -> None:
         events.append("native")
 
-    return ConsoleSessionController(
+    def ensure_store() -> ConsoleChatStore:
+        assert store is not None, "a read-only query created a missing store"
+        return store
+
+    return stub_session_controller(
         screen,
+        context="first-chat handoff",
         app_instance=app,
-        chat_store_accessor=lambda: store,
+        chat_store_accessor=ensure_store,
         current_chat_store_accessor=lambda: store,
-        ensure_console_chat_controller=lambda: None,
-        composer_accessor=lambda: None,
-        effective_console_provider_model=lambda: (None, None),
         provider_readiness_app_config=dict,
-        build_provider_selection=lambda _session_id: None,
-        rag_source_types_accessor=lambda: (),
-        rag_top_k_accessor=lambda: 0,
         sync_native_console_chat_ui=sync_native,
         sync_chat_core_state=lambda: events.append("core"),
-        sync_temporary_chip=lambda: None,
         sync_settings_summary=lambda: events.append("summary"),
         sync_control_bar=lambda: events.append("bar"),
-        sync_command_popup=lambda: None,
-        note_follow_intent=lambda: None,
-        focus_composer_if_needed=lambda **_kwargs: None,
-        invalidate_persisted_rows_cache=lambda: None,
-        mark_conversation_row_broken=lambda _conversation_id: None,
-        refresh_effective_scope_and_sync=lambda _session: None,
-        set_active_workspace_for_session=lambda _session_id: None,
-        resume_workspace_conversation=lambda *_args, **_kwargs: None,
-        workspace_initial_session_title=lambda _workspace_id: "Chat 1",
-        merge_workspace_rows=lambda native_rows, _rows: native_rows,
-        session_id_for_workspace_conversation=lambda _row_key: None,
-        ensure_console_image_view=lambda: (None, None),
-        visual_identity_db_accessor=lambda: None,
-        reaction_preview_coordinator_accessor=lambda: None,
-        refresh_character_avatar=lambda **_kwargs: None,
-        read_control_values=lambda: ("prior-provider", "prior-model"),
-        set_control_values=lambda provider, model: events.append(
+        screen_mounted_accessor=lambda: screen.is_mounted,
+        first_chat_presentation_snapshot=lambda: (
+            "prior-provider",
+            "prior-model",
+            "opaque-focus-token",
+        ),
+        apply_first_chat_control_selection=lambda provider, model: events.append(
             ("controls", provider, model)
         ),
-        capture_focus_token=lambda: "opaque-focus-token",
-        restore_focus_token=lambda token: events.append(("focus", token)),
+        restore_first_chat_focus=lambda token: events.append(("focus", token)),
     )
 
 
@@ -189,7 +177,7 @@ def test_first_chat_replacement_during_creation_rolls_back_exact_old_claim(
     assert handoffs.release(claim) is True
 
 
-def test_stale_config_generation_releases_for_retry_and_deduplicates_warning(
+def test_unavailable_target_releases_for_retry_and_deduplicates_warning(
     monkeypatch,
 ) -> None:
     events: list[object] = []
@@ -202,8 +190,10 @@ def test_stale_config_generation_releases_for_retry_and_deduplicates_warning(
         lambda: current,
     )
     handoffs = controller.app_instance.pending_handoffs
-    intent = ConsoleFirstChatIntent("stale-target", "openai", "model-a", 21)
-    handoffs.stage_reserved_console_first_chat(intent)
+    # TASK-34100.5: an older config generation alone no longer releases a
+    # handoff. A chat that is gone, and was not reserved, still does.
+    intent = ConsoleFirstChatIntent("stale-target", "openai", "model-a", 22)
+    handoffs.stage(HandoffChannel.CONSOLE_FIRST_CHAT, intent)
     create_calls: list[dict[str, object]] = []
     real_create = store.create_session
 
@@ -219,19 +209,21 @@ def test_stale_config_generation_releases_for_retry_and_deduplicates_warning(
     assert create_calls == []
     assert len([event for event in events if event[0] == "notify"]) == 1
 
-    replacement = ConsoleFirstChatIntent("new-stale-target", "openai", "model-a", 20)
-    handoffs.stage_reserved_console_first_chat(replacement)
+    replacement = ConsoleFirstChatIntent("new-stale-target", "openai", "model-a", 22)
+    handoffs.stage(HandoffChannel.CONSOLE_FIRST_CHAT, replacement)
     assert controller.consume_pending_console_first_chat_intent() is False
     assert len([event for event in events if event[0] == "notify"]) == 2
+    assert all("no longer available" in event[1] for event in events)
     claim = handoffs.claim(HandoffChannel.CONSOLE_FIRST_CHAT)
     assert claim is not None
     assert claim.value == replacement
     assert handoffs.release(claim) is True
 
 
-def test_generation_change_after_reserved_create_rolls_back_exact_session(
+def test_default_change_after_reserved_create_rolls_back_exact_session(
     monkeypatch,
 ) -> None:
+    events: list[object] = []
     store = ConsoleChatStore()
     prior_settings = ConsoleSessionSettings(
         provider="openai",
@@ -240,7 +232,7 @@ def test_generation_change_after_reserved_create_rolls_back_exact_session(
     )
     prior = store.create_session(settings=prior_settings)
     store.set_session_draft(prior.id, "preserve")
-    controller = _controller(store=store)
+    controller = _controller(store=store, events=events)
     current = [RuntimeConfigSnapshot(31, _config())]
     monkeypatch.setattr(
         session_module,
@@ -255,12 +247,18 @@ def test_generation_change_after_reserved_create_rolls_back_exact_session(
     def create_then_advance(**kwargs):
         created = real_create(**kwargs)
         if kwargs.get("session_id") == intent.session_id:
-            current[0] = RuntimeConfigSnapshot(32, current[0].values)
+            # TASK-34100.5: a write rolls back only if it changes the defaults.
+            current[0] = RuntimeConfigSnapshot(32, _config("model-b"))
         return created
 
     monkeypatch.setattr(store, "create_session", create_then_advance)
 
     assert controller.consume_pending_console_first_chat_intent() is False
+    assert ("controls", "prior-provider", "prior-model") in events
+    # The later acknowledgement guard would undo this too, for another reason.
+    assert [event[1] for event in events if event[0] == "notify"] == [
+        "Provider settings changed while Console prepared the first chat. It will retry."
+    ]
     assert store.active_session_id == prior.id
     assert store.session_draft(prior.id) == "preserve"
     assert store.session_settings(prior.id) == prior_settings
@@ -270,9 +268,10 @@ def test_generation_change_after_reserved_create_rolls_back_exact_session(
     assert handoffs.release(claim) is True
 
 
-def test_generation_change_after_pristine_refresh_restores_exact_snapshot(
+def test_default_change_after_pristine_refresh_restores_exact_snapshot(
     monkeypatch,
 ) -> None:
+    events: list[object] = []
     store = ConsoleChatStore()
     old_defaults = build_default_console_session_settings(_config("old-model"))
     target = store.create_session(
@@ -280,7 +279,7 @@ def test_generation_change_after_pristine_refresh_restores_exact_snapshot(
         canonical_settings_baseline=old_defaults,
     )
     old_updated_at = target.updated_at
-    controller = _controller(store=store)
+    controller = _controller(store=store, events=events)
     current = [RuntimeConfigSnapshot(41, _config())]
     monkeypatch.setattr(
         session_module,
@@ -294,7 +293,7 @@ def test_generation_change_after_pristine_refresh_restores_exact_snapshot(
 
     def refresh_then_advance(*args, **kwargs):
         refreshed = real_refresh(*args, **kwargs)
-        current[0] = RuntimeConfigSnapshot(42, current[0].values)
+        current[0] = RuntimeConfigSnapshot(42, _config("model-b"))
         return refreshed
 
     monkeypatch.setattr(
@@ -304,6 +303,9 @@ def test_generation_change_after_pristine_refresh_restores_exact_snapshot(
     )
 
     assert controller.consume_pending_console_first_chat_intent() is False
+    assert [event[1] for event in events if event[0] == "notify"] == [
+        "Provider settings changed while Console prepared the first chat. It will retry."
+    ]
     restored = next(item for item in store.sessions() if item.id == target.id)
     assert restored.settings == old_defaults
     assert restored.canonical_settings_baseline == old_defaults
@@ -338,7 +340,11 @@ def test_acknowledgement_exception_rolls_back_retries_and_logs_metadata_only(
         lambda _generation, action: action(),
     )
     intent = ConsoleFirstChatIntent(
-        "PRIVATE_SESSION_ID", "openai", "model-a", snapshot.generation
+        # An older generation alone must not stop the retry (TASK-34100.5).
+        "PRIVATE_SESSION_ID",
+        "openai",
+        "model-a",
+        snapshot.generation - 1,
     )
     handoffs = controller.app_instance.pending_handoffs
     handoffs.stage_reserved_console_first_chat(intent)
@@ -369,6 +375,7 @@ def test_acknowledgement_exception_rolls_back_retries_and_logs_metadata_only(
     assert intent.session_id not in rendered
     assert "guarded-acknowledgement" in rendered
     assert "claim-release" in rendered
+    assert "rollback" not in rendered
     assert "RuntimeError" in rendered
 
     monkeypatch.setattr(handoffs, "acknowledge_current", real_acknowledge)
@@ -390,7 +397,7 @@ async def test_rollback_projects_scalars_then_restores_focus_after_native_sync()
     controller._resync_mounted_console_after_first_chat_rollback(
         prior_control_provider="prior-provider",
         prior_control_model="prior-model",
-        prior_focus_token="opaque-focus-token",
+        prior_focused_widget="opaque-focus-token",
     )
 
     assert events == [
@@ -427,7 +434,7 @@ async def test_rollback_does_not_restore_focus_after_unmount_during_sync() -> No
     controller._resync_mounted_console_after_first_chat_rollback(
         prior_control_provider=None,
         prior_control_model=None,
-        prior_focus_token="opaque-focus-token",
+        prior_focused_widget="opaque-focus-token",
     )
     work, _options = screen.workers[0]
 
@@ -454,7 +461,7 @@ def test_worker_rejection_does_not_allocate_an_unawaited_rollback_coroutine() ->
             controller._resync_mounted_console_after_first_chat_rollback(
                 prior_control_provider=None,
                 prior_control_model=None,
-                prior_focus_token="opaque-focus-token",
+                prior_focused_widget="opaque-focus-token",
             )
         gc.collect()
 
