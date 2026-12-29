@@ -2027,6 +2027,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_prompt_mixin_service.py retry_snapshot.current)"),
     ("Chat/console_received_dispatch.py", "capture_received_library_policy", "current_library"): (
         NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_received_dispatch.py capture_received_library_policy.current_library)"),
+    ("Chat/console_pre_provider_stop.py", "save_stopped_replies", "lambda: None"): (
+        NO_STORE_HANDLE, "a no-op source validator"),
     ("Chat/console_runtime.py", "ConsoleRuntime.ensure_activity_hydration.hydrate", "lambda: None"): (
         NO_STORE_HANDLE, "a no-op source validator"),
     ("Chat/console_runtime.py", "ConsoleRuntime.ensure_activity_hydration.hydrate", "read_receipts"): (
