@@ -31,6 +31,12 @@ def lab_app(tmp_path, monkeypatch):
     monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     # This fixture mounts its own initial Lab screen during each test.
     app._initial_screen_pushed = True
+    # The splash stays up under the Lab: closing after 7 s, it would start the
+    # rest of the app inside a longer test, or into its exit (TASK-57183).
+    monkeypatch.setattr(
+        "tldw_chatbook.Widgets.splash_screen.SplashScreen._request_close",
+        lambda _splash: None,
+    )
     return app
 
 
@@ -655,11 +661,13 @@ from pathlib import Path
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook import config
 from tldw_chatbook.UI.Screens.chunking_lab_screen import ChunkingLabScreen
+from tldw_chatbook.Widgets.splash_screen import SplashScreen
 async def main():
     app = _build_test_app()
     # TASK-47511: after the build, as in lab_app.
     config.get_user_data_dir = lambda: Path(os.environ["LAB_CRASH_PROFILE"])
     app._initial_screen_pushed = True  # As in lab_app: no Console underneath.
+    SplashScreen._request_close = lambda _splash: None  # As in lab_app.
     async with app.run_test(size=(80,24)) as pilot:
         screen = ChunkingLabScreen(app)
         await app.push_screen(screen)
