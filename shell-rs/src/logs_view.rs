@@ -602,6 +602,27 @@ pub fn render_logs_view(
         .fg(palette.text_primary);
     frame.render_widget(Block::default().style(root_bg), area);
 
+    let show_nav = area.height >= 12;
+    let body_area = if show_nav {
+        let outer = Layout::vertical([Constraint::Length(1), Constraint::Min(8)]).split(area);
+        let attention = state
+            .snapshot
+            .as_ref()
+            .filter(|s| s.error_count > 0)
+            .map(|s| format!("{} err", s.error_count));
+        crate::chrome::render_shell_nav_bar(
+            "logs",
+            attention.as_deref(),
+            contract,
+            palette,
+            frame,
+            outer[0],
+        );
+        outer[1]
+    } else {
+        area
+    };
+
     let chunks = Layout::vertical([
         Constraint::Length(3), // Destination header
         Constraint::Length(3), // Level chips + filter bar
@@ -609,7 +630,7 @@ pub fn render_logs_view(
         Constraint::Length(1), // Status + notice line
         Constraint::Length(1), // Footer shortcuts
     ])
-    .split(area);
+    .split(body_area);
 
     let inner_viewport_rows = chunks[2].height.saturating_sub(2).max(1) as usize;
     state.set_viewport_height(inner_viewport_rows);
@@ -881,47 +902,35 @@ fn render_footer(
     frame: &mut Frame<'_>,
     area: Rect,
 ) {
-    let mut spans: Vec<Span<'_>> = vec![Span::raw(" ")];
     if state.filter_focused {
-        spans.push(Span::styled(
-            "Enter/Esc",
-            Style::default()
-                .fg(palette.footer_key)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            " save & exit filter   ",
-            Style::default().fg(palette.text_muted),
-        ));
-    } else {
-        for hint in &contract.keybindings.logs.footer_hints {
-            spans.push(Span::styled(
-                hint.key.as_str(),
+        let spans = vec![
+            Span::raw(" "),
+            Span::styled(
+                "Enter/Esc",
                 Style::default()
                     .fg(palette.footer_key)
                     .add_modifier(Modifier::BOLD),
-            ));
-            spans.push(Span::styled(
-                format!(" {}   ", hint.label),
+            ),
+            Span::styled(
+                " save & exit filter   ",
                 Style::default().fg(palette.text_muted),
-            ));
-        }
-        spans.push(Span::styled(
-            quit_shortcut(contract),
+            ),
+        ];
+        let footer = Paragraph::new(Line::from(spans)).style(
             Style::default()
-                .fg(palette.footer_key)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            " quit",
-            Style::default().fg(palette.text_muted),
-        ));
+                .bg(palette.surface_sunken)
+                .fg(palette.text_muted),
+        );
+        frame.render_widget(footer, area);
+        return;
     }
 
-    let footer = Paragraph::new(Line::from(spans)).style(
-        Style::default()
-            .bg(palette.surface_sunken)
-            .fg(palette.text_muted),
-    );
-    frame.render_widget(footer, area);
+    let hints: Vec<(&str, &str)> = contract
+        .keybindings
+        .logs
+        .footer_hints
+        .iter()
+        .map(|h| (h.key.as_str(), h.label.as_str()))
+        .collect();
+    crate::chrome::render_shell_footer(&hints, contract, palette, frame, area);
 }

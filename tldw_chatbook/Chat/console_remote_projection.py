@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import hashlib
 import json
+import threading
 from typing import TYPE_CHECKING
 
 from tldw_chatbook.Chat.console_remote_models import ConsoleEventBatch
@@ -46,6 +49,13 @@ class ConsoleRemoteProjection:
         self._answerable_clients: dict[ConsoleTarget, set[str]] = {}
         self._workspace_name_cache_key: tuple[int, object] | None = None
         self._workspace_name_cache: dict[str, str | None] = {}
+        self._reply_append_lock = threading.Lock()
+        self._reply_append_store: object | None = None
+        self._reply_append_unsub: object | None = None
+        self._reply_append_loop: asyncio.AbstractEventLoop | None = None
+        self._reply_append_thread_id: int | None = None
+        self._pending_reply_appends: set[tuple[str, str]] = set()
+        self._reply_append_drain_scheduled = False
 
     def _require_target(self, target: ConsoleTarget):
         store, controller, session = self._commands._resolve(target)
@@ -102,8 +112,255 @@ class ConsoleRemoteProjection:
 
     def close(self) -> None:
         """Retire projection claims without cancelling native work."""
+        self.detach_reply_append_stream()
         for client_id in tuple(self._clients):
             self.disconnect_client(client_id)
+
+    def attach_reply_append_stream(
+        self, loop: asyncio.AbstractEventLoop | None = None
+    ) -> bool:
+        """Subscribe to live reply stream appends for immediate content-free invalidations (ADR-385 Q6).
+
+        Handles lazy store creation and store replacement (re-attaching when
+        ``runtime.chat_store`` changes). Off-loop chunks from worker threads are
+        coalesced and marshaled back onto the serving ``loop`` so
+        ``ConsoleEventBuffer`` and ``asyncio.Event`` are never mutated off-loop.
+        """
+        store = self.runtime.chat_store
+        if store is None or not hasattr(store, "_stream_chunk_observers"):
+            return False
+        if self._reply_append_unsub is not None and self._reply_append_store is store:
+            return True
+        if self._reply_append_unsub is not None:
+            self.detach_reply_append_stream()
+        if loop is None:
+            with contextlib.suppress(RuntimeError):
+                loop = asyncio.get_running_loop()
+        with self._reply_append_lock:
+            self._reply_append_loop = loop
+            self._reply_append_thread_id = threading.get_ident()
+            self._reply_append_store = store
+
+        from .console_setup_probe_observer import subscribe_all_stream_chunks
+
+        def _on_chunk(session_id: str | None, message_id: str, _chunk: str) -> None:
+            if not session_id or not message_id:
+                return
+            self.notify_reply_appended(session_id, message_id)
+
+        self._reply_append_unsub = subscribe_all_stream_chunks(store, _on_chunk)
+        return True
+
+    def detach_reply_append_stream(self) -> None:
+        """Unsubscribe from live reply stream appends."""
+        unsub = self._reply_append_unsub
+        self._reply_append_unsub = None
+        with self._reply_append_lock:
+            self._reply_append_store = None
+            self._reply_append_loop = None
+            self._reply_append_thread_id = None
+            self._pending_reply_appends.clear()
+            self._reply_append_drain_scheduled = False
+        if callable(unsub):
+            with contextlib.suppress(Exception):
+                unsub()
+
+    def notify_reply_appended(self, session_id: str, message_id: str) -> int | None:
+        """Publish an immediate content-free ``console.changed`` event on reply text append (ADR-385 Q6).
+
+        Never includes message content in the event payload; clients fetch the
+        appended text via :meth:`read_reply_tail`. Coalesces bursts from worker
+        threads before marshaling onto the serving loop and never mutates
+        ``ConsoleEventBuffer`` from a non-serving thread.
+        """
+        if self.runtime._disposed or self.events.closed:
+            return None
+        with self._reply_append_lock:
+            loop = self._reply_append_loop
+            owner_thread = self._reply_append_thread_id
+        if loop is not None:
+            if loop.is_closed():
+                return None
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is not loop:
+                with self._reply_append_lock:
+                    self._pending_reply_appends.add((session_id, message_id))
+                    should_schedule = not self._reply_append_drain_scheduled
+                    if should_schedule:
+                        self._reply_append_drain_scheduled = True
+                if should_schedule:
+                    try:
+                        loop.call_soon_threadsafe(self._drain_pending_reply_appends)
+                    except RuntimeError:
+                        with self._reply_append_lock:
+                            self._reply_append_drain_scheduled = False
+                            self._pending_reply_appends.clear()
+                return None
+            return self._publish_reply_append_on_loop(session_id, message_id)
+
+        # No serving event loop captured: only publish synchronously on the
+        # owning thread to protect ConsoleEventBuffer / asyncio.Event.
+        if owner_thread is not None and threading.get_ident() != owner_thread:
+            return None
+        return self._publish_reply_append_on_loop(session_id, message_id)
+
+    def _drain_pending_reply_appends(self) -> None:
+        with self._reply_append_lock:
+            pending = tuple(self._pending_reply_appends)
+            self._pending_reply_appends.clear()
+            self._reply_append_drain_scheduled = False
+        for session_id, message_id in pending:
+            self._publish_reply_append_on_loop(session_id, message_id)
+
+    def _publish_reply_append_on_loop(
+        self, session_id: str, message_id: str
+    ) -> int | None:
+        if self.runtime._disposed or self.events.closed:
+            return None
+        self._last_change_token = None
+        sequence = self.events.publish_coalesced(
+            "console.changed",
+            {
+                "reason": "reply_append",
+                "session_id": session_id,
+                "message_id": message_id,
+            },
+            coalesce_key=("reply_append", session_id, message_id),
+        )
+        self.events.note_changed(sequence)
+        return sequence
+
+    def read_reply_tail(
+        self,
+        target: ConsoleTarget,
+        message_id: str,
+        *,
+        after_offset: int = 0,
+        max_chars: int = LATEST_MESSAGE_CHARS,
+        expected_prefix_sha256: str | None = None,
+    ) -> dict:
+        """Target-checked bounded tail read for a live streaming reply (ADR-385 Rule 4 & 8 Q6).
+
+        Captures ``events.sequence`` before reading, scans newest-first (``O(1)``
+        for active tail replies), verifies ``expected_prefix_sha256`` so equal-or-longer
+        in-place body replacements signal ``reset_required=True``, and re-verifies
+        both target and message quarantine state after encoding.
+        """
+        if self.runtime._disposed:
+            raise RuntimeError("Console owner is shutting down.")
+        if type(after_offset) is not int or after_offset < 0:
+            raise ValueError("Invalid reply tail offset.")
+        if type(max_chars) is not int or not 1 <= max_chars <= 8192:
+            raise ValueError("Reply tail max_chars must be between 1 and 8192.")
+        if expected_prefix_sha256 is not None and (
+            not isinstance(expected_prefix_sha256, str)
+            or len(expected_prefix_sha256) != 64
+        ):
+            raise ValueError("Invalid reply tail prefix digest.")
+        from tldw_chatbook.Canvas.limits import validate_opaque_identifier
+
+        validate_opaque_identifier(message_id, field_name="message ID")
+
+        store, _controller, session = self._require_target(target)
+        # Capture sequence BEFORE reading store (matching snapshot() boundary semantics).
+        pre_sequence = self.events.sequence
+        iter_newest = getattr(store, "iter_read_only_messages_newest_first", None)
+        messages_iter = (
+            iter_newest(session.id)
+            if callable(iter_newest)
+            else reversed(store.read_only_messages_for_session(session.id))
+        )
+        matched = next(
+            (
+                msg
+                for msg in messages_iter
+                if msg.id == message_id
+                and msg.role in {"user", "assistant", "tool"}
+                and not msg.generation_projection_quarantined
+            ),
+            None,
+        )
+        if matched is None:
+            raise ValueError("Console target message changed.")
+
+        content = matched.content or ""
+        total_chars = len(content)
+        reset_required = after_offset > total_chars
+        if (
+            not reset_required
+            and after_offset > 0
+            and expected_prefix_sha256 is not None
+        ):
+            actual_prefix = hashlib.sha256(
+                content[:after_offset].encode("utf-8")
+            ).hexdigest()
+            if actual_prefix != expected_prefix_sha256:
+                reset_required = True
+        effective_offset = 0 if reset_required else after_offset
+        remaining = content[effective_offset : effective_offset + max_chars]
+
+        base = {
+            **self.host_identity.model_dump(),
+            "session_id": session.id,
+            "incarnation_id": session.incarnation_id,
+            "message_id": matched.id,
+            "role": matched.role,
+            "status": matched.status,
+            "offset": effective_offset,
+            "total_chars": total_chars,
+            "delta": "",
+            "has_more": False,
+            "reset_required": reset_required,
+            "prefix_sha256": "0" * 64,
+            "sequence": pre_sequence,
+        }
+        low, high = 0, len(remaining)
+        while low < high:
+            length = (low + high + 1) // 2
+            candidate = dict(
+                base,
+                delta=remaining[:length],
+                has_more=(effective_offset + length) < total_chars,
+            )
+            if len(_encoded(candidate)) <= LATEST_MESSAGE_BYTES:
+                low = length
+            else:
+                high = length - 1
+        delta = remaining[:low] if low else ""
+        prefix_sha256 = hashlib.sha256(
+            content[: effective_offset + len(delta)].encode("utf-8")
+        ).hexdigest()
+        result = dict(
+            base,
+            delta=delta,
+            has_more=(effective_offset + len(delta)) < total_chars,
+            prefix_sha256=prefix_sha256,
+        )
+
+        # Post-read TOCTOU check: verify target AND message quarantine/active branch.
+        store_after, _ctrl_after, session_after = self._require_target(target)
+        iter_after = getattr(store_after, "iter_read_only_messages_newest_first", None)
+        after_iter = (
+            iter_after(session_after.id)
+            if callable(iter_after)
+            else reversed(store_after.read_only_messages_for_session(session_after.id))
+        )
+        still_live = next(
+            (
+                msg
+                for msg in after_iter
+                if msg.id == message_id
+                and msg.role in {"user", "assistant", "tool"}
+                and not msg.generation_projection_quarantined
+            ),
+            None,
+        )
+        if still_live is None:
+            raise ValueError("Console target message changed.")
+        return result
 
     def set_answerable(
         self, client_id: str, target: ConsoleTarget, *, answerable: bool

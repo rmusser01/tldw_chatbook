@@ -92,6 +92,39 @@ class ConsoleEventBuffer:
         )
         return self._sequence
 
+    def publish_coalesced(
+        self, kind: "str", payload: "dict", *, coalesce_key: "tuple[object, ...]"
+    ) -> "int":
+        """Publish an invalidation that supersedes any older buffered event for ``coalesce_key``.
+
+        ADR-385 Rule 4 ("Overflow is not a fault"): replacing an older
+        invalidation for the same ``(reason, session_id, message_id)`` keeps
+        ``_sequence`` strictly monotonic so waiting clients still wake without
+        overflowing ``_events`` or tripping sticky ``_reset_required``.
+        """
+        self._sequence += 1
+        superseded_idx: int | None = None
+        for idx, existing in enumerate(self._events):
+            if existing.get("_coalesce_key") == coalesce_key:
+                superseded_idx = idx
+                break
+        if superseded_idx is not None:
+            del self._events[superseded_idx]
+        elif len(self._events) == self._events.maxlen:
+            self._discarded_through = self._events[0]["sequence"]
+            self._reset_required = True
+        if payload.get("reset_required") is True:
+            self._reset_required = True
+        self._events.append(
+            {
+                "sequence": self._sequence,
+                "kind": kind,
+                "payload": deepcopy(payload),
+                "_coalesce_key": coalesce_key,
+            }
+        )
+        return self._sequence
+
     def read(self, after_sequence: "int") -> "ConsoleEventBatch":
         """Read without consuming another observer's history or reset marker."""
         gap = after_sequence < self._discarded_through
@@ -99,7 +132,11 @@ class ConsoleEventBuffer:
             self._sequence,
             self._reset_required or gap or after_sequence > self._sequence,
             tuple(
-                deepcopy(event)
+                {
+                    "sequence": event["sequence"],
+                    "kind": event["kind"],
+                    "payload": deepcopy(event["payload"]),
+                }
                 for event in self._events
                 if event["sequence"] > after_sequence
             ),

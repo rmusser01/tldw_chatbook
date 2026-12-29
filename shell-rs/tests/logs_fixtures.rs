@@ -443,15 +443,15 @@ fn scrolling_has_no_dead_zone_and_strips_terminal_escape_sequences() {
     let mut state = LogsViewState::new();
     state.apply_snapshot(snap);
 
-    // Height 30 => header 3 + filter 3 + status 1 + footer 1 = 8 => viewport block 22 => inner 20 rows.
+    // Height 30 => shared nav 1 + header 3 + filter 3 + status 1 + footer 1 = 9 => viewport block 21 => inner 19 rows.
     let backend = TestBackend::new(100, 30);
     let mut terminal = Terminal::new(backend).expect("terminal");
     terminal
         .draw(|frame| render_logs_view(&mut state, &contract, &palette, frame))
         .expect("draw");
 
-    assert_eq!(state.viewport_height, 20);
-    assert_eq!(state.scroll_offset, 80);
+    assert_eq!(state.viewport_height, 19);
+    assert_eq!(state.scroll_offset, 81);
     assert!(state.follow_tail);
 
     // Verify ESC/OSC/CSI sequences were stripped from rendered output.
@@ -467,14 +467,14 @@ fn scrolling_has_no_dead_zone_and_strips_terminal_escape_sequences() {
     assert!(!buf_text.contains("ZXZpbA"));
     assert!(!buf_text.contains('\x1b'));
 
-    // Single Up press from tail moves immediately from 80 to 79 (zero dead zone!).
+    // Single Up press from tail moves immediately from 81 to 80 (zero dead zone!).
     state.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), &contract);
-    assert_eq!(state.scroll_offset, 79);
+    assert_eq!(state.scroll_offset, 80);
     assert!(!state.follow_tail);
 
-    // Single Down press immediately returns to 80 and resumes follow_tail.
+    // Single Down press immediately returns to 81 and resumes follow_tail.
     state.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), &contract);
-    assert_eq!(state.scroll_offset, 80);
+    assert_eq!(state.scroll_offset, 81);
     assert!(state.follow_tail);
 }
 
