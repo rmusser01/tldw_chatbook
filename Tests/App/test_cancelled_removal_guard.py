@@ -19,6 +19,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Static
+from textual.worker import WorkerState
 
 from Tests.UI.removal_window import hold_exit, until
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
@@ -237,8 +238,10 @@ async def test_a_rebuild_inside_the_callers_own_batch_ends() -> None:
     class Screen(BaseAppScreen):
         def __init__(self) -> None:
             super().__init__(SimpleNamespace(), "probe")
+            self.composed = 0
 
         def compose(self) -> ComposeResult:
+            self.composed += 1
             yield Static("text")
 
     app = App[None]()
@@ -252,6 +255,8 @@ async def test_a_rebuild_inside_the_callers_own_batch_ends() -> None:
 
         worker = app.run_worker(work())
         await until(lambda: worker.is_finished, "the rebuild waited for its caller")
+        assert worker.state is WorkerState.SUCCESS
+        assert screen.composed == 2, "once when it opened, once for the rebuild"
 
 
 async def test_a_top_level_widget_can_still_await_its_screens_rebuild() -> None:
