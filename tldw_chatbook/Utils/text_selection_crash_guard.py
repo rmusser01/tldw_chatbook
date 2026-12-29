@@ -1,13 +1,14 @@
 """App-level guards for Textual defects, composed into ``TextualAppGuards``.
 
-Five App mixins live here, and ``TldwCli`` carries them through the one
+Six App mixins live here, and ``TldwCli`` carries them through the one
 ``TextualAppGuards`` base: ``EagerTaskFactoryRunTestGuard`` (TASK-45709:
 aligns ``run_test()`` with ``App.run_async``'s ``asyncio.eager_task_factory``),
 ``TextSelectionCrashGuard`` (task-14903, this docstring),
 ``ThreadWorkerContextGuard`` (TASK-33264, see its class),
-``UserInputTap`` (TASK-33620.15.3: keeps the idle heap re-freeze off typing)
-and ``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must
-not swallow the next key).
+``UserInputTap`` (TASK-33620.15.3: keeps the idle heap re-freeze off typing),
+``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must not
+swallow the next key) and ``CancelledRemovalGuard`` (TASK-55021: a cancelled
+removal must not close the app).
 The aggregate also selects a resize-capable native Windows driver (TASK-40260)
 and elsewhere one that outlives its terminal (TASK-48440),
 and on Windows ``ThreadWorkerContextGuard`` keeps Textual's timer sleeps off the
@@ -76,7 +77,7 @@ import queue
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from types import FrameType
@@ -85,14 +86,18 @@ from typing import Any, Callable, Literal, Optional, cast
 from loguru import logger
 from textual import constants, events
 from textual import timer as textual_timer
+from textual.await_remove import AwaitRemove
+from textual.dom import DOMNode
 from textual.driver import Driver
 from textual.message import Message
 from textual.screen import Screen
+from textual.widget import Widget
 
 from tldw_chatbook.Utils.app_shutdown import termination_requested
 from tldw_chatbook.Utils.ui_responsiveness import note_user_input
 
 __all__ = [
+    "CancelledRemovalGuard",
     "DetachedFocusGuard",
     "EagerTaskFactoryRunTestGuard",
     "FreshContextExecutor",
@@ -623,6 +628,51 @@ class DetachedFocusGuard:
         await super().on_event(event)  # type: ignore[misc]
 
 
+class _ShieldedRemoval(AwaitRemove):
+    """An ``AwaitRemove`` whose awaiter can be cancelled without harm."""
+
+    def __await__(self) -> Generator[None, None, None]:
+        # As upstream, leave out a task that awaits its own removal. Compare
+        # before shielding: a shield is a new future, never the current task.
+        current = asyncio.current_task()
+        pumps: list[Any] = [
+            asyncio.shield(task) for task in self._tasks if task is not current
+        ]
+        return AwaitRemove(pumps, self._post_remove).__await__()
+
+
+class CancelledRemovalGuard:
+    """App mixin: a cancelled removal must not close the app (TASK-55021).
+
+    ``AwaitRemove`` (Textual 8.2.8) gathers the message-pump tasks of the
+    removed widgets, and ``App._prune`` queues the same wait on the App's own
+    pump. Cancel a task that awaits a removal -- an exclusive worker restarted
+    by a second press, a stopped timer -- and ``gather`` cancels those pumps.
+    A pump that is still leaving (waiting for its children, or in an async
+    ``on_unmount``) then ends the App's loop with a ``CancelledError``: the app
+    closes without a message.
+
+    ``remove()``, ``remove_children()``, ``recompose()``, ``query(...).remove()``
+    and ``ListView.clear()`` all go through ``App._prune``, so shielding the
+    pumps here covers every one. The awaiter is still cancelled at once and
+    runs nothing after its ``await``; only the removal finishes by itself.
+
+    This keeps the app open, not the surface filled: a cancelled redraw with no
+    successor leaves its area blank. ``finish_removal``
+    (``UI/Navigation/surface_swap_guard.py``) around the whole redraw finishes
+    it too, as ``BaseAppScreen.recompose`` does.
+
+    Not covered: ``await app.pop_screen()``, ``switch_screen()``,
+    ``remove_mode()`` and ``screen.dismiss()``. The App's pump waits for the
+    same future as their caller, so a caller that can be cancelled there needs
+    ``asyncio.shield`` around the result.
+    """
+
+    def _prune(self, *nodes: Widget, parent: DOMNode | None = None) -> AwaitRemove:
+        removal = super()._prune(*nodes, parent=parent)  # type: ignore[misc]
+        return _ShieldedRemoval(removal._tasks, removal._post_remove)
+
+
 class EagerTaskFactoryRunTestGuard:
     """App mixin: align ``App.run_test()`` with ``App.run_async()``'s eager task factory.
 
@@ -687,6 +737,7 @@ class EagerTaskFactoryRunTestGuard:
 
 class TextualAppGuards(
     EagerTaskFactoryRunTestGuard,
+    CancelledRemovalGuard,
     DetachedFocusGuard,
     TextSelectionCrashGuard,
     UserInputTap,

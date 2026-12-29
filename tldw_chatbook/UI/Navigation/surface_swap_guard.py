@@ -190,7 +190,10 @@ async def replace_children(
 def _log_orphaned_removal_failure(task: asyncio.Future) -> None:
     """Log a shielded removal's failure once no caller is left to see it."""
     if not task.cancelled() and task.exception() is not None:
-        logger.warning(
-            "A DOM removal failed after its awaiter was cancelled (exception_type={})",
+        # The traceback names the surface: a rebuild that failed here may have
+        # left its screen empty.
+        logger.opt(exception=task.exception()).error(
+            "A DOM removal or rebuild failed after its awaiter was cancelled "
+            "(exception_type={})",
             type(task.exception()).__name__,
         )
