@@ -22,6 +22,7 @@ The text is the chunk the transcript keeps (after character emote parsing).
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -51,6 +52,8 @@ def subscribe_stream_chunks(
     """
     if not callable(callback):
         raise TypeError("callback must be callable")
+    if session_id == ALL_SESSIONS_OBSERVER_KEY:
+        raise ValueError("wildcard key '*' is reserved for subscribe_all_stream_chunks")
     observers = getattr(store, OBSERVERS_ATTRIBUTE)
     if session_id in observers:
         raise ValueError("this session already has a stream observer")
@@ -76,6 +79,7 @@ def subscribe_stream_chunks(
 #: Wildcard key in ``ConsoleChatStore._stream_chunk_observers`` for multi-subscriber
 #: host observers (ADR-385 Rule 4 & Rule 8 Q6 reply-append invalidations).
 ALL_SESSIONS_OBSERVER_KEY = "*"
+_WILDCARD_LOCK = threading.Lock()
 
 
 def subscribe_all_stream_chunks(
@@ -95,42 +99,46 @@ def subscribe_all_stream_chunks(
     if not callable(callback):
         raise TypeError("callback must be callable")
     observers = getattr(store, OBSERVERS_ATTRIBUTE)
-    existing = observers.get(ALL_SESSIONS_OBSERVER_KEY)
-    listeners: list[Callable[[str | None, str, str], None]]
-    if existing is None or not hasattr(existing, "_listeners"):
-        listeners = []
+    with _WILDCARD_LOCK:
+        existing = observers.get(ALL_SESSIONS_OBSERVER_KEY)
+        listeners: list[Callable[[str | None, str, str], None]]
+        if existing is None or not hasattr(existing, "_listeners"):
+            listeners = []
 
-        def dispatch(message_id: str, chunk: str) -> None:
-            session_index = getattr(store, "_message_session_index", None)
-            session_id = (
-                session_index.get(message_id)
-                if isinstance(session_index, dict)
-                else None
-            )
-            for fn in tuple(listeners):
-                try:
-                    fn(session_id, message_id, chunk)
-                except Exception as exc:  # noqa: BLE001 -- subscriber never breaks stream
-                    logger.warning(
-                        "Console wildcard stream observer failed (exception_type={})",
-                        type(exc).__name__,
-                    )
+            def dispatch(message_id: str, chunk: str) -> None:
+                session_index = getattr(store, "_message_session_index", None)
+                session_id = (
+                    session_index.get(message_id)
+                    if isinstance(session_index, dict)
+                    else None
+                )
+                with _WILDCARD_LOCK:
+                    snapshot = tuple(listeners)
+                for fn in snapshot:
+                    try:
+                        fn(session_id, message_id, chunk)
+                    except Exception as exc:  # noqa: BLE001 -- subscriber never breaks stream
+                        logger.warning(
+                            "Console wildcard stream observer failed (exception_type={})",
+                            type(exc).__name__,
+                        )
 
-        dispatch._listeners = listeners  # type: ignore[attr-defined]
-        observers[ALL_SESSIONS_OBSERVER_KEY] = dispatch
-    else:
-        listeners = existing._listeners
+            dispatch._listeners = listeners  # type: ignore[attr-defined]
+            observers[ALL_SESSIONS_OBSERVER_KEY] = dispatch
+        else:
+            listeners = existing._listeners
 
-    listeners.append(callback)
+        listeners.append(callback)
 
     def unsubscribe() -> None:
-        try:
-            listeners.remove(callback)
-        except ValueError:
-            return
-        if not listeners:
-            current = observers.get(ALL_SESSIONS_OBSERVER_KEY)
-            if current is not None and getattr(current, "_listeners", None) is listeners:
-                del observers[ALL_SESSIONS_OBSERVER_KEY]
+        with _WILDCARD_LOCK:
+            try:
+                listeners.remove(callback)
+            except ValueError:
+                return
+            if not listeners:
+                current = observers.get(ALL_SESSIONS_OBSERVER_KEY)
+                if current is not None and getattr(current, "_listeners", None) is listeners:
+                    del observers[ALL_SESSIONS_OBSERVER_KEY]
 
     return unsubscribe

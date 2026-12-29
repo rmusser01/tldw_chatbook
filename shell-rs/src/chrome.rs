@@ -5,7 +5,7 @@
 //! `ShellContract` (`shell_contract.json`) so every ratatui destination shares
 //! one consistent visual language with zero hand-copied routes or colors.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -33,8 +33,10 @@ pub fn resolve_destination_shortcut(event: KeyEvent, contract: &ShellContract) -
             return Some(dest.destination_id.as_str());
         }
     }
-    for (shortcut, route_or_dest) in &contract.routes.compatibility_shortcuts {
-        if matches_binding_key(&event, shortcut) {
+    // `compatibility_shortcuts` in shell_contract.json maps `route_alias -> shortcut`
+    // (e.g. `"artifacts": "ctrl+6"`, `"mcp": "ctrl+9"`).
+    for (route_or_dest, shortcut) in &contract.routes.compatibility_shortcuts {
+        if !shortcut.is_empty() && matches_binding_key(&event, shortcut) {
             if let Some(alias) = contract.routes.route_aliases.get(route_or_dest) {
                 return Some(alias.destination_id.as_str());
             }
@@ -43,14 +45,23 @@ pub fn resolve_destination_shortcut(event: KeyEvent, contract: &ShellContract) -
             }
         }
     }
-    // Convenience: Ctrl+Q / global quit is not a destination route.
-    if event.code == KeyCode::Char('q') && event.modifiers.contains(KeyModifiers::CONTROL) {
-        return None;
-    }
     None
 }
 
+fn format_dest_label(dest: &ShellDestinationMeta) -> String {
+    if dest.shortcut.is_empty() {
+        format!(" {} ", dest.label)
+    } else {
+        format!(" {}:{} ", dest.shortcut.to_uppercase(), dest.label)
+    }
+}
+
 /// Render the shared single-row top navigation bar across ratatui destinations.
+///
+/// Reserves terminal display width (`Span::width()`) for both the active
+/// destination tab and any non-empty attention badge before packing inactive
+/// tabs so the active destination and badge never clip off-screen at 80 columns
+/// or narrower widths.
 pub fn render_shell_nav_bar(
     active_destination_id: &str,
     attention_badge: Option<&str>,
@@ -63,30 +74,46 @@ pub fn render_shell_nav_bar(
         return;
     }
 
-    let mut spans: Vec<Span<'_>> = vec![Span::styled(
+    let total_width = area.width as usize;
+    let badge_clean = attention_badge.filter(|b| !b.is_empty());
+    let badge_span = badge_clean.map(|b| {
+        Span::styled(
+            format!(" {b} "),
+            Style::default()
+                .fg(palette.status_warning_readable)
+                .bg(palette.surface_sunken)
+                .add_modifier(Modifier::BOLD),
+        )
+    });
+    let badge_reserved = badge_span.as_ref().map_or(0, |s| s.width() + 2);
+
+    let ordered = ordered_destinations(contract);
+    let active_dest = ordered
+        .iter()
+        .copied()
+        .find(|d| d.destination_id == active_destination_id);
+    let active_reserved = active_dest.map_or(0, |d| Span::raw(format_dest_label(d)).width() + 1);
+
+    let brand_span = Span::styled(
         " Chatbook ",
         Style::default()
             .fg(palette.focus_accent)
             .bg(palette.surface_sunken)
             .add_modifier(Modifier::BOLD),
-    )];
+    );
+    let include_brand = brand_span.width() + active_reserved + badge_reserved <= total_width;
 
-    let mut used_width = 10usize;
-    let badge_width = attention_badge.map_or(0, |b| b.chars().count() + 4);
-    let max_nav_width = (area.width as usize).saturating_sub(badge_width);
+    let mut spans: Vec<Span<'_>> = Vec::new();
+    let mut used_width = 0usize;
+    if include_brand {
+        used_width += brand_span.width();
+        spans.push(brand_span);
+    }
 
-    for dest in ordered_destinations(contract) {
+    let mut active_emitted = active_dest.is_none();
+    for dest in ordered {
         let is_active = dest.destination_id == active_destination_id;
-        let label = if dest.shortcut.is_empty() {
-            format!(" {} ", dest.label)
-        } else {
-            format!(" {}:{} ", dest.shortcut.to_uppercase(), dest.label)
-        };
-        let label_len = label.chars().count();
-        if used_width + label_len + 1 > max_nav_width && !is_active {
-            continue;
-        }
-        spans.push(Span::raw(" "));
+        let label = format_dest_label(dest);
         let style = if is_active {
             Style::default()
                 .fg(palette.active_fg)
@@ -97,20 +124,38 @@ pub fn render_shell_nav_bar(
                 .fg(palette.text_muted)
                 .bg(palette.surface_sunken)
         };
-        spans.push(Span::styled(label, style));
-        used_width += label_len + 1;
+        let tab_span = Span::styled(label, style);
+        let sep_width = usize::from(!spans.is_empty());
+        let tab_cost = sep_width + tab_span.width();
+
+        if is_active {
+            if sep_width > 0 {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(tab_span);
+            used_width += tab_cost;
+            active_emitted = true;
+            continue;
+        }
+
+        let future_reserved = badge_reserved + if active_emitted { 0 } else { active_reserved };
+        if used_width + tab_cost + future_reserved > total_width {
+            continue;
+        }
+        if sep_width > 0 {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(tab_span);
+        used_width += tab_cost;
     }
 
-    if let Some(badge) = attention_badge {
-        if !badge.is_empty() && used_width + badge_width <= area.width as usize {
+    if let Some(badge) = badge_span {
+        if used_width + 2 + badge.width() <= total_width {
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(
-                format!(" {badge} "),
-                Style::default()
-                    .fg(palette.status_warning_readable)
-                    .bg(palette.surface_sunken)
-                    .add_modifier(Modifier::BOLD),
-            ));
+            spans.push(badge);
+        } else if used_width + 1 + badge.width() <= total_width {
+            spans.push(Span::raw(" "));
+            spans.push(badge);
         }
     }
 
@@ -140,10 +185,11 @@ pub fn render_shell_footer(
         .find(|b| b.action == "quit")
         .map_or("ctrl+q", |b| b.key.as_str());
 
-    let mut spans: Vec<Span<'_>> = Vec::with_capacity(hints.len() * 3 + 4);
+    let mut spans: Vec<Span<'_>> = Vec::with_capacity(hints.len() * 3 + 5);
+    spans.push(Span::raw(" "));
     for (idx, (key, label)) in hints.iter().enumerate() {
         if idx > 0 {
-            spans.push(Span::raw("  "));
+            spans.push(Span::raw("   "));
         }
         spans.push(Span::styled(
             (*key).to_string(),
@@ -157,7 +203,7 @@ pub fn render_shell_footer(
         ));
     }
     if !hints.is_empty() {
-        spans.push(Span::raw("  "));
+        spans.push(Span::raw("   "));
     }
     spans.push(Span::styled(
         quit_key.to_string(),

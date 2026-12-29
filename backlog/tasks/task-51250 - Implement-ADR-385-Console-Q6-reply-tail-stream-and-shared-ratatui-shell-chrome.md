@@ -28,7 +28,7 @@ references:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Starts the ADR-385 Console vertical slice (Rules 4, 5, and 8): implements Q6 event-on-append content-free `console.changed` invalidations + target-checked bounded `read_reply_tail()` in `ConsoleRemoteProjection` (removing the 0.5 s polling wait for streamed reply text for both the ratatui shell and `/m`), and adds shared ratatui shell chrome (`shell-rs/src/chrome.rs`: top navigation bar, active destination highlight, attention badge, global shortcut routing, and footer driven strictly by `shell_contract.json`).
+Starts the ADR-385 Console vertical slice (Rules 4, 5, and 8): implements the host-side Q6 primitives — coalesced event-on-append content-free `console.changed` invalidations + target-checked bounded `read_reply_tail()` in `ConsoleRemoteProjection` (wire/relay cutover in `served_relay_publisher.py` and `control_protocol.py` lands in the next Console protocol task) — and adds shared ratatui shell chrome (`shell-rs/src/chrome.rs`: top navigation bar, active destination highlight, attention badge, global shortcut routing, and footer driven strictly by `shell_contract.json`).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

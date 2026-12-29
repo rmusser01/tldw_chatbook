@@ -902,47 +902,35 @@ fn render_footer(
     frame: &mut Frame<'_>,
     area: Rect,
 ) {
-    let mut spans: Vec<Span<'_>> = vec![Span::raw(" ")];
     if state.filter_focused {
-        spans.push(Span::styled(
-            "Enter/Esc",
-            Style::default()
-                .fg(palette.footer_key)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            " save & exit filter   ",
-            Style::default().fg(palette.text_muted),
-        ));
-    } else {
-        for hint in &contract.keybindings.logs.footer_hints {
-            spans.push(Span::styled(
-                hint.key.as_str(),
+        let spans = vec![
+            Span::raw(" "),
+            Span::styled(
+                "Enter/Esc",
                 Style::default()
                     .fg(palette.footer_key)
                     .add_modifier(Modifier::BOLD),
-            ));
-            spans.push(Span::styled(
-                format!(" {}   ", hint.label),
+            ),
+            Span::styled(
+                " save & exit filter   ",
                 Style::default().fg(palette.text_muted),
-            ));
-        }
-        spans.push(Span::styled(
-            quit_shortcut(contract),
+            ),
+        ];
+        let footer = Paragraph::new(Line::from(spans)).style(
             Style::default()
-                .fg(palette.footer_key)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            " quit",
-            Style::default().fg(palette.text_muted),
-        ));
+                .bg(palette.surface_sunken)
+                .fg(palette.text_muted),
+        );
+        frame.render_widget(footer, area);
+        return;
     }
 
-    let footer = Paragraph::new(Line::from(spans)).style(
-        Style::default()
-            .bg(palette.surface_sunken)
-            .fg(palette.text_muted),
-    );
-    frame.render_widget(footer, area);
+    let hints: Vec<(&str, &str)> = contract
+        .keybindings
+        .logs
+        .footer_hints
+        .iter()
+        .map(|h| (h.key.as_str(), h.label.as_str()))
+        .collect();
+    crate::chrome::render_shell_footer(&hints, contract, palette, frame, area);
 }
