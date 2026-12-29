@@ -99,6 +99,40 @@ async def test_create_question_pressed_twice_lists_the_question(request, monkeyp
         assert shown == ["Submitted question"]
 
 
+@pytest.mark.parametrize("kind", ["flashcard", "question"])
+@private_profile_test
+async def test_a_different_item_pressed_during_a_save_is_not_lost(
+    request, monkeypatch, kind
+):
+    """The second press is refused: queued, it would read a changed form."""
+    from Tests.UI import test_study_flashcard_create_drafts as cards
+    from Tests.UI import test_study_quiz_create_drafts as quizzes
+
+    study = cards if kind == "flashcard" else quizzes
+    monkeypatch.setattr(study, "_StudyHost", guarded(study._StudyHost))
+    async with study._mounted_form(f"create_{kind}") as state:
+        app, pilot, db, parent_id, scope, *form, button = state
+        form = form if study is quizzes else form[0]
+        if study is quizzes:
+            study._seed(*form)
+        else:
+            study._seed(form, state[6])
+        await pilot.pause()
+        button.press()
+        await until(scope.entered.is_set, "the first save never started")
+        form[0].load_text("Another one")
+        await handled(form[0])
+        button.press()
+        await handled(button)
+        await handled(app.query_one("StudyWindow"))
+        await asyncio.sleep(0.05)
+        scope.release.set()
+        await study._settle(app, pilot)
+
+        assert len(study._stored(db, parent_id, f"create_{kind}")) == 1
+        assert form[0].text == "Another one"
+
+
 # -- MCP hub -------------------------------------------------------------------
 
 
@@ -317,7 +351,7 @@ async def test_a_recovery_card_dropped_under_a_dialog_comes_back(kind, monkeypat
 # -- Library -------------------------------------------------------------------
 
 
-async def test_a_link_to_a_missing_chat_during_another_link_shows_the_list():
+async def test_a_link_to_a_missing_chat_during_another_link_shows_the_list(monkeypatch):
     from Tests.UI.test_library_media_export_no_freeze import _media_host
     from Tests.UI.test_library_shell import (
         LIBRARY_TEST_SIZE,
@@ -339,6 +373,17 @@ async def test_a_link_to_a_missing_chat_during_another_link_shows_the_list():
         await _wait_for_selector(screen, pilot, "#library-conversations-canvas")
         await host.workers.wait_for_complete()
         await pilot.pause()
+
+        # The real lookup runs in a thread; an instant one ends inside the first
+        # link's swap, which then repairs the canvas itself.
+        service = host.app_instance.chat_conversation_scope_service
+        look_up = service.locate_conversation_page
+
+        async def look_up_slowly(*args, **kwargs):
+            await asyncio.sleep(0.02)
+            return await look_up(*args, **kwargs)
+
+        monkeypatch.setattr(service, "locate_conversation_page", look_up_slowly)
 
         def follow(chat_id: str) -> None:
             screen.apply_navigation_context(
@@ -366,7 +411,10 @@ async def test_a_link_to_a_missing_chat_during_another_link_shows_the_list():
 
 
 async def test_a_newer_link_drops_an_interrupted_character_link():
-    """Left pending, it stops Conversations from refreshing on the next visit."""
+    """Left pending, it stops Conversations from refreshing on the next visit.
+
+    State only: the test sets the field that an interrupted link leaves behind.
+    """
     from Tests.UI.test_library_media_export_no_freeze import _media_host
     from Tests.UI.test_library_shell import (
         LIBRARY_TEST_SIZE,

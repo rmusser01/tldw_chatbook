@@ -283,7 +283,8 @@ async def recompose_capture_panes(
         for field_id, value in composed.items():
             if previous[field_id] != value:
                 continue
-            texts = [w.value for w in pane.query(f"#{field_id}") if w.value != value]
+            fields = pane.query(f"#{field_id}")
+            texts = [w.value for w in fields if w.value != value[1]]
             if texts or field_id in kept:
                 typed[field_id] = texts[0] if texts else kept[field_id]
         pane._typed_text = typed

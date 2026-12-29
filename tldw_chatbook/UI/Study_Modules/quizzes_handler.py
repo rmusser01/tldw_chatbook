@@ -696,11 +696,13 @@ class StudyQuizzesController:
 
     @_quiet_when_swapped_out
     async def create_question(self) -> None:
-        """Save the question in the form and list it; a repeated press waits.
+        """Save the question in the form and list it; refuse a press until then.
 
-        TASK-56601: cancelled by a second press after its save, it left the
-        question list blank (the same as `StudyFlashcardsController.create_card`).
+        TASK-56601: the same as `StudyFlashcardsController.create_card`.
         """
+        if self._create_question_lock.locked():
+            self._notify("Still adding the last question. Try again in a moment.")
+            return
         async with self._create_question_lock:
             await self._create_question()
 

@@ -320,6 +320,7 @@ class KanbanBoardScreen(BaseAppScreen):
     @work(exclusive=True, group="kanban-board-refresh")
     async def _load_and_apply(self) -> None:
         loader = self.snapshot_loader or self._default_snapshot_loader
+        snapshot = None
         try:
             snapshot = await loader()
             if not self.is_mounted or not self.is_attached:
@@ -333,7 +334,11 @@ class KanbanBoardScreen(BaseAppScreen):
                 # TASK-56601: this load may have cancelled one that had already
                 # removed the columns. On the pump, where renders take turns.
                 strip = self.query("#kanban-column-strip")
-                if strip and all(c._pruning for c in strip.first().children):
+                if (
+                    snapshot is None
+                    and strip
+                    and all(child._pruning for child in strip.first().children)
+                ):
                     self.call_later(self._render_board)
 
     async def _default_snapshot_loader(self) -> BoardSnapshot:
