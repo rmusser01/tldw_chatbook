@@ -191,6 +191,26 @@ async def test_refreshing_mcp_twice_keeps_the_selected_tool_current(area, availa
         assert len(app.query("#mcp-inspector-permission-state")) == 1
 
 
+async def test_an_mcp_redraw_cancelled_before_its_turn_never_runs():
+    from Tests.UI.test_mcp_inspector import InspectorApp, _tool
+    from tldw_chatbook.UI.MCP_Modules.mcp_inspector import MCPInspector
+
+    app = guarded(InspectorApp)()
+    async with app.run_test(size=(100, 60)) as pilot:
+        inspector = app.query_one(MCPInspector)
+        await inspector.show_tool(_tool(description="Current"))
+        async with inspector._refresh_lock:
+            waiting = asyncio.create_task(inspector.show_tool(_tool(description="Old")))
+            await asyncio.sleep(0.01)
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+        await until(lambda: not inspector._refresh_lock.locked())
+        await pilot.pause()
+
+        description = app.query_one("#mcp-inspector-tool-description", Static)
+        assert str(description.render()) == "Current"
+
+
 @pytest.mark.parametrize(
     "control", ["#mcp-tools-local-enabled", "#mcp-tools-workspace-save"]
 )
@@ -268,6 +288,45 @@ async def test_a_failed_second_kanban_refresh_keeps_the_board():
         await pilot.pause()
 
         assert [c.status for c in screen.query(BoardColumn)] == ["To Do"]
+
+
+async def test_a_refresh_after_a_failed_kanban_refresh_shows_the_new_board():
+    """The failed load's repair must not draw its old board over the newer one."""
+    from Tests.Kanban.test_kanban_board import _card, _KanbanHarness, _snapshot
+    from tldw_chatbook.UI.Kanban.board_widgets import BoardColumn
+    from tldw_chatbook.UI.Kanban.kanban_board_screen import KanbanBoardScreen
+
+    title = "first"
+
+    async def loader():
+        return _snapshot({"To Do": (_card(1, title),)})
+
+    async def fail():
+        raise RuntimeError("database is locked")
+
+    app = guarded(_KanbanHarness)(loader)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        screen = app.query_one(KanbanBoardScreen)
+        toasts: list[str] = []
+        screen.notify = lambda text, **_: toasts.append(text)
+        old = screen.query_one(BoardColumn)
+        async with leaving(old.children[0], screen.refresh_board):
+            screen.snapshot_loader = fail
+            screen.refresh_board()
+            await until(lambda: toasts, "the second refresh never failed")
+            await handled(screen)
+            title = "second"
+            screen.snapshot_loader = loader
+            screen.refresh_board()
+        await app.workers.wait_for_complete()
+        await until(lambda: old not in screen.query("*"))
+        await pilot.pause()
+
+        columns = list(screen.query(BoardColumn))
+        assert [[card.title for card in c.cards] for c in columns] == [["second"]]
+        assert len(toasts) == 1
 
 
 # -- Console: archived chat recovery -------------------------------------------
@@ -587,13 +646,23 @@ async def test_saving_the_open_character_twice_keeps_the_preview_chat(
         )
         await settle(pilot)
         transcript = screen.query_one("#personas-preview-transcript")
+        reloads: list[str] = []
+        select = screen._select_character
+
+        async def counted(character_id, *args, **kwargs):
+            reloads.append(character_id)
+            await select(character_id, *args, **kwargs)
+
+        screen._select_character = counted
         async with leaving(
             transcript.children[0], lambda: _saved_from_console(app, opened)
         ):
-            _saved_from_console(app, opened)
+            for _ in range(3):
+                _saved_from_console(app, opened)
         await app.workers.wait_for_complete()
         await settle(pilot)
 
+        assert reloads == [opened, opened]  # Saves that wait together share one.
         assert screen.preview.history == turns
         assert len(transcript.children) == 2
 

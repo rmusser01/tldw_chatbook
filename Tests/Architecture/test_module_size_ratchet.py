@@ -2730,9 +2730,9 @@ _BUDGETS: dict[str, int] = {
     # to mcp_audit_mode.py (paying for the removal guards).
     # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): closing the
     # test panel twice in a row finishes the first removal: 4173 -> 4177.
-    # 2026-12-29, TASK-56601 (same rule): 4177 -> 4205, a tool redraw
+    # 2026-12-29, TASK-56601 (same rule): 4177 -> 4209, a tool redraw
     # finishes when a second refresh cancels it.
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4205,
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4209,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

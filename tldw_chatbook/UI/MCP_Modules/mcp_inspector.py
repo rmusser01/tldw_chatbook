@@ -2068,7 +2068,9 @@ class MCPInspector(VerticalScroll):
         """
         # TASK-56601: finished once started. A second refresh cancels the first,
         # finds its tool already current, and would leave the detail blank. The
-        # lock keeps the order, so an older view never lands on a newer one.
+        # lock keeps the order, so an older view never lands on a newer one. A
+        # caller cancelled while it waits for its turn has started nothing.
+        await self._refresh_lock.acquire()
         await finish_removal(
             self._show_tool(
                 tool,
@@ -2089,8 +2091,8 @@ class MCPInspector(VerticalScroll):
         session_approvals: Sequence[tuple[str, str]],
         refresh_from: HubTool | None,
     ) -> None:
-        """Do ``show_tool``'s work under the refresh lock."""
-        async with self._refresh_lock:
+        """Do ``show_tool``'s work, then release the refresh lock it took."""
+        try:
             if self._pruning or self._closing:  # The hub left while this waited.
                 return
             # A queued refresh owns only the selection captured by its caller.
@@ -2255,6 +2257,8 @@ class MCPInspector(VerticalScroll):
                 and self.app.focused in (None, focused)
             ):
                 self.query_one("#mcp-inspector-test-tool", Button).focus()
+        finally:
+            self._refresh_lock.release()
 
     async def _render_permission_container(
         self,
