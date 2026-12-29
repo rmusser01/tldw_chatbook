@@ -644,6 +644,10 @@ class BaseAppScreen(Screen):
         the whole app that way, Ctrl+Q included. See
         ``surface_swap_guard`` for the exact predicate.
 
+        **Finished once started, also when the caller is cancelled
+        (TASK-55021).** That holds for this method: what an override does
+        after ``await super().recompose()`` still ends with its caller.
+
         Raises:
             SurfaceSwapSelfAwaitError: If awaited from a handler, or a
                 ``call_later`` callback, on a widget below one of this
@@ -662,9 +666,10 @@ class BaseAppScreen(Screen):
                 seam=f"{type(self).__name__}.recompose",
             )
         # Nothing cancels a pump, and a top-level widget's pump must await
-        # its own removal itself: in another task it would wait for itself.
-        pumps = {self._task, *(child._task for child in self.children)}
-        if asyncio.current_task() in pumps:
+        # its own removal itself: in another task it would wait for itself. So
+        # would a caller that holds this screen's lock (``batch()``).
+        direct = {self._task, self.lock._owner, *(c._task for c in self.children)}
+        if asyncio.current_task() in direct:
             await self._rebuild_contents()
             return
         # TASK-55021: a worker or timer can be cancelled between the teardown
@@ -672,6 +677,10 @@ class BaseAppScreen(Screen):
         # bar. The rebuild finishes instead, from the state as it is by then.
         from .surface_swap_guard import finish_removal
 
+        # Wait for a running rebuild out here: a caller cancelled before its
+        # turn has removed nothing, so it must not go on to rebuild.
+        async with self.lock:
+            pass
         await finish_removal(self._rebuild_contents())
 
     async def _rebuild_contents(self) -> None:

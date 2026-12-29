@@ -662,8 +662,10 @@ class CancelledRemovalGuard:
     (``UI/Navigation/surface_swap_guard.py``) around the whole redraw finishes
     it too, as ``BaseAppScreen.recompose`` does.
 
-    Not covered: ``await app.pop_screen()`` and the other ``AwaitComplete``
-    results, whose one future the App's pump shares.
+    Not covered: ``await app.pop_screen()``, ``switch_screen()``,
+    ``remove_mode()`` and ``screen.dismiss()``. The App's pump waits for the
+    same future as their caller, so a caller that can be cancelled there needs
+    ``asyncio.shield`` around the result.
     """
 
     def _prune(self, *nodes: Widget, parent: DOMNode | None = None) -> AwaitRemove:

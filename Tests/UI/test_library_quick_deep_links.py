@@ -16,6 +16,7 @@ from Tests.UI.removal_window import hold_exit, until
 from Tests.UI.test_library_media_export_no_freeze import _media_host
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
+    LibraryHarness,
     _active_library_screen,
     _wait_for_library_shell,
     _wait_for_selector,
@@ -24,12 +25,17 @@ from tldw_chatbook.Constants import (
     LIBRARY_NAV_CONTEXT_CONVERSATION_ID,
     LIBRARY_NAV_CONTEXT_INGEST,
 )
+from tldw_chatbook.Utils.text_selection_crash_guard import TextualAppGuards
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
+class GuardedLibrary(TextualAppGuards, LibraryHarness):
+    """The Library host with the real app's guards; they alone leave it empty."""
+
+
 async def test_a_conversation_link_during_another_links_rebuild_opens() -> None:
-    host = _media_host()
+    host = GuardedLibrary(_media_host().app_instance)
     async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
