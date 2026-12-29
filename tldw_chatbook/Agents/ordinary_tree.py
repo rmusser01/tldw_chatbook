@@ -61,6 +61,24 @@ def widen_refusal(tool_name, refused):
     return f"{tool_name} is unavailable: this turn has already closed."
 
 
+def builtin_tool_denied(payload, name, profile_id):
+    """Whether a built-in is Off, as its own gate reads it.
+
+    Unlike an MCP tool, a built-in never follows a profile's global default.
+    """
+    from tldw_chatbook.MCP.permission_store import (
+        BUILTIN_TOOL_SERVER_KEY,
+        GatedToolRef,
+        resolve_builtin_state,
+    )
+
+    tool = GatedToolRef(BUILTIN_TOOL_SERVER_KEY, name, "", None, ())
+    return bool(
+        payload.get("kill_switch", False)
+        or resolve_builtin_state(payload, tool, profile_id=profile_id).state == "deny"
+    )
+
+
 def encode_ordinary_receipt(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -90,6 +108,7 @@ class OrdinaryTurn:
         self.workspace = session.workspace_id
         self.conversation = session.persisted_conversation_id
         self.launch_key = self.conversation or session.id
+        self.temporary = session.ephemeral
         self.origin = WorkOrigin.AUTOMATIC if origin.automatic else WorkOrigin.MANUAL
         self.capacity, self.activity = (
             self.runtime.execution_capacity,
@@ -232,7 +251,11 @@ class OrdinaryTurn:
         self.personal_service = service
 
     def bind_local_provider(self, provider, names):
-        """Validate the one real composition against the original native maximum."""
+        """Validate the one real composition against the original native maximum.
+
+        Returns:
+            The names the permission store denies, for the caller to leave out.
+        """
         from tldw_chatbook.Agents import local_tool_provider as local
         from tldw_chatbook.MCP.permission_store import resolve_effective_state_by_key
         from tldw_chatbook.Tools.remote_root_types import is_remote, local_root_path
@@ -241,7 +264,7 @@ class OrdinaryTurn:
         if not local.is_native_local_provider(provider):
             if not self.footprint.opaque:
                 raise RuntimeError("unknown ordinary local provider")
-            return
+            return frozenset()
         payload = (
             self.source.permission.load()
             if self.source.permission is not None
@@ -249,21 +272,23 @@ class OrdinaryTurn:
         )
         if payload is None and not self.footprint.opaque:
             raise RuntimeError("ordinary local permission source unavailable")
+        denied = frozenset(
+            name
+            for name in names
+            if name != "ask_user"
+            and payload is not None
+            and resolve_effective_state_by_key(
+                payload,
+                local.LOCAL_SERVER_KEY,
+                name,
+                profile_id=self.configuration.tool_policy_profile_id,
+            ).state
+            == "deny"
+        )
         reachable = tuple(
             name
             for name in names
-            if self.catalog_permits("local", name)
-            and (
-                name == "ask_user"
-                or payload is None
-                or resolve_effective_state_by_key(
-                    payload,
-                    local.LOCAL_SERVER_KEY,
-                    name,
-                    profile_id=self.configuration.tool_policy_profile_id,
-                ).state
-                != "deny"
-            )
+            if self.catalog_permits("local", name) and name not in denied
         )
         specs = provider._specs
         for name in reachable:
@@ -288,44 +313,41 @@ class OrdinaryTurn:
         self.local_providers[provider] = capture_ordinary_local_provider_sources(
             provider, reachable
         )
+        return denied
 
     def bind_builtin_provider(self, provider, names):
+        """Bind the built-ins inside the original maximum.
+
+        Returns:
+            The names this turn refuses, for the caller to leave out: denied
+            ones, and a temporary chat's write tools.
+        """
         from tldw_chatbook.Agents import tool_catalog as catalog
-        from tldw_chatbook.MCP.permission_store import (
-            BUILTIN_TOOL_SERVER_KEY,
-            resolve_effective_state_by_key,
-        )
 
         self.check_local_sources()
         if not catalog.is_native_builtin_provider(provider):
             if not self.footprint.opaque:
                 raise RuntimeError("unknown ordinary builtin provider")
-            return
+            return frozenset()
         payload = (
             self.source.permission.load()
             if self.source is not None and self.source.permission is not None
             else None
         )
-        retained = {}
+        retained, refused = {}, set()
         for name in names:
             if not self.catalog_permits("builtin", name):
                 continue
             tool = provider._tools[name]
             if name not in catalog.ALWAYS_ON_BUILTIN_NAMES and (
                 payload is not None
-                and (
-                    payload.get("kill_switch", False)
-                    or resolve_effective_state_by_key(
-                        payload,
-                        BUILTIN_TOOL_SERVER_KEY,
-                        name,
-                        profile_id=self.configuration.tool_policy_profile_id,
-                    ).state
-                    == "deny"
+                and builtin_tool_denied(
+                    payload, name, self.configuration.tool_policy_profile_id
                 )
-                or self.session.ephemeral
+                or self.temporary
                 and name in {"create_note", "update_note", "write_file"}
             ):
+                refused.add(name)
                 continue
             if (
                 name not in self.builtin_maximum
@@ -336,6 +358,7 @@ class OrdinaryTurn:
         if not self.footprint.opaque:
             self._require_covered_root(provider._sandbox_root, write=True)
         self.builtin_providers[provider] = retained
+        return frozenset(refused)
 
     def check_builtin_call(self, provider, name):
         self.check_local_sources()
