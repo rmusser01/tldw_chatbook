@@ -149,6 +149,7 @@ from ...Chat.console_expression_state import (
     CharacterEmoteHistoryIdentity,
     resolve_console_expression_state,
 )
+from ...Chat.console_message_actions import left_out_notice
 from ...Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -4932,16 +4933,12 @@ class ConsoleSessionController:
                 )
             return
         self._invalidate_console_persisted_rows_cache()
-        # `_sync_native_console_chat_ui()` below never touches the Temporary
-        # chip (see `_sync_console_temporary_chip`'s docstring: it is pushed
-        # explicitly at every session-creation/switch point, not folded into
-        # the general sync tick), so without this call the chip would keep
-        # showing "Temporary" on an already-saved conversation.
-        self._sync_console_temporary_chip()
+        self._sync_console_temporary_chip()  # the UI sync below skips the chip
         self.run_worker(
             self._sync_native_console_chat_ui, exclusive=False, group="console-sync"
         )
-        self.app_instance.notify("Chat saved.", severity="information")
+        notice = left_out_notice(store, session_id) or "Chat saved."
+        self.app_instance.notify(notice, severity="information")
 
     # -- Character sessions -----------------------------------------------------
 
@@ -6936,6 +6933,9 @@ class ConsoleSessionController:
                     self._sync_console_session_draft()  # sync_ui may be deferred
                 self.run_worker(sync_ui, exclusive=False, group="console-sync")
             raise
+        if action == "save_and_send" and held is not None:
+            if notice := left_out_notice(controller.store, held.session_id):
+                self.app_instance.notify(notice, severity="information")
         composer = self._console_composer_or_none()
         # By id: after a tab switch the active session's pause is another's.
         now_held = controller.store.preparation_by_id(preparation_id)

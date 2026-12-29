@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -45,7 +46,8 @@ from Tests.UI.test_console_runtime_ownership import (
     _configure_native_ready_console,
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
-from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
+from tldw_chatbook.Chat.console_message_actions import left_out_notice
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
@@ -180,6 +182,12 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         monkeypatch, "temporary-save-send", durable=True
     ) as case:
         session_id = await _temporary_tab(case)
+        refused = case.store.append_message(
+            session_id, role=ConsoleMessageRole.USER, content="Refused before"
+        )
+        case.store.mark_message_send_blocked(refused.id)
+        notify = MagicMock()
+        monkeypatch.setattr(case.console._session.app_instance, "notify", notify)
         await _turn_capture_on(case, session_id)
         await _send_draft(case, "Keep this one")
         assert await _until(lambda: _paused_for_capture(case, session_id), 15)
@@ -201,6 +209,13 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         assert run.status is ConsoleRunStatus.COMPLETED, run
         assert "Validating" not in run.visible_copy
         assert "Preparing" not in run.visible_copy
+        # The question refused before it was not saved, and the user is told.
+        assert case.store.get_message(refused.id).persisted_message_id is None
+        notice = left_out_notice(case.store, session_id)
+        assert notice
+        assert await _until(
+            lambda: notice in [call.args[0] for call in notify.call_args_list], 10
+        )
 
 
 def _unsent_turns(runtime, session_id: str) -> list:
