@@ -487,7 +487,10 @@ stopped: it was too large", which usually means the server is ignoring Max
 tokens. A reply that reaches Max tokens partway through a tool call stops with
 "Stopped at Max tokens while writing fs_write" instead of running the tool on
 incomplete arguments: raise Max tokens and send again. A goal pauses on it, as
-it does for a cut-off call written into the reply's text.
+it does for a cut-off call written into the reply's text. In a goal or workflow
+run the reply is also capped by Maximum output tokens per call, as described
+above; the sentence names only Max tokens, so if that cap is the lower one,
+raise it instead.
 
 **In the transcript** — each complete primary tool call appears inside its
 Assistant turn as soon as the model proposes it. The same row changes from

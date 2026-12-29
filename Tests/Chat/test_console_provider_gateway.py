@@ -8270,6 +8270,9 @@ async def test_a_tool_call_cut_off_at_max_tokens_stops_instead_of_running_empty(
     error = stopped.value
     # PR #4418 review round 2: the type survives the worker-thread projection.
     assert isinstance(error, ChatToolCallCutOffError)
+    # Round 3: without the JSON error that held the arguments, and named.
+    assert error.__context__ is None
+    assert error.provider == "vllm"
     assert error.status_code == 400
     assert not is_transient_model_error(error)
     assert error.console_copy == CUT_OFF_TOOL_CALL_COPY
