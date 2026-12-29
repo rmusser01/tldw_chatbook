@@ -62,6 +62,7 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Chat.console_prompt_mixins import MixinForkState
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
     from tldw_chatbook.Chat.console_trace_repository import TraceForkBoundary
     from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
@@ -374,6 +375,31 @@ class ConsoleChatForkSnapshot:
     citation_links: tuple[ConsoleForkCitationLink, ...]
     trace_boundary: TraceForkBoundary | None = None
     prompt_mixin_history: MixinForkState | None = field(default=None, repr=False)
+
+
+def require_fork_trace_choices(session: ConsoleChatSession) -> None:
+    """Refuse to fork while the source's saved trace choices are unread.
+
+    A failed read leaves both choices empty and the save pending. Copying that
+    would give the fork the global default for good, even over a saved Capture
+    Off. After a failed save the live choices are set, and are safe to copy.
+
+    Args:
+        session: The live source session.
+
+    Raises:
+        ValueError: User-facing wording when the choices are unknown.
+    """
+
+    if (
+        session.capture_policy_save_pending
+        and session.capture_enabled_override is None
+        and session.pii_redaction_enabled_override is None
+    ):
+        raise ValueError(
+            "This chat's Capture and PII choices could not be read. "
+            "Open Trace Privacy to read them again, then fork."
+        )
 
 
 def normalize_fork_title(title: str) -> str:

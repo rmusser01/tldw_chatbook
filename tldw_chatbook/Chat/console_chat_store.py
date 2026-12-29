@@ -173,6 +173,7 @@ from tldw_chatbook.Chat.console_chat_fork import (
     fingerprint_console_fork_video,
     normalize_fork_title,
     project_console_fork_message,
+    require_fork_trace_choices,
     validate_console_fork_image_payload,
     validate_console_fork_image_selections,
     validate_console_fork_video_projection,
@@ -7675,6 +7676,7 @@ class ConsoleChatStore(
         from .console_tool_override_store import validate_fork_source_tool_overrides
 
         validate_fork_source_tool_overrides(session.tool_overrides)
+        require_fork_trace_choices(session)
         endpoint_policy = session.ephemeral_endpoint_policy
         persisted_settings = replace(
             settings,

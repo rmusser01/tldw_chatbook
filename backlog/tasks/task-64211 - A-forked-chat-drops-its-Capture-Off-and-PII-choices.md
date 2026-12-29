@@ -26,7 +26,8 @@ A Console chat can have its own trace privacy choices: Capture Off and masked PI
 - [ ] #2 A temporary fork has the same choices, and keeps them when it is saved
 - [ ] #3 A fork of a chat without its own choices follows the global default, and a one-time Next send choice is not copied
 - [ ] #4 A choice changed while the fork is being named refuses the fork as changed
-- [ ] #5 The user guide says what a fork inherits
+- [ ] #5 A chat whose saved choices could not be read is not forked, and the reason says what to do
+- [ ] #6 The user guide says what a fork inherits
 <!-- AC:END -->
 
 ## Implementation Plan

@@ -10,6 +10,8 @@ gateway is a double.
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from Tests.Chat.test_console_fork_fresh_lineage import (
@@ -20,6 +22,7 @@ from Tests.Chat.test_console_fork_fresh_lineage import (
     _send,
 )
 from tldw_chatbook.Chat.console_capture_policy_repository import (
+    CapturePolicyReadResult,
     CapturePolicyReadStatus,
     ConsoleCapturePolicyRepository,
 )
@@ -175,3 +178,53 @@ async def test_a_choice_changed_while_naming_the_fork_refuses_it(tmp_path) -> No
     await _choose(controller, source.id)
 
     assert store.validate_fork_fence(fence) is False
+
+
+@pytest.mark.asyncio
+async def test_a_chat_whose_choices_could_not_be_read_is_not_forked(
+    tmp_path, monkeypatch
+) -> None:
+    """A failed read looks like "no choice"; the fork would keep that for good."""
+    db, store, controller, _gateway = _controller(tmp_path)
+    await _send(controller, "question")
+    await _choose(controller, _SESSION)
+    boundary = _last(store, ConsoleMessageRole.ASSISTANT)
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            store.capture_policy_repository,
+            "read",
+            lambda _conversation_id: CapturePolicyReadResult(
+                CapturePolicyReadStatus.UNAVAILABLE_OR_CORRUPT, None
+            ),
+        )
+        # What opening the saved chat does.
+        store.hydrate_session_capture_policy(_SESSION)
+
+    refused = store.fork_eligibility(boundary.id)
+    assert refused.eligible is False
+    assert "Open Trace Privacy" in refused.reason
+
+    store.hydrate_session_capture_policy(_SESSION)
+    _fork_and_commit(db, store, boundary)
+    fork = next(item for item in store.sessions() if item.id != _SESSION)
+    assert _effective(controller, fork.id) == (False, True)
+
+
+@pytest.mark.asyncio
+async def test_a_fork_whose_choices_cannot_be_saved_is_not_created(
+    tmp_path, monkeypatch
+) -> None:
+    db, store, controller, _gateway = _controller(tmp_path)
+    await _send(controller, "question")
+    await _choose(controller, _SESSION)
+
+    def _full_disk(*_args, **_kwargs):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(ConsoleCapturePolicyRepository, "_upsert", _full_disk)
+    with pytest.raises(Exception, match="disk full"):
+        _fork_and_commit(db, store, _last(store, ConsoleMessageRole.ASSISTANT))
+
+    with db.transaction() as cursor:
+        count = cursor.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+    assert count == 1
