@@ -11071,6 +11071,7 @@ class ConsoleChatStore(
         raw_cli_presentation: RawCliPresentation | None = None,
         record_trajectory: bool = True,
         message_id: str | None = None,
+        awaits_acceptance: bool = False,
     ) -> ConsoleChatMessage:
         """Append one source node within an atomic fork-transition window."""
 
@@ -11096,6 +11097,7 @@ class ConsoleChatStore(
                 raw_cli_presentation=raw_cli_presentation,
                 record_trajectory=record_trajectory,
                 message_id=message_id,
+                awaits_acceptance=awaits_acceptance,
             )
 
     def _append_message(
@@ -11120,6 +11122,7 @@ class ConsoleChatStore(
         raw_cli_presentation: RawCliPresentation | None = None,
         record_trajectory: bool = True,
         message_id: str | None = None,
+        awaits_acceptance: bool = False,
     ) -> ConsoleChatMessage:
         """Append a message; scalar image kwargs become a one-item tuple.
 
@@ -11217,6 +11220,7 @@ class ConsoleChatStore(
             role=role,
             content=content,
             status=self._initial_status(role=role, content=content),
+            awaits_acceptance=awaits_acceptance,
             tool_output_full=tool_output_full,
             tool_diff=tool_diff,
             change_review_run_id=change_review_run_id,
@@ -17398,6 +17402,7 @@ class ConsoleChatStore(
                     "mark_message_send_blocked requires a never-persisted USER echo."
                 )
             message.status = "failed"
+            message.awaits_acceptance = False
             self._bump_message_speech_revision(message.id)
             self._bump_payload_revision(self._message_session_index[message.id])
             return self._snapshot(message)
@@ -17422,6 +17427,7 @@ class ConsoleChatStore(
         """
         with self._generation_owner_scope(message_id):
             message = self._message_or_raise(message_id)
+            message.awaits_acceptance = False
             if self.persistence is None or message.persisted_message_id is not None:
                 return self._snapshot(message)
             session_id = self._message_session_index[message.id]
@@ -18910,7 +18916,18 @@ class ConsoleChatStore(
                 )
             ):
                 raise RuntimeError("Only the unsent active USER leaf may be excluded.")
-        from .console_message_actions import is_refused_echo
+        from .console_message_actions import is_pending_echo, is_refused_echo
+        # A question still being checked is saved once its send is accepted. The
+        # notes under it stay unsaved: a saved one would become the reply's
+        # parent, and cut the question off after a restore.
+        pending = {message.id for message in all_messages if is_pending_echo(message)}
+        left_out = set(pending)
+        for message in all_messages:  # parents come first
+            if (
+                message.role is ConsoleMessageRole.SYSTEM
+                and self._native_parent_by_message.get(message.id) in left_out
+            ):
+                left_out.add(message.id)
         # A refused question stays on screen, unsaved: a restore loads every
         # saved row as sent (TASK-485). One refused only after its turn was
         # accepted has a recorded attempt, and is saved as in a saved chat.
@@ -18922,6 +18939,7 @@ class ConsoleChatStore(
             for message in all_messages
             if message.id != excluded_transient_message_id
             and (message.id in accepted or not is_refused_echo(message))
+            and message.id not in left_out
         )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}
@@ -19192,6 +19210,16 @@ class ConsoleChatStore(
                         reservation,
                         canvas_contribution,
                     )
+
+        for message in all_messages:
+            # Accepted while the save was writing, when it could not be saved.
+            if message.id in pending and not (
+                is_pending_echo(message) or is_refused_echo(message)
+            ):
+                try:
+                    self.persist_message_if_needed(message.id)
+                except Exception as exc:  # the chat itself is saved by now
+                    logger.warning(f"Accepted question not saved: {type(exc).__name__}")
 
         if activity_contribution is not None:
             self._library_activity_buffer.confirm_contribution(

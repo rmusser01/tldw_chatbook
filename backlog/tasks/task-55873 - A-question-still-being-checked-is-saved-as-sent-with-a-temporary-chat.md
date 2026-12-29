@@ -1,0 +1,53 @@
+---
+id: TASK-55873
+title: A question still being checked is saved as sent with a temporary chat
+status: Done
+assignee:
+- '@claude'
+created_date: '2026-12-28 19:58'
+labels:
+- bug
+- console
+priority: high
+dependencies:
+- TASK-52593
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+A send first checks its provider, which can take up to about 30 seconds. Saving a temporary chat during that check saves the question as if it had been sent. When the check then refuses the send, the question is already in the database: marking it as not sent raises an error, and after a restart the question counts as sent and goes to the model with the next request.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 A question whose send is still being checked is not saved with the chat
+- [x] #2 A send refused after the save ends without an error, its question is shown as not sent, and it is in no request after a restart
+- [x] #3 A send accepted after the save gets its reply, and a restart shows the question and the reply in order; a question accepted while the save is writing is saved too
+- [x] #4 A temporary chat can be saved in every state it can be saved in today
+- [x] #5 A question held on a card is left out as well, and a held send still works after the save, also when the save happens while the resumed send is checked again
+<!-- AC:END -->
+
+## Implementation Plan
+
+1. Reproduce it with a test: temporary chat, a provider check that waits, a save during the wait, then a refused and an accepted send, each with a restore from the database.
+2. Mark the question while its send is being checked, and leave a marked question out of the save.
+3. Save it when its send is accepted, also when that happens while the save is writing.
+4. Say so in the User Guide.
+
+## Implementation Notes
+
+A question gets a session-only mark, `awaits_acceptance`, when its send starts. Accepting the send (`persist_message_if_needed`) or refusing it (`mark_message_send_blocked`) clears the mark. `_promote_ephemeral_session_atomically` leaves a marked question out of the bundle, together with the notes under it: a saved one would become the parent of the reply, and the question would be missing after a restart. `left_out_notice` says that the message is saved once its send is accepted. A question accepted while the bundle was being written is saved right after it.
+
+**Why the question is left out, and the save is not refused.** Refusing the save was built first and dropped in review. Some exits leave a question with neither a running send nor a card, for example a cancel during the second compaction check. With a refusal such a chat could never be saved again, and the refusal's advice ("finish or discard the pending turn") pointed at a card that was not there. Leaving the question out costs nothing: the send saves it through the path it already used, and a stuck question only means that this one row is not saved.
+
+**Held sends.** A question held on a card is pending too. Resuming one after a plain save already failed before this change: its preparation still carried the temporary chat's Library authority, which the durable commit refuses. `_submit_draft_body` now captures the saved chat's authority when a preparation made for a temporary chat resumes in a saved one. That is the shared path of every card, and it also covers a save during the resumed send's own provider check.
+
+**Limits.**
+
+- The note "Provider blocked" of a send refused after the save is not saved, as in any saved chat.
+- If the app stops between the save and the acceptance, the question is lost, as it is in a saved chat whose send was never accepted.
+- A question accepted while the save is writing: if its own write then fails, only the log says so; if its reply is written first, a restart shows the reply without the question. A reply that starts and finishes during that write is not saved, as before this change.
+- A held send that resumes after the save, fails to commit, and is retried after the chat's Library scope was changed is refused until the scope is changed back or the send is cancelled.
+
+Files: `console_chat_store.py`, `console_chat_controller.py`, `console_chat_models.py`, `console_message_actions.py`, `Docs/User_Guide/console/semantic-trace-capture.md`; tests in `test_console_turn_resend.py` and `test_console_temporary_capture_flow.py`; two size rows raised by the change's own lines.

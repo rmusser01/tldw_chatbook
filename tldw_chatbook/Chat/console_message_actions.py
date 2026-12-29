@@ -42,6 +42,18 @@ def is_refused_echo(message: ConsoleChatMessage) -> bool:
     )
 
 
+def is_pending_echo(message: ConsoleChatMessage) -> bool:
+    """Whether ``message`` is a question whose send is not accepted or refused yet.
+
+    Args:
+        message: A transcript row.
+
+    Returns:
+        True while its send is being checked, or is held for the user's choice.
+    """
+    return message.awaits_acceptance and message.persisted_message_id is None
+
+
 def turn_user(rows: Sequence[ConsoleChatMessage]) -> ConsoleChatMessage | None:
     """Return the question a reply placed after ``rows`` belongs to.
 
@@ -81,7 +93,7 @@ def _reply_text(message: ConsoleChatMessage) -> str:
 
 
 def left_out_notice(store: ConsoleChatStore, session_id: str) -> str:
-    """Say that saving a temporary chat left its refused questions out.
+    """Say that saving a temporary chat left its unsent questions out.
 
     Args:
         store: The store that was asked to save it.
@@ -93,12 +105,18 @@ def left_out_notice(store: ConsoleChatStore, session_id: str) -> str:
     session = next((s for s in store.sessions() if s.id == session_id), None)
     if session is None or session.ephemeral:
         return ""
-    if not any(map(is_refused_echo, store.all_messages_for_session(session_id))):
-        return ""
-    return (
-        "Chat saved, without the messages that were not sent. "
-        "Those are lost when you close the chat."
-    )
+    messages = store.all_messages_for_session(session_id)
+    if any(map(is_refused_echo, messages)):
+        return (
+            "Chat saved, without the messages that were not sent. "
+            "Those are lost when you close the chat."
+        )
+    if any(map(is_pending_echo, messages)):
+        return (
+            "Chat saved, without the message that is not sent yet. "
+            "It is saved once its send is accepted."
+        )
+    return ""
 
 
 def resend_target_id(messages: Sequence[ConsoleChatMessage]) -> str | None:
