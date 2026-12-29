@@ -4380,6 +4380,7 @@ class ConsoleChatStore(
     def _begin_new_terminal_attempt(self, message: ConsoleChatMessage) -> None:
         """Clear prior receipt identity before a new provider attempt starts."""
 
+        message.fork_copy = False
         self._pending_terminal_receipts.pop(message.id, None)
         self._clear_terminal_receipt_metadata(message)
 
@@ -8762,6 +8763,7 @@ class ConsoleChatStore(
                     content=projected.content,
                     turn_id=projected.turn_id,
                     trace_turn_id=projected.trace_turn_id,
+                    fork_copy=True,
                     status=projected.status,
                     persisted_message_id=projected.persisted_message_id,
                     parent_message_id=projected.persisted_parent_id,
@@ -18975,6 +18977,11 @@ class ConsoleChatStore(
             attachment_display_name = (
                 message.attachments[0].display_name if message.attachments else ""
             )
+            has_own_metadata = not replace(
+                message.metadata or MessageMetadata(),
+                mixin_attempt_id=None,
+                mixin_snapshot_schema_version=None,
+            ).is_empty
             fork_metadata_json = (
                 encode_console_fork_message_metadata(
                     message.status,
@@ -18982,8 +18989,8 @@ class ConsoleChatStore(
                     message.trace_turn_id,
                 )
                 if session.fork_projection
-                # A copied reply has no Canvas cards: this one was made in the fork.
-                and not (message.metadata and message.metadata.canvas_cards)
+                # The column holds one of the two; only a copy needs the fork record.
+                and (message.fork_copy or not has_own_metadata)
                 else None
             )
             if message.video_metadata is not None:
@@ -18993,14 +19000,7 @@ class ConsoleChatStore(
                     raise ValueError("Console video metadata shape is invalid.")
                 create_kwargs["metadata_json"] = message.video_metadata.to_json()
             elif fork_metadata_json is not None:
-                if (
-                    message.metadata is not None
-                    and not replace(
-                        message.metadata,
-                        mixin_attempt_id=None,
-                        mixin_snapshot_schema_version=None,
-                    ).is_empty
-                ):
+                if has_own_metadata:
                     raise ValueError("Console message metadata shape is invalid.")
                 create_kwargs["metadata_json"] = fork_metadata_json
             elif message.metadata is not None and not message.metadata.is_empty:
