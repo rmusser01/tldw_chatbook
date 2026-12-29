@@ -187,6 +187,73 @@ async def test_a_cancelled_screen_rebuild_still_fills_the_screen() -> None:
         assert old not in screen.children
 
 
+async def test_restarted_screen_rebuilds_do_not_pile_up() -> None:
+    """A rebuild cancelled before its turn has removed nothing and must not run."""
+
+    class Screen(BaseAppScreen):
+        def __init__(self) -> None:
+            super().__init__(SimpleNamespace(), "probe")
+            self.composed = 0
+
+        def compose(self) -> ComposeResult:
+            self.composed += 1
+            yield Vertical(Static("text"), id="screen-content")
+
+    class Host(TextualAppGuards, App[None]):
+        pass
+
+    app = Host()
+    async with app.run_test():
+        screen = Screen()
+        await app.push_screen(screen)
+        old = screen.query_one("#screen-content")
+        gate = asyncio.Event()
+        hold_exit(old.children[0], gate)
+
+        def restart() -> None:
+            app.run_worker(screen.recompose(), group="rebuild", exclusive=True)
+
+        screen.composed = 0
+        restart()
+        await until(lambda: not old._running, "the rebuild never started")
+        for _ in range(5):
+            restart()
+            await asyncio.sleep(0.02)
+        gate.set()
+        await until(
+            lambda: screen.composed and not screen.lock.is_locked,
+            "the rebuild never finished",
+        )
+        await app.workers.wait_for_complete(
+            [w for w in app.workers if not w.is_cancelled]
+        )
+        assert screen.composed == 2, "the started rebuild and the last one"
+        assert len(screen.query(Static)) == 1
+
+
+async def test_a_rebuild_inside_the_callers_own_batch_ends() -> None:
+    """The batch holds the screen's lock for its task, so no other may wait."""
+
+    class Screen(BaseAppScreen):
+        def __init__(self) -> None:
+            super().__init__(SimpleNamespace(), "probe")
+
+        def compose(self) -> ComposeResult:
+            yield Static("text")
+
+    app = App[None]()
+    async with app.run_test():
+        screen = Screen()
+        await app.push_screen(screen)
+
+        async def work() -> None:
+            async with screen.batch():
+                await screen.recompose()
+
+        worker = app.run_worker(work())
+        await until(lambda: worker.is_finished, "the rebuild waited for its caller")
+
+
 async def test_a_top_level_widget_can_still_await_its_screens_rebuild() -> None:
     """Its own pump is one the rebuild waits for, so no other task may wait."""
     done = asyncio.Event()

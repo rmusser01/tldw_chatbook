@@ -42,22 +42,23 @@ When a background task is cancelled while it waits for widgets to be removed, Te
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Yes, the remaining places can close the app: 42 of the 218 functions that wait for a removal. They are fixed at two shared points, not one by one.
+Yes, the remaining places can close the app: 44 of the 224 functions that wait for a removal. They are fixed at two shared points, not one by one.
 
-**Recommendation and why.** Every way to remove widgets goes through `App._prune`, so one guard there covers all present and future places. It protects only the removal. The cancelled task still stops at once, so the known side effects of shielding a whole redraw do not arise: no old content is mounted next to newer content, and no event overtakes the worker. Single fixes would have needed 42 changes, and the next exclusive worker would bring the fault back.
+**Recommendation and why.** Every way to remove widgets goes through `App._prune`, so one guard there covers all present and future places. It protects only the removal. The cancelled task still stops at once, so the known side effects of shielding a whole redraw do not arise: no old content is mounted next to newer content, and no event overtakes the worker. Single fixes would have needed 44 changes, and the next exclusive worker would bring the fault back.
 
 **What changed**
 
 1. `CancelledRemovalGuard` in `Utils/text_selection_crash_guard.py`, one of the `TextualAppGuards` that `TldwCli` already carries. It overrides `App._prune`, a private Textual method; Textual is pinned to 8.2.8, and the test has a negative control that fails when Textual no longer needs the guard.
-2. `BaseAppScreen.recompose` finishes a whole-screen rebuild once it has started, unless it runs on a widget's own message loop, which nothing cancels. The guard alone was not enough here: with two quick deep links into Library, the second one opens a conversation and does no rebuild of its own, so the screen stayed empty, without even the navigation bar. The rebuild reads the screen's state after the removal, so it shows the newest choice.
+2. `BaseAppScreen.recompose` finishes a whole-screen rebuild once it has started, unless it runs on a widget's own message loop, which nothing cancels. The guard alone was not enough here: with two quick deep links into Library, the second one opens a conversation and does no rebuild of its own, so the screen stayed empty, without even the navigation bar. The rebuild reads the screen's state after the removal, so it shows the newest choice. A caller cancelled while it still waits for its turn rebuilds nothing; otherwise six quick restarts would have done six rebuilds instead of two. An override's own work after `await super().recompose()` still ends with its caller; the three overrides that have some are never awaited from a task that can be cancelled.
+3. A rebuild or removal that fails after its caller was cancelled is now logged as an error with its traceback, because the screen may be left empty.
 
-**Verdicts.** `backlog/docs/textual-removal-verdicts-2026-12-28.tsv` has one row for each of the 218 functions (242 waits, counting `ListView.clear()` and `pop_screen()`), with the line numbers of `dev` at 51c7766b23.
+**Verdicts.** `backlog/docs/textual-removal-verdicts-2026-12-28.tsv` has one row for each of the 224 functions (259 waits, counting `ListView.clear()` and the waits for a screen to leave), with the line numbers of `dev` at 51c7766b23.
 
 | Without this change | Functions |
 |---|---|
-| Can close the app: the task can be cancelled and the removed widgets have children | 42 |
-| Harmless: the task can be cancelled, but the removed widgets are flat | 33 |
-| Safe: nothing cancels the task during the removal, or it is already shielded | 143 |
+| Can close the app: the task can be cancelled and the removed widgets have children | 44 |
+| Harmless: the task can be cancelled, but the removed widgets are flat | 34 |
+| Safe: nothing cancels the task during the removal, or it is already shielded | 146 |
 
 The verdicts come from reading the code. These were also run:
 
@@ -72,9 +73,9 @@ The verdicts come from reading the code. These were also run:
 
 **TASK-54907 (PR 4579) is still needed.** The guard keeps those screens open, but 7 of its tests still fail with the guard alone: a second press then acts on a view that is already leaving, or a scan reports for a replaced draft.
 
-**Not covered.** `await app.pop_screen()` closes the app in the same way through another object. The three places that wait for it run in a task that nothing cancels, so nothing was changed. Test apps that do not use `TextualAppGuards` do not have the guard.
+**Not covered.** Waiting for `pop_screen()`, `switch_screen()`, `remove_mode()` or `dismiss()` closes the app in the same way through another object. Six places do that: three in `app_destinations.py`, two in `app_navigation.py`, one in `chat_screen.py`. Nothing cancels their tasks at that point (the table says why for each), so nothing was changed. Test apps that do not use `TextualAppGuards` do not have the guard.
 
-**Left over.** In 28 rows the interrupted redraw can leave something missing; the last column of the table says what. Four belong to the console prompt views and one to the Speech settings, which PR 4579 changes, and one to the Home calendar (PR 4555). The likeliest of the rest: pressing Create Card or Create Question twice on Study saves the item but leaves the list blank until the next refresh, and refreshing the MCP tools twice can leave the tool details blank. None of them closes the app.
+**Left over.** In 28 rows the interrupted redraw can leave something missing; the last column of the table says what. Four belong to the console prompt views and one to the Speech settings, which PR 4579 changes, and one to the Home calendar (PR 4555). The likeliest of the rest: pressing Create Card or Create Question twice on Study saves the item but leaves the list blank until the next refresh, and refreshing the MCP tools twice can leave the tool details blank. None of them closes the app. In Library, a cancelled `_apply_library_open_item_surface` settles its canvas projection before the rebuild that goes on has ended, which can cost one more redraw.
 
-**Evidence.** `Tests/App/test_cancelled_removal_guard.py` (16 tests) and `Tests/UI/test_library_quick_deep_links.py` (1). Without the guard 9 of the guard tests fail; with the guard but without the second change, the screen-rebuild test and the Library test fail.
+**Evidence.** `Tests/App/test_cancelled_removal_guard.py` (18 tests) and `Tests/UI/test_library_quick_deep_links.py` (1, with the real app's guards on its host). Without the guard 9 of the guard tests fail; with the guard but without the second change, the screen-rebuild test and the Library test fail; without the wait for the caller's turn, the restart test counts six rebuilds.
 <!-- SECTION:NOTES:END -->
