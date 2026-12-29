@@ -1005,6 +1005,11 @@ for the scopes, note actions, and terminal clipboard limits.
 1. Select the reply marked "Failed".
 2. Click **Retry** or press **r** — the reply is retried in place.
 
+If Chatbook cannot save the new reply, for example because its database is
+busy, the reply is marked "Failed" again and a line below it says why. Its text
+stays on screen, but may be missing after a restart. You can retry it again or
+send your next message.
+
 ### Resend a broken turn
 When a send fails or gets stuck, select your own message and click
 **Resend** (or press **r**). Resend appears only on your **last** message,
@@ -1046,7 +1051,9 @@ first instead of overwriting them or sending them along.
 Every gate a normal send applies still applies — provider readiness, the
 image (vision) check for attached images, and skill checks. A backup pause
 refuses Resend before anything is cleared. A refused Resend shows the same
-message a refused send would, and the turn keeps offering **Resend**.
+message a refused send would, and the turn keeps offering **Resend**. The same
+goes for a Resend that cannot clear the broken reply, for example because the
+database is busy: nothing is removed, and you can press **Resend** again.
 
 ### Delete a message and its follow-ups
 Delete removes the selected message **and every later message under it**,
