@@ -637,10 +637,11 @@ async def retry_message_body(
         provider_messages, attempt_id=turn_context.library_authority.attempt_id
     )
     if not self._has_user_turn(provider_messages):
-        # A failed goal iteration's or wake's reply can be the chat's first. Said
-        # before the trace check, whose advice (Capture off) would not help.
+        # A failed goal iteration's or wake's reply can be the chat's first, or
+        # follow only requests to a named agent (ADR-137). Said before the trace
+        # check, whose advice (Capture off) would not help.
         return self._block(
-            session_id, "Nothing to retry: no message of yours comes before this reply."
+            session_id, "Nothing to retry: this reply answers no message of yours."
         )
     from .console_retry_capture import freeze_retry_capture, stream_retry
 

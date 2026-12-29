@@ -1511,7 +1511,7 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   parent. A run hook's SYSTEM row (the context it printed, that notice, or "Send
   blocked by hook: ...") is saved below the reply it follows, and the next user
   message below it; no request carries it. The proof passes over these three, and
-  over no other row (widened by the amendment of 2026-12-29). Before, every Regenerate,
+  over no other row (widened by the amendments of 2026-12-23 and 2026-12-29). Before, every Regenerate,
   Edit & resend, Continue and Retry was refused from the chat's second message on.
 
 - **A crash or a Stop during a Retry (owner decisions 2026-11-29: the documented
