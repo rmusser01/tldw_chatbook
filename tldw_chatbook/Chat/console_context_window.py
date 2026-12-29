@@ -286,6 +286,7 @@ class ContextWindowCache:
         # (TASK-32923); the distinction still governs injected test TTLs and
         # any future divergence.
         stable = True
+        cancelled = False  # a cancelled probe got no answer, so it is no miss
         try:
             async with asyncio.timeout(self.timeout):
                 value = await self._probe(target, client)
@@ -295,7 +296,7 @@ class ContextWindowCache:
             # but under the SHORT failure TTL -- a cancelled leader must
             # not pin an unverified fallback for a full success TTL --
             # then propagate the cancellation.
-            stable = False
+            stable, cancelled = False, True
             raise
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError):
             stable = False
@@ -307,9 +308,10 @@ class ContextWindowCache:
                 # TASK-47843: a re-probe that finds no window (a restarting
                 # server) keeps the window this exact server last reported.
                 # Each such re-probe counts one miss; a report resets the
-                # count (PR #4319 review round 2).
+                # count (PR #4319 review round 2), and a cancelled one counts
+                # none (review round 3).
                 if value is None and (previous := self._cache.get(key)):
-                    record = (now + ttl, previous[1], previous[2] + 1)
+                    record = (now + ttl, previous[1], previous[2] + (0 if cancelled else 1))
                 self._cache[key] = record
                 self._cache.move_to_end(key)
                 while len(self._cache) > self.max_entries:

@@ -107,6 +107,13 @@ row drop it; a report resets the count). User Guide: the stale sentence in
 `console/agent-runs-and-tools.md`. Nit: `context_window_warm_inputs` and
 `track_context_window_task` have Google-style Args/Returns sections. Also
 dropped a pre-existing unused `third =` in the same test file (ruff F841).
+
+**PR #4319 review round 3 (2026-12-28), Nit 1:** a cancelled re-probe (the
+settings modal's exclusive worker cancels one when it restarts) counted as a
+miss, so three cancellations could drop a window the server never denied. A
+cancelled probe now leaves the miss count unchanged (it still takes the short
+failure TTL). Test: `test_a_cancelled_re_probe_is_not_a_miss` (three
+cancellations keep the window; three real misses still drop it).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

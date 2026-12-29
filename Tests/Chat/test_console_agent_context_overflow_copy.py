@@ -12,6 +12,7 @@ ceiling), and the first reply's long text makes the second request outgrow it.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -39,7 +40,19 @@ _FIND_TOOLS = (
 
 
 @pytest.mark.parametrize("verified", [False, True], ids=["assumed", "verified"])
-def test_a_run_that_outgrows_its_window_names_it_and_the_fix(tmp_path, verified):
+def test_a_run_that_outgrows_its_window_names_it_and_the_fix(
+    tmp_path, verified, monkeypatch
+):
+    from tldw_chatbook.Agents import agent_service
+
+    recorded = []
+    monkeypatch.setattr(
+        agent_service,
+        "persist_failure",
+        lambda component, event, error, *, level=logging.ERROR: recorded.append(
+            (event, type(error).__name__, level)
+        ),
+    )
     gateway = _ChunkGateway([["word " * 3000 + _FIND_TOOLS], ["never sent"]])
     bridge, _db, store, session, assistant_id = _bridge_with_gateway(
         tmp_path, gateway
@@ -59,6 +72,11 @@ def test_a_run_that_outgrows_its_window_names_it_and_the_fix(tmp_path, verified)
 
     # Refused before the second request went out, for the context budget.
     assert gateway.calls == 1
+    # PR #4319 review round 3: the refusal is the product's, on purpose, so
+    # its failure record is a warning, not an error.
+    assert recorded == [
+        ("agent_run_failed", "ContextBudgetExceeded", logging.WARNING)
+    ]
     assert outcome.status == "error"
     # PR #4319 review (Minor 5): the outcome kept the live exception, whose
     # traceback pinned the request payload's frames; it keeps the facts.

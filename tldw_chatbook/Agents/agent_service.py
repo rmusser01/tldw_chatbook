@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import functools
 import json
+import logging
 import math
 import re
 import threading
@@ -7108,7 +7109,9 @@ class AgentService:
                     termination_reason=error.termination_reason,
                 )
             except (_ProjectInstructionPayloadError, ContextBudgetExceeded) as error:
-                persist_failure("agents", "agent_run_failed", error)
+                refused = isinstance(error, ContextBudgetExceeded)  # on purpose
+                level = logging.WARNING if refused else logging.ERROR
+                persist_failure("agents", "agent_run_failed", error, level=level)
                 budget_tokens_known = False
                 outcome = RunOutcome(
                     status=RUN_ERROR,

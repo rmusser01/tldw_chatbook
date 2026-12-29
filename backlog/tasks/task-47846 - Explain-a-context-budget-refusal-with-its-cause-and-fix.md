@@ -78,6 +78,13 @@ available, window_tokens), which `_word_context_overflow` reads. Type hints on
 `agent_service.py` pin is set to its measure (7,805; the 7,806 row was not
 exact). Test: the run's outcome carries the record, not an exception
 (`test_console_agent_context_overflow_copy.py`).
+**Rebase onto dev 51c7766b23 (2026-12-28):** dev added a failure record
+(`persist_failure`) for the project-instruction error that shares this
+`except`; the context-budget refusal keeps it too, as it had through the
+generic `except Exception` before. Review round 3, Nit 2: the refusal is the
+product's on purpose, so it is recorded at WARNING (`persist_failure`'s own
+rule); the project-instruction error stays at ERROR. The same test asserts
+the one record and its level. `agent_service.py` pin 7,805 -> 7,808.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

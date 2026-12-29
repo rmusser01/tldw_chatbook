@@ -1872,7 +1872,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-26, PR #4319 review fixes (owner rule 2026-10-04): +6, exact. The
     # outcome keeps the overflow's facts, not the exception, and the refusal
     # helper is typed: 7,799 -> 7,805.
-    "tldw_chatbook/Agents/agent_service.py": 7805,
+    # 2026-12-28, PR #4319 review round 3 (same rule): +3, exact. A context-budget
+    # refusal's failure record is a warning (and the logging import): 7,808.
+    "tldw_chatbook/Agents/agent_service.py": 7808,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at

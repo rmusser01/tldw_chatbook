@@ -1147,6 +1147,57 @@ async def test_a_kept_window_drops_after_three_unconfirmed_probes_in_a_row(
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_re_probe_is_not_a_miss(monkeypatch):
+    """PR #4319 review round 3: a cancelled probe got no answer, so it must
+    not count toward the three misses that drop a kept window. The settings
+    modal's exclusive worker cancels a re-probe whenever it restarts; three
+    such cancellations dropped the window although the server never said
+    anything. Real misses still drop it."""
+    from tldw_chatbook.Chat import console_context_window
+
+    ttl = console_context_window.METADATA_SUCCESS_TTL
+    clock = [1000.0]
+    monkeypatch.setattr(console_context_window, "monotonic", lambda: clock[0])
+    served = [8192]  # a window, None for a 503, or "hang" to block until cancelled
+    entered = asyncio.Event()
+
+    async def handler(request):
+        entered.set()
+        if served[0] == "hang":
+            await asyncio.Event().wait()
+        if served[0] is None:
+            return httpx.Response(503)
+        return httpx.Response(
+            200, json={"default_generation_settings": {"n_ctx": served[0]}}
+        )
+
+    target = ContextWindowTarget(
+        "llama_cpp", "llama_cpp", "http://localhost:9000", "qwen"
+    )
+    cache = ContextWindowCache()
+    kept = (8192, "server metadata", True)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert _window_facts(await cache.resolve(target, client)) == kept
+        served[0] = "hang"
+        for _ in range(3):
+            clock[0] += ttl + 1
+            entered.clear()
+            task = asyncio.ensure_future(cache.resolve(target, client))
+            await asyncio.wait_for(entered.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert _window_facts(cache.cached(target)) == kept
+
+        served[0] = None
+        for _ in range(2):
+            clock[0] += ttl + 1
+            assert _window_facts(await cache.resolve(target, client)) == kept
+        clock[0] += ttl + 1
+        assert _window_facts(await cache.resolve(target, client))[2] is False
+
+
+@pytest.mark.asyncio
 async def test_a_settings_write_on_a_worker_loop_warms_on_the_app_loop():
     """TASK-47843 review: a settings write made inside a worker thread's own
     ``asyncio.run`` loop warmed on that short-lived loop; the loop closed,
