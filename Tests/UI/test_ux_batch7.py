@@ -106,7 +106,7 @@ def test_saved_filter_roundtrip() -> None:
 
     class LogsApp(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:
-            yield LogsWindow(SimpleNamespace(_log_records=deque()))
+            yield LogsWindow()
 
     def _batched_save(section_values):
         # task-21124: save_filter_state persists via ONE batched

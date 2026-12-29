@@ -12,6 +12,7 @@ from tldw_chatbook.Logging_Config import LogsBufferHandler
 from tldw_chatbook.Utils.logs_service import (
     DEFAULT_LEVEL_CHIP,
     LogRecord,
+    LogsSessionBuffer,
     LogsViewService,
     display_message,
     error_row_indices,
@@ -251,17 +252,80 @@ def test_saved_filter_restore_noop_and_inflight_dirty_semantics() -> None:
     assert store["last_level_chip"] == "warning"
 
 
-def test_bind_source_uses_logs_buffer_handler_and_preserves_filter_on_reseed() -> None:
-    """ADR-250 / ADR-385 Step 1: bind_source wires handler methods; reseed keeps filter state."""
-    holder = SimpleNamespace(_log_buffer=deque(), _log_records=deque())
-    handler = LogsBufferHandler(holder)
-    service = LogsViewService()
-    assert service.source_record_count() is None
+    # Restoring an empty last_filter clears stale in-memory filter_text.
+    store["last_filter"] = ""
+    restored_empty = service.restore_saved_filter()
+    assert service.filter_text == ""
+    assert restored_empty == {"last_filter": "", "last_level_chip": "warning"}
+    assert service.persisted_filter_state == restored_empty
 
-    service.bind_source(
-        read_buffer_snapshot=handler.snapshot_records,
-        read_all_lines=handler.snapshot_all_lines,
+
+def test_live_append_updates_last_rendered_visible_total_and_error_jumps() -> None:
+    """Live append_record keeps last_rendered, visible_total, and n/N jumps accurate."""
+    service = LogsViewService(max_records=5, max_rendered_lines=10)
+    service.set_level_chip("info")
+
+    # Empty start updates rendered_count/visible_total/last_rendered immediately.
+    first = service.append_record("INFO", "app", "boot 1")
+    assert first.was_empty is True
+    assert first.matched_filter is True
+    assert service.rendered_count == 1
+    assert service.visible_total == 1
+    assert len(service.last_rendered) == 1
+    assert "Showing 1 of 1 lines" in service.status_line()
+
+    # Live ERROR is immediately reachable by error_row_indices / jump_to_error.
+    service.append_record("ERROR", "app", "boom live")
+    assert service.error_row_indices() == [1]
+    assert service.jump_to_error(0, 1) == 1
+
+    # Evicting at maxlen keeps visible_total <= total and rendered_count <= max_records.
+    for idx in range(6):
+        service.append_record("INFO", "app", f"extra {idx}")
+    assert len(service.records) == 5
+    assert service.visible_total == 5
+    assert service.rendered_count == 5
+    assert len(service.last_rendered) == 5
+    assert "Showing 5 of 5 lines" in service.status_line()
+
+
+def test_seed_from_source_reset_false_replaces_records_without_duplicating() -> None:
+    """seed_from_source(reset=False) never duplicates records and preserves pause state."""
+    raw = (("INFO", "app", "line 1"), ("ERROR", "app", "line 2"))
+    service = LogsViewService(
+        read_buffer_snapshot=lambda: (2, raw),
+        read_all_lines=lambda: ("line 1", "line 2"),
     )
+    service.set_level_chip("all")
+    service.seed_from_source(reset=True)
+    service.set_paused(True)
+    service.append_record("INFO", "app", "pending")
+    assert service.pending_while_paused == 1
+
+    _backlog, snap = service.seed_from_source(reset=False)
+    assert len(service.records) == 2
+    assert snap.total_buffered == 2
+    assert service.paused is True
+    assert service.pending_while_paused == 1
+
+
+def test_session_buffer_handler_wiring_holds_no_app_and_preserves_filter_on_reseed() -> None:
+    """ADR-250 / ADR-385 Step 1: LogsSessionBuffer decouples LogsViewService from app."""
+    buf = LogsSessionBuffer()
+    holder = SimpleNamespace(
+        _logs_session_buffer=buf,
+        _log_buffer=buf.lines,
+        _log_records=buf.records,
+        _log_records_lock=buf.lock,
+        _log_records_seq=0,
+    )
+    handler = LogsBufferHandler(holder)
+    service = LogsViewService(
+        read_buffer_snapshot=buf.snapshot_records,
+        read_all_lines=buf.snapshot_all_lines,
+    )
+    assert service.source_record_count() == 0
+
     record = logging.LogRecord(
         name="tldw.demo",
         level=logging.ERROR,
@@ -291,3 +355,7 @@ def test_bind_source_uses_logs_buffer_handler_and_preserves_filter_on_reseed() -
     assert "app_instance" not in vars(service)
     for value in vars(service).values():
         assert value is not holder
+        owner = getattr(value, "__self__", None)
+        assert owner is not holder
+        if owner is not None and hasattr(owner, "__dict__"):
+            assert holder not in vars(owner).values()

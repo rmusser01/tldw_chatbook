@@ -1020,6 +1020,49 @@ def test_no_narrowly_built_service_holds_or_returns_the_app(request) -> None:
     assert search._rag_cache_setter == app._cache_rag_service
     # The provider reads the app's lazily built store, the one the app hands out.
     assert provider._credential_store_factory() is app.server_credential_store
+    # LogsViewService is wired at construction time (no splash hook required) and
+    # reaches app's session buffer without holding app directly or transitively.
+    assert logs._read_buffer_snapshot is not None
+    assert logs._read_all_lines is not None
+    app._logs_session_buffer.append("INFO", "test.probe", "bundle-wired-entry")
+    assert logs.source_record_count() == 1
+    assert "bundle-wired-entry" in logs.build_copy_all().text
+
+    def _deep_holds_app(obj: object, seen: set[int]) -> bool:
+        oid = id(obj)
+        if oid in seen:
+            return False
+        seen.add(oid)
+        if obj is app:
+            return True
+        if isinstance(obj, partial):
+            return any(
+                _deep_holds_app(part, seen)
+                for part in (obj.func, *obj.args, *obj.keywords.values())
+            )
+        bound_self = getattr(obj, "__self__", None)
+        if bound_self is not None and _deep_holds_app(bound_self, seen):
+            return True
+        closure = getattr(obj, "__closure__", None) or ()
+        for cell in closure:
+            try:
+                if _deep_holds_app(cell.cell_contents, seen):
+                    return True
+            except ValueError:
+                pass
+        try:
+            d = vars(obj)
+        except TypeError:
+            d = None
+        if d:
+            for val in d.values():
+                if _deep_holds_app(val, seen):
+                    return True
+        return False
+
+    assert not _deep_holds_app(logs, set()), (
+        "LogsViewService must not hold app directly or transitively"
+    )
 
 
 @private_profile_test

@@ -25,6 +25,7 @@ from tldw_chatbook.UI.Logs_Window import (
     LogRecord,
     _passes_filter,
 )
+from tldw_chatbook.Utils.logs_service import LogsSessionBuffer, LogsViewService
 
 
 def _records():
@@ -46,14 +47,20 @@ def _records():
     )
 
 
-def _fake_app_instance():
-    return SimpleNamespace(_log_records=_records())
+def _service_from_records(records: deque) -> LogsViewService:
+    buf = LogsSessionBuffer(records=records, sequence=len(records))
+    return LogsViewService(
+        read_buffer_snapshot=buf.snapshot_records,
+        read_all_lines=buf.snapshot_all_lines,
+    )
 
 
 class _LogsHarness(ConsolidatedCSSApp):
     def __init__(self):
         super().__init__()
-        self.logs_window = LogsWindow(_fake_app_instance(), id="logs-window")
+        self.logs_window = LogsWindow(
+            logs_service=_service_from_records(_records()), id="logs-window"
+        )
         self._copied = ""
 
     def compose(self) -> ComposeResult:
@@ -152,7 +159,7 @@ async def test_empty_state_shows_guidance() -> None:
 
     class EmptyHarness(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:
-            yield LogsWindow(SimpleNamespace(_log_records=deque(maxlen=10000)))
+            yield LogsWindow(logs_service=LogsViewService())
 
     app = EmptyHarness()
     async with app.run_test(size=(120, 36)) as pilot:
@@ -195,7 +202,7 @@ class _ManyRecordsHarness(ConsolidatedCSSApp):
     def __init__(self, count: int) -> None:
         super().__init__()
         self.logs_window = LogsWindow(
-            SimpleNamespace(_log_records=_many_matching_records(count)),
+            logs_service=_service_from_records(_many_matching_records(count)),
             id="logs-window",
         )
 
@@ -327,3 +334,96 @@ async def test_remounting_two_windows_over_shared_bundle_service_preserves_filte
         lines = second.query_one("#app-log-display", RichLog).lines
         assert len(lines) == 1
         assert "voice failed" in lines[0].text
+
+
+@pytest.mark.asyncio
+async def test_pause_when_empty_does_not_render_arriving_record() -> None:
+    """Pausing an empty Logs view must hold incoming records until Resume."""
+
+    class EmptyHarness(ConsolidatedCSSApp):
+        def compose(self) -> ComposeResult:
+            yield LogsWindow(logs_service=LogsViewService(), id="logs-window")
+
+    app = EmptyHarness()
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        window = app.query_one("#logs-window", LogsWindow)
+        window.load_from_app()
+        window._set_paused(True)
+        window.append_record("ERROR", "app.late", "2026-08-03 09:05:00 - app.late - ERROR - paused boom")
+        await pilot.pause()
+
+        assert len(app.query_one("#app-log-display", RichLog).lines) == 0
+        status = str(app.query_one("#logs-status-line").render())
+        assert "Showing 0 of 1 lines" in status
+        assert "paused, 1 new" in status
+
+        window._set_paused(False)
+        await pilot.pause()
+        lines = app.query_one("#app-log-display", RichLog).lines
+        assert len(lines) == 1
+        assert "paused boom" in lines[0].text
+
+
+@pytest.mark.asyncio
+async def test_overlapping_unmount_does_not_clobber_newer_window_filter_state() -> None:
+    """If window 2 mounts while window 1 is tearing down, window 1 must not clobber window 2."""
+    import asyncio
+
+    writes: list[dict] = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def slow_save(updates: dict) -> None:
+        writes.append(dict(updates["logs"]))
+        if len(writes) == 1:
+            loop.call_soon_threadsafe(started.set)
+            fut = asyncio.run_coroutine_threadsafe(release.wait(), loop)
+            fut.result(timeout=5)
+
+    shared_service = LogsViewService(
+        read_setting=lambda _s, _k, default=None: default,
+        save_settings=slow_save,
+    )
+    bundle_app = SimpleNamespace(
+        services=SimpleNamespace(
+            platform=SimpleNamespace(logs_service=shared_service)
+        )
+    )
+
+    class _OverlapHarness(ConsolidatedCSSApp):
+        def compose(self) -> ComposeResult:
+            yield LogsWindow(bundle_app, id="logs-win-1")
+
+    app = _OverlapHarness()
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        first = app.query_one("#logs-win-1", LogsWindow)
+        first.load_from_app()
+        first._service.set_level_chip("error")
+        first._service.mark_filter_dirty()
+        first._flush_filter_state_after_debounce()
+        await asyncio.wait_for(started.wait(), timeout=3)
+
+        # Start unmounting first while its persist worker is still blocked.
+        async def _remove_first() -> None:
+            await first.remove()
+
+        unmount_task = asyncio.create_task(_remove_first())
+        await asyncio.sleep(0.02)
+
+        # Mount window 2 and edit filter while window 1 is suspended in on_unmount.
+        second = LogsWindow(bundle_app, id="logs-win-2")
+        await app.mount(second)
+        second.load_from_app()
+        second._service.set_level_chip("warning")
+        second._service.set_filter_text("newer")
+        second._service.mark_filter_dirty()
+
+        release.set()
+        await unmount_task
+
+        assert shared_service.level_chip == "warning"
+        assert shared_service.filter_text == "newer"
+        assert shared_service.filter_state_dirty is True

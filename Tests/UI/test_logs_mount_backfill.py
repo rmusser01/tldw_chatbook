@@ -10,6 +10,7 @@ from tldw_chatbook.UI.Logs_Window import (
     _MOUNT_SEED_RECORDS,
     LogsWindow,
 )
+from tldw_chatbook.Utils.logs_service import LogsSessionBuffer, LogsViewService
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -19,17 +20,21 @@ TOTAL = _MOUNT_SEED_RECORDS + _BACKFILL_CHUNK_RECORDS + 17
 class _Harness(App):
     def __init__(self) -> None:
         super().__init__()
-        import threading
         from collections import deque
 
-        self._log_records = deque(
-            ("INFO", "app", f"line {index}") for index in range(TOTAL)
+        buf = LogsSessionBuffer(
+            records=deque(
+                ("INFO", "app", f"line {index}") for index in range(TOTAL)
+            ),
+            sequence=TOTAL,
         )
-        self._log_records_seq = TOTAL
-        self._log_records_lock = threading.Lock()
+        self._logs_service = LogsViewService(
+            read_buffer_snapshot=buf.snapshot_records,
+            read_all_lines=buf.snapshot_all_lines,
+        )
 
     def compose(self) -> ComposeResult:
-        yield LogsWindow(self)
+        yield LogsWindow(self, logs_service=self._logs_service)
 
 
 async def _mounted_window():

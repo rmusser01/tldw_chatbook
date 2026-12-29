@@ -14,7 +14,8 @@ from Tests.Chat.test_console_durable_commit_diagnostics import (
 )
 from Tests.test_logs_share_path_privacy import _Collector
 from tldw_chatbook.Logging_Config import PrivateRotatingFileHandler
-from tldw_chatbook.UI.Logs_Window import LogRecord, LogsWindow
+from tldw_chatbook.UI.Logs_Window import LogsWindow
+from tldw_chatbook.Utils.logs_service import LogsViewService
 from tldw_chatbook.Utils.persistent_diagnostics import PersistentDiagnosticFilter
 from tldw_chatbook.Utils.ui_responsiveness import UIResponsivenessMonitor
 
@@ -34,14 +35,18 @@ def sinks(tmp_path):
     with _Collector() as app:
         root.addHandler(handler)
         copied = []
+        service = LogsViewService(
+            read_buffer_snapshot=app._persistent_log_handler.snapshot_records,
+            read_all_lines=app._persistent_log_handler.snapshot_all_lines,
+        )
+        service.set_level_chip("all")
         window = SimpleNamespace(
             app_instance=app,
             app=SimpleNamespace(
                 copy_to_clipboard=copied.append, notify=lambda *a, **k: None
             ),
-            _visible_records=lambda: [
-                LogRecord(*record) for record in app._log_records
-            ],
+            _service=service,
+            _current_filter_text=lambda: service.filter_text,
         )
         try:
             yield SimpleNamespace(path=path, window=window, copied=copied)
@@ -51,6 +56,7 @@ def sinks(tmp_path):
 
 
 def assert_export(sinks, *tokens):
+    sinks.window._service.seed_from_source(reset=True)
     LogsWindow._on_copy_all(sinks.window)
     LogsWindow._on_copy_visible(sinks.window)
     for text in (sinks.path.read_text(), *sinks.copied[-2:]):

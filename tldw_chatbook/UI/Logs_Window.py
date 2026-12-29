@@ -14,7 +14,7 @@
 # Imports
 import asyncio
 from collections import deque
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 #
 # 3rd-Party Imports
@@ -70,59 +70,11 @@ def _styled_line(record: LogRecord) -> Text:
     return Text(_display_message(record))
 
 
-def _unbundled_buffer_readers(source: Any):
-    """Fallback readers for lightweight UI test doubles without ``app.services``."""
-
-    def _read_buffer_snapshot() -> tuple[int, tuple[tuple[str, str, str], ...]]:
-        try:
-            lock = source._log_records_lock
-        except AttributeError:
-            lock = None
-        if lock is not None:
-            with lock:
-                try:
-                    raw = tuple(source._log_records or ())
-                except AttributeError:
-                    raw = ()
-                try:
-                    seq = int(source._log_records_seq)
-                except (AttributeError, TypeError, ValueError):
-                    seq = 0
-                return seq, raw
-        try:
-            raw = tuple(source._log_records or ())
-        except AttributeError:
-            raw = ()
-        try:
-            seq = int(source._log_records_seq)
-        except (AttributeError, TypeError, ValueError):
-            seq = 0
-        return seq, raw
-
-    def _read_all_lines() -> tuple[str, ...]:
-        try:
-            lock = source._log_records_lock
-        except AttributeError:
-            lock = None
-        if lock is not None:
-            with lock:
-                try:
-                    return tuple(source._log_buffer or ())
-                except AttributeError:
-                    return ()
-        try:
-            return tuple(source._log_buffer or ())
-        except AttributeError:
-            return ()
-
-    return _read_buffer_snapshot, _read_all_lines
-
-
 def _resolve_logs_service(
     app_instance: "TldwCli | None",
     logs_service: LogsViewService | None,
 ) -> LogsViewService:
-    """Prefer an explicit service, then ``app.services.platform.logs_service``, else local readers."""
+    """Prefer an explicit service, then ``app.services.platform.logs_service``, else empty."""
     if logs_service is not None:
         return logs_service
     if app_instance is not None:
@@ -132,11 +84,6 @@ def _resolve_logs_service(
             service = None
         if isinstance(service, LogsViewService):
             return service
-        read_snapshot, read_all = _unbundled_buffer_readers(app_instance)
-        return LogsViewService(
-            read_buffer_snapshot=read_snapshot,
-            read_all_lines=read_all,
-        )
     return LogsViewService()
 
 
@@ -198,6 +145,7 @@ class LogsWindow(Container):
             app_instance, logs_service
         )
         self._loaded_from_app = False
+        self._attach_gen: int | None = None
         self._filter_debounce_timer: Timer | None = None
         self._filter_save_timer: Timer | None = None
         self._filter_persist_worker = None
@@ -313,6 +261,7 @@ class LogsWindow(Container):
         if self._loaded_from_app:
             return
         self._loaded_from_app = True
+        self._attach_gen = self._service.begin_attachment()
         if self._service.persisted_filter_state is None:
             self._service.restore_saved_filter()
         if self._service.filter_text:
@@ -400,30 +349,44 @@ class LogsWindow(Container):
         if self._filter_save_timer is not None:
             self._filter_save_timer.stop()
             self._filter_save_timer = None
+        is_current = (
+            self._attach_gen is None
+            or self._service.attach_generation == self._attach_gen
+        )
+        snapshot = self._filter_state_snapshot() if is_current else None
         worker = self._filter_persist_worker
         if worker is not None and not worker.is_finished:
             try:
                 await worker.wait()
             except Exception:  # noqa: BLE001 - flush must never break teardown
                 pass
-        snapshot = self._filter_state_snapshot()
+        still_current = (
+            self._attach_gen is None
+            or self._service.attach_generation == self._attach_gen
+        )
+        if not still_current or snapshot is None:
+            return
         if snapshot != self._service.persisted_filter_state:
             await asyncio.to_thread(self._write_filter_state, snapshot)
-        self._service.filter_state_dirty = False
+        if (
+            self._attach_gen is None
+            or self._service.attach_generation == self._attach_gen
+        ):
+            self._service.filter_state_dirty = False
 
     def append_record(self, level: str, name: str, message: str) -> None:
         """Receive one live log record from the app's logging handler."""
         outcome = self._service.append_record(
             level, name, message, filter_text=self._current_filter_text()
         )
-        if outcome.was_empty:
-            self._render_view()
-            return
         if outcome.is_error_level:
             self._update_header_chip()
         if outcome.paused:
             self._update_status_line()
             self._update_filter_chips()
+            return
+        if outcome.was_empty:
+            self._render_view()
             return
         if outcome.matched_filter:
             self.query_one("#app-log-display", RichLog).write(
