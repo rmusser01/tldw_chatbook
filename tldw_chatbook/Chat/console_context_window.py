@@ -311,7 +311,8 @@ class ContextWindowCache:
                 # count (PR #4319 review round 2), and a cancelled one counts
                 # none (review round 3).
                 if value is None and (previous := self._cache.get(key)):
-                    record = (now + ttl, previous[1], previous[2] + (0 if cancelled else 1))
+                    misses = previous[2] + (0 if cancelled else 1)
+                    record = (now + ttl, previous[1], misses)
                 self._cache[key] = record
                 self._cache.move_to_end(key)
                 while len(self._cache) > self.max_entries:
