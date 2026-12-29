@@ -118,6 +118,7 @@ from tldw_chatbook.Widgets.Console.console_assistant_turn import (
     TranscriptCompositionMixin,
     raw_cli_status_copy,
 )
+from tldw_chatbook.Widgets.Console.console_bounded_section import OwnScreenRefresh
 from tldw_chatbook.Widgets.Console.console_canvas_card import (
     ConsoleCanvasCard,
     ConsoleCanvasCardPresentation,
@@ -2759,7 +2760,7 @@ def console_transcripts_on_screen(
     return transcripts
 
 
-class ConsoleTranscript(VerticalScroll):
+class ConsoleTranscript(OwnScreenRefresh, VerticalScroll):
     """Focusable native Console transcript with compact rule-separated messages."""
 
     can_focus = True

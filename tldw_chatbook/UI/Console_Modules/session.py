@@ -3095,13 +3095,13 @@ class ConsoleSessionController:
         self.schedule_manual_read_acknowledgement()
 
     def schedule_manual_read_acknowledgement(self) -> None:
-        """Schedule at most one pending reminder acknowledgement after painting."""
+        """Schedule at most one pending acknowledgement, on the Console itself (TASK-54573)."""
         if self._pending_manual_read_visit is None or self._manual_read_scheduled:
             return
         self._manual_read_scheduled = True
-        self._screen.call_after_refresh(self._finish_manual_read_after_paint)
+        self._screen.call_later(self._finish_manual_read)
 
-    def _finish_manual_read_after_paint(self) -> None:
+    def _finish_manual_read(self) -> None:
         self._manual_read_scheduled = False
         visit = self._pending_manual_read_visit
         if visit is not None:

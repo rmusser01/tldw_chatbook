@@ -8582,8 +8582,8 @@ class ChatScreen(BaseAppScreen):
     def _request_console_agent_fleet_sync(self) -> None:
         """Coalesce Agent-fleet-section syncs into one trailing run (task-5).
 
-        Follows ``_request_console_control_bar_sync``, but still with a
-        scheduled-flag + ``call_after_refresh`` trailing run, not a timer.
+        Follows ``_request_console_control_bar_sync`` -- here a
+        scheduled-flag + ``call_later`` trailing run, not a timer.
         That precedent's own docstring records the measurement that
         motivated the shape (one screen push ran a ~47ms sync 14 times --
         0.65s of a ~1.2s push, every caller individually justified, nothing
@@ -8602,7 +8602,7 @@ class ChatScreen(BaseAppScreen):
         if self._console_agent_fleet_sync_scheduled:
             return
         self._console_agent_fleet_sync_scheduled = True
-        self.call_after_refresh(self._run_coalesced_console_agent_fleet_sync)
+        self.call_later(self._run_coalesced_console_agent_fleet_sync)  # TASK-54573: not on the screen on top.
 
     def _run_coalesced_console_agent_fleet_sync(self) -> None:
         """Execute one coalesced Agent-fleet-section sync (task-5).

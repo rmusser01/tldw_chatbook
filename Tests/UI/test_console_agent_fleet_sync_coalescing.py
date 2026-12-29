@@ -4,7 +4,7 @@ Mirrors `test_console_control_bar_coalescing.py` (task-3010) exactly -- same
 spy-on-the-real-method shape, same "settle, then fire N requests, expect
 exactly 1 execution" structure -- applied to `_sync_console_agent_section`
 via its own coalescer, `_request_console_agent_fleet_sync`
-(`_run_coalesced_console_agent_fleet_sync` is the `call_after_refresh`
+(`_run_coalesced_console_agent_fleet_sync` is the `call_later`
 trailing-run target, matching `_run_coalesced_control_bar_sync`'s shape).
 """
 
@@ -14,7 +14,7 @@ import pytest
 
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 @pytest.fixture()
@@ -60,7 +60,7 @@ async def test_a_burst_of_fleet_sync_requests_produces_exactly_one_run(sync_spy)
 
 
 async def test_requests_landing_before_the_trailing_run_still_all_fold_in(sync_spy):
-    """Requests made across several `call_after_refresh` cycles, as long as
+    """Requests made across several trailing-run cycles, as long as
     each new request lands before the PREVIOUS one's trailing run has
     fired, keep folding into a single pending run -- not one per
     `pilot.pause()`."""

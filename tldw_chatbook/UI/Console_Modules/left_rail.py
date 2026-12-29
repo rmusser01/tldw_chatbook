@@ -84,7 +84,7 @@ from ...Widgets.Console import (
     WorkspaceTreeExpansionChanged,
     WorkspaceTreeFocusRecoveryRequested,
 )
-from ...Widgets.Console.console_bounded_section import set_height_class
+from ...Widgets.Console.console_bounded_section import OwnScreenRefresh, set_height_class
 from ...Widgets.Console.console_agent_steering_bar import (
     STEERING_BAR_ID,
     ConsoleAgentSteeringBar,
@@ -292,7 +292,7 @@ def _reaction_caption(manual_label: str | None) -> str:
     return "Reaction: " + (f"{manual_label} (manual)" if manual_label else "Automatic")
 
 
-class ConsoleLeftRail(Vertical):
+class ConsoleLeftRail(OwnScreenRefresh, Vertical):
     """The Console shell's left rail and its persistent context sections.
 
     All display data is supplied at construction, computed by the screen

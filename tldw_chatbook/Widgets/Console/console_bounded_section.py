@@ -15,6 +15,7 @@ from textual.widgets import Static
 
 if TYPE_CHECKING:
     from textual.app import App
+    from textual.messages import InvokeLater
     from textual.screen import Screen
     from textual.signal import Signal
 
@@ -63,6 +64,22 @@ def set_height_class(node: Widget, name: str) -> None:
         node.app.stylesheet.update_nodes([node], animate=True)
 
 
+class OwnScreenRefresh:
+    """Keep a widget's ``call_after_refresh`` work on the widget's own screen.
+
+    Textual queues that work on the screen on top. Asked for under another
+    screen, it is lost when that screen closes before its next idle, and a
+    "scheduled" flag only the lost callback clears then stops every later
+    request (TASK-54573). List this before the Textual base class.
+    """
+
+    def _on_invoke_later(self, message: InvokeLater) -> None:
+        """Queue the callback as Textual does, on this widget's screen."""
+        message.prevent_default()  # Textual's own handler would queue it again.
+        if self.is_attached:
+            self.screen._invoke_later(message.callback, message._sender or self)
+
+
 class BoundedSectionViewport(VerticalScroll):
     """Native Textual viewport with a scroll-position observation seam."""
 
@@ -88,7 +105,7 @@ class BoundedSectionViewport(VerticalScroll):
             self._on_scroll_changed()
 
 
-class ConsoleBoundedSection(Vertical):
+class ConsoleBoundedSection(OwnScreenRefresh, Vertical):
     """Lay out owner-supplied content within a bounded local viewport.
 
     The widget owns only transient presentation state. Owners retain domain data,
