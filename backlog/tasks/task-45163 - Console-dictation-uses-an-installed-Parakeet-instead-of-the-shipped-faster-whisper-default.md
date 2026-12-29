@@ -23,15 +23,20 @@ A user (2026-12-04) could not dictate in the Console: it reported a model downlo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 With the Parakeet ONNX runtime installed, a Parakeet v2 source available for the configured precision (an active managed install, a saved Lab > Models source, or the legacy model folder), and transcription.default_provider unset or still faster-whisper, Console dictation resolves parakeet-onnx and downloads no Whisper model
+- [x] #1 With the Parakeet ONNX runtime installed, a loadable Parakeet source that reads transcription.default_language available for the configured precision (an active managed install, a saved Lab > Models source, the legacy model folder, or the bundle an older version installed), and transcription.default_provider unset or still faster-whisper, Console dictation resolves parakeet-onnx and downloads no Whisper model
 - [x] #2 Any other installed transcription.default_provider still wins over an installed Parakeet
 - [x] #3 dictation.provider naming an installed local provider overrides both; auto, blank, a cloud provider, or a provider that is not installed is ignored
-- [x] #4 An explicit dictation.model that is not a Parakeet model keeps faster-whisper, so a Whisper model name is never handed to Parakeet
+- [x] #4 An explicit dictation.model that is not a Parakeet model keeps faster-whisper unless dictation.provider names another engine; a model name is never handed to an engine it does not belong to
 - [x] #5 Choosing Parakeet this way is not reported as a provider substitution: no fallback status in speech_stack_available and no provider-overridden notice
 - [x] #6 Without the runtime or without a Parakeet source, resolution is unchanged (faster-whisper base), and deciding costs no import of the Parakeet stack when the runtime is absent
 - [x] #7 The warm-up failure and stall copy no longer point at a Settings panel that has no transcription controls
 - [x] #8 The Console voice User Guide page and Docs/Features/TRANSCRIPTION.md describe how dictation picks its engine and how to override it
 - [x] #9 Choosing the provider never blocks the UI loop: the startup speech-stack diagnostic runs on a thread worker, allowlisted in the boot worker census
+- [x] #10 Parakeet is preferred only for a language an installed model reads: v2 or v3 for English, v3 for its validated languages, never for auto or any other language
+- [x] #11 A Parakeet source that could not load (missing or wrong-size files, no managed VAD) is not preferred, so dictation stays on faster-whisper
+- [x] #12 Meetings and the process-based hands-free pipeline, which cannot run Parakeet ONNX from an installed source, keep resolving the configured engine
+- [x] #13 The Speech Recognition view offers Parakeet ONNX, opens with any saved dictation.provider without changing it, and saves the engine the user picks
+- [x] #14 Choosing an installed engine or Parakeet in the setup wizard decides what Console dictation uses, whatever dictation.provider held before
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,6 +63,23 @@ Console dictation now uses an installed Parakeet instead of downloading Whisper 
 - Diagnostic inventory: four new log statements, reviewed. The non-string `dictation.provider` warning logs only the value's type; the other three log a provider id, a constant message, or an exception, matching existing statements in the same file. Pin regenerated.
 - Docs: `Docs/User_Guide/console/voice-and-hands-free.md` (new "Which speech-to-text engine dictation uses" section, install row, troubleshooting pointer) and `Docs/Features/TRANSCRIPTION.md`.
 - Tests: `Tests/STT/test_parakeet_source_available.py` and `Tests/Chat/test_console_voice_parakeet_preference.py` (new). Two copy assertions were updated in `Tests/Chat/test_console_voice_input.py` and `Tests/UI/test_console_dictation_firstrun.py`.
+
+Review fixes, 2026-12-28 (12 findings on PR 4005; AC 1 and 4 widened, 10-14 added). Where these differ from the bullets above, these are current:
+- Language: `_parakeet_models_for()` follows `stt_batch_routing`'s rule. English loads v2, or v3 when only v3 is installed; v3's validated languages load v3; `auto` and the rest stay on faster-whisper. A named `parakeet-onnx` also loads the installed model for the language.
+- `parakeet_source_available()` now needs every declared file at its exact size and the managed VAD, and accepts the older installer's verified bundle (v2 INT8, no VAD needed). It still hashes no model file; the VAD is verified as at load.
+- `resolve_configured()` is the same resolver without `dictation.provider` and the Parakeet preference. Meetings and the voice-process factory use it: a meeting's facade has no shared executor and refused every Parakeet segment, and the voice child gets no Parakeet source and resolves on the UI loop.
+- `model_fits_provider()` (`Utils/local_stt_providers.py`): a `dictation.model` that clearly belongs to another engine is ignored and logged.
+- Speech Recognition view: `parakeet-onnx` crashed it (`InvalidSelectValueError`), and so did a saved cloud engine with local-only on. It now shows Auto for a value it does not list and leaves the saved value alone. The selector had no change handler, so a picked engine was never saved; it is now, and the service is rebuilt for it. Parakeet runs there through the app's `_create_console_dictation_service`.
+- Wizard: "Already available" with faster-whisper writes `dictation.provider`; choosing another engine clears one that would outrank it. `dictation` joined `WIZARD_OWNED_SECTIONS`.
+- The guides, the `[meetings]` template comment and the warm-up copy (now naming Lab > Speech > Speech Recognition) describe the above.
+- Evidence: each fix was undone on its own in the working tree and its tests went red, then restored.
+- Verification, 2026-12-28, Windows, against unchanged dev `51c7766b23`:
+  - Final run of the changed areas (13 files): 770 passed, 6 failed. Four of the six also fail on dev; the other two were timeouts under load and passed five repeats out of five.
+  - 76 dictation, STT, wizard and packaging files: 4,507 passed, 54 failed, 23 errors. `Tests/Architecture`: 1,622 passed, 68 failed. Rerunning what was not already red on dev left five real regressions (module size budget, template byte pin, two app-lookup rows, diagnostic inventory), all fixed; the rest fail on dev too or pass when repeated.
+  - 97 UI and wizard files: 601 ids failed, 468 of them on the profile-sandbox errors (`raw_source_selection_changed`, `raw_resources_not_retired`) before reaching any product code. Those ids were rerun on both trees with the `bootstrap_profile` marker added from outside, and the voice, dictation and meetings files again with empty stand-ins for the missing `sounddevice` and `faster-whisper`. No failure is left that dev does not also show. `Tests/UI/test_first_run_speech_saved_transcription.py` (7 tests) fails on dev here as well, so it says nothing about this change.
+  - ruff and mypy gates pass. Preflight: only "Canvas Mermaid generated assets" fails (needs Python 3.12.11).
+  - Not verified: no live run with a real Parakeet model, microphone or meeting, and no Linux run.
+- Pins: template hash re-pinned for the one `[meetings]` comment, `first_run_speech_step.py` budget 1,724 -> 1,723, inventory +2 statements (one logs a fixed text with the exception, one names the provider id only).
 
 Verification (branch `claude/console-dictation-prefers-parakeet` on dev `c760598803`, Windows, 2026-12-04):
 - New tests: 44 pass. Behavioural negative control: `test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet` goes through the real probe with only config stubbed. It fails on unchanged `resolve()` (`'faster-whisper' == 'parakeet-onnx'`) and passes with the change.

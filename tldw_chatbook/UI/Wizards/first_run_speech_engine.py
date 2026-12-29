@@ -11,8 +11,11 @@ what is detected:
 * "On this computer -- Parakeet (633 MiB download)", the managed install;
 * "Cloud -- OpenAI Whisper (audio is sent to OpenAI)" when an OpenAI key exists.
 
-Only a choice made in this run writes ``[transcription]``, on Next. Pure
-apart from ``detect_engine_facts`` (``find_spec`` probes, no imports).
+Only a choice made in this run writes ``[transcription]`` (and, where Console
+dictation would not follow it, ``[dictation] provider``), on Next. Pure
+apart from ``detect_engine_facts`` (``find_spec`` probes, no imports) and the
+two readers of the wizard's saved config (``wizard_state_sections``,
+``dictation_follows``).
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ ENGINE_CLOUD = "cloud"
 #: The managed Parakeet path's provider id; it is the "On this computer"
 #: choice, never "Already available".
 PARAKEET_ONNX_PROVIDER = "parakeet-onnx"
+FASTER_WHISPER_PROVIDER = "faster-whisper"
 REMOTE_WHISPER_PROVIDER = "remote-whisper"
 OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
 OPENAI_WHISPER_MODEL = "whisper-1"
@@ -136,11 +140,13 @@ def engine_display_name(provider_id: str) -> str:
 
 
 def pick_installed_engine(configured: str, installed: tuple[str, ...]) -> str:
-    """The local engine Console dictation would use today, if one imports.
+    """The local engine the "Already available" row offers, if one imports.
 
-    Mirrors ``Chat.console_voice_input``'s resolver: the configured provider
-    when it is installed, else the first installed one -- excluding the
-    managed Parakeet path, which has its own choice.
+    The configured provider when it is installed, else the first installed
+    one -- excluding the managed Parakeet path, which has its own choice.
+    Not necessarily what Console dictation uses today: it prefers an installed
+    Parakeet to the shipped faster-whisper default (TASK-45163), so choosing
+    this row also writes ``dictation.provider`` (``dictation_provider_commit``).
     """
     candidates = [name for name in installed if name != PARAKEET_ONNX_PROVIDER]
     if configured in candidates:
@@ -426,8 +432,54 @@ def _own_key_blanks(remote: Mapping[str, Any]) -> dict[str, str]:
     return blanks
 
 
+def dictation_provider_commit(
+    target: str, dictation: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """The ``[dictation]`` write that makes ``target`` Console's engine.
+
+    ``dictation.provider`` outranks ``transcription.default_provider``, so one
+    kept from before would undo the choice just made. faster-whisper must also
+    be named outright: as the default provider it is what every new config
+    holds, and an installed Parakeet replaces it (TASK-45163).
+
+    Args:
+        target: The engine chosen in this run.
+        dictation: The saved ``[dictation]`` table.
+
+    Returns:
+        The section mutation, or ``{}`` when dictation already follows.
+    """
+    saved = str(dictation.get("provider") or "").strip()
+    wanted = target if target == FASTER_WHISPER_PROVIDER else "auto"
+    if saved == wanted or (saved in ("", "auto", target) and wanted == "auto"):
+        return {}
+    return {"dictation": {"provider": wanted}}
+
+
+def wizard_state_sections(
+    wizard: Any, section: str = "transcription"
+) -> Mapping[str, Any]:
+    """One config table as it is now (``wizard_config_sections``)."""
+    from tldw_chatbook.UI.Wizards.first_run_setup_state import wizard_config_sections
+
+    if wizard is None:
+        return {}
+    return wizard_config_sections(wizard, section)[section]
+
+
+def dictation_follows(wizard: Any, provider_id: str) -> dict[str, dict[str, Any]]:
+    """The ``[dictation]`` write that makes dictation use ``provider_id``."""
+    return dictation_provider_commit(
+        provider_id, wizard_state_sections(wizard, "dictation")
+    )
+
+
 def build_engine_commit(
-    engine: str, *, facts: EngineFacts, transcription: Mapping[str, Any]
+    engine: str,
+    *,
+    facts: EngineFacts,
+    transcription: Mapping[str, Any],
+    dictation: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The write for the "installed" and "cloud" choices; ``{}`` when unchanged.
 
@@ -435,20 +487,23 @@ def build_engine_commit(
     The engine's own model is written with it, except that a model the user
     already gave that same engine stays (review R4). "cloud" also leaves the
     remote-whisper table no key of its own, so the OpenAI provider's key is
-    the one sent (``_own_key_blanks``).
+    the one sent (``_own_key_blanks``), and leaves ``[dictation]`` alone:
+    dictation never goes to the cloud.
     """
     provider = str(transcription.get("default_provider") or "")
     model = str(transcription.get("default_model") or "")
     if engine == ENGINE_INSTALLED and facts.installed_engine:
         target = facts.installed_engine
         target_model = ENGINE_DEFAULT_MODELS.get(target, model)
+        commit = dictation_provider_commit(target, dictation or {})
         if provider != target:
-            return {
-                "transcription": {"default_provider": target, "default_model": target_model}
+            commit["transcription"] = {
+                "default_provider": target,
+                "default_model": target_model,
             }
-        if _model_fits(target, model) or not target_model:
-            return {}
-        return {"transcription": {"default_model": target_model}}
+        elif not _model_fits(target, model) and target_model:
+            commit["transcription"] = {"default_model": target_model}
+        return commit
     if engine == ENGINE_CLOUD and facts.openai_key:
         remote = transcription.get("remote_whisper")
         remote = remote if isinstance(remote, Mapping) else {}

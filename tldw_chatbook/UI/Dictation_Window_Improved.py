@@ -229,6 +229,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         self._settings_save_timer = None
         self._settings_dirty = False
         self._settings_persist_worker = None
+        # The provider `dictation_service` was built for.
+        self._service_provider: str | None = None
         # Textual posts `Changed` when a Switch or Input is created with a
         # value, and every one of those handlers persists settings -- so
         # merely opening this view wrote a [dictation] section, privacy
@@ -349,8 +351,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                             yield Label("Provider:")
                             yield Select(
                                 options=self._get_provider_options(),
-                                value=self.settings.get("provider")
-                                or "auto",  # Ensure never None
+                                value=self._shown_provider(),
                                 id="provider-select",
                             )
 
@@ -423,6 +424,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             # Only local providers in privacy mode
             return [
                 ("Auto (Local)", "auto"),
+                ("Parakeet ONNX", "parakeet-onnx"),
                 ("Parakeet MLX", "parakeet-mlx"),
                 ("Faster Whisper", "faster-whisper"),
                 ("Lightning Whisper", "lightning-whisper-mlx"),
@@ -431,6 +433,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             # All providers available
             return [
                 ("Auto", "auto"),
+                ("Parakeet ONNX", "parakeet-onnx"),
                 ("Parakeet MLX", "parakeet-mlx"),
                 ("Faster Whisper", "faster-whisper"),
                 ("Lightning Whisper", "lightning-whisper-mlx"),
@@ -438,9 +441,53 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                 ("Google Speech", "google-speech"),
             ]
 
+    def _shown_provider(self) -> str:
+        """The provider the selector can show for the saved setting.
+
+        `dictation.provider` may hold a value this list does not offer: an
+        engine set by hand in config.toml, or a cloud one while local-only is
+        on. `Select` raises on such a value, which took the whole view down
+        (TASK-45163), so the selector shows Auto instead. Display only: the
+        saved setting is left alone until the user picks something.
+        """
+        saved = self.settings.get("provider") or "auto"
+        offered = {value for _label, value in self._get_provider_options()}
+        return saved if saved in offered else "auto"
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        """Save a newly picked provider; Console dictation reads it too."""
+        if event.select.id != "provider-select":
+            return
+        # Blank is `set_options` clearing the list, and the shown value is the
+        # selector being filled in: neither is the user choosing an engine.
+        if event.value is Select.NULL or event.value == self._shown_provider():
+            return
+        self.settings["provider"] = event.value
+        self._persist_settings()
+
+    def _build_dictation_service(self, **kwargs: Any) -> Any:
+        """Build the service, on the app's shared executor for Parakeet ONNX.
+
+        That engine refuses to transcribe without the executor, which only
+        the app can hand out; the other engines need nothing from it.
+        """
+        if kwargs["transcription_provider"] == "parakeet-onnx":
+            app: Any = self.app
+            return app._create_console_dictation_service(**kwargs)
+        return LazyLiveDictationService(**kwargs)
+
     def _initialize_service(self) -> bool:
-        """Initialize dictation service lazily."""
-        if self.dictation_service is not None:
+        """Initialize dictation service lazily, again after a provider change."""
+        # TASK-22504 follow-up (PR #3089): see `_load_settings`.
+        from tldw_chatbook.Utils.local_stt_providers import (  # noqa: PLC0415
+            model_fits_provider,
+        )
+
+        provider = self.settings.get("provider", "auto")
+        if self.dictation_service is not None and self._service_provider in (
+            None,
+            provider,
+        ):
             return True
 
         try:
@@ -448,10 +495,20 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             self._show_status("Initializing dictation service...", "info")
 
             # Create service with current settings
-            self.dictation_service = LazyLiveDictationService(
-                transcription_provider=self.settings.get("provider", "auto"),
-                transcription_model=self.settings.get("model"),
-                language=self.settings.get("language", "en"),
+            model = self.settings.get("model")
+            if model and not model_fits_provider(provider, model):
+                model = None
+            language = self.settings.get("language", "en")
+            if provider == "parakeet-onnx" and not model:
+                from tldw_chatbook.Chat.console_voice_input import (  # noqa: PLC0415
+                    parakeet_model_override,
+                )
+
+                model = parakeet_model_override(language)
+            self.dictation_service = self._build_dictation_service(
+                transcription_provider=provider,
+                transcription_model=model,
+                language=language,
                 enable_punctuation=self.settings.get("punctuation", True),
                 enable_commands=self.settings.get("commands", True),
             )
@@ -463,6 +520,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             buffer_ms = self.settings.get("buffer_duration_ms", 500)
             self.dictation_service.set_buffer_duration(buffer_ms)
 
+            self._service_provider = provider
             self.is_initialized = True
             self._show_status("Dictation service ready", "success")
             return True
@@ -642,6 +700,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             # Update provider options
             provider_select = self.query_one("#provider-select", Select)
             provider_select.set_options(self._get_provider_options())
+            provider_select.value = self._shown_provider()
         elif event.switch.id == "auto-clear-switch":
             self.settings["privacy"]["auto_clear_buffer"] = event.value
             self._persist_settings()

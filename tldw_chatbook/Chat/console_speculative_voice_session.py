@@ -832,7 +832,11 @@ def create_console_speculative_voice_session(
 ) -> ConsoleVoiceProcess:
     """Build one qualified view-local pipeline from existing app services."""
 
-    from tldw_chatbook.Chat.console_voice_input import resolve as resolve_stt
+    # Not `resolve`: the voice child cannot find a Parakeet ONNX source, and
+    # this factory runs on the UI loop, where looking for one is too slow.
+    from tldw_chatbook.Chat.console_voice_input import (
+        resolve_configured as resolve_stt,
+    )
     from tldw_chatbook.Chat.console_voice_promotion import (
         VoicePromotionContext,
         VoicePromotionOwner,

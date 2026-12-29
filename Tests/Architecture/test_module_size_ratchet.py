@@ -1480,7 +1480,10 @@ _BUDGETS: dict[str, int] = {
     # default too: 1,717 -> 1,714 (+2 over dev), exact measurement.
     # 2026-12-07, PR #3819 review: offer "Use as default" on Parakeet-to-Parakeet
     # selection changes via shared _selection_differs: +10 -> 1,724.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1724,
+    # 2026-12-28, TASK-45163: 1,724 -> 1,723. The step's commits also keep
+    # [dictation] provider in line; that and wizard_state_sections live in
+    # first_run_speech_engine.py.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1723,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained

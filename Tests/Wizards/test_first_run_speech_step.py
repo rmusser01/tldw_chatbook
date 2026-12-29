@@ -2249,6 +2249,38 @@ async def test_external_next_commits_defaults_and_source_once_then_accepts():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("external", [False, True])
+async def test_choosing_parakeet_clears_a_dictation_engine_saved_before(
+    tmp_path, monkeypatch, external
+):
+    """TASK-45163: `[dictation] provider` would outrank the choice just made."""
+    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
+
+    monkeypatch.setattr(
+        speech_step_module, "active_managed_parakeet_dir", _active_lookup(tmp_path)
+    )
+    source_service = MagicMock()
+    source_service.prepare_config_commit.return_value = SimpleNamespace(
+        section_values={"transcription": {"parakeet_external_sources": {}}}
+    )
+    wizard = _wizard_with_source(source_service)
+    wizard.app_instance.app_config = {"dictation": {"provider": "faster-whisper"}}
+    step = _step(wizard=wizard)
+    step._acted_this_run = True
+    if external:
+        step._pending_external_selection = SimpleNamespace(
+            key=ParakeetSourceKey.V2_INT8
+        )
+
+    ok, error = await step.commit()
+
+    assert ok, error
+    committed = wizard.commit_config.call_args.args[0]
+    assert committed["dictation"] == {"provider": "auto"}
+    assert committed["transcription"]["default_provider"] == "parakeet-onnx"
+
+
+@pytest.mark.asyncio
 async def test_external_write_failure_never_accepts_or_drops_pending_selection():
     prepared = SimpleNamespace(key=ParakeetSourceKey.V2_INT8)
     source_commit = SimpleNamespace(

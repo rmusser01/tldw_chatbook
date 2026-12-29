@@ -161,23 +161,49 @@ each fully-silent reply says so.
 
 ### Which speech-to-text engine dictation uses
 
-No Settings panel chooses the dictation engine; it comes from
-`config.toml`, in this order:
+Pick an engine under **Provider** in Lab ▸ Speech ▸ **Speech Recognition**, or
+set `[dictation] provider` in `config.toml`; they are the same setting.
+Settings ▸ Speech & TTS has no control for it. Console dictation then uses
+the first of these that applies:
 
 1. `[dictation] provider`, when it names an engine that is installed on
    this computer (`faster-whisper`, `parakeet-onnx`, …). `auto` or blank
    means no choice; a cloud engine or one that is not installed is ignored.
-2. Parakeet, when its package and a Parakeet model (from Lab ▸ Models, the
-   Library import rail, or a folder you chose) are installed and
+2. Parakeet, when its package (`onnx-asr`), a Parakeet model that reads your
+   language, and its voice-activity detector are all installed, and
    `[transcription] default_provider` is still the shipped `faster-whisper`
    (or unset).
 3. `[transcription] default_provider`.
 4. The first installed engine — and the app tells you it substituted one.
 
-So installing Parakeet is enough for dictation to use it. To keep
-faster-whisper anyway, set `provider = "faster-whisper"` under
-`[dictation]`. `[dictation] model` picks the model for that engine; a
-Whisper model name there keeps dictation on faster-whisper.
+Which Parakeet model reads your language depends on
+`[transcription] default_language`:
+
+| Language | Parakeet model used |
+|---|---|
+| English (`en`) | v2, or v3 when only v3 is installed |
+| Another language v3 supports (`de`, `es`, `fr`, `it`, `pl`, `pt`, `ru`, `uk` and others) | v3 |
+| `auto`, or any other language | None — dictation stays on faster-whisper |
+
+The model must also be installed at `[transcription] default_precision`
+(`int8` unless you changed it): with only an F32 model, set
+`default_precision = "f32"`.
+
+So for those languages, installing a Parakeet model from Lab ▸ Models or the
+Library import rail is enough for dictation to use it; the voice-activity
+detector comes with it. A model folder of your own counts too, as long as all
+its files are there and the detector is installed. To keep faster-whisper
+anyway, choose **Faster Whisper** under **Provider**, or "Already available —
+faster-whisper" in the setup wizard.
+
+`[dictation] model` picks the model for that engine. A Whisper model name
+there keeps dictation on faster-whisper, unless `[dictation] provider` names
+another engine: a model that belongs to a different engine is ignored.
+
+If you pick **Parakeet ONNX** yourself and no installed model reads your
+language, dictation still uses v2, which writes everything as English.
+
+[Meetings](../meetings.md) follow only steps 3 and 4.
 
 ### Linux notes (Fedora and friends)
 
@@ -216,7 +242,7 @@ Whisper model name there keeps dictation on faster-whisper.
 - **"Dictation failed: The '…' speech model could not be downloaded or
   loaded."** — nothing was recorded and Hands-free turns Off. Check the
   network and turn Hands-free on (or press **Dictate**) to try again, or
-  pick another engine with `[dictation] provider` (see "Which
+  pick another engine (see "Which
   speech-to-text engine dictation uses" above); the app log names the
   underlying error. Current speech adapters have no exact download observer,
   so quiet native loading is not reported as a stalled download. **Cancel**

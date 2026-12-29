@@ -232,6 +232,17 @@ def test_a_parakeet_dictation_model_is_passed_to_the_probe_and_kept(monkeypatch)
     assert effective.model == PARAKEET_V3_MODEL
 
 
+def _write_declared_files(folder, key) -> None:
+    """Sparse files with the published names and sizes (nothing reads them)."""
+    for declared in parakeet_sources.parakeet_descriptor(
+        key.model_id, key.precision
+    ).files:
+        path = folder / declared.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("wb") as handle:
+            handle.truncate(declared.size_bytes)
+
+
 def test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet(
     monkeypatch, tmp_path
 ):
@@ -242,6 +253,8 @@ def test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet(
     shipped `faster-whisper`. Before TASK-45163 this resolved faster-whisper
     `base`, which the first press downloads.
     """
+    monkeypatch.setattr(parakeet_sources, "_managed_vad_ready", lambda: True)
+    _write_declared_files(tmp_path, parakeet_sources.ParakeetSourceKey.V2_INT8)
     _installed(monkeypatch, BOTH)
     _stub_settings(
         monkeypatch,
@@ -265,6 +278,139 @@ def test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet(
     assert effective.provider == "parakeet-onnx"
     assert effective.model is None
     assert effective.was_overridden is False
+
+
+# --- language ----------------------------------------------------------------
+
+
+def _installed_models(monkeypatch, *models: str) -> None:
+    monkeypatch.setattr(cvi, "_parakeet_source_ready", lambda model: model in models)
+
+
+@pytest.mark.parametrize(
+    ("language", "installed", "provider", "model"),
+    [
+        ("en", (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL), "parakeet-onnx", None),
+        ("EN-us", (PARAKEET_V2_MODEL,), "parakeet-onnx", None),
+        # v3 reads English too: it alone must not mean a Whisper download.
+        ("en", (PARAKEET_V3_MODEL,), "parakeet-onnx", PARAKEET_V3_MODEL),
+        # v2 writes English whatever is spoken, so it never serves these.
+        ("es", (PARAKEET_V2_MODEL,), "faster-whisper", "base"),
+        ("es", (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL), "parakeet-onnx", PARAKEET_V3_MODEL),
+        ("ja", (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL), "faster-whisper", "base"),
+        ("auto", (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL), "faster-whisper", "base"),
+    ],
+)
+def test_parakeet_is_preferred_only_for_a_language_it_reads(
+    monkeypatch, language, installed, provider, model
+):
+    _installed(monkeypatch, BOTH)
+    _stub_settings(
+        monkeypatch,
+        {
+            "transcription.default_provider": "faster-whisper",
+            "transcription.default_language": language,
+        },
+    )
+    _installed_models(monkeypatch, *installed)
+
+    effective = cvi.resolve()
+
+    assert effective is not None
+    assert (effective.provider, effective.model) == (provider, model)
+    assert effective.language == language
+
+
+@pytest.mark.parametrize("key", ["dictation.provider", "transcription.default_provider"])
+def test_naming_parakeet_loads_the_installed_model_for_the_language(monkeypatch, key):
+    _installed(monkeypatch, BOTH)
+    _stub_settings(
+        monkeypatch, {key: "parakeet-onnx", "transcription.default_language": "de"}
+    )
+    _installed_models(monkeypatch, PARAKEET_V2_MODEL, PARAKEET_V3_MODEL)
+
+    effective = cvi.resolve()
+
+    assert effective is not None
+    assert (effective.provider, effective.model) == ("parakeet-onnx", PARAKEET_V3_MODEL)
+
+
+# --- `dictation.model` belongs to one engine ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "expected"),
+    [
+        ("parakeet-onnx", "base", None),
+        ("parakeet-onnx", "mlx-community/parakeet-tdt-0.6b-v2", None),
+        ("faster-whisper", PARAKEET_V2_MODEL, "base"),
+        ("faster-whisper", "large-v3", "large-v3"),
+        ("faster-whisper", "Systran/faster-distil-whisper-large-v3", "Systran/faster-distil-whisper-large-v3"),
+        # A folder of the user's own is trusted, whatever it is called.
+        ("faster-whisper", "C:\\models\\parakeet", "C:\\models\\parakeet"),
+    ],
+)
+def test_another_engines_model_is_ignored(monkeypatch, provider, model, expected):
+    _installed(monkeypatch, BOTH)
+    _stub_settings(
+        monkeypatch, {"dictation.provider": provider, "dictation.model": model}
+    )
+    _source_ready(monkeypatch, True)
+
+    effective = cvi.resolve()
+
+    assert effective is not None
+    assert (effective.provider, effective.model) == (provider, expected)
+
+
+# --- callers that cannot run Parakeet ONNX -----------------------------------
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("explicit", [None, "parakeet-onnx"])
+def test_a_meeting_keeps_an_engine_its_own_facade_can_run(monkeypatch, explicit):
+    """The real config seam and facade: Parakeet there fails every segment."""
+    from tldw_chatbook.Audio import meeting_owner
+
+    _installed(monkeypatch, BOTH)
+    values: dict[str, object] = {"transcription.default_provider": "faster-whisper"}
+    if explicit:
+        values["dictation.provider"] = explicit
+    _stub_settings(monkeypatch, values)
+    _source_ready(monkeypatch, True)
+    assert cvi.resolve().provider == "parakeet-onnx"
+
+    config = meeting_owner.resolve_effective_config()
+
+    assert (config.provider, config.model) == ("faster-whisper", "base")
+    facade = meeting_owner._default_facade_factory()
+    heard: list[str] = []
+    monkeypatch.setattr(
+        facade._bridge,
+        "transcribe_buffer_legacy",
+        lambda *args, **kwargs: heard.append(args[4]) or {"text": "hi"},
+    )
+    result = facade.transcribe_buffer(
+        b"\0\0", 16_000, provider=config.provider, model=config.model
+    )
+    assert (heard, result) == (["faster-whisper"], {"text": "hi"})
+
+
+def test_the_configured_resolver_never_probes_for_parakeet(monkeypatch):
+    """The voice-process factory calls it on the UI loop."""
+    _installed(monkeypatch, BOTH)
+    _stub_settings(monkeypatch, {"transcription.default_provider": "parakeet-onnx"})
+    calls = _source_ready(monkeypatch, True)
+
+    effective = cvi.resolve_configured()
+
+    assert effective is not None
+    assert (effective.provider, effective.model) == ("parakeet-onnx", None)
+    assert calls == []
+
+
+def test_the_default_parakeet_model_is_the_one_the_loader_uses():
+    assert cvi.PARAKEET_ONNX_DEFAULT_MODEL == PARAKEET_V2_MODEL
 
 
 # --- `_parakeet_source_ready`: the real probe wiring -----------------------
@@ -332,7 +478,8 @@ def test_a_probe_fault_is_logged_and_reads_as_not_ready(monkeypatch):
 
 
 def test_the_warmup_remedies_name_a_real_control():
-    """No Settings panel edits the dictation engine; the copy must not say so."""
+    """Settings has no dictation engine control; Speech Recognition does."""
     for copy in (cvi.WARMUP_REMEDY, cvi.WARMUP_STALLED_REMEDY):
         assert "Speech & TTS" not in copy
+        assert "Lab ▸ Speech ▸ Speech Recognition" in copy
         assert "dictation.provider" in copy

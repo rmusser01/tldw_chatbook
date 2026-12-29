@@ -150,7 +150,7 @@ async def mounted_native_process(monkeypatch, tmp_path, *, interruptions=3):
     monkeypatch.setattr(hands_free, "speculative_voice_qualified", lambda: True)
     monkeypatch.setattr(
         console_voice_input,
-        "resolve",
+        "resolve_configured",
         lambda: SimpleNamespace(provider="faster-whisper", model=None, language="en"),
     )
     monkeypatch.setattr(ConsoleProviderGateway, "resolve_for_send", ready)

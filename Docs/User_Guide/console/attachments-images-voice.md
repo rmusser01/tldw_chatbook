@@ -206,8 +206,8 @@ is never sent automatically, so you can edit before pressing Enter.
 - **Model download or load fails:** the attempt ends with one message —
   "Dictation failed: The 'parakeet-mlx' speech model could not be downloaded
   or loaded. Nothing was recorded. Check your network connection and try
-  again, or choose another model in Settings ▸ Speech & TTS. The log has the
-  details." The microphone never opens, the chip clears and the button reads
+  again, or pick another engine in Lab ▸ Speech ▸ Speech Recognition
+  (dictation.provider in config.toml). The log has the details." The microphone never opens, the chip clears and the button reads
   **Dictate** again; pressing it is the retry.
 - **Download inactivity:** `dictation.model_prepare_stall_seconds` defaults
   to 120 seconds, but applies only when an adapter identifies an exact active
@@ -223,9 +223,12 @@ is never sent automatically, so you can edit before pressing Enter.
   'tldw_chatbook[speech_recording]'". Without a speech-to-text provider:
   "No speech-to-text provider installed. Install with: pip install
   'tldw_chatbook[transcription_faster_whisper]'".
-- Provider, model, and language come from the `[transcription]` section of
-  config.toml (defaults: faster-whisper, English). Only local providers
-  are used — audio never leaves your machine.
+- **Engine:** faster-whisper by default, or Parakeet once a Parakeet model
+  for your language is installed. To choose one yourself, use Lab ▸ Speech ▸
+  **Speech Recognition** or `[dictation] provider`; see
+  [Which speech-to-text engine dictation uses](voice-and-hands-free.md#which-speech-to-text-engine-dictation-uses).
+  The language comes from `[transcription] default_language` (English by
+  default). Only local engines are used — audio never leaves your machine.
 
 ### Hands-free voice conversation
 
@@ -322,8 +325,8 @@ On macOS, use the switch.
 
 - `[chat.images]` in config.toml — `max_size_mb`, `save_location`,
   `supported_formats`, `show_attach_button`, resize options.
-- `[transcription]` — dictation provider, model, and language.
-- `[dictation]` — speculative response eagerness and the troubleshooting-only
+- `[transcription]` — default speech-to-text engine, and the dictation language.
+- `[dictation]` — `provider` and `model` for dictation, speculative response eagerness and the troubleshooting-only
   pipeline echo-cancellation switch.
 - `[image_generation]` — backends and `default_backend` for
   `/generate-image`.

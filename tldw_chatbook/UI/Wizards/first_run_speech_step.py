@@ -74,6 +74,7 @@ from tldw_chatbook.UI.Screens.model_installed_view import lifecycle_failure_mess
 from tldw_chatbook.UI.Wizards import first_run_speech_engine as engines
 from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 from tldw_chatbook.UI.Wizards import first_run_speech_layout as speech_layout
+from tldw_chatbook.UI.Wizards.first_run_speech_engine import wizard_state_sections
 from tldw_chatbook.UI.Wizards.BaseWizard import WizardStepConfig
 from tldw_chatbook.Widgets.ModelArtifacts import (
     ActivationRequested,
@@ -90,15 +91,6 @@ from tldw_chatbook.UI.Wizards.first_run_step_guard import wizard_work
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SetupWizardContainer
-
-
-def wizard_state_sections(wizard: Any) -> Mapping[str, Any]:
-    """The ``[transcription]`` table as it is now (``wizard_config_sections``)."""
-    from tldw_chatbook.UI.Wizards.first_run_setup_state import wizard_config_sections
-
-    if wizard is None:
-        return {}
-    return wizard_config_sections(wizard, "transcription")["transcription"]
 
 
 class SpeechSetupStep(SetupStep):
@@ -1542,6 +1534,7 @@ class SpeechSetupStep(SetupStep):
                 self._engine,
                 facts=self._engine_facts,
                 transcription=wizard_state_sections(self.wizard),
+                dictation=wizard_state_sections(self.wizard, "dictation"),
             )
             if not mutation:
                 return True, ""
@@ -1574,12 +1567,15 @@ class SpeechSetupStep(SetupStep):
             # identical to whatever is already persisted (review Important 3).
             return True, ""
         ok = await self.wizard.commit_config(
-            speech_state.build_speech_transcription_commit(
-                provider_id=selection.provider_id,
-                model_id=selection.model_id,
-                language=selection.language,
-                precision=selection.precision,
-            )
+            {
+                **speech_state.build_speech_transcription_commit(
+                    provider_id=selection.provider_id,
+                    model_id=selection.model_id,
+                    language=selection.language,
+                    precision=selection.precision,
+                ),
+                **engines.dictation_follows(self.wizard, selection.provider_id),
+            }
         )
         return (
             (True, "")
@@ -1639,7 +1635,10 @@ class SpeechSetupStep(SetupStep):
                 self._release_external_scope(token)
                 return False, "The external model selection changed. Choose it again."
 
-            patch = speech_state.speech_config_patch(selection, source_commit)
+            patch = {
+                **speech_state.speech_config_patch(selection, source_commit),
+                **engines.dictation_follows(self.wizard, selection.provider_id),
+            }
             handoff = asyncio.create_task(
                 self.wizard.commit_config(
                     patch,

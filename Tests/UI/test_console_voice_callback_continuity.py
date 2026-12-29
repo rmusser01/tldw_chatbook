@@ -78,7 +78,7 @@ async def test_visible_control_capture_continuity_and_overflow_reporting(
     )
     monkeypatch.setattr(
         input_module,
-        "resolve",
+        "resolve_configured",
         lambda: SimpleNamespace(provider="test-stt", model=None, language="en"),
     )
     from tldw_chatbook.config import save_setting_to_cli_config

@@ -16,12 +16,22 @@ from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
     PARAKEET_V2_MODEL,
     PARAKEET_V3_MODEL,
 )
-from tldw_chatbook.STT.parakeet_sources import (
-    ParakeetSourceKey,
-    parakeet_source_available,
-)
+from tldw_chatbook.STT import parakeet_sources
+from tldw_chatbook.STT.parakeet_sources import ParakeetSourceKey
 
 pytestmark = pytest.mark.unit
+
+
+def parakeet_source_available(key, **kwargs) -> bool:
+    """The real probe with the VAD present and any existing folder complete.
+
+    These cases are about WHICH source counts; the file, VAD and bundle checks
+    have their own tests below.
+    """
+    kwargs.setdefault("vad_ready", lambda: True)
+    kwargs.setdefault("has_files", lambda folder, _key: folder.is_dir())
+    kwargs.setdefault("installed_bundle", lambda: False)
+    return parakeet_sources.parakeet_source_available(key, **kwargs)
 
 
 class _Settings:
@@ -220,3 +230,132 @@ def test_a_non_key_is_rejected() -> None:
             read_setting=_Settings({}),
             active_managed=_Managed(),
         )
+
+
+# --- a source that could not load must not count -----------------------------
+
+
+def _external(folder: Path) -> _Settings:
+    return _Settings(
+        {
+            "transcription.parakeet_external_sources": _record(
+                ParakeetSourceKey.V2_INT8,
+                directory=str(folder),
+                preferred_source="external",
+            )
+        }
+    )
+
+
+def _legacy(folder: Path) -> _Settings:
+    return _Settings({"transcription.parakeet_onnx_model_dir": str(folder)})
+
+
+def _write_declared_files(folder: Path, key: ParakeetSourceKey) -> list[Path]:
+    """Sparse files with the published names and sizes (nothing reads them)."""
+    paths = []
+    for declared in parakeet_sources.parakeet_descriptor(
+        key.model_id, key.precision
+    ).files:
+        path = folder / declared.path
+        with path.open("wb") as handle:
+            handle.truncate(declared.size_bytes)
+        paths.append(path)
+    return paths
+
+
+@pytest.mark.parametrize("settings", [_external, _legacy])
+def test_a_folder_counts_only_with_every_file_at_its_size(tmp_path, settings) -> None:
+    def available() -> bool:
+        return parakeet_source_available(
+            ParakeetSourceKey.V2_INT8,
+            read_setting=settings(tmp_path),
+            active_managed=_Managed(),
+            has_files=parakeet_sources._has_declared_files,
+        )
+
+    assert not available()
+    paths = _write_declared_files(tmp_path, ParakeetSourceKey.V2_INT8)
+    assert available()
+    with paths[0].open("ab") as handle:
+        handle.write(b"x")
+    assert not available()
+    paths[0].unlink()
+    assert not available()
+
+
+def test_every_managed_or_folder_source_needs_the_vad(tmp_path) -> None:
+    managed = _Managed({(PARAKEET_V2_MODEL, "int8"): tmp_path})
+    for settings, store in (
+        (_external(tmp_path), _Managed()),
+        (_legacy(tmp_path), _Managed()),
+        (_Settings({}), managed),
+    ):
+        assert not parakeet_source_available(
+            ParakeetSourceKey.V2_INT8,
+            read_setting=settings,
+            active_managed=store,
+            vad_ready=lambda: False,
+        )
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_the_vad_is_checked_unless_a_caller_says_otherwise(
+    tmp_path, monkeypatch, ready
+) -> None:
+    """Console dictation passes no check of its own."""
+    monkeypatch.setattr(parakeet_sources, "_managed_vad_ready", lambda: ready)
+    available = parakeet_source_available(
+        ParakeetSourceKey.V2_INT8,
+        read_setting=_external(tmp_path),
+        active_managed=_Managed(),
+        vad_ready=None,
+    )
+    assert available is ready
+
+
+def test_the_real_vad_check_reads_an_empty_store_as_missing(tmp_path) -> None:
+    from tldw_chatbook.Model_Artifacts.service import ModelArtifactService
+
+    assert not parakeet_sources._managed_vad_ready(ModelArtifactService(tmp_path))
+
+
+def test_the_first_installers_bundle_counts_without_a_vad(tmp_path, monkeypatch) -> None:
+    """resolve()'s last source: installed before the managed store existed."""
+    from tldw_chatbook.Local_Ingestion import parakeet_v2_installer as installer
+    from tldw_chatbook.STT import parakeet_dispatch
+
+    def available(settings: _Settings, key=ParakeetSourceKey.V2_INT8) -> bool:
+        return parakeet_source_available(
+            key,
+            read_setting=settings,
+            active_managed=_Managed(),
+            vad_ready=lambda: False,
+            installed_bundle=None,
+        )
+
+    monkeypatch.setattr(parakeet_sources, "parakeet_v2_install_dir", lambda: tmp_path)
+    assert not available(_Settings({}))
+    _write_declared_files(tmp_path, ParakeetSourceKey.V2_INT8)
+    assert not available(_Settings({})), "no receipt: not the installer's bundle"
+    (tmp_path / installer.VERIFICATION_RECEIPT).write_text(
+        '{"repository": "%s", "revision": "%s"}'
+        % (installer.PARAKEET_V2_REPOSITORY, installer.PARAKEET_V2_REVISION),
+        encoding="utf-8",
+    )
+    assert available(_Settings({}))
+    assert not available(_Settings({}), ParakeetSourceKey.V2_F32)
+    # resolve() fails on a bad configured folder; it never reaches the bundle.
+    assert not available(_legacy(tmp_path / "gone"))
+
+    # The loader finds the same bundle (its digest check stubbed: sparse files).
+    monkeypatch.setattr(parakeet_dispatch, "parakeet_v2_install_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        parakeet_dispatch, "verify_parakeet_v2_bundle", installer.parakeet_v2_bundle_present
+    )
+    monkeypatch.setattr(parakeet_dispatch, "active_managed_parakeet_dir", lambda *a, **k: None)
+    dispatch = parakeet_sources.ParakeetSourceService(
+        read_setting=_Settings({}), active_managed=_Managed()
+    ).resolve(ParakeetSourceKey.V2_INT8)
+    assert dispatch.option_updates["transcription_model_dir"] == str(tmp_path)
+    assert not installer.verify_parakeet_v2_bundle(tmp_path), "digests still checked"

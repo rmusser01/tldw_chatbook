@@ -97,14 +97,17 @@ def resolve_effective_config() -> "EffectiveConfig | None":
     """Resolve the transcription settings a meeting would actually run with.
 
     Late import: `console_voice_input` pulls config; keep this module light.
+    `resolve_configured`, not `resolve`: a meeting has no shared local
+    executor (`_default_facade_factory`), so it cannot run the Parakeet ONNX
+    engine dictation prefers when one is installed (TASK-45163).
 
     Returns:
-        The effective dictation config, or None when no local provider is
-        usable (see `console_voice_input.resolve`).
+        The effective transcription config, or None when no local provider is
+        usable (see `console_voice_input.resolve_configured`).
     """
-    from tldw_chatbook.Chat.console_voice_input import resolve
+    from tldw_chatbook.Chat.console_voice_input import resolve_configured
 
-    return resolve()
+    return resolve_configured()
 
 
 def meeting_user_display_name(get_display_name: Callable[[str], str] | None = None) -> str:

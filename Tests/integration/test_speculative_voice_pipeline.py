@@ -2470,7 +2470,7 @@ def test_production_promotion_callback_binds_no_render_boundary(
     )
     monkeypatch.setattr(
         voice_input_module,
-        "resolve",
+        "resolve_configured",
         lambda: SimpleNamespace(provider="faster-whisper", model=None, language="en"),
     )
     monkeypatch.setattr(promotion_module, "VoiceWinningPromotion", _Winner)

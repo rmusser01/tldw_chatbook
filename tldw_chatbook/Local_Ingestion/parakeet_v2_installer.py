@@ -78,8 +78,21 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def parakeet_v2_bundle_present(directory: str | Path) -> bool:
+    """Return whether ``directory`` looks like the complete curated bundle.
+
+    The cheap half of :func:`verify_parakeet_v2_bundle`: the receipt and every
+    file's size, but no digest, so it can be asked on each dictation press.
+    """
+    return _check_parakeet_v2_bundle(directory, digests=False)
+
+
 def verify_parakeet_v2_bundle(directory: str | Path) -> bool:
     """Return whether ``directory`` is the complete curated bundle."""
+    return _check_parakeet_v2_bundle(directory, digests=True)
+
+
+def _check_parakeet_v2_bundle(directory: str | Path, *, digests: bool) -> bool:
     root = Path(directory)
     try:
         receipt_path = root / VERIFICATION_RECEIPT
@@ -97,7 +110,7 @@ def verify_parakeet_v2_bundle(directory: str | Path) -> bool:
                 return False
             if path.stat().st_size != descriptor.size_bytes:
                 return False
-            if _sha256(path) != descriptor.sha256:
+            if digests and _sha256(path) != descriptor.sha256:
                 return False
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         return False

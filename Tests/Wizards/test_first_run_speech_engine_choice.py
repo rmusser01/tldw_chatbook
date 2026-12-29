@@ -200,8 +200,9 @@ def test_a_rerun_with_cloud_saved_starts_on_cloud_and_writes_nothing_unchanged()
 def test_faster_whisper_writes_the_shipped_template_model() -> None:
     """Dev's TASK-32755.4 made ``base`` the shipped ``[transcription]`` model
     (it is also TranscriptionService's own faster-whisper fallback). Picking
-    "Already available -- faster-whisper" on a fresh profile changes nothing,
-    and from another engine writes that same model, never the larger
+    "Already available -- faster-whisper" on a fresh profile leaves
+    [transcription] alone (TASK-45163: it names the engine for dictation,
+    which an installed Parakeet would otherwise replace), and from another engine writes that same model, never the larger
     ``distil-large-v3`` the old template named."""
     import tomllib
 
@@ -214,7 +215,7 @@ def test_faster_whisper_writes_the_shipped_template_model() -> None:
         engines.build_engine_commit(
             engines.ENGINE_INSTALLED, facts=facts, transcription=fresh
         )
-        == {}
+        == {"dictation": {"provider": "faster-whisper"}}
     )
     assert engines.build_engine_commit(
         engines.ENGINE_INSTALLED,
@@ -224,7 +225,8 @@ def test_faster_whisper_writes_the_shipped_template_model() -> None:
         "transcription": {
             "default_provider": "faster-whisper",
             "default_model": shipped["default_model"],
-        }
+        },
+        "dictation": {"provider": "faster-whisper"},
     }
 
 
@@ -968,9 +970,65 @@ def test_already_available_keeps_a_model_the_user_chose_for_that_engine() -> Non
             engines.ENGINE_INSTALLED,
             facts=facts,
             transcription={"default_provider": "faster-whisper", "default_model": "large-v3"},
+            dictation={"provider": "faster-whisper"},
         )
         == {}
     )
+
+
+# -- TASK-45163: Console dictation follows the engine picked here ---------------
+
+
+@pytest.mark.parametrize(
+    ("target", "saved", "expected"),
+    [
+        # The shipped default yields to an installed Parakeet, so it is named.
+        ("faster-whisper", "", "faster-whisper"),
+        ("faster-whisper", "auto", "faster-whisper"),
+        ("faster-whisper", "parakeet-onnx", "faster-whisper"),
+        ("faster-whisper", "faster-whisper", None),
+        # Any other default_provider wins by itself; only a leftover choice
+        # in [dictation] would outrank it.
+        ("parakeet-onnx", "", None),
+        ("parakeet-onnx", "auto", None),
+        ("parakeet-onnx", "parakeet-onnx", None),
+        ("parakeet-onnx", "faster-whisper", "auto"),
+        ("parakeet-mlx", "faster-whisper", "auto"),
+    ],
+)
+def test_dictation_provider_commit(target, saved, expected) -> None:
+    commit = engines.dictation_provider_commit(target, {"provider": saved})
+    assert commit == ({} if expected is None else {"dictation": {"provider": expected}})
+    assert wizard_state.commit_sections_allowed(commit)
+
+
+@pytest.mark.parametrize("start", ["faster-whisper", "parakeet-onnx"])
+def test_picking_faster_whisper_beats_an_installed_parakeet(monkeypatch, start) -> None:
+    """The saved commit, read back by Console dictation's own resolver."""
+    from tldw_chatbook.Chat import console_voice_input as cvi
+
+    config = {"transcription": {"default_provider": start, "default_model": "base"}}
+    monkeypatch.setattr(
+        cvi, "installed_local_providers", lambda: ("parakeet-onnx", "faster-whisper")
+    )
+    monkeypatch.setattr(cvi, "_parakeet_source_ready", lambda model: True)
+    monkeypatch.setattr(
+        cvi,
+        "get_cli_setting",
+        lambda section, key, default=None: config.get(section, {}).get(key, default),
+    )
+    assert cvi.resolve().provider == "parakeet-onnx"
+
+    commit = engines.build_engine_commit(
+        engines.ENGINE_INSTALLED,
+        facts=engines.EngineFacts(installed_engine="faster-whisper"),
+        transcription=config["transcription"],
+        dictation={},
+    )
+    for section, values in commit.items():
+        config.setdefault(section, {}).update(values)
+
+    assert cvi.resolve().provider == "faster-whisper"
 
 
 @pytest.mark.parametrize("model", ["base", "distil-large-v3", ""])
