@@ -3218,3 +3218,81 @@ async def test_the_rail_waits_with_a_section_that_waits_for_a_layout(
                 description="the rail to settle after the hold",
             )
             assert rail._outer_owner_reconcile_count > owner_passes
+
+
+@pytest.mark.asyncio
+async def test_the_fold_hint_does_not_flip_while_updates_are_held(monkeypatch):
+    """TASK-55037: one terminal height made the hidden rail loop by itself.
+
+    With content exactly one row taller than the body, hiding the hint gives
+    the body the row it lacks. Until that is laid out the old geometry asks for
+    the hint back, so measuring again after every refresh flipped it without end.
+    """
+    from textual import events
+    from textual.geometry import Size
+
+    from tldw_chatbook.UI.Console_Modules.right_rail import (
+        INSPECTOR_OUTER_HINT_ID,
+        ConsoleInspectorRail,
+    )
+
+    passes: list[int] = []
+    run = ConsoleInspectorRail._run_scheduled_outer_reconcile
+
+    def counted(rail) -> None:
+        passes.append(1)
+        run(rail)
+
+    monkeypatch.setattr(ConsoleInspectorRail, "_run_scheduled_outer_reconcile", counted)
+    async with make_console_pilot(size=(160, 50)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=CAPPED_TRAY_ROWS, open_rail=True
+        )
+        rail = screen.query_one(ConsoleInspectorRail)
+        body = screen.query_one("#console-inspector-rail-body")
+        hint = screen.query_one(f"#{INSPECTOR_OUTER_HINT_ID}")
+
+        def rows_missing() -> int:
+            """Rows the body lacks to show all its content, hint and all."""
+            wanted = max(
+                child.virtual_region_with_margin.bottom
+                for child in body.children
+                if child.display
+            )
+            return wanted - body.content_region.height
+
+        await _wait_reveal(
+            pilot,
+            lambda: not rail._outer_reconcile_scheduled and hint.display,
+            description="the open rail to settle with its hint shown",
+            stable_polls=3,
+        )
+
+        app._begin_batch()
+        try:
+            for _ in range(5):
+                # Resize as the driver does, until one row is missing. Textual
+                # lays out once on a resize even while updates are held.
+                missing = rows_missing()
+                if missing == 1:
+                    break
+                size = Size(app.size.width, app.size.height + missing - 1)
+                app.post_message(events.Resize(size, size))
+                await asyncio.sleep(0.2)
+            assert rows_missing() == 1, "no height leaves exactly one row missing"
+            passes.clear()
+            await asyncio.sleep(0.2)
+            assert len(passes) <= 3, f"{len(passes)} passes while updates were held"
+        finally:
+            app._end_batch()
+            app.refresh(layout=True)
+        await _wait_reveal(
+            pilot,
+            lambda: (
+                not rail._outer_reconcile_scheduled
+                and not hint.display
+                and rows_missing() <= 0
+            ),
+            description="the rail to settle without its hint after the hold",
+        )

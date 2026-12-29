@@ -111,6 +111,7 @@ from ...Widgets.Console import (
     ConsoleStagedContextTray,
     ConsoleStagedSourceOpenRequested,
 )
+from ...Widgets.Console.console_bounded_section import layout_follows_refresh
 from ...Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
     ConsoleInspectorSectionState,
@@ -974,8 +975,8 @@ class ConsoleInspectorRail(Vertical):
         """Whether a cap re-fit is still scheduled (TASK-41959's fleet reveal).
 
         One flag covers the bounded sections too: the outer reconcile stays
-        scheduled while any of them reconciles (`_run_scheduled_outer_reconcile`
-        re-queues itself).
+        scheduled while any of them reconciles, whether it asks again after the
+        next refresh or waits for the next layout (`_wait_for_sections`).
         """
         return self._outer_reconcile_scheduled
 
@@ -1027,7 +1028,25 @@ class ConsoleInspectorRail(Vertical):
         self._outer_reconcile_owner_demand = False
         self._stop_waiting_for_layout()
 
+    def _wait_for_layout(self) -> None:
+        """Put the outer pass off until this screen's next layout.
+
+        For when no refresh brings one (``layout_follows_refresh``): asking
+        again after every refresh would repeat without end (TASK-55037). The
+        pass stays scheduled meanwhile, as ``_outer_layout_settling`` expects.
+        Whoever ends a hold must refresh the screen: Textual lays nothing out
+        when a batch closes by itself, and the rail waits until something does.
+        """
+
+        self._outer_reconcile_scheduled = True
+        if self._outer_layout_signal is None:
+            signal = self.screen.screen_layout_refresh_signal
+            signal.subscribe(self, self._outer_reconcile_after_layout, immediate=True)
+            self._outer_layout_signal = signal
+
     def _stop_waiting_for_layout(self) -> None:
+        """Drop the layout subscription, if there is one."""
+
         if self._outer_layout_signal is not None:
             self._outer_layout_signal.unsubscribe(self)
             self._outer_layout_signal = None
@@ -1035,16 +1054,15 @@ class ConsoleInspectorRail(Vertical):
     def _wait_for_sections(self) -> bool:
         """Run the outer pass again later if a section has yet to settle.
 
-        A section that waits for a layout stays scheduled until one comes. While
-        updates are held (``App.batch_update``) none does, yet Textual keeps
-        running after-refresh callbacks, so the rail waits for the same layout
-        instead of asking again after every refresh (TASK-55037). The outer pass
-        stays scheduled throughout, as ``_outer_layout_settling`` expects.
+        A section that waits for a layout stays scheduled until one comes, so
+        the rail then waits for the same layout.
 
         Returns:
             ``True`` when the outer pass was put off.
         """
 
+        if self._outer_layout_signal is not None:
+            return True
         pending = [
             section
             for section in self.query(ConsoleBoundedSection)
@@ -1054,10 +1072,8 @@ class ConsoleInspectorRail(Vertical):
             return False
         if not any(section.reconcile_waits_for_layout for section in pending):
             self.call_after_refresh(self._run_scheduled_outer_reconcile)
-        elif self._outer_layout_signal is None:
-            signal = self.screen.screen_layout_refresh_signal
-            signal.subscribe(self, self._outer_reconcile_after_layout, immediate=True)
-            self._outer_layout_signal = signal
+        else:
+            self._wait_for_layout()
         return True
 
     def _outer_reconcile_after_layout(self, _screen: Screen) -> None:
@@ -1232,7 +1248,12 @@ class ConsoleInspectorRail(Vertical):
             # the next refresh using the new actual body height.
             hint.update("")
             hint.display = required
-            self._request_outer_geometry_reconcile()
+            if layout_follows_refresh(self):
+                self._request_outer_geometry_reconcile()
+            else:
+                # Until the hint's change is laid out, the old geometry asks for
+                # the opposite when content is one row taller than the body.
+                self._wait_for_layout()
             return False
 
         self._update_outer_hint()
