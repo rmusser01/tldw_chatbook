@@ -1086,10 +1086,15 @@ async def test_what_a_request_begins_is_done_once(monkeypatch):
 
     # A retried message that was only an image, with a later turn.
     did.clear()
-    user = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="")
-    later = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="later")
-    user.content = ""
-    store.messages_for_session = lambda _session: [user, reply, later]
+    def asked(row_id, content, status="complete"):
+        return SimpleNamespace(
+            role=ConsoleMessageRole.USER, metadata=None, id=row_id, content=content,
+            status=status, persisted_message_id=None,
+        )
+
+    user, later = asked("", ""), asked("later", "Later")
+    refused = asked("refused", "Refused?", "failed")  # never sent: not named
+    store.messages_for_session = lambda _session: [user, refused, reply, later]
     context = capture.HookContextRow(role="user", content="context")
     capture._OnceSent(SimpleNamespace(store=store), stream, None, context=context)
     signals.provider_dispatch_callback()
@@ -1165,14 +1170,20 @@ def test_a_retry_with_no_saved_user_turn_is_refused(monkeypatch):
             console_action_capture, "_capture_mode", lambda *_args: (mode, None)
         )
         rows = [
-            SimpleNamespace(id=str(index), role=role) for index, role in enumerate(roles)
+            SimpleNamespace(
+                id=str(index),
+                role=user if role == "refused" else role,
+                status="failed" if role == "refused" else "complete",
+                persisted_message_id=None,
+            )
+            for index, role in enumerate(roles)
         ]
         store = SimpleNamespace(
             session_is_ephemeral=lambda _session: False,
             messages_for_session=lambda _session: rows,
         )
         capture, refusal = retry.freeze_retry_capture(
-            SimpleNamespace(store=store), "session", rows[-1].id
+            SimpleNamespace(store=store), "session", str(roles.index(reply))
         )
         assert capture == (mode, None)
         return refusal
@@ -1185,6 +1196,10 @@ def test_a_retry_with_no_saved_user_turn_is_refused(monkeypatch):
     assert refusal(system, reply) == ACTION_NOT_SENT_COPY
     assert refusal(user, reply) is None
     assert refusal(system, reply, mode=ConsoleTraceCaptureMode.CAPTURE_OFF) is None
+    # A refused question was never saved: it owns no reply and follows none.
+    assert refusal("refused", reply) == ACTION_NOT_SENT_COPY
+    assert refusal(user, reply, "refused") is None
+    assert refusal(user, reply, user) == ACTION_NOT_SENT_COPY
 
 
 @pytest.mark.parametrize(

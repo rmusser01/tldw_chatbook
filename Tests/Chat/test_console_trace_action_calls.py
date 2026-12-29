@@ -765,6 +765,75 @@ async def test_actions_in_a_row(tmp_path, monkeypatch, steps):
         _assert_traced_as_sent(app)
 
 
+async def _refuse(app, text):
+    """Send ``text`` while the provider is down: it is refused, never saved."""
+    from types import SimpleNamespace
+
+    async def not_ready(_selection):
+        return SimpleNamespace(ready=False, visible_copy="Provider blocked: down")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(app.gateway, "resolve_for_send", not_ready)
+        refused = await app.controller.submit_draft(text, session_id=app.session.id)
+    assert not refused.accepted
+    assert _last(app, "user").persisted_message_id is None
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize(
+    "steps",
+    [
+        ("retry",),
+        ("continue",),
+        ("continue", "regenerate"),
+        ("failed continue", "retry"),
+    ],
+    ids="-".join,
+)
+async def test_an_action_is_traced_to_its_own_turn_after_a_refused_send(
+    tmp_path, monkeypatch, steps
+):
+    """The refused question was never saved or sent: it owns no call, and it
+    does not make the reply above it an earlier one."""
+    from tldw_chatbook.Provider_Contract import ChatProviderError
+
+    outage = ChatProviderError(
+        provider="openai", message="fixture outage", status_code=503
+    )
+    replies = []
+    async with _console(tmp_path, monkeypatch, hosted=True, replies=replies) as app:
+        if steps[0] == "retry":
+            replies.extend([outage] * 3)
+        await app.controller.submit_draft("Hello", session_id=app.session.id)
+        replies.clear()
+        asked = _last(app, "user")
+        await _refuse(app, "Refused?")
+
+        for step in steps:
+            action = step.removeprefix("failed ")
+            if step != action:
+                replies.extend([outage] * 3)
+            before, reply = _calls(app), _last(app, "assistant")
+            start = {
+                "continue": app.controller.continue_from_message,
+                "regenerate": app.controller.regenerate_message,
+                "retry": app.controller.retry_message,
+            }[action]
+
+            result = await start(reply.id)
+
+            replies.clear()
+            assert result.accepted, result.visible_copy
+            calls = _calls(app)[len(before) :]
+            assert {call[1:] for call in calls} == {
+                ("complete" if step == action else "error", asked.persisted_message_id)
+            }
+        assert "Refused?" not in json.dumps(app.wire())
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "One more?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 async def test_an_action_that_calls_a_tool(tmp_path, monkeypatch):
     """A Continue's run goes on with a tool-loop call of the same turn, which

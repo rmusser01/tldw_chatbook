@@ -29,7 +29,11 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
 )
-from tldw_chatbook.Chat.console_message_actions import is_refused_echo, resend_target_id
+from tldw_chatbook.Chat.console_message_actions import (
+    is_refused_echo,
+    resend_target_id,
+    turn_user,
+)
 from tldw_chatbook.Utils.input_validation import validate_console_draft
 
 if TYPE_CHECKING:
@@ -40,6 +44,7 @@ if TYPE_CHECKING:
 
 RESEND_NOT_BROKEN_COPY = "Only the last broken turn can be resent."
 RESEND_OTHER_SESSION_COPY = "Open the original session before resending this message."
+CONTINUE_NOT_SENT_COPY = "This message was not sent. Send it again to get a reply."
 TURN_CHANGED_COPY = "Turn changed before replay; try again."
 RESEND_COMPOSER_BUSY_COPY = (
     "Send or clear the composer draft before resending this message."
@@ -266,14 +271,8 @@ async def _replay_message(
     if prompt is None:
         rows = controller.store.messages_for_session(session_id)
         position = next(i for i, row in enumerate(rows) if row.id == message_id)
-        prompt = next(
-            (
-                row.content
-                for row in reversed(rows[: position + 1])
-                if row.role is ConsoleMessageRole.USER
-            ),
-            "",
-        )
+        user = turn_user(rows[: position + 1])
+        prompt = user.content if user is not None else ""
 
     def refused(copy):
         controller._set_run_state(ConsoleRunState.blocked(copy), session_id=session_id)

@@ -5006,10 +5006,10 @@ class ConsoleChatStore(
 
         self._session_or_raise(session_id)
         nodes = self._nodes_by_session.get(session_id, {})
-        for message_id in reversed(self.active_path_message_ids(session_id)):
-            message = nodes.get(message_id)
-            if message is not None and message.role is ConsoleMessageRole.USER:
-                return message.id
+        from .console_message_actions import turn_user
+        path = [nodes[key] for key in self.active_path_message_ids(session_id)]
+        if (user := turn_user(path)) is not None:
+            return user.id
         raise RuntimeError("Library activity requires an active USER turn opener.")
 
     def library_activity_snapshot(
@@ -5073,14 +5073,13 @@ class ConsoleChatStore(
                 }
             )
 
+        from .console_message_actions import is_refused_echo, turn_user
         selected_turn_id: str | None = None
         if selected_message_id in active_path:
             selected_index = active_path.index(selected_message_id)
-            for native_id in reversed(active_path[: selected_index + 1]):
-                message = nodes.get(native_id)
-                if message is not None and message.role is ConsoleMessageRole.USER:
-                    selected_turn_id = message.persisted_message_id or message.id
-                    break
+            user = turn_user([nodes[key] for key in active_path[: selected_index + 1]])
+            if user is not None:
+                selected_turn_id = user.persisted_message_id or user.id
         view = project_library_activity(rows, active_turn_ids, selected_turn_id)
         # One pass over the rows, not a projection per turn (TASK-33628.5.2).
         count_by_turn = count_library_activity_by_turn(rows, active_turn_ids)
@@ -5088,7 +5087,7 @@ class ConsoleChatStore(
         current_turn_id: str | None = None
         for native_id in active_path:
             message = nodes.get(native_id)
-            if message is None:
+            if message is None or is_refused_echo(message):
                 continue
             if message.role is ConsoleMessageRole.USER:
                 current_turn_id = message.persisted_message_id or message.id
@@ -15481,11 +15480,10 @@ class ConsoleChatStore(
         except ValueError:
             return None
         nodes = self._nodes_by_session[session_id]
-        for candidate_id in reversed(message_ids[:index]):
-            candidate = nodes[candidate_id]
-            if candidate.role is ConsoleMessageRole.USER:
-                return candidate.content
-        return None
+        from .console_message_actions import turn_user
+
+        user = turn_user([nodes[key] for key in message_ids[:index]])
+        return user.content if user is not None else None
 
     def set_message_metadata(
         self, message_id: str, metadata: MessageMetadata

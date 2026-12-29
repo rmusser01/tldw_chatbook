@@ -271,7 +271,7 @@ def freeze_retry_capture(
         refusal copy when the trace cannot record the Retry. The copy is None
         when it may be sent: with Capture Off, or captured.
     """
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_message_actions import turn_user
 
     capture = console_action_capture._capture_mode(controller, session_id)
     if capture[0] is ConsoleTraceCaptureMode.CAPTURE_OFF:
@@ -287,7 +287,7 @@ def freeze_retry_capture(
         # Its request leaves out what comes after it (TASK-42586).
         or _goes_on(controller, session_id, assistant_message_id)
         # A call belongs to a saved user turn.
-        or not any(row.role is ConsoleMessageRole.USER for row in rows[:position])
+        or turn_user(rows[:position]) is None
         # A plugin hook's input rows, which a new send cannot trace either.
         or any(not isinstance(row, HookContextRow) for row in hook_rows)
     ):
@@ -297,13 +297,13 @@ def freeze_retry_capture(
 
 def _goes_on(controller: ConsoleChatController, session_id: str, reply_id: str) -> bool:
     """Whether the active branch has a later message after the reply."""
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_message_actions import turn_user
 
     rows = controller.store.messages_for_session(session_id)
     position = next(i for i, row in enumerate(rows) if row.id == reply_id)
-    return any(
-        row.role is ConsoleMessageRole.USER or _answered(controller, row)
-        for row in rows[position + 1 :]
+    later = rows[position + 1 :]
+    return turn_user(later) is not None or any(
+        _answered(controller, row) for row in later
     )
 
 

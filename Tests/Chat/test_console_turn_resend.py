@@ -46,6 +46,7 @@ from tldw_chatbook.Chat.console_turn_resend import (
     RESEND_COMPOSER_BUSY_COPY,
     RESEND_NOT_BROKEN_COPY,
     RESEND_STAGED_ATTACHMENTS_COPY,
+    CONTINUE_NOT_SENT_COPY,
     is_refused_echo,
     resend_refused_echo,
     resend_target_id,
@@ -1083,6 +1084,90 @@ async def test_resend_never_touches_a_continue_chain_with_a_healthy_reply(
     assert contents[0] == REPLY
     assert (result.accepted, result.visible_copy) == (False, RESEND_NOT_BROKEN_COPY)
     assert resend_target_id(_path(console)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "steps",
+    [
+        ("retry",),
+        ("regenerate",),
+        ("continue",),
+        ("continue", "continue"),
+        ("continue", "regenerate"),
+        ("failed continue", "retry"),
+    ],
+    ids="-".join,
+)
+async def test_an_earlier_reply_can_be_replayed_below_a_refused_send(
+    tmp_path, databases, monkeypatch, steps
+):
+    """Continue adds its reply below a refused question, which was never saved
+    and so cannot own the reply's turn; the question before it does."""
+    console = _console(tmp_path, databases, "error" if steps[0] == "retry" else "ok")
+    await console.controller.submit_draft("hello there")
+    user = _user(console)
+    console.gateway.mode = "blocked"
+    refused = await console.controller.submit_draft("refused question")
+    assert not refused.accepted
+    echo = next(row for row in _path(console) if row.content == "refused question")
+    assert is_refused_echo(echo)
+    hook_input = AsyncMock(return_value=[])
+    monkeypatch.setattr(console.controller, "_submission_hook_input", hook_input)
+
+    for step in steps:
+        action = step.removeprefix("failed ")
+        console.gateway.mode = "error" if step != action else "ok"
+        calls = len(console.gateway.seen)
+        reply = [row for row in _path(console) if row.role is ASSISTANT][-1]
+
+        result = await {
+            "retry": console.controller.retry_message,
+            "regenerate": console.controller.regenerate_message,
+            "continue": console.controller.continue_from_message,
+        }[action](reply.id)
+
+        assert result.accepted, result.visible_copy
+        assert len(console.gateway.seen) == calls + 1
+        assert "refused question" not in str(console.gateway.seen[-1])
+        assert "refused question" not in str(hook_input.await_args)
+        answer = [row for row in _path(console) if row.role is ASSISTANT][-1]
+        assert answer.status == ("complete" if step == action else "failed")
+        # Library activity and the character's mood read the turn's question too.
+        turn = console.store.current_library_activity_turn_id(console.session_id)
+        assert turn == user.id
+        assert console.store._preceding_user_text(answer.id) == "hello there"
+
+    assert answer.content == REPLY
+    owners = console.db.get_connection().execute(
+        "SELECT DISTINCT user_message_id FROM console_prompt_mixin_attempts"
+    )
+    assert [row[0] for row in owners] == [user.persisted_message_id]
+    saved = _path(_restart(console))
+    assert [row.content for row in saved if row.role is USER] == ["hello there"]
+    assert saved[-1].content == REPLY
+    # The chat goes on: its next message is sent with the refused one left out.
+    sent = await console.controller.submit_draft("next question")
+    assert sent.accepted
+    assert "refused question" not in str(console.gateway.seen[-1])
+
+
+@pytest.mark.asyncio
+async def test_a_refused_question_cannot_be_continued(tmp_path, databases):
+    """Its reply would be saved without the question it answers."""
+    console = _console(tmp_path, databases)
+    await console.controller.submit_draft("hello there")
+    console.gateway.mode = "blocked"
+    await console.controller.submit_draft("refused question")
+    echo = next(row for row in _path(console) if is_refused_echo(row))
+    console.gateway.mode = "ok"
+    await console.controller.submit_draft("next question")
+    before, calls = _path_snapshot(console), len(console.gateway.seen)
+
+    result = await console.controller.continue_from_message(echo.id)
+
+    assert (result.accepted, result.visible_copy) == (False, CONTINUE_NOT_SENT_COPY)
+    assert (_path_snapshot(console), len(console.gateway.seen)) == (before, calls)
 
 
 @pytest.mark.asyncio

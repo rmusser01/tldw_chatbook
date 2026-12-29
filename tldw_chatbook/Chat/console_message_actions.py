@@ -41,6 +41,26 @@ def is_refused_echo(message: ConsoleChatMessage) -> bool:
     )
 
 
+def turn_user(rows: Sequence[ConsoleChatMessage]) -> ConsoleChatMessage | None:
+    """Return the question a reply placed after ``rows`` belongs to.
+
+    Args:
+        rows: The active-path rows above the reply, oldest first.
+
+    Returns:
+        The nearest USER row that was sent, or ``None``. A refused echo was
+        never saved or sent, so it owns no reply (TASK-52063).
+    """
+    return next(
+        (
+            row
+            for row in reversed(rows)
+            if row.role is ConsoleMessageRole.USER and not is_refused_echo(row)
+        ),
+        None,
+    )
+
+
 def _reply_text(message: ConsoleChatMessage) -> str:
     """Read reply text while excluding the authored dispatch-discard marker.
 
