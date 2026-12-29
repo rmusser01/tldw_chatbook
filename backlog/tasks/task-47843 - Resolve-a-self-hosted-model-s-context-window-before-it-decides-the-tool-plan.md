@@ -114,6 +114,14 @@ miss, so three cancellations could drop a window the server never denied. A
 cancelled probe now leaves the miss count unchanged (it still takes the short
 failure TTL). Test: `test_a_cancelled_re_probe_is_not_a_miss` (three
 cancellations keep the window; three real misses still drop it).
+
+**Verification (2026-12-28, head 71fed2480b on dev 51c7766b23):** preflight,
+`ruff check --select F`, `ruff_gate.py` and the markup check pass;
+`test_console_context_window.py` with `test_console_agent_context_overflow_copy.py`:
+60 passed. The CI light tier's 32 targets, each run alone on 3b82206880
+(71fed2480b only wraps a line): 31 pass; the other,
+`test_console_agent_bridge.py::test_builtin_child_binds_its_own_native_continuation_under_custom_parent`,
+also fails alone on a `git archive` copy of dev 51c7766b23.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
