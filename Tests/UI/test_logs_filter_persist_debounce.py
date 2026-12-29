@@ -15,9 +15,6 @@ flushes a pending change and writes nothing when nothing changed.
 
 from __future__ import annotations
 
-from collections import deque
-from types import SimpleNamespace
-
 import pytest
 import toml
 from textual.app import ComposeResult
@@ -34,7 +31,7 @@ from tldw_chatbook.UI.Logs_Window import (
 
 class _LogsHarness(ConsolidatedCSSApp):
     def compose(self) -> ComposeResult:
-        yield LogsWindow(SimpleNamespace(_log_records=deque()))
+        yield LogsWindow()
 
 
 def _saved_logs_section() -> dict:

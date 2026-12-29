@@ -649,9 +649,22 @@ def _optional(app: Any, name: str) -> Any:
     return getattr(app, name, None)
 
 
-def assemble_application_services(app: Any) -> ApplicationServices:
+def assemble_application_services(
+    app: Any,
+    *,
+    logs_session_buffer: Any = None,
+) -> ApplicationServices:
     """Read the services composition has just assigned onto ``app`` into a bundle."""
     from .Utils.logs_service import LogsViewService
+
+    logs_service = (
+        LogsViewService(
+            read_buffer_snapshot=logs_session_buffer.snapshot_records,
+            read_all_lines=logs_session_buffer.snapshot_all_lines,
+        )
+        if logs_session_buffer is not None
+        else LogsViewService()
+    )
     return ApplicationServices(
         core=CoreServices(
             server_context_provider=app.server_context_provider,
@@ -780,7 +793,7 @@ def assemble_application_services(app: Any) -> ApplicationServices:
             model_catalog_disk_store=app.model_catalog_disk_store,
             event_state_repository=app.event_state_repository,
             scheduling_service=app.scheduling_service,
-            logs_service=LogsViewService(),
+            logs_service=logs_service,
         ),
         audio_services=ScopedServices(
             local=app.local_audio_services_service,

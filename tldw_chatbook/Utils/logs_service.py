@@ -11,9 +11,11 @@ building, and batched config filter-state persistence.
 from __future__ import annotations
 
 import re
+import threading
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, NamedTuple
 
 #: Bounded record buffer mirroring the persistent log handler's deque.
@@ -215,6 +217,63 @@ def _default_save_settings(updates: dict[str, Any]) -> Any:
     return config_module.save_settings_to_cli_config(updates)
 
 
+class LogsSessionBuffer:
+    """App-free, thread-safe bounded buffer shared by logging and LogsViewService.
+
+    Owns the lock, monotonic sequence counter, structured record deque, and
+    redacted line deque without holding any reference to ``TldwCli`` or Textual.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_records: int = MAX_LOG_RECORDS,
+        records: deque[tuple[str, str, str]] | None = None,
+        lines: deque[str] | None = None,
+        sequence: int = 0,
+    ) -> None:
+        self.lock = threading.Lock()
+        self.records: deque[tuple[str, str, str]] = (
+            records if records is not None else deque(maxlen=max_records)
+        )
+        self.lines: deque[str] = (
+            lines if lines is not None else deque(maxlen=max_records)
+        )
+        self.sequence: int = int(sequence)
+
+    def append_unlocked(self, level: str, name: str, message: str) -> int:
+        """Append one redacted record while caller already holds ``self.lock``."""
+        self.sequence += 1
+        self.lines.append(message)
+        self.records.append((level, name, message))
+        return self.sequence
+
+    def append(self, level: str, name: str, message: str) -> int:
+        """Thread-safely append one redacted record and return its sequence number."""
+        with self.lock:
+            return self.append_unlocked(level, name, message)
+
+    def snapshot_records(self) -> tuple[int, tuple[tuple[str, str, str], ...]]:
+        """Return ``(sequence, records)`` atomically under ``self.lock``."""
+        with self.lock:
+            return self.sequence, tuple(self.records)
+
+    def snapshot_all_lines(self) -> tuple[str, ...]:
+        """Return all buffered redacted lines atomically under ``self.lock``."""
+        with self.lock:
+            return tuple(self.lines)
+
+    def snapshot_report_tail(
+        self, limit: int = 500
+    ) -> tuple[int, int, tuple[tuple[str, str, str], ...]]:
+        """Return the sequence watermark, buffer size, and immutable sanitized tail."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("report log limit must be between 1 and 500")
+        with self.lock:
+            records = tuple(reversed(tuple(islice(reversed(self.records), limit))))
+            return self.sequence, len(self.records), records
+
+
 class LogsViewService:
     """App-free host service owning Logs filtering, buffer state, and persistence.
 
@@ -274,16 +333,18 @@ class LogsViewService:
         self.filter_state_dirty: bool = False
         self.persisted_filter_state: dict[str, str] | None = None
         self._compiled_pattern_cache: tuple[str, re.Pattern[str] | None] | None = None
+        self._persist_lock = threading.Lock()
+        self._attach_generation: int = 0
 
-    def bind_source(
-        self,
-        *,
-        read_buffer_snapshot: Callable[[], tuple[int, tuple[tuple[str, str, str], ...]]],
-        read_all_lines: Callable[[], Sequence[str]],
-    ) -> None:
-        """Bind the live buffer readers once the persistent log handler is attached."""
-        self._read_buffer_snapshot = read_buffer_snapshot
-        self._read_all_lines = read_all_lines
+    @property
+    def attach_generation(self) -> int:
+        """Monotonic counter incremented each time a view attaches to this service."""
+        return self._attach_generation
+
+    def begin_attachment(self) -> int:
+        """Advance and return the attachment generation for overlapping UI transitions."""
+        self._attach_generation += 1
+        return self._attach_generation
 
     def source_record_count(self) -> int | None:
         """Return the number of records in the bound source buffer, or None if unbound."""
@@ -305,8 +366,7 @@ class LogsViewService:
             if saved_chip in VALID_LEVEL_CHIPS:
                 self.level_chip = saved_chip
             saved_text = self._read_setting("logs", "last_filter", "")
-            if saved_text:
-                self.filter_text = str(saved_text)
+            self.filter_text = str(saved_text) if saved_text else ""
             self.persisted_filter_state = self.filter_state_snapshot()
         except Exception:  # noqa: BLE001 - config read must never block logs
             pass
@@ -340,15 +400,16 @@ class LogsViewService:
     def write_filter_state(self, snapshot: dict[str, str]) -> bool:
         """Persist one pre-captured filter snapshot via a single batched config write.
 
-        Safe to call from a worker thread: touches only ``snapshot`` and updates
-        ``persisted_filter_state`` on success.
+        Safe to call from a worker thread: serialized by ``self._persist_lock``
+        so out-of-order threads cannot regress ``persisted_filter_state``.
         """
-        try:
-            self._save_settings({"logs": snapshot})
-            self.persisted_filter_state = dict(snapshot)
-            return True
-        except Exception:  # noqa: BLE001 - config write must never break navigation
-            return False
+        with self._persist_lock:
+            try:
+                self._save_settings({"logs": snapshot})
+                self.persisted_filter_state = dict(snapshot)
+                return True
+            except Exception:  # noqa: BLE001 - config write must never break navigation
+                return False
 
     # ------------------------------------------------------------------
     # Seeding, backfill & live intake (TASK-34966)
@@ -370,17 +431,21 @@ class LogsViewService:
         self._compiled_pattern_cache = None
 
     def seed_from_source(
-        self, *, reset: bool = False
+        self, *, reset: bool = True
     ) -> tuple[tuple[tuple[str, str, str], ...], LogsViewSnapshot]:
         """Seed the newest slice synchronously from the source buffer reader.
+
+        Always replaces ``self.records`` and ``self.level_counts`` from the
+        source snapshot (never duplicating prior records). When ``reset=True``
+        (default), also clears pause state.
 
         Returns:
             ``(backlog, snapshot)`` where ``backlog`` holds older raw tuples
             to be spliced in front via :meth:`prepend_backfill`.
         """
+        self.records.clear()
+        self.level_counts.clear()
         if reset:
-            self.records.clear()
-            self.level_counts.clear()
             self.paused = False
             self.pending_while_paused = 0
         if self._read_buffer_snapshot is not None:
@@ -418,10 +483,14 @@ class LogsViewService:
         filter_text: str | None = None,
     ) -> LogsAppendOutcome:
         """Ingest one live log record, maintaining incremental counts and pause state."""
+        effective = self.filter_text if filter_text is None else filter_text
         record = LogRecord(level, name, message)
         was_empty = not self.records
         if self.records.maxlen is not None and len(self.records) == self.records.maxlen:
-            self.level_counts[self.records[0].level] -= 1
+            evicted = self.records[0]
+            self.level_counts[evicted.level] -= 1
+            if not self.paused and self.passes(evicted, filter_text=effective):
+                self.visible_total = max(0, self.visible_total - 1)
         self.records.append(record)
         self.level_counts[record.level] += 1
         is_error_level = record.level in ERROR_LEVELS
@@ -434,9 +503,13 @@ class LogsViewService:
                 paused=True,
                 matched_filter=False,
             )
-        matched = self.passes(record, filter_text=filter_text)
-        if matched and not was_empty:
-            self.rendered_count += 1
+        matched = self.passes(record, filter_text=effective)
+        if matched:
+            self.visible_total += 1
+            self.last_rendered.append(record)
+            if len(self.last_rendered) > self.max_records:
+                del self.last_rendered[0]
+            self.rendered_count = len(self.last_rendered)
         return LogsAppendOutcome(
             record=record,
             was_empty=was_empty,

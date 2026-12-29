@@ -209,12 +209,18 @@ async def test_token_display_hidden_on_non_chat_screens() -> None:
 async def test_copy_all_uses_full_session_buffer() -> None:
     from collections import deque
 
-    buffer = deque(["line one", "line two", "line three"])
+    from tldw_chatbook.Utils.logs_service import LogsSessionBuffer, LogsViewService
+
+    buf = LogsSessionBuffer(lines=deque(["line one", "line two", "line three"]))
+    service = LogsViewService(
+        read_buffer_snapshot=buf.snapshot_records,
+        read_all_lines=buf.snapshot_all_lines,
+    )
     copied = {}
 
     class LogsApp(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:
-            yield LogsWindow(SimpleNamespace(_log_records=deque(), _log_buffer=buffer))
+            yield LogsWindow(logs_service=service)
 
         def copy_to_clipboard(self, text: str) -> None:
             copied["text"] = text

@@ -2248,31 +2248,27 @@ class TldwCli(
         Both the live view and Copy all use the same credential/PII-redacted
         diagnostic text. Their stores are bounded to the same session window.
         """
-        from collections import deque
-
         from tldw_chatbook.Logging_Config import LogsBufferHandler
-        from tldw_chatbook.Utils.logs_service import MAX_LOG_RECORDS
+        from tldw_chatbook.Utils.logs_service import LogsSessionBuffer
 
         # Bounded session buffers for Copy all and structured filtering (TASK-19555).
-        if not hasattr(self, "_log_buffer"):
-            self._log_buffer = deque(maxlen=MAX_LOG_RECORDS)
-        if not hasattr(self, "_log_records"):
-            self._log_records = deque(maxlen=MAX_LOG_RECORDS)
+        buf = getattr(self, "_logs_session_buffer", None)
+        if not isinstance(buf, LogsSessionBuffer):
+            buf = LogsSessionBuffer(
+                records=getattr(self, "_log_records", None),
+                lines=getattr(self, "_log_buffer", None),
+            )
+            self._logs_session_buffer = buf
+            self._log_buffer = buf.lines
+            self._log_records = buf.records
+            self._log_records_lock = buf.lock
+            self._log_records_seq = buf.sequence
 
         # Share the private file's redaction pass (PERF-03; see LogsBufferHandler).
         if getattr(self, "_persistent_log_handler", None) is None:
-            self._persistent_log_handler = LogsBufferHandler(self)
+            self._persistent_log_handler = LogsBufferHandler(self, buffer=buf)
             logging.getLogger().addHandler(self._persistent_log_handler)
             logger.info("Persistent logging handler set up for screen navigation")
-        try:
-            logs_service = self.services.platform.logs_service
-        except AttributeError:
-            logs_service = None
-        if logs_service is not None:
-            logs_service.bind_source(
-                read_buffer_snapshot=self._persistent_log_handler.snapshot_records,
-                read_all_lines=self._persistent_log_handler.snapshot_all_lines,
-            )
 
         # No loguru bridge here: Logging_Config._setup_logging already forwards
         # loguru into stdlib logging (diagnose=False, task-2119); a second sink
