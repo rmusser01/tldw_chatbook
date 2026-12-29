@@ -25,7 +25,9 @@ from ...Utils.egress import (
     check_url_or_raise,
     guarded_fetch_requests,
     origin_set,
+    read_bounded_requests_response,
 )
+from ...Utils.tls_trust import requests_verify
 #
 #######################################################################################################################
 #
@@ -55,6 +57,7 @@ class ConfluenceAuth:
         self.base_url = base_url.rstrip("/")
         self.auth_method = auth_method
         self.session = requests.Session()
+        self.session.verify = requests_verify()
         self._auth_configured = False
         #: Serializes use of the shared `requests.Session` (task-585 review).
         #:
@@ -335,11 +338,15 @@ class ConfluenceAuth:
                     headers=kwargs["headers"],
                 )
         else:
-            # Non-GET calls: pre-check + timeout (no manual
-            # redirect loop; the Confluence API does not redirect these).
+            # Non-GET calls: pre-check + timeout + no redirects + bounded body read.
+            kwargs["allow_redirects"] = False
+            kwargs["stream"] = True
             check_url_or_raise(url, trusted_origins=trusted)
             with self._session_lock:
                 response = self.session.request(method, url, **kwargs)
+                read_bounded_requests_response(
+                    response, max_bytes=MAX_FETCH_BYTES_PAGE, url=url
+                )
 
         # Log request details for debugging
         logger.debug(f"{method} {url} - Status: {response.status_code}")

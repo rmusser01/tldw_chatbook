@@ -401,17 +401,26 @@ class ConfluenceScraper(Scraper):
 
         return page_data
 
-    async def scrape_many(self, page_ids: List[str]) -> List[Dict[str, Any]]:
+    async def scrape_many(
+        self, page_ids: List[str], max_concurrent: int = 5
+    ) -> List[Dict[str, Any]]:
         """
         Scrape multiple pages concurrently
 
         Args:
             page_ids: List of page IDs to scrape
+            max_concurrent: Maximum number of concurrent page scrapes
 
         Returns:
             List of scraped page data
         """
-        tasks = [self.scrape_page_by_id(page_id) for page_id in page_ids]
+        semaphore = asyncio.Semaphore(max(1, max_concurrent))
+
+        async def _bounded_scrape(page_id: str) -> Dict[str, Any]:
+            async with semaphore:
+                return await self.scrape_page_by_id(page_id)
+
+        tasks = [_bounded_scrape(page_id) for page_id in page_ids]
         results = await asyncio.gather(*tasks)
         return results
 

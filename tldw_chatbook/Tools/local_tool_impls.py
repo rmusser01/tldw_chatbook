@@ -1704,6 +1704,9 @@ def grep_files(
     )
 
 
+_MAX_GREP_LINE_SEARCH_CHARS = 2000
+
+
 def _grep_relative_files(
     pattern: str | re.Pattern[str],
     *,
@@ -1738,10 +1741,13 @@ def _grep_relative_files(
     # walk. Only used when the exact search found nothing.
     ci_near_total = 0
     ci_near_example: str | None = None
-    try:
-        rx_ci = re.compile(display_pattern, re.IGNORECASE)
-    except re.error:
-        rx_ci = rx  # unreachable (validated above); keep the type narrow
+    if rx.flags & re.IGNORECASE:
+        rx_ci = rx
+    else:
+        try:
+            rx_ci = re.compile(display_pattern, re.IGNORECASE)
+        except re.error:
+            rx_ci = rx  # unreachable (validated above); keep the type narrow
     # review-B B27: resolve the workspace once for the whole walk instead of
     # once per entry. If even the workspace resolution fails (pathological
     # ancestry), None falls back to the old per-entry behavior exactly.
@@ -1783,7 +1789,8 @@ def _grep_relative_files(
         rel = str(relative)
         hits = 0
         for i, line in enumerate(text.splitlines(), 1):
-            if rx.search(line):
+            search_line = line[:_MAX_GREP_LINE_SEARCH_CHARS]
+            if rx.search(search_line):
                 hits += 1
                 if mode == "files":
                     break
@@ -1791,7 +1798,7 @@ def _grep_relative_files(
                     total += 1
                     if len(shown) < max_results:
                         shown.append(f"{rel}:{i}:{line}")
-            elif rx_ci.search(line):
+            elif not shown and hits == 0 and rx_ci is not rx and rx_ci.search(search_line):
                 ci_near_total += 1
                 if ci_near_example is None:
                     ci_near_example = f"{rel}:{i}"

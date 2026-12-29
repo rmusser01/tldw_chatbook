@@ -1616,6 +1616,33 @@ def close_pooled_default_sessions() -> None:
         raise first_error
 
 
+def read_bounded_requests_response(
+    response, *, max_bytes: int, url: str = ""
+):
+    """Read a streamed ``requests.Response`` up to ``max_bytes``, then close it."""
+    if hasattr(response, "iter_content"):
+        collected = bytearray()
+        try:
+            for chunk in response.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                collected += chunk
+                if len(collected) > max_bytes:
+                    raise EgressFetchError(
+                        f"response exceeds {max_bytes} bytes", url=url
+                    )
+        finally:
+            if hasattr(response, "close"):
+                response.close()
+        response._content = bytes(collected)
+        response._content_consumed = True
+        return response
+    raw = getattr(response, "content", None)
+    if isinstance(raw, (bytes, bytearray)) and len(raw) > max_bytes:
+        raise EgressFetchError(f"response exceeds {max_bytes} bytes", url=url)
+    return response
+
+
 def guarded_fetch_requests(
     url: str,
     *,

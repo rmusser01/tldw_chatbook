@@ -378,7 +378,7 @@ def _handle_progress_callback_error(e: Exception) -> None:
 
     # Re-raise cancellation errors
     if isinstance(e, AudioTranscriptionError) or "cancelled by user" in str(e).lower():
-        raise  # Re-raise cancellation to outer handler
+        raise e  # Re-raise cancellation to outer handler
 
     # Log and ignore other errors
     logger.warning(f"Progress callback error (ignored): {e}")
@@ -3374,6 +3374,14 @@ class _LegacyTranscriptionBackend:
 
         # Get configuration
         from ..config import get_cli_setting, without_ciphertext
+        from ..Utils.egress import (
+            MAX_FETCH_BYTES_PAGE,
+            check_url_or_raise,
+            log_origin,
+            origin_set,
+            read_bounded_requests_response,
+        )
+        from ..Utils.tls_trust import requests_verify
 
         remote_config = get_cli_setting("transcription.remote_whisper", {})
 
@@ -3405,9 +3413,10 @@ class _LegacyTranscriptionBackend:
 
         # Use provided model or fall back to config
         model = model or remote_config.get("model", "whisper-1")
+        endpoint_label = log_origin(api_endpoint)
 
         logger.debug(
-            f"Remote whisper config: endpoint={api_endpoint}, model={model}, format={response_format}"
+            f"Remote whisper config: endpoint={endpoint_label}, model={model}, format={response_format}"
         )
 
         # Progress callback
@@ -3445,7 +3454,7 @@ class _LegacyTranscriptionBackend:
                 if api_key:
                     headers["Authorization"] = f"Bearer {api_key}"
 
-                logger.info(f"Sending request to {api_endpoint}")
+                logger.info(f"Sending request to {endpoint_label}")
                 if progress_callback:
                     progress_callback(
                         20,
@@ -3457,6 +3466,7 @@ class _LegacyTranscriptionBackend:
                         },
                     )
 
+                check_url_or_raise(api_endpoint, trusted_origins=origin_set(api_endpoint))
                 # Make request
                 response = requests.post(
                     api_endpoint,
@@ -3464,6 +3474,12 @@ class _LegacyTranscriptionBackend:
                     data=data,
                     headers=headers,
                     timeout=timeout,
+                    allow_redirects=False,
+                    verify=requests_verify(),
+                    stream=True,
+                )
+                read_bounded_requests_response(
+                    response, max_bytes=MAX_FETCH_BYTES_PAGE, url=api_endpoint
                 )
 
                 if progress_callback:
@@ -3547,7 +3563,7 @@ class _LegacyTranscriptionBackend:
                 total_time = time.time() - transcribe_start
 
                 logger.info("Remote whisper transcription complete:")
-                logger.info(f"  - Endpoint: {api_endpoint}")
+                logger.info(f"  - Endpoint: {endpoint_label}")
                 logger.info(f"  - Model: {model}")
                 logger.info(f"  - Total characters: {len(text)}")
                 logger.info(f"  - Total segments: {len(segments)}")

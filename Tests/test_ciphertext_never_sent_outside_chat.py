@@ -167,6 +167,7 @@ class _RequestSent(Exception):
 def _remote_whisper_headers(monkeypatch, tmp_path, remote_config, environ):
     import tldw_chatbook.config as config_module
     from tldw_chatbook.Local_Ingestion import transcription_service
+    from tldw_chatbook.Utils import egress, tls_trust
 
     audio = tmp_path / "clip.wav"
     audio.write_bytes(b"RIFF0000WAVE")
@@ -179,6 +180,8 @@ def _remote_whisper_headers(monkeypatch, tmp_path, remote_config, environ):
             remote_config if key == "transcription.remote_whisper" else default
         ),
     )
+    monkeypatch.setattr(egress, "get_cli_setting", lambda _s, _k=None, d=None: d)
+    monkeypatch.setattr(tls_trust, "get_cli_setting", lambda _s, _k=None, d=None: d)
     captured: dict = {}
     posted: list[str] = []
 
@@ -817,7 +820,9 @@ def _semantic_scholar_headers(monkeypatch, saved_key: str) -> dict:
         def close(self):
             return None
 
-    monkeypatch.setattr(academic_providers.httpx, "Client", _Client)
+    monkeypatch.setattr(
+        academic_providers, "build_httpx_client", lambda **_kwargs: _Client()
+    )
     with pytest.raises(_RequestSent):
         # The production default runner (Research window, Console research).
         LocalResearchSearchService._default_semantic_scholar_runner(query="q")

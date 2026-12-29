@@ -17,7 +17,6 @@ from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
 from tldw_chatbook.config import is_encrypted_config_value
 from tldw_chatbook.Utils.egress import (
     check_url_or_raise_async,
-    origin_of,
     origin_set,
 )
 
@@ -245,7 +244,7 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
             # a 30x cannot bounce the token to an origin the check cleared.
             try:
                 await check_url_or_raise_async(
-                    url, trusted_origins=origin_set(origin_of(url))
+                    url, trusted_origins=origin_set(url)
                 )
             except Exception as exc:  # noqa: BLE001 - policy detail stays out of UI
                 self._set_status(f"Blocked by network policy: {type(exc).__name__}")

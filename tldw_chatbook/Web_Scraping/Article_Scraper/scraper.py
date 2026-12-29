@@ -470,7 +470,9 @@ class Scraper:
                 "error": f"Scraping error: {str(e)}",
             }
 
-    async def scrape_many(self, urls: List[str]) -> List[Dict[str, Any]]:
+    async def scrape_many(
+        self, urls: List[str], max_concurrent: int = 5
+    ) -> List[Dict[str, Any]]:
         """
         Scrape multiple URLs concurrently.
 
@@ -503,7 +505,13 @@ class Scraper:
             "article_scraper_batch_request", labels={"url_count": str(url_count)}
         )
 
-        tasks = [self.scrape(url) for url in urls]
+        semaphore = asyncio.Semaphore(max(1, max_concurrent))
+
+        async def _bounded_scrape(url: str) -> Dict[str, Any]:
+            async with semaphore:
+                return await self.scrape(url)
+
+        tasks = [_bounded_scrape(url) for url in urls]
         results = await asyncio.gather(*tasks)
 
         # Log batch results

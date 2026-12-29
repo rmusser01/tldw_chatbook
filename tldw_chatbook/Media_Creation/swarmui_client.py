@@ -8,7 +8,33 @@ from datetime import datetime, timedelta
 from loguru import logger
 
 from ..config import load_settings, without_ciphertext
+from ..Utils.egress import (
+    MAX_FETCH_BYTES_MEDIA,
+    MAX_FETCH_BYTES_PAGE,
+    check_url_or_raise_async,
+    origin_set,
+)
 from ..Utils.tls_trust import ssl_context_for_transport
+
+
+async def _read_bounded_aiohttp_bytes(response: Any, max_bytes: int) -> bytes:
+    """Read an aiohttp response body up to ``max_bytes``."""
+    content_length = (getattr(response, "headers", None) or {}).get("Content-Length")
+    if content_length is not None:
+        try:
+            if int(str(content_length).strip()) > max_bytes:
+                raise ValueError(f"SwarmUI response exceeds {max_bytes} bytes")
+        except ValueError as exc:
+            if "exceeds" in str(exc):
+                raise
+    collected = bytearray()
+    async for chunk in response.content.iter_chunked(65536):
+        if not chunk:
+            continue
+        collected.extend(chunk)
+        if len(collected) > max_bytes:
+            raise ValueError(f"SwarmUI response exceeds {max_bytes} bytes")
+    return bytes(collected)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
     import aiohttp
@@ -166,7 +192,8 @@ class SwarmUIClient:
 
             # Try to get a new session as health check
             url = f"{self.base_url}/API/GetNewSession"
-            async with self._http_session.get(url) as response:
+            await check_url_or_raise_async(url, trusted_origins=origin_set(self.base_url))
+            async with self._http_session.get(url, allow_redirects=False) as response:
                 if response.status == 200:
                     logger.info("SwarmUI server is healthy")
                     return True
@@ -206,21 +233,25 @@ class SwarmUIClient:
             await self.connect()
 
             url = f"{self.base_url}/API/GetNewSession"
+            await check_url_or_raise_async(url, trusted_origins=origin_set(self.base_url))
             headers = {}
 
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
 
-            async with self._http_session.get(url, headers=headers) as response:
+            async with self._http_session.get(
+                url, headers=headers, allow_redirects=False
+            ) as response:
+                raw = await _read_bounded_aiohttp_bytes(response, MAX_FETCH_BYTES_PAGE)
                 if response.status == 200:
-                    data = await response.json()
+                    data = json.loads(raw.decode("utf-8", errors="replace"))
                     self._session_id = data.get("session_id")
                     # Session valid for 30 minutes
                     self._session_expires = datetime.now() + timedelta(minutes=30)
                     logger.info(f"New session created: {self._session_id[:8]}...")
                     return self._session_id
                 else:
-                    error_text = await response.text()
+                    error_text = raw.decode("utf-8", errors="replace")
                     raise ConnectionError(
                         f"Failed to get session: {response.status} - {error_text}"
                     )
@@ -240,11 +271,15 @@ class SwarmUIClient:
             session_id = await self.get_session()
 
             url = f"{self.base_url}/API/ListModels"
+            await check_url_or_raise_async(url, trusted_origins=origin_set(self.base_url))
             params = {"session_id": session_id}
 
-            async with self._http_session.get(url, params=params) as response:
+            async with self._http_session.get(
+                url, params=params, allow_redirects=False
+            ) as response:
                 if response.status == 200:
-                    data = await response.json()
+                    raw = await _read_bounded_aiohttp_bytes(response, MAX_FETCH_BYTES_PAGE)
+                    data = json.loads(raw.decode("utf-8", errors="replace"))
                     models = data.get("models", [])
                     logger.info(f"Retrieved {len(models)} models")
                     return models
@@ -335,12 +370,16 @@ class SwarmUIClient:
             logger.debug(f"Generation parameters: {request_data}")
 
             # Make request with retries
+            await check_url_or_raise_async(url, trusted_origins=origin_set(self.base_url))
             for attempt in range(self.max_retries):
                 try:
                     async with self._http_session.post(
-                        url, json=request_data
+                        url, json=request_data, allow_redirects=False
                     ) as response:
-                        response_text = await response.text()
+                        raw = await _read_bounded_aiohttp_bytes(
+                            response, MAX_FETCH_BYTES_PAGE
+                        )
+                        response_text = raw.decode("utf-8", errors="replace")
 
                         if response.status == 200:
                             try:
@@ -413,9 +452,12 @@ class SwarmUIClient:
             else:
                 url = image_path
 
-            async with self._http_session.get(url) as response:
+            await check_url_or_raise_async(url, trusted_origins=origin_set(self.base_url))
+            async with self._http_session.get(url, allow_redirects=False) as response:
                 if response.status == 200:
-                    data = await response.read()
+                    data = await _read_bounded_aiohttp_bytes(
+                        response, MAX_FETCH_BYTES_MEDIA
+                    )
                     logger.debug(f"Downloaded image: {len(data)} bytes")
                     return data
                 elif response.status == 404:

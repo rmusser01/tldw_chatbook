@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, BinaryIO, Callable
 
+from loguru import logger
+
 from tldw_chatbook.STT.executor_process_tree import (
     ExecutorProcessTree,
     ProcessContainmentError,
@@ -473,8 +475,14 @@ class WorkspaceToolExecutor:
             return base
         try:
             extra = tuple(self._user_exclusion_paths())
-        except Exception:  # provider failure falls back to the base denylist
-            return base
+        except Exception as exc:
+            logger.error(
+                f"Failed to load user exclusion paths; failing closed: {exc}"
+            )
+            raise WorkspaceToolExecutionError(
+                "invalid_request",
+                "Could not verify workspace exclusions; refusing tool execution.",
+            ) from exc
         if not extra:
             return base
         return merge_sensitive_context(

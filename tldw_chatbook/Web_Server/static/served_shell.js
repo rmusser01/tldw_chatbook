@@ -17,6 +17,32 @@
   let userClosed = false;
   let pollTimer = null;
   let canvasDisabled = false;
+  let consecutiveFailures = 0;
+  const BASE_POLL_MS = 1000;
+  const MAX_BACKOFF_MS = 30000;
+  const MAX_CONSECUTIVE_FAILURES = 6;
+
+  function stopPolling() {
+    if (pollTimer !== null) {
+      window.clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function schedulePoll(delayMs) {
+    if (canvasDisabled || consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return;
+    stopPolling();
+    pollTimer = window.setTimeout(pollTick, delayMs);
+  }
+
+  function pollTick() {
+    pollTimer = null;
+    if (canvasDisabled || consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return;
+    if (consecutiveFailures === 0) {
+      schedulePoll(BASE_POLL_MS);
+    }
+    refreshCanvasState();
+  }
 
   // The terminal websocket is always same-origin. The server-substituted
   // absolute URL (from public_url, default localhost) only matches the page
@@ -117,12 +143,8 @@
     userClosed = false;
     // A 404 from /canvas/api/session means Canvas is unavailable at the
     // server (kill switch off): it cannot become ready again without a
-    // server restart and page reload, so the 1 Hz poll would only burn
-    // requests forever.
-    if (pollTimer !== null) {
-      window.clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    // server restart and page reload, so polling would only burn requests.
+    stopPolling();
     frame.setAttribute("src", "about:blank");
     region.hidden = true;
     workbench.classList.add("terminal-only");
@@ -172,16 +194,29 @@
   }
 
   async function refreshCanvasState() {
+    if (canvasDisabled) return;
     try {
       const response = await fetch(canvasSessionUrl, {cache: "no-store"});
       if (response.status === 404) {
         disableCanvas();
         return;
       }
-      if (!response.ok) throw new Error("unavailable");
+      if (!response.ok) throw new Error(`unavailable:${response.status}`);
+      consecutiveFailures = 0;
       applyState(await response.json());
+      if (!canvasDisabled && pollTimer === null) {
+        schedulePoll(BASE_POLL_MS);
+      }
     } catch (_) {
+      if (canvasDisabled) return;
+      consecutiveFailures += 1;
       applyState({status: latest ? "reconnecting" : "terminal_only"});
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        stopPolling();
+      } else {
+        const delay = Math.min(BASE_POLL_MS * (2 ** consecutiveFailures), MAX_BACKOFF_MS);
+        schedulePoll(delay);
+      }
     }
   }
 
@@ -199,6 +234,6 @@
   closeButton.addEventListener("click", () => hideCanvas({focusControl: true}));
   restartButton.addEventListener("click", () => location.reload());
   refreshCanvasState();
-  pollTimer = window.setInterval(refreshCanvasState, 1000);
-  window.addEventListener("pagehide", () => window.clearInterval(pollTimer), {once: true});
+  schedulePoll(BASE_POLL_MS);
+  window.addEventListener("pagehide", stopPolling, {once: true});
 })();

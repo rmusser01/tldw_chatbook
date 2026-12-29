@@ -3081,7 +3081,7 @@ def test_user_exclusion_refuses_write_and_stat(tmp_path: Path) -> None:
         executor.execute("stat_path", {"path": "notes.txt"}, intent="read")
 
 
-def test_user_exclusion_provider_failure_keeps_base_context(tmp_path: Path) -> None:
+def test_user_exclusion_provider_failure_fails_closed(tmp_path: Path) -> None:
     root = tmp_path
     (root / "ok.txt").write_text("o")
 
@@ -3089,8 +3089,9 @@ def test_user_exclusion_provider_failure_keeps_base_context(tmp_path: Path) -> N
         raise RuntimeError("registry unavailable")
 
     executor = WorkspaceToolExecutor(root, user_exclusion_paths=broken)
-    result = executor.execute("fs_read", {"path": "ok.txt"}, intent="read")
-    assert "o" in result
+    with pytest.raises(WorkspaceToolExecutionError) as caught:
+        executor.execute("fs_read", {"path": "ok.txt"}, intent="read")
+    assert caught.value.code == "invalid_request"
 
 
 # -- Phase 3a (task 15): LocalRoot | RemoteRoot request-builder boundary ----------------

@@ -37,6 +37,7 @@
 import os
 import posixpath
 import re
+import stat
 import tempfile
 import threading
 import zipfile
@@ -116,7 +117,69 @@ _MAX_EPUB_MEMBER_BYTES = 64 * 1024 * 1024
 _MAX_EPUB_MARKUP_BYTES = 16 * 1024 * 1024
 _MAX_EPUB_TOTAL_BYTES = 128 * 1024 * 1024
 _MAX_EPUB_COMPRESSION_RATIO = 200
+_MAX_ZIP_EPUB_MEMBERS = 1000
+_MAX_ZIP_EPUB_MEMBER_BYTES = 128 * 1024 * 1024
+_MAX_ZIP_EPUB_TOTAL_BYTES = 512 * 1024 * 1024
 _EPUB_ARCHIVE_LIMIT_ERROR = "EPUB archive exceeds safety limits."
+
+
+def _safe_extract_epubs_from_zip(
+    zip_ref: zipfile.ZipFile, dest_dir: Path
+) -> list[Path]:
+    """Extract only safe, bounded ``.epub`` members from a ZIP archive."""
+    dest_root = dest_dir.resolve()
+    members = zip_ref.infolist()
+    if len(members) > _MAX_ZIP_EPUB_MEMBERS:
+        raise ValueError(
+            f"ZIP archive contains too many entries ({len(members)} > {_MAX_ZIP_EPUB_MEMBERS})."
+        )
+    extracted: list[Path] = []
+    total_written = 0
+    for info in members:
+        mode = (info.external_attr >> 16) & 0xFFFF
+        if stat.S_ISLNK(mode):
+            raise ValueError(f"ZIP archive contains disallowed symlink entry: {info.filename!r}")
+        raw_name = info.filename
+        if "\x00" in raw_name or raw_name.startswith(("/", "\\")):
+            raise ValueError(f"ZIP archive contains unsafe member path: {raw_name!r}")
+        normalized = posixpath.normpath(raw_name.replace("\\", "/"))
+        if (
+            normalized in {"", ".", ".."}
+            or normalized.startswith("../")
+            or ":" in normalized.split("/", 1)[0]
+        ):
+            raise ValueError(f"ZIP archive contains path traversal entry: {raw_name!r}")
+        if info.is_dir():
+            continue
+        target_path = (dest_root / normalized).resolve()
+        if not target_path.is_relative_to(dest_root):
+            raise ValueError(f"ZIP archive member escapes destination: {raw_name!r}")
+        if target_path.suffix.lower() != ".epub":
+            continue
+        if info.file_size > _MAX_ZIP_EPUB_MEMBER_BYTES:
+            raise ValueError(
+                f"EPUB entry {raw_name!r} exceeds per-file limit ({_MAX_ZIP_EPUB_MEMBER_BYTES} bytes)."
+            )
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        member_written = 0
+        with zip_ref.open(info, "r") as src, open(target_path, "wb") as dst:
+            while True:
+                chunk = src.read(65536)
+                if not chunk:
+                    break
+                member_written += len(chunk)
+                total_written += len(chunk)
+                if member_written > _MAX_ZIP_EPUB_MEMBER_BYTES:
+                    raise ValueError(
+                        f"EPUB entry {raw_name!r} exceeds per-file limit ({_MAX_ZIP_EPUB_MEMBER_BYTES} bytes)."
+                    )
+                if total_written > _MAX_ZIP_EPUB_TOTAL_BYTES:
+                    raise ValueError(
+                        f"ZIP archive exceeds total extracted size limit ({_MAX_ZIP_EPUB_TOTAL_BYTES} bytes)."
+                    )
+                dst.write(chunk)
+        extracted.append(target_path)
+    return extracted
 _EPUB_MARKUP_SUFFIXES = frozenset({".htm", ".html", ".ncx", ".opf", ".xhtml", ".xml"})
 
 
@@ -1664,7 +1727,7 @@ def process_zip_of_epubs(
 
             try:
                 with zipfile.ZipFile(zip_file_path, "r") as zip_ref:
-                    zip_ref.extractall(temp_dir_path_obj)
+                    epub_files = _safe_extract_epubs_from_zip(zip_ref, temp_dir_path_obj)
             except zipfile.BadZipFile as zip_err:
                 logger.error(f"Invalid ZIP file: {zip_file_path} - {zip_err}")
                 # Return a single error result for the whole zip
@@ -1689,7 +1752,6 @@ def process_zip_of_epubs(
                     }
                 ]
 
-            epub_files = list(temp_dir_path_obj.rglob("*.epub"))
             log_histogram(
                 "epub_files_in_zip", len(epub_files), labels={"zip_path": zip_file_path}
             )

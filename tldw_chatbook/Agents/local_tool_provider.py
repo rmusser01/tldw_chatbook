@@ -1744,10 +1744,9 @@ class LocalToolProvider:
         if authority is not None and authority.exclusions_provider is not None:
             try:
                 exclusions = tuple(authority.exclusions_provider())
-            except Exception:  # noqa: BLE001 - preflight degrades to the
-                # last-known set; the WORKER still enforces the live set
-                # on every call (fail closed where it matters).
-                exclusions = ()
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Failed to load remote exclusions (error_type={})", type(exc).__name__)
+                raise LocalToolError("Could not verify protected exclusions") from exc
 
         def refused(relative: str, *, is_directory: bool) -> bool:
             """Lexical SensitiveExclusion match, mirroring the worker's."""
@@ -1863,14 +1862,14 @@ class LocalToolProvider:
         )
 
         root = Path(root).resolve()
-        # Per-binding user exclusions fold into the deny context so preflight
-        # refuses an excluded target BEFORE any approval card renders it.
+        # Fold per-binding user exclusions into the deny context (fail closed).
         extra: tuple[Path, ...] = ()
         if authority is not None and authority.exclusions_provider is not None:
             try:
                 extra = tuple(authority.exclusions_provider())
-            except Exception:  # noqa: BLE001
-                extra = ()
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Failed to load local exclusions (error_type={})", type(exc).__name__)
+                raise LocalToolError("Could not verify protected exclusions") from exc
         context: SensitivePathContext | None = (
             merge_sensitive_context(
                 resolve_sensitive_context(),

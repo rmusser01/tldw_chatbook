@@ -37,6 +37,7 @@ from ...Utils.egress import (
     MAX_FETCH_BYTES_PAGE,
     guarded_fetch_httpx_async,
 )
+from ...Utils.tls_trust import build_httpx_async_client
 #
 ########################################################################################################################
 #
@@ -168,7 +169,7 @@ class HackerNewsScrapingPipeline(BaseScrapingPipeline):
         logger.debug(f"Fetching HN RSS from: {feed_url}")
 
         # Fetch feed
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with build_httpx_async_client(timeout=30.0, trust_env=False) as client:
             headers = self.get_headers()
             headers["Accept"] = "application/rss+xml, application/xml"
 
@@ -219,7 +220,7 @@ class HackerNewsScrapingPipeline(BaseScrapingPipeline):
         logger.debug(f"Fetching HN search from: {search_url}")
 
         # Fetch results
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with build_httpx_async_client(timeout=30.0, trust_env=False) as client:
             response = await guarded_fetch_httpx_async(
                 search_url,
                 client=client,
@@ -242,7 +243,7 @@ class HackerNewsScrapingPipeline(BaseScrapingPipeline):
         # Get user data
         user_url = f"{self.HN_FIREBASE_API}/user/{self.username}.json"
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with build_httpx_async_client(timeout=30.0, trust_env=False) as client:
             # Get user profile
             response = await guarded_fetch_httpx_async(
                 user_url,
@@ -289,7 +290,7 @@ class HackerNewsScrapingPipeline(BaseScrapingPipeline):
         # Parse to get story IDs
         items = self._parse_rss_feed(rss_content)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with build_httpx_async_client(timeout=30.0, trust_env=False) as client:
             for item in items[:10]:
                 hn_id = item.metadata.get("hn_id") or self._extract_hn_id(item.url)
                 if not hn_id:

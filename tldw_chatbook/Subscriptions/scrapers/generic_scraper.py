@@ -44,7 +44,8 @@ from ..web_scraping_pipelines import (
     ContentExtractor,
 )
 from ...Metrics.metrics_logger import log_counter
-from ...Utils.egress import MAX_FETCH_BYTES_PAGE, guarded_fetch_httpx_async, origin_set
+from ...Utils.egress import MAX_FETCH_BYTES_PAGE, guarded_fetch_httpx_async
+from ...Utils.tls_trust import build_httpx_async_client
 
 # Integration with existing web scraping module
 try:
@@ -121,9 +122,16 @@ class GenericWebScrapingPipeline(BaseScrapingPipeline):
 
         return True, None
 
+    def _trusted_origins(self) -> frozenset:
+        raw = self.config.options.get("trusted_origins")
+        if not raw:
+            return frozenset()
+        return frozenset(str(h).strip().lower() for h in raw if str(h).strip())
+
     async def fetch_content(self, url: str) -> str:
         """Fetch web page content."""
         logger.debug(f"Fetching content from: {url}")
+        trusted = self._trusted_origins()
 
         # Try to use existing Article_Extractor_Lib if available and JS not required
         if ARTICLE_EXTRACTOR_AVAILABLE and not self.config.javascript_enabled:
@@ -132,7 +140,7 @@ class GenericWebScrapingPipeline(BaseScrapingPipeline):
                 article_data = await scrape_article(
                     url,
                     custom_cookies=self.config.options.get("cookies"),
-                    trusted_origins=origin_set(url),
+                    trusted_origins=trusted,
                 )
 
                 if article_data and article_data.get("extraction_successful"):
@@ -153,7 +161,7 @@ class GenericWebScrapingPipeline(BaseScrapingPipeline):
                 )
 
         # Fallback to httpx
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with build_httpx_async_client(timeout=30.0, trust_env=False) as client:
             headers = self.get_headers()
 
             try:
@@ -161,7 +169,7 @@ class GenericWebScrapingPipeline(BaseScrapingPipeline):
                     url,
                     client=client,
                     max_bytes=MAX_FETCH_BYTES_PAGE,
-                    trusted_origins=origin_set(url),
+                    trusted_origins=trusted,
                     headers=headers,
                 )
                 response.raise_for_status()
