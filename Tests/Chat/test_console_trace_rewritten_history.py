@@ -35,7 +35,7 @@ from Tests.Chat.test_console_trace_current_turn_transforms import (  # noqa: F40
 from tldw_chatbook.Chat import console_trace_rewritten_tail
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
 from tldw_chatbook.Chat.console_context_compaction import ConsoleCompactionService
 from tldw_chatbook.Chat.console_context_policy import (
     ConsoleContextPolicyOverrides,
@@ -189,6 +189,53 @@ async def test_captured_sends_after_compact_now_keep_trace_capture(
     _assert_captured(harness, following, sent, reserved)
     assert [row["content"] for row in sent[0]][-1] == "and again"
     assert len(harness.rechecks) == 1, "a plain append needs no rewrite proof"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("harness", ["agent"], indirect=True)
+@pytest.mark.parametrize("action", ["compact", "regenerate", "edit"])
+async def test_a_saved_notice_does_not_stop_capture(harness, action):
+    """TASK-56408: a cancelled citation repair saves a notice below its reply.
+
+    Without the notice, each of these requests was captured before.
+    """
+    harness.store.set_session_context_policy_overrides(
+        SESSION,
+        ConsoleContextPolicyOverrides(
+            budget_mode=ContextBudgetMode.CUSTOM,
+            custom_budget_tokens=1_800,
+            compaction_mode=ContextCompactionMode.OFF,
+            summary_max_tokens=100,
+        ),
+    )
+    for index in range(4):
+        result, sent, reserved = await _send(harness, f"q{index}: {_LONG}")
+        _assert_captured(harness, result, sent, reserved)
+        if index == 2:
+            harness.store.append_message(
+                SESSION,
+                role=ConsoleMessageRole.SYSTEM,
+                content="Citation repair canceled by user.",
+                persist=True,
+            )
+    controller = harness.controller
+    if action == "compact":
+        succeeded, copy = await controller.compact_context_now(SESSION)
+        assert succeeded is True, copy
+    else:
+        contacted, reserved = len(harness.entries), len(harness.boundaries)
+        if action == "regenerate":
+            await controller.regenerate_message(result.assistant_message_id)
+        else:
+            await controller.edit_and_resend_message(result.user_message_id, "edited")
+        assert harness.failures == [], "trace reservation was refused"
+        assert len(harness.entries) == contacted + 1
+        assert len(harness.boundaries) == reserved + 1
+
+    for text in ("next", "and again"):
+        result, sent, reserved = await _send(harness, text)
+        _assert_captured(harness, result, sent, reserved)
+        assert "Citation repair" not in str(sent)
 
 
 @pytest.mark.asyncio
