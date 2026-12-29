@@ -183,7 +183,7 @@ sections want a second. A first version of the route check missed the loop becau
 resizes arrived while Console was still mounting: wait until the route goes quiet, and
 prove a check on the known fault before trusting a pass.
 
-Review then found a third loop in the same rail, at one terminal height: with content
+Review then found a third loop, the rail's second, at one terminal height: with content
 one row taller than the body, hiding the fold hint and measuring the old geometry asks
 for the hint back, 792 passes in 2.5 s. The check had passed because its four sizes
 missed that height. Fix the pattern (measure, change, measure again after a refresh),

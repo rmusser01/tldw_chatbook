@@ -469,7 +469,8 @@ class ConsoleInspectorRail(Vertical):
       growth actually takes — geometry only, *not* owner demand;
       ``ConsoleBoundedSection`` has no ``on_reconcile`` of its own — full
       (geometry only)
-    * hint display-toggle continuation — full (geometry only)
+    * hint display-toggle continuation — full (geometry only); after the next
+      layout when no refresh brings one (``layout_follows_refresh``)
     * body ``scroll_y`` change: wheel, keys, ``scroll_to``, reveal — pure
       scroll
 
@@ -1052,10 +1053,11 @@ class ConsoleInspectorRail(Vertical):
             self._outer_layout_signal = None
 
     def _wait_for_sections(self) -> bool:
-        """Run the outer pass again later if a section has yet to settle.
+        """Put the outer pass off while a section has yet to settle.
 
         A section that waits for a layout stays scheduled until one comes, so
-        the rail then waits for the same layout.
+        the rail then waits for the same layout. A rail that already waits for
+        one, for a section or after its own hint change, goes on waiting.
 
         Returns:
             ``True`` when the outer pass was put off.
