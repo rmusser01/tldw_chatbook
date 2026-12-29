@@ -248,6 +248,22 @@ def _notify_app(app: Any, message: str, *, severity: str) -> None:
         notify(message, severity=severity)
 
 
+def _app_attention_callables(app: Any) -> dict[str, Callable[..., Any]]:
+    """Build the six narrow fleet-attention callables bound to ``app``."""
+    return {
+        "read_marks_service": lambda: getattr(
+            app, "conversation_local_marks_service", None
+        ),
+        "bump_revision": lambda: bump_fleet_unseen_revision(app),
+        "notify": lambda message, *, severity: _notify_app(
+            app, message, severity=severity
+        ),
+        "read_chachanotes_db": lambda: getattr(app, "chachanotes_db", None),
+        "read_screen": lambda: getattr(app, "screen", None),
+        "read_pending_handoffs": lambda: getattr(app, "pending_handoffs", None),
+    }
+
+
 class ConsoleFleetAttentionConsumer:
     """The ``FleetDrained`` consumer behind the mark, the toast, and the
     deep link (PR 3a-2 Task 4).
@@ -297,35 +313,40 @@ class ConsoleFleetAttentionConsumer:
                 production that is the app loop, because registration
                 happens during bridge construction on the UI thread.
         """
+        provided = {
+            "read_marks_service": read_marks_service,
+            "bump_revision": bump_revision,
+            "notify": notify,
+            "read_chachanotes_db": read_chachanotes_db,
+            "read_screen": read_screen,
+            "read_pending_handoffs": read_pending_handoffs,
+        }
+        if app is None and any(cb is None for cb in provided.values()):
+            raise TypeError(
+                "app is required unless all narrow attention callables are provided"
+            )
+        defaults = _app_attention_callables(app) if app is not None else {}
         self._read_marks_service = (
             read_marks_service
             if read_marks_service is not None
-            else (lambda: getattr(app, "conversation_local_marks_service", None))
+            else defaults["read_marks_service"]
         )
         self._bump_revision = (
-            bump_revision
-            if bump_revision is not None
-            else (lambda: bump_fleet_unseen_revision(app))
+            bump_revision if bump_revision is not None else defaults["bump_revision"]
         )
-        self._notify = (
-            notify
-            if notify is not None
-            else (lambda message, *, severity: _notify_app(app, message, severity=severity))
-        )
+        self._notify = notify if notify is not None else defaults["notify"]
         self._read_chachanotes_db = (
             read_chachanotes_db
             if read_chachanotes_db is not None
-            else (lambda: getattr(app, "chachanotes_db", None))
+            else defaults["read_chachanotes_db"]
         )
         self._read_screen = (
-            read_screen
-            if read_screen is not None
-            else (lambda: getattr(app, "screen", None))
+            read_screen if read_screen is not None else defaults["read_screen"]
         )
         self._read_pending_handoffs = (
             read_pending_handoffs
             if read_pending_handoffs is not None
-            else (lambda: getattr(app, "pending_handoffs", None))
+            else defaults["read_pending_handoffs"]
         )
         self._receipt_service = receipt_service
         if loop is None:
@@ -334,6 +355,24 @@ class ConsoleFleetAttentionConsumer:
             except RuntimeError:
                 loop = None
         self._loop = loop
+
+    @classmethod
+    def for_app(
+        cls,
+        app: Any,
+        *,
+        loop: asyncio.AbstractEventLoop | None = None,
+        receipt_service: Any | None = None,
+    ) -> ConsoleFleetAttentionConsumer:
+        """Build an attention consumer wired to ``app`` via explicit narrow callables."""
+        if app is None:
+            raise TypeError("app is required")
+        return cls(
+            None,
+            loop=loop,
+            receipt_service=receipt_service,
+            **_app_attention_callables(app),
+        )
 
     def __call__(self, event: Any) -> None:
         """Handle one drain: mark durably, then hop for the toast.
@@ -563,5 +602,5 @@ def register_fleet_attention(
     if callable(register):
         register(
             ConsoleFleetAttentionConsumer.NAME,
-            ConsoleFleetAttentionConsumer(app, receipt_service=receipt_service),
+            ConsoleFleetAttentionConsumer.for_app(app, receipt_service=receipt_service),
         )

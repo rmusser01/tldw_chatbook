@@ -1240,6 +1240,48 @@ def test_ui_controller_app_scan_negative_controls(source: str) -> None:
 # --- TASK-36947.4.5: Idle collaborators reachable from controller hold no app ---
 
 
+_NOT_WALKED_ROOT_MODULES: frozenset[str] = frozenset(
+    {
+        "asyncio",
+        "threading",
+        "concurrent",
+        "logging",
+        "loguru",
+        "sqlite3",
+        "weakref",
+        "_weakrefset",
+        "textual",
+        "rich",
+        "pathlib",
+        "re",
+    }
+)
+
+
+def _is_bare_cell_getter(fn: object, target: object) -> bool:
+    """Whether ``fn`` is a bare closure getter (e.g. ``lambda: app``) returning ``target``."""
+    import dis
+    import types
+
+    if not isinstance(fn, types.FunctionType) or not fn.__closure__:
+        return False
+    ops = [
+        instr
+        for instr in dis.get_instructions(fn.__code__)
+        if instr.opname not in {"RESUME", "COPY_FREE_VARS", "CACHE"}
+    ]
+    if len(ops) != 2 or ops[0].opname != "LOAD_DEREF" or ops[1].opname != "RETURN_VALUE":
+        return False
+    freevars = fn.__code__.co_freevars
+    if ops[0].argval not in freevars:
+        return False
+    idx = freevars.index(ops[0].argval)
+    try:
+        return fn.__closure__[idx].cell_contents is target
+    except ValueError:
+        return False
+
+
 def _bounded_walk_app_holders(
     root: object,
     target: object,
@@ -1250,13 +1292,13 @@ def _bounded_walk_app_holders(
     """Return ``module.QualName: path`` entries for objects holding ``target`` within ``max_depth``.
 
     Inspects instance ``__dict__``, ``__slots__`` across the MRO, containers
-    (``dict``, ``list``, ``tuple``, ``set``, ``frozenset``, ``collections.deque``),
-    and ``functools.partial`` bound ``args``/``keywords`` (except capability
-    partials stored directly on ``ConsoleControllerHost``, which ADR-250 §7
-    records as transitional UI/app bridges). Plain function/lambda closure
-    cells are not traversed (TASK-43107 narrow-callable definition), and
-    ``root.app`` on the controller itself is skipped until TASK-36947.4.6
-    removes that attribute.
+    (``dict`` keys & values, ``types.MappingProxyType`` keys & values, ``list``,
+    ``tuple``, ``set``, ``frozenset``, ``collections.deque``), ``types.MethodType``
+    (``__self__``), ``functools.partial`` (``func``, ``args``, ``keywords`` — except
+    capability partials stored directly on ``ConsoleControllerHost``), and
+    ``types.FunctionType`` closures (flagging bare ``lambda: app`` getters and
+    walking non-target closure cells so holders hidden inside closures are caught).
+    ``root.app`` on the controller itself is skipped until TASK-36947.4.6 removes it.
     """
     import functools
     import types
@@ -1271,6 +1313,7 @@ def _bounded_walk_app_holders(
     hits: list[str] = []
     seen = {id(obj) for obj in stop_at}
     seen.add(id(target))
+    keepalive: list[object] = [root]
     queue: deque[tuple[object, str, int, str]] = deque(
         [(root, "controller", 0, _owner_label(root))]
     )
@@ -1282,21 +1325,40 @@ def _bounded_walk_app_holders(
             obj, (str, bytes, int, float, bool, type(None), type, types.ModuleType)
         ):
             continue
+        if obj is not root:
+            root_mod = (type(obj).__module__ or "").split(".", 1)[0]
+            if root_mod in _NOT_WALKED_ROOT_MODULES:
+                continue
         seen.add(id(obj))
-        children: list[tuple[str, object, str]] = []
-        is_container = isinstance(
-            obj, (dict, list, tuple, set, frozenset, deque, functools.partial)
+        keepalive.append(obj)
+        if isinstance(obj, types.FunctionType) and _is_bare_cell_getter(obj, target):
+            hits.append(f"{owner_name}: {path} (bare app getter)")
+        children: list[tuple[str, object, str, str]] = []
+        is_transparent = isinstance(
+            obj,
+            (
+                dict,
+                types.MappingProxyType,
+                list,
+                tuple,
+                set,
+                frozenset,
+                deque,
+                functools.partial,
+                types.MethodType,
+                types.FunctionType,
+            ),
         )
-        child_owner = owner_name if is_container else _owner_label(obj)
+        child_owner = owner_name if is_transparent else _owner_label(obj)
         is_host = isinstance(obj, ConsoleControllerHost)
-        if hasattr(obj, "__dict__"):
+        if hasattr(obj, "__dict__") and not isinstance(
+            obj, (types.FunctionType, types.MethodType)
+        ):
             try:
                 for key, value in vars(obj).items():
                     if obj is root and key == "app":
                         continue
-                    if is_host and isinstance(value, functools.partial):
-                        continue
-                    children.append((f"{path}.{key}", value, child_owner))
+                    children.append((f"{path}.{key}", value, child_owner, "attr"))
             except TypeError:
                 pass
         for cls in type(obj).__mro__:
@@ -1312,24 +1374,39 @@ def _bounded_walk_app_holders(
                     continue
                 if is_host and isinstance(value, functools.partial):
                     continue
-                children.append((f"{path}.{slot}", value, child_owner))
-        if isinstance(obj, dict):
+                children.append((f"{path}.{slot}", value, child_owner, "attr"))
+        if isinstance(obj, (dict, types.MappingProxyType)):
             for key, value in list(obj.items()):
-                children.append((f"{path}[{key!r}]", value, child_owner))
+                children.append((f"{path}.key({key!r})", key, child_owner, "attr"))
+                children.append((f"{path}[{key!r}]", value, child_owner, "attr"))
         elif isinstance(obj, (list, tuple, set, frozenset, deque)):
             for idx, value in enumerate(obj):
-                children.append((f"{path}[{idx}]", value, child_owner))
+                children.append((f"{path}[{idx}]", value, child_owner, "attr"))
         elif isinstance(obj, functools.partial):
+            children.append((f"{path}.func", obj.func, child_owner, "attr"))
             for idx, value in enumerate(obj.args):
-                children.append((f"{path}.args[{idx}]", value, child_owner))
+                children.append((f"{path}.args[{idx}]", value, child_owner, "attr"))
             for key, value in (obj.keywords or {}).items():
-                children.append((f"{path}.keywords[{key!r}]", value, child_owner))
-        for child_path, child, holder_name in children:
+                children.append((f"{path}.keywords[{key!r}]", value, child_owner, "attr"))
+        elif isinstance(obj, types.MethodType):
+            children.append((f"{path}.__self__", obj.__self__, child_owner, "binding"))
+        elif isinstance(obj, types.FunctionType) and obj.__closure__:
+            for idx, cell in enumerate(obj.__closure__):
+                try:
+                    cell_val = cell.cell_contents
+                except ValueError:
+                    continue
+                children.append(
+                    (f"{path}.__closure__[{idx}]", cell_val, child_owner, "binding")
+                )
+        for child_path, child, holder_name, edge_kind in children:
             if child is target:
-                hits.append(f"{holder_name}: {child_path}")
+                if edge_kind == "attr":
+                    hits.append(f"{holder_name}: {child_path}")
             elif id(child) not in seen:
+                keepalive.append(child)
                 queue.append((child, child_path, depth + 1, holder_name))
-    return sorted(hits)
+    return sorted(set(hits))
 
 
 #: Pre-existing ``ConsoleRuntime`` ``functools.partial(_*_for_app, self._app)``
@@ -1344,36 +1421,41 @@ _PINNED_RUNTIME_APP_PARTIALS: frozenset[str] = frozenset(
         "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._global_user_display_name.args[0]",
         "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._provider_config.args[0]",
         "tldw_chatbook.Chat.console_chat_controller.ConsoleChatController: controller._world_info_applier.args[0]",
+        "tldw_chatbook.Chat.console_provider_gateway.ConsoleProviderGateway: controller.provider_gateway._config_provider.args[0]",
     }
 )
 
 
+@pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
-def test_idle_runtime_built_controller_reaches_no_object_holding_the_app(
+async def test_idle_runtime_built_controller_reaches_no_object_holding_the_app(
     tmp_path: Path,
 ) -> None:
     """Bounded object walk from an idle runtime-built controller finds no app holder (TASK-36947.4.5 AC #1)."""
+    import dataclasses
     import functools
+    import types
+    from collections import deque
+    from types import SimpleNamespace
 
     from Tests.UI.app_factory import _build_test_app, swap_app_aliases
-    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
     app = _build_test_app()
     chacha = CharactersRAGDB(str(tmp_path / "chacha.sqlite"), client_id="walk-guard")
+    runtime = app.console_runtime
     try:
         swap_app_aliases(app, chachanotes_db=chacha)
-        runtime = app.console_runtime
-        store = ConsoleChatStore()
-        runtime.set_chat_store(store)
+        store = runtime.ensure_chat_store()
+        gateway = runtime.ensure_provider_gateway()
         bridge = runtime.ensure_agent_bridge(
             store_factory=lambda: store,
-            provider_gateway_factory=lambda: None,
+            provider_gateway_factory=lambda: gateway,
         )
         assert bridge is not None
         controller = runtime.ensure_chat_controller(
             store=store,
-            provider_gateway=None,
+            provider_gateway=gateway,
             agent_bridge=bridge,
         )
         runtime.ensure_archive_recovery()
@@ -1393,16 +1475,110 @@ def test_idle_runtime_built_controller_reaches_no_object_holding_the_app(
             f"{sorted(_PINNED_RUNTIME_APP_PARTIALS - holders)}"
         )
 
-        # Negative control: a new functools.partial or deque holding app is caught.
-        from collections import deque
+        # ADR-250 rule 5 anchors the skills stack on the app; pin its one
+        # pre-existing partial so any other leak from library/host products fails.
+        _allowed_product_partials = frozenset(
+            {
+                "tldw_chatbook.Skills_Interop.local_skills_service.LocalSkillsService: ._builtin_disabled_loader.args[0]",
+            }
+        )
 
+        def _unexpected_product_hits(hits: list[str]) -> list[str]:
+            out: list[str] = []
+            for hit in hits:
+                owner, _, path = hit.partition(": ")
+                if any(
+                    hit.startswith(f"{allowed.partition(': ')[0]}: ")
+                    and path.endswith(allowed.partition(": ")[2])
+                    for allowed in _allowed_product_partials
+                ):
+                    continue
+                out.append(hit)
+            return out
+
+        # Exercise library provider factory products (direct=True/False) and zero-arg host readers.
+        for direct in (False, True):
+            turn_ctx = SimpleNamespace(
+                library_authority=SimpleNamespace(direct_library_tools=direct)
+            )
+            product = controller._library_provider_factory(turn_ctx)
+            assert product is not None
+            product_hits = _unexpected_product_hits(
+                _bounded_walk_app_holders(
+                    product, app, stop_at=(runtime,), max_depth=8
+                )
+            )
+            assert not product_hits, (
+                f"_library_provider_factory(direct={direct}) product holds app: {product_hits}"
+            )
+
+        from textual.app import ScreenStackError
+
+        for field_info in dataclasses.fields(type(controller.host)):
+            if not field_info.name.startswith("read_"):
+                continue
+            reader = getattr(controller.host, field_info.name)
+            if not callable(reader):
+                continue
+            try:
+                value = reader()
+            except (TypeError, ScreenStackError):
+                continue
+            if value is None or value is runtime:
+                continue
+            reader_hits = _unexpected_product_hits(
+                _bounded_walk_app_holders(
+                    value, app, stop_at=(runtime,), max_depth=6
+                )
+            )
+            assert not reader_hits, (
+                f"controller.host.{field_info.name}() returned object holding app: {reader_hits}"
+            )
+
+        # Negative controls: partial/deque, bound method __self__, bare lambda getter,
+        # closure capturing an app holder, and MappingProxyType key are all caught.
         class _UnexpectedPartialHolder:
             def __init__(self, target: object) -> None:
                 self.items = deque([functools.partial(lambda a: a, target)])
 
-        probe_hits = _bounded_walk_app_holders(
-            _UnexpectedPartialHolder(app), app, max_depth=5
+        assert any(
+            "_UnexpectedPartialHolder" in hit
+            for hit in _bounded_walk_app_holders(
+                _UnexpectedPartialHolder(app), app, max_depth=5
+            )
         )
-        assert any("_UnexpectedPartialHolder" in hit for hit in probe_hits)
+
+        class _UnexpectedMethodHolder:
+            def __init__(self, target: object) -> None:
+                self._app = target
+
+            def probe(self) -> None:
+                pass
+
+        method_box = SimpleNamespace(cb=_UnexpectedMethodHolder(app).probe)
+        assert any(
+            "_UnexpectedMethodHolder" in hit
+            for hit in _bounded_walk_app_holders(method_box, app, max_depth=5)
+        )
+
+        getter_box = SimpleNamespace(get_app=lambda: app)
+        assert any(
+            "bare app getter" in hit
+            for hit in _bounded_walk_app_holders(getter_box, app, max_depth=5)
+        )
+
+        hidden_holder = _UnexpectedMethodHolder(app)
+        closure_box = SimpleNamespace(read=lambda: hidden_holder._app)
+        assert any(
+            "_UnexpectedMethodHolder" in hit
+            for hit in _bounded_walk_app_holders(closure_box, app, max_depth=5)
+        )
+
+        proxy_box = SimpleNamespace(mapping=types.MappingProxyType({app: "v"}))
+        assert any(
+            "SimpleNamespace" in hit
+            for hit in _bounded_walk_app_holders(proxy_box, app, max_depth=5)
+        )
     finally:
+        await runtime.dispose()
         chacha.close()

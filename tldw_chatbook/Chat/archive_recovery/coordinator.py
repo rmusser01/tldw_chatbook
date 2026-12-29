@@ -70,6 +70,10 @@ class ArchiveRecoveryCoordinator:
     ) -> None:
         if results is None:
             raise TypeError("results is required")
+        if app is None and (read_target is None or run_restore is None):
+            raise TypeError(
+                "app is required unless read_target and run_restore are provided"
+            )
         self._read_target = (
             read_target
             if read_target is not None
@@ -102,6 +106,29 @@ class ArchiveRecoveryCoordinator:
         self._present: Callable[[RecoveryConfirmation], bool] | None = None
         self._is_answerable: Callable[[str], bool] | None = None
         self._on_settled: Callable[[RecoveryOperationSnapshot], None] | None = None
+
+    @classmethod
+    def for_app(
+        cls,
+        app: Any,
+        results: ArchiveResultStore,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> ArchiveRecoveryCoordinator:
+        """Build a coordinator wired to ``app`` through explicit narrow callables."""
+        if app is None:
+            raise TypeError("app is required")
+        return cls(
+            None,
+            results,
+            read_target=lambda conversation_id: read_recovery_target(
+                app, conversation_id
+            ),
+            run_restore=lambda target, scope, **kwargs: execute_restore(
+                app, target, scope, **kwargs
+            ),
+            monotonic=monotonic,
+        )
 
     def set_presenter(
         self,

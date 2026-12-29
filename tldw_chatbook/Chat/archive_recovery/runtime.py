@@ -127,6 +127,19 @@ class ArchiveRecoveryRuntime:
         read_target: Callable[[str], Awaitable[Any]] | None = None,
         run_restore: Callable[..., Awaitable[RecoveryOutcome]] | None = None,
     ) -> None:
+        if app is None and any(
+            cb is None
+            for cb in (
+                notify,
+                read_chat_service,
+                read_workspace_registry,
+                read_target,
+                run_restore,
+            )
+        ):
+            raise TypeError(
+                "app is required unless all narrow recovery callables are provided"
+            )
         self._notify = (
             notify
             if notify is not None
@@ -180,6 +193,26 @@ class ArchiveRecoveryRuntime:
         self._searches: dict[str, set[asyncio.Task]] = {}
         self._deliveries: dict[str, set[asyncio.Task]] = {}
         self._presentations: dict[str, deque[ArchiveRecoveryPresentation]] = {}
+
+    @classmethod
+    def for_app(cls, app: Any) -> ArchiveRecoveryRuntime:
+        """Build a recovery runtime wired to ``app`` via explicit narrow callables."""
+        if app is None:
+            raise TypeError("app is required")
+        from .operations import execute_restore, read_recovery_target
+
+        return cls(
+            None,
+            notify=lambda *args, **kwargs: app.notify(*args, **kwargs),
+            read_chat_service=lambda: app.local_chat_conversation_service,
+            read_workspace_registry=lambda: app.workspace_registry_service,
+            read_target=lambda conversation_id: read_recovery_target(
+                app, conversation_id
+            ),
+            run_restore=lambda target, scope, **kwargs: execute_restore(
+                app, target, scope, **kwargs
+            ),
+        )
 
     def _settled(self, receipt: RecoveryOperationSnapshot) -> None:
         """Retain one delivery per coordinator settlement, independently of views."""

@@ -1030,7 +1030,7 @@ async def test_a_kept_switch_read_never_waits_for_a_contended_storage_lock(
     assert {row["function"]["name"] for row in case.prepared.pop()[1]} == LIGHT
 
 
-def test_app_tool_kill_switch_refuses_foreign_handcrafted_and_slotted_apps() -> None:
+async def test_app_tool_kill_switch_refuses_foreign_handcrafted_and_slotted_apps() -> None:
     """TASK-36947.4.5 AC #2: stock check refuses foreign apps, hand-crafted switches, and slotted apps."""
     from tldw_chatbook.Agents.plain_chat_tool_surface import (
         AppToolKillSwitch,
@@ -1044,6 +1044,16 @@ def test_app_tool_kill_switch_refuses_foreign_handcrafted_and_slotted_apps() -> 
     assert switch.is_registered_stock() is True
     assert _is_stock_app_kill_switch(switch, app_a) is True
     assert _is_stock_app_kill_switch(switch, app_b) is False
+
+    # Cloning vars(app_a) onto a distinct object must not spoof stock identity.
+    spoof = SimpleNamespace(**vars(app_a))
+    assert _is_stock_app_kill_switch(switch, spoof) is False
+
+    # Positional construction and non-callable readers must fail eagerly.
+    with pytest.raises(TypeError):
+        AppToolKillSwitch(switch.read_service)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        AppToolKillSwitch(read_service=None)  # type: ignore[arg-type]
 
     hand_crafted = AppToolKillSwitch(
         read_service=switch.read_service, owner_token=switch.owner_token
@@ -1059,3 +1069,86 @@ def test_app_tool_kill_switch_refuses_foreign_handcrafted_and_slotted_apps() -> 
     assert unregistered.owner_token is None
     assert unregistered.is_registered_stock() is False
     assert _is_stock_app_kill_switch(unregistered, slotted) is False
+
+
+async def test_narrow_callable_collaborators_validate_and_isolate_app() -> None:
+    """PR #4349: ArchiveRecovery*, ConsoleFleetAttentionConsumer, and _NativeInitializationIssuer."""
+    from tldw_chatbook.Chat.archive_recovery.coordinator import ArchiveRecoveryCoordinator
+    from tldw_chatbook.Chat.archive_recovery.result_store import ArchiveResultStore
+    from tldw_chatbook.Chat.archive_recovery.runtime import ArchiveRecoveryRuntime
+    from tldw_chatbook.Chat.console_fleet_attention import ConsoleFleetAttentionConsumer
+    from tldw_chatbook.Workspaces.change_tracking import _NativeInitializationIssuer
+
+    # Zero-arg / missing-callable construction raises TypeError rather than failing lazily.
+    with pytest.raises(TypeError):
+        ArchiveRecoveryCoordinator(None, ArchiveResultStore())
+    with pytest.raises(TypeError):
+        ArchiveRecoveryRuntime()
+    with pytest.raises(TypeError):
+        ConsoleFleetAttentionConsumer()
+
+    # Direct narrow-callable construction succeeds without an app reference.
+    async def _read_target(_cid: str):
+        return None
+
+    async def _run_restore(*_args, **_kwargs):
+        return None
+
+    coord = ArchiveRecoveryCoordinator(
+        None,
+        ArchiveResultStore(),
+        read_target=_read_target,
+        run_restore=_run_restore,
+    )
+    assert coord._read_target is _read_target
+    assert coord._run_restore is _run_restore
+
+    rec_rt = ArchiveRecoveryRuntime(
+        None,
+        notify=lambda *_a, **_kw: None,
+        read_chat_service=lambda: None,
+        read_workspace_registry=lambda: None,
+        read_target=_read_target,
+        run_restore=_run_restore,
+    )
+    assert rec_rt.coordinator._read_target is _read_target
+
+    consumer = ConsoleFleetAttentionConsumer(
+        None,
+        read_marks_service=lambda: None,
+        bump_revision=lambda: None,
+        notify=lambda _msg, *, severity: None,
+        read_chachanotes_db=lambda: None,
+        read_screen=lambda: None,
+        read_pending_handoffs=lambda: None,
+    )
+    assert consumer._read_marks_service() is None
+
+    # _NativeInitializationIssuer preserves runtime/service/registry identity checks.
+    fake_app = SimpleNamespace()
+    fake_runtime = SimpleNamespace(
+        _app=fake_app,
+        _execution_capacity=object(),
+        _worktree_activity=object(),
+    )
+    fake_db = SimpleNamespace(db_path="/tmp/test.sqlite")
+    fake_registry = SimpleNamespace(db=fake_db)
+    fake_service = SimpleNamespace(
+        _registry=fake_registry,
+        _initialize_root=object(),
+        _capability_reader=object(),
+    )
+    fake_app.console_runtime = fake_runtime
+    fake_app.change_review_consent_service = fake_service
+    fake_app.workspace_registry_service = fake_registry
+    fake_runtime._change_review_consent_service = fake_service
+    fake_registry._change_review_binding_owner = fake_service
+    issuer = _NativeInitializationIssuer(fake_runtime, fake_service, fake_registry)
+    fake_service._native = issuer
+    assert issuer.identity_current() is True
+
+    # Replacing issuer.runtime / service / registry must fail identity_current().
+    issuer.service = SimpleNamespace()
+    assert issuer.identity_current() is False
+    issuer.service = fake_service
+    assert issuer.identity_current() is True

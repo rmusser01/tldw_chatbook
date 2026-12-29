@@ -393,17 +393,18 @@ def user_mcp_tool_names(mcp_provider: Any | None) -> frozenset[str]:
     return frozenset(names)
 
 
-def tool_kill_switch_engaged(app: Any) -> bool:
+def tool_kill_switch_engaged(target: Any) -> bool:
     """Whether the MCP hub's tool kill switch is on, read now.
 
     With it on, the controller composes no local tools provider (nor MCP or
-    shell), so ``ask_user`` and ``web_deep_search`` are not sent. An app
-    without the MCP service has nothing to honor (the Console's own
-    kill-switch reader returns ``None`` then); a read that raises counts as
-    on, because the controller then composes no local tools either.
+    shell), so ``ask_user`` and ``web_deep_search`` are not sent. A target
+    (app or narrow service view) without the MCP service has nothing to honor
+    (the Console's own kill-switch reader returns ``None`` then); a read that
+    raises counts as on, because the controller then composes no local tools
+    either.
     """
     try:
-        service = app.unified_mcp_service
+        service = target.unified_mcp_service
     except AttributeError:
         service = None
     getter = getattr(service, "get_kill_switch", None)
@@ -416,7 +417,7 @@ def tool_kill_switch_engaged(app: Any) -> bool:
 
 
 _REGISTERED_KILL_SWITCHES: WeakKeyDictionary[
-    AppToolKillSwitch, tuple[Callable[[], Any], object]
+    AppToolKillSwitch, tuple[Callable[[], Any], object, int]
 ] = WeakKeyDictionary()
 
 
@@ -447,22 +448,29 @@ def _is_stock_app_kill_switch(switch: Any, app: Any) -> bool:
     registered = _REGISTERED_KILL_SWITCHES.get(switch)
     if registered is None:
         return False
-    expected_reader, expected_token = registered
+    expected_reader, expected_token, expected_app_id = registered
     token = kill_switch_owner_token(app)
     return (
         token is not None
+        and id(app) == expected_app_id
         and switch.owner_token is expected_token
         and expected_token is token
         and switch.read_service is expected_reader
     )
 
 
-@dataclasses.dataclass(frozen=True, slots=True, eq=False, weakref_slot=True)
+@dataclasses.dataclass(
+    frozen=True, slots=True, eq=False, weakref_slot=True, kw_only=True
+)
 class AppToolKillSwitch:
     """The live switch reader bound by a narrow callable, without holding the app."""
 
     read_service: Callable[[], Any]
     owner_token: object = None
+
+    def __post_init__(self) -> None:
+        if not callable(self.read_service):
+            raise TypeError("read_service must be callable")
 
     @classmethod
     def for_app(cls, app: Any) -> AppToolKillSwitch:
@@ -477,7 +485,7 @@ class AppToolKillSwitch:
 
         switch = cls(read_service=_read_service, owner_token=token)
         if token is not None:
-            _REGISTERED_KILL_SWITCHES[switch] = (_read_service, token)
+            _REGISTERED_KILL_SWITCHES[switch] = (_read_service, token, id(app))
         return switch
 
     def is_registered_stock(self) -> bool:
