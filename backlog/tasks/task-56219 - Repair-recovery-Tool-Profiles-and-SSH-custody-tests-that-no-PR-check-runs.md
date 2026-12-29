@@ -50,12 +50,17 @@ Test changes only. In all four cases the test was wrong, not the app.
 - **`test_original_recovery_probe_retains_tree_after_turn_return[ssh_console0-False]`: the test.** It waited until no execution was left and then expected the workspace claim to be free. ADR-285 puts the release later: the probe's thread ends its operation, then closes the turn's storage, and only then retires the turn. Measured on dev, the gap is about 1 ms. The test now waits until the runtime holds no turn, as six other tests already do.
 
 **Other Tool Profiles tests with the same wait** (eight files)
-- Every wait for the page's workers now uses `_settle_workers` (49 calls). With the list held back 0.3 s, 23 of the 39 cases I ran on dev failed (one or two per test).
+- Every wait for the page's workers now uses `_settle_workers` (43 calls). With the list held back 0.3 s, 23 of the 39 cases I ran on dev failed (one or two per test).
 - `wait_for_complete()` has a second weakness here: it raises when a newer list request cancels a running one. A finished write and every closed dialog request a new list. The review of this change found such a wait that the first round had left.
 - Five tests pressed a button and waited at once. On a busy machine the action's worker does not exist yet, so the wait can return too early. They now wait for the outcome text on the page (`_wait_for_result`).
 - Two clicks could take their position before a deferred scroll had run (`OutOfBounds`). They now scroll at once, as the newer files do.
 - One bind test looked for the Workspaces page after a fixed pause of 0.3 s. It now also waits for the workers that draw it.
 - `finish()` in `test_mcp_lifecycle_cancellation.py` waits the same way as `_settle_workers`, but importing it would load the 12,600-line `test_mcp_workbench.py` into every one of these test processes.
+
+**Found by the first run of the PR checks**
+- `test_delayed_review_cannot_outlive_its_initiating_visit[same-export]` hung until its 180 s timeout. It presses Export twice in a row, and Textual's button ignores a press for 0.2 s after the last one. The second press came too soon and was lost, so the expected dialog never opened. A normal run of the old version on a busy Mac failed in the same way, with 0.25 s between the two presses: the button's timer was late. `_activate` now waits until the button accepts a press.
+- The clean-up then hid that error: it waited for a worker whose own dialog nobody closed. Six clean-ups in three files now only release what the test held back; Textual cancels the workers when the app closes. `_settle_workers` also gives up after 30 s and names the workers.
+- `test_queued_action_cannot_acquire_refreshed_profile` had the same weakness: a failed check left a button handler blocked, so the test hung. It now releases the handler in a `finally`. Found by the review of this repair.
 
 **Left as it is**
 - `Tests/Backup_Recovery/test_restore_plan.py`: 27 cases always fail on dev for the same reason as the first two tests. Their stand-in for `archive_reader._regular` does not accept `_custody` either. Not part of this task; the nightly run reports them.
@@ -65,9 +70,10 @@ Test changes only. In all four cases the test was wrong, not the app.
 
 **Checked**
 - **Before, on unmodified dev:** the three recovery review cases and `cancel_accepted` fail. With the list held back 0.3 s, 8 of the 9 cases in `test_tool_profile_export_recovery.py` fail, and the ninth fails at 1 s. With the claim released 0.5 s late, the SSH case fails.
-- **After:** both recovery files pass as a whole (29 and 17 cases). With the list and the redraw each held back 0.3 s, all 9 export cases and all 134 cases of the other seven Tool Profiles files pass (of `test_settings_tool_profiles.py`, the 14 tests that open the page). The SSH file passes as a whole (47 cases), and its named test also passes with the claim held back.
+- **After:** both recovery files pass as a whole (29 and 17 cases). With the list and the redraw each held back 0.3 s, all 9 export cases and all 134 cases of the other seven Tool Profiles files passed (of `test_settings_tool_profiles.py`, the 14 tests that open the page). That was before the clean-ups changed. The SSH file passes as a whole (47 cases), and its named test also passes with the claim held back.
+- **The repair after the PR checks:** the old `same-export` fails in a normal run and with the button blocked for 1.5 s, both times at the line where CI hung. The repaired `test_tool_profile_review_lifetime.py` passes as a whole (23 cases) with the button blocked for 1 s and the list and the redraw each 0.3 s late.
 - **Planted faults:** nine, one at a time in the app code of a scratch run. The repaired tests caught each one.
-- `./scripts/preflight.sh` and `Tests/lint/ruff_gate.py` pass. An Opus review found 14 waits, a fixed pause and one assertion that the first version had missed; all are repaired.
+- `./scripts/preflight.sh` and `Tests/lint/ruff_gate.py` pass. An Opus review found 14 waits, a fixed pause and one assertion that the first version had missed; all are repaired. A second one checked the repair after the PR checks; its three findings are repaired as well.
 
 **Files:** `Tests/Backup_Recovery/test_mcp_recovery_review.py`, `Tests/Backup_Recovery/test_mcp_recovery_controls.py`, `Tests/Chat/test_console_ssh_custody.py`, `Tests/UI/test_settings_tool_profiles.py`, seven `Tests/UI/test_tool_profile*.py` files, `backlog/docs/lessons-testing-evidence.md`, `backlog/docs/lessons-backlog-hygiene.md`.
 <!-- SECTION:NOTES:END -->
