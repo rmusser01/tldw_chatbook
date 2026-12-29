@@ -276,7 +276,7 @@ def _stand_in_personas_screen():
     """A bare ``PersonasScreen`` identity for ``isinstance`` only.
 
     ``__new__`` (never ``__init__``) leaves this unmounted, so both
-    ``_on_character_card_changed`` and the inherited (mount-dependent)
+    ``reload_changed_character`` and the inherited (mount-dependent)
     ``run_worker`` are stubbed on the instance -- nothing else on it is
     ever read.
     """
@@ -290,7 +290,7 @@ def _stand_in_personas_screen():
     def _run_worker(coro, **kwargs):
         worker_calls.append((coro, kwargs))
 
-    screen._on_character_card_changed = _stub
+    screen.reload_changed_character = _stub
     screen.run_worker = _run_worker
     return screen, calls, worker_calls
 

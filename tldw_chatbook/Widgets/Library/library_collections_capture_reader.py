@@ -277,12 +277,16 @@ async def recompose_capture_panes(
     composed = _free_text_values(presentation)
     for pane in panes:
         previous = _free_text_values(pane.presentation)
-        typed = {
-            widget.id: widget.value
-            for field_id, value in composed.items()
-            if previous[field_id] == value
-            for widget in pane.query(f"#{field_id}")
-        }
+        # A cancelled recompose keeps its text here: its fields are gone (TASK-56601).
+        kept = getattr(pane, "_typed_text", {})
+        typed = {}
+        for field_id, value in composed.items():
+            if previous[field_id] != value:
+                continue
+            texts = [w.value for w in pane.query(f"#{field_id}") if w.value != value]
+            if texts or field_id in kept:
+                typed[field_id] = texts[0] if texts else kept[field_id]
+        pane._typed_text = typed
         screen.release_mouse_capture_for_teardown()
         pane.presentation = presentation
         # Until its recompose completes: a cancelled entry worker can leave the
@@ -293,6 +297,7 @@ async def recompose_capture_panes(
         for field_id, text in typed.items():
             for widget in pane.query(f"#{field_id}"):
                 widget.value = text
+        pane._typed_text = {}
     screen.sweep_stale_mouse_capture()
     # Textual moved focus off the removed widget. Restore it as a whole-screen
     # recompose does: the same id if focusable, else the content's first control.

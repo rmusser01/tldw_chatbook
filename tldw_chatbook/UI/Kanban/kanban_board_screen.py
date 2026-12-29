@@ -330,6 +330,11 @@ class KanbanBoardScreen(BaseAppScreen):
                 self.notify(
                     f"Kanban board load failed: {exc}", severity="error", markup=False
                 )
+                # TASK-56601: this load may have cancelled one that had already
+                # removed the columns. On the pump, where renders take turns.
+                strip = self.query_one("#kanban-column-strip")
+                if all(child._pruning for child in strip.children):
+                    self.call_later(self._render_board)
 
     async def _default_snapshot_loader(self) -> BoardSnapshot:
         """Resolve the active board via ``KanbanBoardCatalog`` and load its snapshot."""

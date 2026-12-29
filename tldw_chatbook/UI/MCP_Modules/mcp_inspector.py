@@ -2066,7 +2066,33 @@ class MCPInspector(VerticalScroll):
                 refresh. Ignore the refresh if selection has since changed;
                 preserve the form only when definition and policy inputs match.
         """
+        # TASK-56601: finished once started. A second refresh cancels the first,
+        # finds its tool already current, and would leave the detail blank. The
+        # lock keeps the order, so an older view never lands on a newer one.
+        await finish_removal(
+            self._show_tool(
+                tool,
+                effective,
+                profile_context,
+                arg_rules,
+                session_approvals,
+                refresh_from,
+            )
+        )
+
+    async def _show_tool(
+        self,
+        tool: HubTool | None,
+        effective: EffectiveToolState | None,
+        profile_context: PermissionProfileContext | None,
+        arg_rules: Sequence[Mapping[str, Any]],
+        session_approvals: Sequence[tuple[str, str]],
+        refresh_from: HubTool | None,
+    ) -> None:
+        """Do ``show_tool``'s work under the refresh lock."""
         async with self._refresh_lock:
+            if self._pruning or self._closing:  # The hub left while this waited.
+                return
             # A queued refresh owns only the selection captured by its caller.
             if refresh_from is not None:
                 if self._current_tool is not refresh_from:
@@ -2109,6 +2135,8 @@ class MCPInspector(VerticalScroll):
                 # A new user focus during the awaits below must remain theirs.
                 self.app.set_focus(None)
             await finish_removal(container.remove_children())
+            if self._pruning or self._closing:
+                return
             # RAG-50 / task-2270: the empty-state badge's DISPLAY is owned
             # by `_sync_readiness_display()` (badge shows exactly when NO
             # detail view is displayed -- RAG-50 fixed Tools mode alone and

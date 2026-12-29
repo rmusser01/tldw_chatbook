@@ -129,6 +129,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_rail import MCPRail
 from tldw_chatbook.UI.MCP_Modules.mcp_server_mutations import MCPServerMutationsPanel
 from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
 from tldw_chatbook.UI.MCP_Modules.mcp_tools_mode import MCPToolsMode
+from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
 from tldw_chatbook.Utils.path_validation import is_safe_path, validate_path
 from tldw_chatbook.Utils.prune_safe_select import is_retired
 
@@ -4663,7 +4664,9 @@ class MCPWorkbench(Container):
             return
         try:
             self._snapshots = await self._collect_snapshots()
-            await self._sync_children()
+            # TASK-56601: the next save cancels this worker, and if it then
+            # fails it redraws nothing, so this redraw finishes regardless.
+            await finish_removal(self._sync_children())
         except Exception:  # noqa: BLE001 - presentation cannot reverse persistence
             owner = getattr(self.app_instance, "_mcp_local_config_saves", None)
             if (
@@ -4761,7 +4764,8 @@ class MCPWorkbench(Container):
             return
         try:
             self._snapshots = await self._collect_snapshots()
-            await self._sync_children()
+            # As in _observe_local_master_save.
+            await finish_removal(self._sync_children())
         except Exception:  # noqa: BLE001 - presentation cannot reverse an admitted save
             owner = getattr(self.app_instance, "_mcp_local_config_saves", None)
             if (

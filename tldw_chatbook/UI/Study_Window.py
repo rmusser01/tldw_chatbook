@@ -1067,9 +1067,9 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#create-card-btn")
     def handle_create_card(self) -> None:
+        # Not exclusive: a second press must not cancel a saved create (TASK-56601).
         self.run_worker(
             self.flashcards_controller.create_card(),
-            exclusive=True,
             group="study-create-card",
         )
 
@@ -1161,9 +1161,9 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#create-quiz-question-button")
     def handle_create_quiz_question(self) -> None:
+        # Not exclusive: a second press must not cancel a saved create (TASK-56601).
         self.run_worker(
             self.quizzes_controller.create_question(),
-            exclusive=True,
             group="study-create-quiz-question",
         )
 

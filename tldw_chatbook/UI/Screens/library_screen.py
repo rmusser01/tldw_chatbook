@@ -11783,6 +11783,10 @@ class LibraryScreen(BaseAppScreen):
         while self._pending_library_source_open == pending:
             result = await self._open_library_item_by_id(*pending, entry_origin=True)
             if result is not LibraryEntryReconcileResult.SUPERSEDED:
+                # TASK-56601: a link that opens nothing draws nothing, and it may
+                # have cancelled one that had already removed the canvas.
+                if result is None and self._library_entry_canvas_owner() is None:
+                    await self._repair_library_entry_canvas_owner()
                 if result is None and pending[0] == "conversations":
                     return result
                 if self._pending_library_source_open == pending:

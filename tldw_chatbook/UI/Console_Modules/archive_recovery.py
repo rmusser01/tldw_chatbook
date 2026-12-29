@@ -346,9 +346,11 @@ class ConsoleArchiveRecoveryView:
                 or record.session_id != self._session_id
                 or not self.is_answerable(record.session_id)
             ):
-                await card.remove()
+                # Before the await: cancelled there, the set would count as shown
+                # and its card never come back (TASK-56601).
                 if generation == self._render_generation:
                     self._rendered_sets.discard(set_id)
+                await card.remove()
                 return
             surface.display = True
         except Exception:
@@ -465,8 +467,10 @@ class ConsoleArchiveRecoveryView:
             or receipt.session_id != self._session_id
             or not self.is_answerable(receipt.session_id)
         ):
+            # Before the await, as in _mount_results.
+            if generation == self._render_generation:
+                self._rendered_receipts.discard(receipt.operation_id)
             await card.remove()
-            self._rendered_receipts.discard(receipt.operation_id)
             return False
         surface.display = True
         return True
