@@ -1259,7 +1259,7 @@ async def test_character_open_cancelled_after_joining_releases_its_custody():
     await _cancel(first)
     presenting = asyncio.Event()
 
-    async def open_joined(conversation_id, *, restore_cleanup_owner=None):
+    async def open_joined(conversation_id, *, resume_if, restore_cleanup_owner=None):
         release.set()
         await store.resolve_saved_session(
             conversation_id, cleanup_owner=restore_cleanup_owner
@@ -1268,6 +1268,7 @@ async def test_character_open_cancelled_after_joining_releases_its_custody():
         await asyncio.Event().wait()
 
     controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
+    controller._screen = SimpleNamespace(_console_sync_in_progress=True)
     controller._chat_store_accessor = lambda: store
     controller.open_console_workspace_conversation = open_joined
     opening = asyncio.create_task(

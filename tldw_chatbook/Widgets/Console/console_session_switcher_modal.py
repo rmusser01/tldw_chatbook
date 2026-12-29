@@ -2633,7 +2633,12 @@ class ConsoleSessionSwitcherModal(
         self._activation_interrupted_by_quit = (
             self._activation_interrupted_by_quit and result.presentation_refused
         )
-        self._show_activation_failure(result.kind)
+        self._show_activation_failure(
+            # Another chat came to the front under this switcher: offer Retry.
+            ConsoleActivationResultKind.FAILED
+            if result.kind is ConsoleActivationResultKind.SUPERSEDED
+            else result.kind
+        )
 
     def _show_activation_failure(self, kind: ConsoleActivationResultKind) -> None:
         copy = {

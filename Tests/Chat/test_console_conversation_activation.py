@@ -712,7 +712,7 @@ async def test_production_workspace_predicate_failure_rolls_back_exact_owned_ses
             _console_runtime_shutdown_task=asyncio.create_task(asyncio.sleep(0))
         )
 
-    async def hydrate(_conversation_id, *, restore_cleanup_owner=None):
+    async def hydrate(_conversation_id, *, resume_if, restore_cleanup_owner=None):
         store.restore_persisted_session(
             cleanup_owner=restore_cleanup_owner,
             title="Target",
@@ -782,10 +782,11 @@ async def test_cancelled_transcript_publication_removes_only_owned_cold_runtime(
     controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
     controller._screen = SimpleNamespace(
         _sync_native_console_transcript=suspend_transcript,
+        _console_sync_in_progress=True,
     )
     controller._chat_store_accessor = lambda: store
 
-    async def hydrate(conversation_id, *, restore_cleanup_owner=None):
+    async def hydrate(conversation_id, *, resume_if, restore_cleanup_owner=None):
         nonlocal target_runtime
         assert conversation_id == "conversation-X"
         if target_runtime is None:
@@ -1036,3 +1037,188 @@ async def test_committed_workspace_revalidates_after_hydration_and_rolls_back_ow
         # The committed owner and its off-loop revalidation have both settled.
         _close_database_instance(db)
         assert db.registered_connection_count() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "opened",
+        "closed_tab",
+        "other_screen",
+        "failed_recheck",
+        "failed",
+        "cancelled",
+        "own_rollback",
+        "closed_start",
+    ],
+)
+async def test_only_a_user_switch_outranks_an_activation_in_progress(
+    monkeypatch, ending
+) -> None:
+    """TASK-51217: what each way out of an activation does to the chat in front."""
+    from tldw_chatbook.UI.Console_Modules import workspace_activation
+
+    repaints = []
+    monkeypatch.setattr(
+        workspace_activation, "request_console_repaint", repaints.append
+    )
+
+    store = ConsoleChatStore()
+    prior = store.create_session(title="Prior")
+    elsewhere = store.create_session(title="Elsewhere")
+    store.switch_session(prior.id)
+    switched, release = asyncio.Event(), asyncio.Event()
+    handles = []
+
+    async def open_target(_request):
+        owner = object()
+        opened = store.restore_persisted_session(
+            cleanup_owner=owner,
+            title="Target",
+            workspace_id=None,
+            persisted_conversation_id="conversation-X",
+            all_nodes=[],
+        )
+        handles.append(ConsoleSavedSessionCleanup(opened, owner))
+        if ending == "own_rollback":
+            # The opener failed and went back by itself, as the real one records.
+            store.switch_session(prior.id)
+            store.failed_open_left = (opened.id, store.active_session_epoch())
+            return ConsoleActivationCommit(False, handles[0])
+        if ending == "closed_start":
+            # Closing a tab shows its neighbour; the user chose no other chat.
+            store.close_session(prior.id)
+            assert store.active_session_id == opened.id
+            return ConsoleActivationCommit(True, handles[0])
+        store.switch_session(elsewhere.id)
+        if ending == "closed_tab":
+            store.close_session(opened.id)
+        elif ending == "failed":
+            raise RuntimeError("presentation failed")
+        elif ending == "cancelled":
+            switched.set()
+            await release.wait()
+        return ConsoleActivationCommit(True, handles[0])
+
+    async def restore(prior_session_id):
+        store.switch_session(prior_session_id)
+
+    notices = []
+    screen = SimpleNamespace()
+    screen.app = SimpleNamespace(
+        screen=object() if ending == "other_screen" else screen
+    )
+    controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
+    controller._screen = screen
+    controller.app_instance = SimpleNamespace(notify=lambda *a, **k: notices.append(a))
+    controller._chat_store_accessor = lambda: store
+    controller._open_character_conversation_activation = open_target
+    controller._revalidate_character_conversation_target = AsyncMock(
+        return_value=ConsoleActivationResultKind.NOT_FOUND
+        if ending == "failed_recheck"
+        else None
+    )
+    controller._restore_character_conversation_prior_session = restore
+    controller._character_conversation_target_visible = lambda _request: (
+        ending == "closed_start"
+    )
+    promote = AsyncMock()
+    task = asyncio.create_task(
+        controller.activate_character_conversation_after_commit(
+            CharacterConversationActivationRequest(TARGET, "authority-A", 1),
+            finalize_visible=promote,
+        )
+    )
+    kind = None
+    if ending == "cancelled":
+        await asyncio.wait_for(switched.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        kind = (await task).kind
+
+    front = {"own_rollback": prior.id, "closed_start": handles[0].session.id}
+    assert store.active_session_id == front.get(ending, elsewhere.id)
+    assert kind is {
+        "own_rollback": ConsoleActivationResultKind.FAILED,
+        "closed_start": ConsoleActivationResultKind.OPENED,
+        "cancelled": None,
+    }.get(ending, ConsoleActivationResultKind.SUPERSEDED)
+    # The user stays in this Console, unless they have already left it.
+    assert promote.await_count == (
+        ending not in ("other_screen", "cancelled", "own_rollback")
+    )
+    # Only a real failure is reported, and only a chat that opened is kept.
+    assert bool(notices) is (ending in ("failed", "failed_recheck"))
+    kept = [s for s in store.sessions() if s.persisted_conversation_id]
+    if ending in ("opened", "other_screen", "closed_start"):
+        assert kept == [handles[0].session]
+        assert store._saved_operation("conversation-X").published
+    elif ending not in ("failed", "cancelled"):  # Raised before giving a handle.
+        assert kept == []
+        # A removed chat takes its tab along; the user closed one of them.
+        assert bool(repaints) is (ending != "closed_tab")
+
+
+@pytest.mark.asyncio
+async def test_a_chat_the_starting_console_made_for_itself_is_not_a_user_switch():
+    """A Console with no chat yet makes a blank one while the target loads."""
+    from tldw_chatbook.UI.Console_Modules.workspace_activation import (
+        character_activation_start,
+        user_left_character_activation,
+    )
+
+    store = ConsoleChatStore()
+    controller = SimpleNamespace(_ensure_console_chat_store=lambda: store)
+    start = character_activation_start(controller)
+    store.create_session(title="Blank")
+    assert start == (None, 0)
+    assert not user_left_character_activation(controller, TARGET, start)
+
+    start = character_activation_start(controller)
+    picked = store.create_session(title="Picked")
+    assert user_left_character_activation(controller, TARGET, start)
+    # Another saved chat then fails to open and goes back to the picked one.
+    store.switch_session(picked.id)
+    store.failed_open_left = ("gone", store.active_session_epoch())
+    assert user_left_character_activation(controller, TARGET, start)
+    # Closing the chat they came from does not undo their choice.
+    store.close_session(start[0])
+    assert user_left_character_activation(controller, TARGET, start)
+
+    # A failed open that puts the starting chat back is not a move.
+    start = character_activation_start(controller)
+    other = store.create_session(title="Other")
+    store.switch_session(picked.id)
+    store.failed_open_left = (other.id, store.active_session_epoch())
+    assert not user_left_character_activation(controller, TARGET, start)
+
+
+@pytest.mark.asyncio
+async def test_coordinator_does_not_open_over_a_user_who_left_during_the_check():
+    """A chat picked while the target is still being checked is left in front."""
+
+    front = ["prior"]
+
+    async def revalidate(_target):
+        front[0] = "elsewhere"
+
+    opened = AsyncMock()
+    restored = AsyncMock()
+    coordinator = ConsoleConversationActivationCoordinator(
+        capture_state=lambda: front[0],
+        revalidate=revalidate,
+        open_target=opened,
+        rollback_opened_target=AsyncMock(),
+        restore_state=restored,
+        exact_target_visible=lambda _target: False,
+        user_left=lambda _target, prior: front[0] != prior,
+    )
+    result = await coordinator.activate(TARGET)
+
+    assert result.kind is ConsoleActivationResultKind.SUPERSEDED
+    assert not result.commit_started
+    opened.assert_not_awaited()
+    restored.assert_not_awaited()

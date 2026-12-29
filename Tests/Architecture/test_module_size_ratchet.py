@@ -1997,7 +1997,9 @@ _BUDGETS: dict[str, int] = {
     # raises the row): a character return that used the composer moves focus once.
     # 2026-12-26, TASK-49363: 9212 -> 9202, measured. The agent markers and live
     # names of a resumed chat moved to workspace_activation.py.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9202,
+    # 2026-12-28, TASK-51217 +23 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): a character activation leaves the user on the chat they went to.
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9225,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -2169,7 +2171,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 6,984 and 7,059 were each
     # raised from 6,980; the merged file measures 7,069 (sum of both changes 7,063: the
     # merge-base file was 6,974, and both sides used the 6 lines the 6,980 row had over it).
-    "tldw_chatbook/UI/Console_Modules/session.py": 7069,
+    # 2026-12-28, TASK-51217 +4 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): pressing a tab whose chat is gone no longer ends the screen.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7073,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

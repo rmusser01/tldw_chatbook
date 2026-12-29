@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import tldw_chatbook.UI.Console_Modules.workspace as host
+from tldw_chatbook.UI.Console_Modules.session import request_console_repaint
 
 
 async def refresh_resumed_session(self, store: Any, session: Any) -> None:
@@ -61,6 +62,152 @@ async def refresh_resumed_session(self, store: Any, session: Any) -> None:
         session.settings = host.replace(session.settings, character_label="")
 
 
+async def undo_failed_open(
+    self, store: Any, prior_session_id: str | None, opened_id: str | None = None
+) -> None:
+    """Go back to the chat before a failed open, unless the user has moved on.
+
+    Args:
+        store: Console chat store the open worked on.
+        prior_session_id: Chat that was in front when the open began.
+        opened_id: The opened chat, once this open may have put it in front.
+    """
+    if store.active_session_id in (None, prior_session_id, opened_id):
+        await self._restore_console_session_after_failed_open(store, prior_session_id)
+    else:
+        request_console_repaint(self._screen)
+
+
+def remove_restored_row(
+    self,
+    store: Any,
+    session: Any,
+    cleanup_owner: object,
+    prior_active_session_id: str | None = None,
+) -> bool:
+    """Undo one opener's saved chat, and take a tab it already had off the strip.
+
+    Pressing a tab whose chat is gone would end the Console screen.
+
+    Args:
+        store: Console chat store that owns the session.
+        session: The exact row to remove.
+        cleanup_owner: This opener's claim on the row.
+        prior_active_session_id: Chat to show if the row is in front.
+
+    Returns:
+        True when the row was removed; False if it is kept for someone else.
+    """
+    removed = store.rollback_restored_session(
+        session.id,
+        expected_session=session,
+        prior_active_session_id=prior_active_session_id,
+        cleanup_owner=cleanup_owner,
+    )
+    # With no chat in front, a sync pass makes a blank one at once (the app runs
+    # tasks eagerly). The restore that follows a failed open repaints instead.
+    if removed and store.active_session_id is not None:
+        request_console_repaint(self._screen)
+    return removed
+
+
+def character_activation_start(self) -> tuple[str | None, int]:
+    """Return the chat in front and the store's activation epoch."""
+    store = self._ensure_console_chat_store()
+    return store.active_session_id, store.active_session_epoch()
+
+
+def user_left_character_activation(
+    self,
+    request: host.LocalCharacterConversationTarget
+    | host.CharacterConversationActivationRequest,
+    start: tuple[str | None, int],
+) -> bool:
+    """Tell a user who went to another chat apart from an open that failed.
+
+    Only a chat that was still there at the last switch can have been left: a
+    Console mounting for the first time makes a blank chat, and closing the tab
+    in front shows its neighbour.
+
+    Args:
+        request: The chat being activated.
+        start: ``character_activation_start`` when the activation began.
+
+    Returns:
+        True when the user went to another chat; a failed open that put the
+        starting chat back does not count.
+    """
+    from ...Chat.console_conversation_activation import (
+        CharacterConversationActivationRequest,
+    )
+
+    target = (
+        request.target
+        if isinstance(request, CharacterConversationActivationRequest)
+        else request
+    )
+    store = self._ensure_console_chat_store()
+    prior_session_id, start_epoch = start
+    epoch = store.active_session_epoch()
+    if epoch == start_epoch or (
+        store.active_session_id == prior_session_id
+        and (store.failed_open_left or (None, None))[1] == epoch
+    ):
+        return False
+    chats = {row.id: row.persisted_conversation_id for row in store.sessions()}
+    return (
+        prior_session_id in store._session_mru
+        and store.active_session_id in chats
+        and chats[store.active_session_id] != target.conversation_id
+    )
+
+
+def keep_superseded_activation(self, owned_runtime: object) -> None:
+    """Leave the opened chat in its tab, unless the user has closed it already.
+
+    Args:
+        owned_runtime: This activation's handle, or None if it opened nothing.
+    """
+    from ...Chat.console_chat_store import ConsoleSavedSessionCleanup
+
+    store = self._ensure_console_chat_store()
+    if (
+        isinstance(owned_runtime, ConsoleSavedSessionCleanup)
+        and owned_runtime.matches(store._sessions.get(owned_runtime.session.id))
+        and store.restored_cleanup_session(owned_runtime.owner) is owned_runtime.session
+    ):
+        store.publish_restored_session(
+            owned_runtime.session, cleanup_owner=owned_runtime.owner
+        )
+
+
+async def settle_superseded_activation(
+    self, owned_runtime: object, *, failed: bool, finalize_visible: Any
+) -> None:
+    """Leave the user in the chat they went to, on this Console.
+
+    Args:
+        owned_runtime: This activation's handle, or None if it opened nothing.
+        failed: The open also failed: remove its chat and say so here.
+        finalize_visible: Promotes this Console over its caller, or None.
+    """
+    if failed:
+        try:
+            await self._rollback_character_conversation_activation(owned_runtime)
+        except Exception:  # noqa: BLE001 - the user keeps their chat either way
+            host.logger.opt(exception=True).error(
+                "Could not remove a failed character chat after the user moved"
+            )
+        self.app_instance.notify(
+            "The conversation could not be opened.", severity="warning"
+        )
+    else:
+        keep_superseded_activation(self, owned_runtime)
+    # On another screen by now, the user is not in this Console to be kept.
+    if finalize_visible is not None and self._screen.app.screen is self._screen:
+        await finalize_visible()
+
+
 async def _open_character_conversation_activation(
     self,
     request: host.LocalCharacterConversationTarget
@@ -81,22 +228,22 @@ async def _open_character_conversation_activation(
     from ...Chat.console_chat_store import ConsoleSavedSessionCleanup
 
     cleanup_owner = object()
+    start = character_activation_start(self)
     try:
         opened = bool(
             await self.open_console_workspace_conversation(
-                target.conversation_id, restore_cleanup_owner=cleanup_owner
+                target.conversation_id,
+                resume_if=lambda: (
+                    not user_left_character_activation(self, target, start)
+                ),
+                restore_cleanup_owner=cleanup_owner,
             )
         )
     except BaseException:
         # The caller has no handle yet, so release a claim on a joined load here.
         joined = store.restored_cleanup_session(cleanup_owner)
         if joined is not None:
-            store.rollback_restored_session(
-                joined.id,
-                expected_session=joined,
-                prior_active_session_id=None,
-                cleanup_owner=cleanup_owner,
-            )
+            remove_restored_row(self, store, joined, cleanup_owner)
         raise
     session = next(
         (
@@ -111,6 +258,10 @@ async def _open_character_conversation_activation(
         if session is not None
         else None
     )
+    if not opened and owned is not None:
+        # Never shown: release this claim on a row another opener may still hold.
+        await _rollback_character_conversation_activation(self, owned)
+        owned = None
     if opened:
         # Widget.focus() is queued by Textual. This committed Character
         # boundary must establish focus before the immediate exact-visible
@@ -136,12 +287,7 @@ async def _open_character_conversation_activation(
             if owned is not None and owned.matches(
                 store._sessions.get(owned.session.id)
             ):
-                store.rollback_restored_session(
-                    owned.session.id,
-                    expected_session=owned.session,
-                    prior_active_session_id=None,
-                    cleanup_owner=owned.owner,
-                )
+                remove_restored_row(self, store, owned.session, owned.owner)
             raise
         except Exception:  # noqa: BLE001 - preserve the owned token for rollback
             host.logger.opt(exception=True).warning(
@@ -163,12 +309,7 @@ async def _rollback_character_conversation_activation(
     store = self._ensure_console_chat_store()
     if not owned_runtime.matches(store._sessions.get(owned_runtime.session.id)):
         return False
-    return store.rollback_restored_session(
-        owned_runtime.session.id,
-        expected_session=owned_runtime.session,
-        prior_active_session_id=None,
-        cleanup_owner=owned_runtime.owner,
-    )
+    return remove_restored_row(self, store, owned_runtime.session, owned_runtime.owner)
 
 
 def _commit_character_conversation_activation(self, owned_runtime: object) -> None:

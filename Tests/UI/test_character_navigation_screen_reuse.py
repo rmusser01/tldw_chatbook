@@ -6,10 +6,10 @@ import asyncio
 
 import pytest
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_screen_reuse import (
     _boot_settled,
     _press_until_screen,
-    _scratch_env,
 )
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     LocalCharacterConversationTarget,
@@ -23,13 +23,28 @@ from tldw_chatbook.Constants import TAB_CHAT, TAB_PERSONAS
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
 
+def _save_home_start_settings() -> None:
+    """Start the app on Home, without the setup wizard or the splash."""
+    from tldw_chatbook.config import save_settings_to_cli_config
+
+    assert save_settings_to_cli_config(
+        {
+            "first_run": {"setup_completed": True},
+            "splash_screen": {"enabled": False},
+            "general": {"default_tab": "home"},
+            "model_catalog": {"auto_refresh_enabled": False},
+        }
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "route_kind,size",
     [("inspection", (52, 20)), ("inspection", (80, 24)), ("browse", (140, 42))],
 )
+@private_profile_test
 async def test_unavailable_route_returns_to_originating_console_character(
-    monkeypatch, tmp_path, route_kind, size
+    request, tmp_path, route_kind, size
 ):
     from copy import deepcopy
 
@@ -54,7 +69,7 @@ async def test_unavailable_route_returns_to_originating_console_character(
         serialize_library_unavailable_inspection,
     )
 
-    _scratch_env(monkeypatch, tmp_path)
+    _save_home_start_settings()
     app = TldwCli()
     _configure_native_ready_console(app)
     async with app.run_test(size=size) as pilot:
@@ -253,12 +268,19 @@ async def test_unavailable_route_returns_to_originating_console_character(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "fail_visibility,prior_resume_gate", [(False, False), (True, False), (True, True)]
+    "fail_visibility,prior_resume_gate,switch_away",
+    [
+        (False, False, False),
+        (True, False, False),
+        (True, True, False),
+        (False, False, True),
+    ],
 )
+@private_profile_test
 async def test_character_activation_uses_cached_console_and_preserves_rollback(
-    monkeypatch, tmp_path, fail_visibility, prior_resume_gate
+    request, monkeypatch, fail_visibility, prior_resume_gate, switch_away
 ):
-    _scratch_env(monkeypatch, tmp_path)
+    _save_home_start_settings()
     from tldw_chatbook.app import TldwCli
 
     app = TldwCli()
@@ -267,13 +289,14 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
     from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 
     _configure_native_ready_console(app)
-    async with app.run_test(size=(170, 48)) as pilot:
+    async with app.run_test(size=(170, 48), eager_task_factory=True) as pilot:
         await asyncio.wait_for(_boot_settled(app, pilot), timeout=30)
         await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
         console = app.screen
         runtime = app.console_runtime
         store = console._workspace._ensure_console_chat_store()
         prior_session = store.active_session_id
+        chats = {session.id for session in store.sessions()}
         database = app.chachanotes_db
         character_id = database.add_character_card({"name": "Exact cached actor"})
         authority = database.get_local_authority_id()
@@ -288,7 +311,7 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
                 "assistant_authority_id": authority,
             }
         )
-        request = CharacterConversationActivationRequest(
+        activation = CharacterConversationActivationRequest(
             LocalCharacterConversationTarget(
                 ResolvedLocalCharacterKey(authority, character_id), conversation_id
             ),
@@ -310,9 +333,27 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
                 lambda _request: False,
             )
 
+        if switch_away:
+            # TASK-51217: the user presses another tab while the chat is rechecked.
+            elsewhere = store.create_session(title="Elsewhere", activate=False)
+            revalidate = console._workspace._revalidate_character_conversation_target
+
+            async def switch_then_revalidate(target):
+                if store.active_session_id != prior_session:
+                    await console._session._activate_native_console_session(
+                        elsewhere.id
+                    )
+                return await revalidate(target)
+
+            monkeypatch.setattr(
+                console._workspace,
+                "_revalidate_character_conversation_target",
+                switch_then_revalidate,
+            )
+
         console._resume_navigation_startup_in_progress = prior_resume_gate
         result = await app.activate_character_conversation_from_roleplay(
-            request, asyncio.Event(), lambda _phase: None
+            activation, asyncio.Event(), lambda _phase: None
         )
         await pilot.pause()
 
@@ -330,20 +371,25 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
                 session.persisted_conversation_id != conversation_id
                 for session in store.sessions()
             )
+            assert {session.id for session in store.sessions()} == chats
+        elif switch_away:
+            assert result.kind is ConsoleActivationResultKind.SUPERSEDED
+            assert app.screen is console
+            assert roleplay not in app.screen_stack
+            assert store.active_session_id == elsewhere.id
         else:
             assert result.kind is ConsoleActivationResultKind.OPENED
             assert app.screen is console
-            assert console._workspace._character_conversation_target_visible(request)
+            assert console._workspace._character_conversation_target_visible(activation)
             await _press_until_screen(pilot, "ctrl+1", "HomeScreen")
             await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
             assert app.screen is console
-            assert console._workspace._character_conversation_target_visible(request)
+            assert console._workspace._character_conversation_target_visible(activation)
 
 
 @pytest.mark.asyncio
-async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(
-    monkeypatch, tmp_path
-):
+@private_profile_test
+async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(request):
     from textual.widgets import Button, Select
 
     from tldw_chatbook.app import TldwCli
@@ -363,7 +409,7 @@ async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(
         serialize_library_character_repair_context,
     )
 
-    _scratch_env(monkeypatch, tmp_path)
+    _save_home_start_settings()
     app = TldwCli()
     async with app.run_test(size=(170, 48)) as pilot:
         await asyncio.wait_for(_boot_settled(app, pilot), timeout=30)
@@ -432,9 +478,13 @@ async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(
         apply.press()
         for _ in range(100):
             await pilot.pause(0.05)
-            if type(app.screen).__name__ == "PersonasScreen":
+            if type(app.screen).__name__ == "PersonasScreen" and app.screen.query(
+                "#personas-preview-greeting-row"
+            ):
                 break
         assert type(app.screen).__name__ == "PersonasScreen"
+        # Leaving the app while Roleplay still mounts would fail its mount.
+        await _boot_settled(app, pilot)
         assert library._navigation_controller.pending_repair_context is None
         assert (
             database.get_conversation_by_id("reused-library-repair")[
@@ -442,3 +492,57 @@ async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(
             ]
             == authority
         )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_first_console_of_the_run_opens_the_character_chat(request):
+    """TASK-51217: a Console built for this activation is not one the user left.
+
+    It makes a blank chat of its own while it is built, before the activation
+    starts. ``test_a_chat_the_starting_console_made_for_itself_is_not_a_user_switch``
+    covers a blank chat that appears later.
+    """
+    _save_home_start_settings()
+    from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+    from tldw_chatbook.app import TldwCli
+
+    app = TldwCli()
+    _configure_native_ready_console(app)
+    async with app.run_test(size=(170, 48), eager_task_factory=True) as pilot:
+        await asyncio.wait_for(_boot_settled(app, pilot), timeout=30)
+        database = app.chachanotes_db
+        character_id = database.add_character_card({"name": "First actor"})
+        authority = database.get_local_authority_id()
+        assert database.add_conversation(
+            {
+                "id": "first-character-target",
+                "title": "First target",
+                "character_id": character_id,
+                "assistant_kind": "character",
+                "assistant_id": str(character_id),
+                "assistant_authority_id": authority,
+            }
+        )
+        activation = CharacterConversationActivationRequest(
+            LocalCharacterConversationTarget(
+                ResolvedLocalCharacterKey(authority, character_id),
+                "first-character-target",
+            ),
+            authority,
+            database.get_character_conversation_search_revision(),
+        )
+        app.post_message(NavigateToScreen(TAB_PERSONAS))
+        for _ in range(200):
+            await pilot.pause(0.05)
+            if type(app.screen).__name__ == "PersonasScreen":
+                break
+        assert type(app.screen).__name__ == "PersonasScreen"
+        assert app.console_runtime.view is None
+        result = await app.activate_character_conversation_from_roleplay(
+            activation, asyncio.Event(), lambda _phase: None
+        )
+
+        assert result.kind is ConsoleActivationResultKind.OPENED
+        assert type(app.screen).__name__ == "ChatScreen"
+        assert app.screen._workspace._character_conversation_target_visible(activation)

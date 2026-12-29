@@ -1705,9 +1705,6 @@ def build_console_controllers(
         screen,
         sync_session_titles=lambda: screen._sync_console_native_session_tabs(),
         await_title_views=lambda: screen._await_console_title_views(),
-        notify_character_navigation=lambda message, severity: screen._notify(
-            message, severity
-        ),
         app_instance=screen.app_instance,
         # Late-binding lambdas, not the bound methods directly -- same
         # staleness reason as `ConsoleDictationController`'s own wiring
