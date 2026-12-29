@@ -645,8 +645,9 @@ class BaseAppScreen(Screen):
         ``surface_swap_guard`` for the exact predicate.
 
         **Finished once started, also when the caller is cancelled
-        (TASK-55021).** That holds for this method: what an override does
-        after ``await super().recompose()`` still ends with its caller.
+        (TASK-55021),** except for a caller that has to rebuild in its own
+        task (see ``direct`` below). What an override does after
+        ``await super().recompose()`` still ends with its caller.
 
         Raises:
             SurfaceSwapSelfAwaitError: If awaited from a handler, or a
