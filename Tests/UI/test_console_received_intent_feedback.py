@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import functools
 import gc
 import json
 import os
@@ -281,6 +282,7 @@ def _isolate_durable_attach_status(host, monkeypatch, loop, deadline):
 async def _received_console_case(monkeypatch, name, *, durable=False):
     """Reuse the qualified mounted setup with exact reader/runtime teardown."""
     from tldw_chatbook import config
+    from tldw_chatbook.Chat import Chat_Functions
 
     app = _build_test_app(user_data_dir=config.get_user_data_dir())
     database = None
@@ -312,11 +314,15 @@ async def _received_console_case(monkeypatch, name, *, durable=False):
     registry.set_active_workspace(workspace_id)
     provider_calls = []
 
+    # The trace check reads this function's signature. With a bare ``**kwargs``
+    # double a chat's first captured request was traced as "unavailable" and the
+    # next one was refused (TASK-62873).
+    @functools.wraps(Chat_Functions.chat_api_call)
     def reply(**kwargs):
         provider_calls.append(kwargs)
         return "received intent reply"
 
-    monkeypatch.setattr("tldw_chatbook.Chat.Chat_Functions.chat_api_call", reply)
+    monkeypatch.setattr(Chat_Functions, "chat_api_call", reply)
     host = _VisibleNavigatedConsoleHarness(app)
     runtime = probe = None
     try:

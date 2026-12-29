@@ -24,6 +24,7 @@ file-backed database. Only the provider call is a double.
 from __future__ import annotations
 
 import asyncio
+import functools
 import threading
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -199,6 +200,81 @@ async def test_a_temporary_chat_sends_with_traces_off_and_never_pauses(monkeypat
         assert await _until(lambda: "traces off" not in _painted(case), 5)
 
 
+async def test_save_and_send_after_a_finished_turn_is_sent_and_traced(monkeypatch):
+    """TASK-62873: the held question's trace also covers the untraced first turn."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-send-later", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+
+        def finished(turns: int) -> bool:
+            replies = [
+                message
+                for message in store.messages_for_session(session_id)
+                if message.content == _REPLY
+            ]
+            return (
+                len(replies) == turns
+                and store.dispatch_recovery_for_session(session_id) is None
+                and store.preparation_for_session(session_id) is None
+                and case.controller.run_state_for(session_id).status
+                is ConsoleRunStatus.COMPLETED
+            )
+
+        await _send_draft(case, "First question")
+        assert await _until(lambda: finished(1), 30), (
+            case.controller.run_state_for(session_id)
+        )
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        save = case.console.query_one("#console-trace-save-send", Button)
+        assert await _until(lambda: save.display and not save.disabled, 10)
+        assert len(case.provider_calls) == 1
+
+        save.press()
+
+        assert await _until(lambda: finished(2), 30), (
+            case.controller.run_state_for(session_id)
+        )
+        assert not store.session_is_ephemeral(session_id)
+        assert [
+            message["content"]
+            for message in case.provider_calls[-1]["messages_payload"]
+            if message["role"] != "system"
+        ] == ["First question", _REPLY, "Held question"]
+        assert len(case.provider_calls) == 2
+        chat = next(
+            session.persisted_conversation_id
+            for session in store.sessions()
+            if session.id == session_id
+        )
+        assert chat
+
+        def rows(query: str) -> list[tuple]:
+            # Only this chat's: the tests of one process share a database.
+            connection = store.persistence.db.get_connection()
+            return [tuple(row) for row in connection.execute(query, (chat,))]
+
+        calls = (
+            "SELECT c.state, c.integrity_state, c.omission_reason_code "
+            "FROM console_trace_calls c JOIN console_trace_owners o "
+            "USING (owner_id) WHERE o.conversation_id = ?"
+        )
+        # The call's row settles just after the reply is shown.
+        assert await _until(
+            lambda: rows(calls) == [("complete", "complete", None)], 15
+        ), rows(calls)
+        omissions = (
+            "SELECT n.node_id FROM console_trace_surface_nodes n "
+            "WHERE n.reference_kind = 'omission' AND n.segment_id IN ("
+            "SELECT c.segment_id FROM console_trace_calls c "
+            "JOIN console_trace_owners o USING (owner_id) "
+            "WHERE o.conversation_id = ?)"
+        )
+        assert rows(omissions) == []
+
+
 async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatch):
     """AC#4/#5: Save & Send reaches the provider through the real commit."""
     async with _received_console_case(
@@ -359,9 +435,6 @@ async def test_a_chat_saved_while_a_new_send_is_checked_gets_its_reply(
         assert await _until(
             lambda: store.preparation_for_session(session_id) is None, 10
         )
-        # Capture Off: with it On, this setup refuses the second message of any
-        # saved chat, also of one that never was temporary.
-        await _turn_capture_off(case, session_id)
         second = await case.controller.submit_draft(
             "Second question", session_id=session_id
         )
@@ -401,6 +474,7 @@ async def test_a_queued_message_still_gets_its_reply_after_a_save(monkeypatch):
         answering, queued = threading.Event(), threading.Event()
         checking, checked = asyncio.Event(), asyncio.Event()
 
+        @functools.wraps(answer)
         def answer_once_queued(*args, **kwargs):
             answering.set()
             assert queued.wait(30)
@@ -432,8 +506,6 @@ async def test_a_queued_message_still_gets_its_reply_after_a_save(monkeypatch):
         assert await _until(checking.is_set, 30)
 
         await case.console._session._promote_console_temporary_session()
-        # Capture Off: see test_a_chat_saved_while_a_new_send_is_checked_gets_its_reply.
-        await _turn_capture_off(case, session_id)
         checked.set()
         await asyncio.wait_for(sending, 40)
 
