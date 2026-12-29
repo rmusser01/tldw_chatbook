@@ -37,7 +37,7 @@ tldw_chatbook/UI/Library_Modules/prompt_save_ack.py::acknowledge_prompt_save	1	R
 tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::_hide_advanced	1
 tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::_mount_test_tool_panel	1
 tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::_reveal_advanced	1
-tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::show_tool	1
+tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::_show_tool	1
 tldw_chatbook/UI/MCP_Modules/mcp_profile_actions.py::_save_local_profile	1	REVIEWED PR3148: exact existing MCP workbench body moved; queried mode shell unchanged; original baseline status retained.
 tldw_chatbook/UI/MCP_Modules/mcp_servers_mode.py::show_detail	3
 tldw_chatbook/UI/MCP_Modules/mcp_workbench.py::_apply_import	1

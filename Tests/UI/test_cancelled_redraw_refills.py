@@ -415,8 +415,8 @@ async def test_filter_text_survives_an_interrupted_collections_repaint(monkeypat
             screen._collections_controller._library_collections_capture_presentation
         )
 
-        def repaint() -> None:
-            host.run_worker(
+        def repaint():
+            return host.run_worker(
                 recompose_capture_panes(
                     screen, dataclasses.replace(present(), action_status="again")
                 ),
@@ -437,8 +437,7 @@ async def test_filter_text_survives_an_interrupted_collections_repaint(monkeypat
         repaint()
         await until(mounting.is_set, "the pane was never mounted again", 15)
         monkeypatch.setattr(pane, "mount_all", mount_new)
-        repaint()
-        await host.workers.wait_for_complete()
+        await repaint().wait()
         await pilot.pause()
 
         shown = screen.query_one("#library-collections-filter", Input)

@@ -332,8 +332,8 @@ class KanbanBoardScreen(BaseAppScreen):
                 )
                 # TASK-56601: this load may have cancelled one that had already
                 # removed the columns. On the pump, where renders take turns.
-                strip = self.query_one("#kanban-column-strip")
-                if all(child._pruning for child in strip.children):
+                strip = self.query("#kanban-column-strip")
+                if strip and all(c._pruning for c in strip.first().children):
                     self.call_later(self._render_board)
 
     async def _default_snapshot_loader(self) -> BoardSnapshot:
