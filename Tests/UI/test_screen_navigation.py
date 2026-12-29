@@ -1825,6 +1825,8 @@ async def test_a_quit_landing_while_the_splash_closes_starts_nothing(
             finally:
                 setattr(app, flag, False)  # Let run_test tear down as usual.
             assert quit_landed, "the handler never reached the held step"
+            mounted = bool(app.query("#screen-container"))
+            assert mounted is (quit_lands_after == "mount"), "main UI mounted"
             assert not app._initial_screen_pushed
 
 

@@ -47,7 +47,7 @@ priority: medium
 - quit during the removal wait: this MountError
 - quit during the mount wait, or an approved quit still cleaning up: no error, but the whole initial screen is built for an app that is going away
 
-**Chunking Lab tests.** The splash now stays up for the whole test. The plan was to start without one, but that starts the scheduler and the other start-up jobs at once: one ran while a test had `os.open` replaced and failed it (1 run in 2). With the splash held open, none of them start.
+**Chunking Lab tests.** The splash now stays up for the whole test. The plan was to start without one, but that starts the scheduler and the other start-up jobs at once: one ran while a test had `os.open` replaced and failed it (1 run in 2). With the splash held open, the scheduler and the other post-mount jobs never start.
 
 **Checks.** The new test's four cases pass, and each fails without the guard it covers. The splash, served start-up, Lab, size-limit and CI lane tests pass, and so does preflight.
 
