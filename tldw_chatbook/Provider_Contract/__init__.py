@@ -304,9 +304,7 @@ def project_provider_error(exc: BaseException, provider: str) -> ChatAPIError | 
     if isinstance(exc, ChatToolCallCutOffError):
         # PR #4418 review round 2: the run is marked by this type, and its
         # sentence holds only a checked tool name, so there is no body to drop.
-        # Round 3: the JSON error it was raised from holds the model's argument
-        # text (``.doc``), and the generic route raised it with no provider.
-        exc.__context__ = None
+        # Round 3: the generic route's accumulator knows no provider.
         exc.provider = exc.provider or provider
         return exc.with_traceback(None)
     if isinstance(exc, ChatUnreadableReplyError):

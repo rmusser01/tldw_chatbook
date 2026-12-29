@@ -2110,7 +2110,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-27, PR #4418 review round 2 (owner rule 2026-10-04): +6, exact. A
     # native call cut off by Max tokens keeps its type and whole sentence, and
     # settles automatic work on the reported usage.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8443,
+    # 2026-12-28, PR #4418 review round 3 (same rule): +2, exact. The direct
+    # llama.cpp routes name their provider on a cut-off call: 8,445.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8445,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

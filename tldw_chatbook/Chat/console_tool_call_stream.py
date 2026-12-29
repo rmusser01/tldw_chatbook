@@ -65,7 +65,8 @@ class _ToolCallAccumulator:
     """Merges OpenAI streaming ``delta.tool_calls`` fragments (and
     non-streaming ``message.tool_calls`` entries) into complete calls."""
 
-    def __init__(self) -> None:
+    def __init__(self, provider: str | None = None) -> None:
+        self._provider = provider  # named on a cut-off call (PR #4418 round 3)
         self._by_index: dict[int, dict] = {}
         # Argument fragments are joined once, in calls(): appending to one
         # string re-copied it on every delta (quadratic, TASK-47845 review).
@@ -219,8 +220,12 @@ class _ToolCallAccumulator:
         for call in calls if self._length_stopped else ():
             try:
                 json.loads(call["function"]["arguments"])
+                continue
             except (RecursionError, ValueError):  # TASK-48414, PR #4418 round 2
-                raise ChatToolCallCutOffError(call["function"]["name"]) from None
+                pass
+            # Raised outside the except (round 3): the decoder's error holds
+            # the argument text (.doc), so it must not ride as __context__.
+            raise ChatToolCallCutOffError(call["function"]["name"], self._provider)
         return calls
 
 

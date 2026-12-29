@@ -466,6 +466,10 @@ async def test_direct_llama_tool_call_cut_off_at_max_tokens_names_the_tool(
         "Stopped at Max tokens while writing fs_write. Raise Max tokens (Chat "
         "settings ▸ Model and generation, Ctrl+O), then send again."
     )
+    # PR #4418 review round 3: the direct route never projects the error, so
+    # it is raised without the decoder's error (its .doc is the arguments).
+    assert stopped.value.__context__ is None
+    assert stopped.value.provider == "llama_cpp"
 
 
 @pytest.mark.asyncio
