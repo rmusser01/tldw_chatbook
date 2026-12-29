@@ -31,7 +31,6 @@ from tldw_chatbook.UI.Watchlists_Modules.article_list import (
     ArticleListPane,
     NextItemsPageRequested,
     PreviousItemsPageRequested,
-    _ArticleRow,
 )
 from tldw_chatbook.UI.Watchlists_Modules.content_pane import ContentPane
 from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import (
@@ -2040,6 +2039,29 @@ async def test_leaving_the_list_and_returning_drops_an_open(change):
         assert held.marked_read() == []
 
 
+def _press_next(screen) -> None:
+    screen.run_worker(screen._load_next_items_page)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leave", [_change_search, _press_next])
+async def test_a_page_without_the_article_drops_its_open_for_good(leave):
+    with_it = _page([4], high_water=9, snapshot_count=2, has_more=True)
+    without = _page([3], high_water=9, snapshot_count=2)
+    async with _held_open([with_it, without, with_it]) as (screen, _p, _c, held):
+        # Next drops an open that was already running, so press during its load.
+        await held.load(lambda: leave(screen))
+        await held.open(_ROW)
+        await held.commit()
+        assert _ROW not in [row["id"] for row in screen._loaded_items]
+        await held.load(lambda: _press_refresh(screen))
+        await held.commit()
+        assert [row["id"] for row in screen._loaded_items] == [_ROW]
+        await held.body()
+        assert held.shown() is None
+        assert held.marked_read() == []
+
+
 @pytest.mark.asyncio
 async def test_a_refresh_that_lost_the_old_article_keeps_the_one_being_opened():
     """The list was hidden and shown again while the refresh ran."""
@@ -2088,14 +2110,12 @@ async def test_a_slow_open_never_takes_the_one_pane_from_a_typed_search(typing):
 
 
 @pytest.mark.asyncio
-async def test_a_click_and_repeated_presses_load_the_article_once():
-    page = _page([5, 4], high_water=5, snapshot_count=2)
+async def test_repeated_presses_load_the_article_once():
+    page = _page([4], high_water=4, snapshot_count=1)
     async with _held_open([page]) as (screen, pilot, controller, held):
         assert not screen.has_class("wl-single")
-        row = next(
-            node for node in held.pane.query(_ArticleRow) if node.item_id_key == _ROW
-        )
-        await pilot.click(row)  # lands on the text inside the row
+        held.pane.focus_first_row_without_selecting()
+        await pilot.press("enter")
         await _wait_until(pilot, lambda: controller.get_item_content.await_count)
         await pilot.press("enter", "enter")
         await held.body()

@@ -736,7 +736,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._items_retry_inflight = False
         self._items_snapshot_generation = 0
         self._item_detail_generation = 0
-        self._item_opening: tuple[Any, Callable[[], bool]] | None = None
+        self._item_opening: tuple[Any, Callable[[], bool], Any] | None = None
         self._items_page_presentation_lock = asyncio.Lock()
         self._items_inflight_replacement: (
             tuple[tuple[Any, ...], asyncio.Future[bool], asyncio.Task[Any] | None]
@@ -11863,6 +11863,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         await rollback(pane)
                     return False
                 commit()
+                reader_actions().retire_unlisted_open(self)
                 return True
 
     async def _replace_items_snapshot(
@@ -12214,15 +12215,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return  # A click posts a highlight and a press: one open serves both.
         self._item_detail_generation += 1
         selection_generation = self._item_detail_generation
-        snapshot = self._items_snapshot
-        page_index = self._items_page_index
         backend = self.runtime_backend
 
         def current() -> bool:
             # Cancellation cannot stop an already-running DB thread. Authority
             # also retires on away/back transitions, even if identities match:
             # each scope, page, section and backend change moves the generation.
-            # An open survives a reload that still lists its article (TASK-55655).
+            # So does a reload, unless it still lists the article (TASK-55655).
             return (
                 self._dom_is_live
                 and self.active_section == "items"
@@ -12233,13 +12232,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     item_id
                     and self.has_class("wl-single")
                     and isinstance(self.focused, Input)
-                )
-                and (
-                    (
-                        self._items_snapshot is snapshot
-                        and self._items_page_index == page_index
-                    )
-                    or reader_actions().listed_row(self, event.item) is not None
                 )
             )
 
@@ -12254,7 +12246,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 if self._item_opening is opening:
                     self._item_opening = None
 
-        self._item_opening = opening = (item_id, current)
+        self._item_opening = opening = (item_id, current, self._items_snapshot)
         self.run_worker(
             load_detail,
             name="watchlists-item-detail",
@@ -12302,7 +12294,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     )
             elif item is not None and fetched is not None:
                 # Preserve row identity and any existing body on a detail miss.
-                item = reader_actions().listed_row(self, item) or item
+                item = reader_actions().row_to_publish(self, item)
                 item["content"] = fetched
             self._select_entity(item)
             self._selected_content_item = item

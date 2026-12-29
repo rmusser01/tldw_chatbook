@@ -220,6 +220,26 @@ def listed_row(
     return row_with_id(screen._loaded_items, str(item.get("id")))
 
 
+def retire_unlisted_open(screen: WatchlistsCollectionsScreen) -> None:
+    """Drop an open still loading when a committed page lacks its article.
+
+    For good: going back to a list that has it must not revive the open.
+    """
+    opening = screen._item_opening
+    if opening and listed_row(screen, {"id": opening[0]}) is None:
+        screen._item_detail_generation += 1
+
+
+def row_to_publish(
+    screen: WatchlistsCollectionsScreen, item: dict[str, Any]
+) -> dict[str, Any]:
+    """The pressed row itself, or its replacement once a reload rebuilt the page."""
+    opening = screen._item_opening
+    if opening is None or opening[2] is screen._items_snapshot:
+        return item
+    return listed_row(screen, item) or item
+
+
 def closes_open_article(
     screen: WatchlistsCollectionsScreen,
     rows: list[dict[str, Any]],
