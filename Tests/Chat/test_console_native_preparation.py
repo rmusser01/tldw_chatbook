@@ -95,6 +95,9 @@ async def native_host(tmp_path, monkeypatch, request):
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     service = runtime.ensure_workflow_service()
     owner_id = controller._fleet_wake.runtime_owner_id
     controller._fleet_wake.start_recovery()

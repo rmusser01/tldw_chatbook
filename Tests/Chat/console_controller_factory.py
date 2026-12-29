@@ -15,6 +15,7 @@ that every test goes through this module.
 
 from __future__ import annotations
 
+import inspect
 import weakref
 from typing import Any
 
@@ -57,10 +58,12 @@ class _LiveHost:
 
     @property
     def change_review_consent_service(self) -> Any:
-        return host_for_app(self._fake_app).change_review_consent_service
+        return inspect.getattr_static(
+            self._fake_app, "change_review_consent_service", None
+        )
 
     def read_console_runtime_static(self) -> Any:
-        return host_for_app(self._fake_app).read_console_runtime_static()
+        return inspect.getattr_static(self._fake_app, "console_runtime", None)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(host_for_app(self._fake_app), name)

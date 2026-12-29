@@ -569,6 +569,9 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
     controller = runtime.ensure_chat_controller(
         store=store, provider_gateway=SimpleNamespace(), agent_runtime_enabled=False
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     assert controller._turn_context_provider is None
     if detached:
         view = SimpleNamespace(console_view_hooks=lambda: {})

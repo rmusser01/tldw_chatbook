@@ -1286,6 +1286,9 @@ async def test_console_agent_reply_forwards_session_disabled_tools_to_bridge(
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     store.set_tool_overrides(
         session.id,
         ConsoleSessionToolOverrides(
@@ -1395,6 +1398,9 @@ def _build_lightweight_workflow_host(tmp_path, monkeypatch):
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     controller._confirm_project_instruction_dispatch = lambda _notice: "proceed"
     runtime.ensure_workflow_service()
     return SimpleNamespace(

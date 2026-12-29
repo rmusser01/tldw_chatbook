@@ -151,3 +151,91 @@ def test_console_controller_host_accepts_explicit_service_overrides() -> None:
     assert controller.host.chachanotes_db is override_db
     assert controller.host.workspace_registry_service is override_registry
     assert controller.host.unified_mcp_service is override_mcp
+
+
+def test_host_app_config_property_and_live_host_static_reads() -> None:
+    """NO_HOST.app_config, host.app_config, and _LiveHost static-reader semantics."""
+    from Tests.Chat.console_controller_factory import bind_app
+    from tldw_chatbook.Chat.console_controller_host import (
+        read_static_consent_service,
+        read_static_console_runtime,
+    )
+
+    assert NO_HOST.app_config is None
+    cfg = {"console": {"native_tool_calls": False}}
+    host = console_controller_host(SimpleNamespace(app_config=cfg))
+    assert host.app_config is cfg
+
+    # _LiveHost must not invoke dynamic @property descriptors on static reads.
+    invoked: list[str] = []
+
+    class _LazyApp:
+        @property
+        def change_review_consent_service(self):
+            invoked.append("consent")
+            return object()
+
+        @property
+        def console_runtime(self):
+            invoked.append("runtime")
+            return object()
+
+        @property
+        def unified_mcp_service(self):
+            invoked.append("mcp")
+            return object()
+
+    controller = ConsoleChatController(store=ConsoleChatStore(), provider_gateway=None)
+    bind_app(controller, _LazyApp())
+    read_static_consent_service(controller.host)
+    read_static_console_runtime(controller.host)
+    assert invoked == []
+
+
+def test_fork_chat_fails_closed_without_call_from_thread(tmp_path) -> None:
+    """TASK-36947.4.3 AC #5: fork_chat writes zero SQLite rows when call_from_thread is None."""
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_chat_create import execute_agent_chat_create
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    db = CharactersRAGDB(db_path=str(tmp_path / "chat.db"), client_id="fork-no-host")
+    try:
+        persistence = ChatPersistenceService(db)
+        source_conv = "source-conv-1"
+        persistence.create_conversation(
+            conversation_id=source_conv,
+            conversation_title="Original",
+            scope_type="global",
+        )
+        db.add_message(
+            {
+                "conversation_id": source_conv,
+                "sender": "user",
+                "content": "hello",
+            }
+        )
+        store = ConsoleChatStore(persistence=persistence)
+        session = store.create_session()
+        session.persisted_conversation_id = source_conv
+        controller = ConsoleChatController(store=store, provider_gateway=None)
+        assert controller.host.call_from_thread is None
+
+        before = len(ChatConversationService(db).list_conversations(limit=50))
+        result = execute_agent_chat_create(
+            controller,
+            {
+                "tool": "fork_chat",
+                "session_id": session.id,
+                "run_id": "run-1",
+                "title": "Forked",
+                "opening_prompt": "",
+                "instructions": "",
+            },
+        )
+        after = len(ChatConversationService(db).list_conversations(limit=50))
+        assert result["ok"] is False
+        assert result["kind"] == "execution_failed"
+        assert after == before
+    finally:
+        db.close()

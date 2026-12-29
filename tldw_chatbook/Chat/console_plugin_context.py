@@ -409,7 +409,6 @@ async def _prepare_native_references(
                     clean_draft,
                     candidates,
                     excluded_candidate=excluded,
-                    app=self.app,
                 ) as expansion:
                     executed_draft_text = expansion.expanded_text
                     reference_records = tuple(expansion.records)

@@ -223,6 +223,17 @@ def attach_chachanotes_db(
     return db
 
 
+def _republish_app_services_and_controller_host(app: Any) -> None:
+    if hasattr(app, "_publish_application_services"):
+        app._publish_application_services()
+    runtime = getattr(app, "console_runtime", None)
+    controller = getattr(runtime, "chat_controller", None)
+    if controller is not None:
+        from Tests.Chat.console_controller_factory import bind_app
+
+        bind_app(controller, app)
+
+
 def swap_app_aliases(app, **aliases) -> None:
     """Replace service aliases on a built app and re-publish ``app.services``.
 
@@ -239,13 +250,7 @@ def swap_app_aliases(app, **aliases) -> None:
         if not hasattr(app, name):  # a misspelt alias would swap nothing
             raise AttributeError(f"app has no alias {name!r}")
         setattr(app, name, value)
-    app._publish_application_services()
-    runtime = getattr(app, "console_runtime", None)
-    controller = getattr(runtime, "chat_controller", None)
-    if controller is not None:
-        from Tests.Chat.console_controller_factory import bind_app
-
-        bind_app(controller, app)
+    _republish_app_services_and_controller_host(app)
 
 
 def run_on_host(app: TldwCli, host: Any) -> None:
@@ -265,8 +270,7 @@ def run_on_host(app: TldwCli, host: Any) -> None:
         app: The `_build_test_app` product whose ``ChatScreen`` ``host`` mounts.
         host: The running harness App.
     """
-    if hasattr(app, "_publish_application_services"):
-        app._publish_application_services()
+    _republish_app_services_and_controller_host(app)
     app.call_from_thread = host.call_from_thread
     app._running = True
     shutdown = host._shutdown

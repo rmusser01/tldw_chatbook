@@ -67,6 +67,9 @@ def _runtime(tmp_path: Path, *, ephemeral: bool):
         provider="llama_cpp",
         model="test-model",
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     controller.prompt_history = PromptHistory(tmp_path / "history.jsonl")
     return runtime, store, controller, session.id
 

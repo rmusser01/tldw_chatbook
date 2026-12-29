@@ -655,6 +655,9 @@ async def test_a_runtime_that_never_had_a_view_answers_viewless(tmp_path):
             agent_runtime_enabled=False,
             global_user_display_name=lambda: "Ada",
         )
+        from Tests.Chat.console_controller_factory import bind_app
+
+        bind_app(controller, runtime._app)
         assert (
             controller.fleet_wake._conversation_in_view(session.id, session.id) is False
         ), (

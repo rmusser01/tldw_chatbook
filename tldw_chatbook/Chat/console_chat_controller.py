@@ -3572,7 +3572,7 @@ class ConsoleChatController:
             from .console_received_dispatch import resolve_received_provider
 
             return await asyncio.wait_for(
-                resolve_received_provider(self, selection, app=self.app),
+                resolve_received_provider(self, selection),
                 timeout=self.PROVIDER_VALIDATION_TIMEOUT_SECONDS,
             )
         except TimeoutError as exc:
@@ -17508,7 +17508,10 @@ class ConsoleChatController:
                 or not record["approved"]
             ):
                 raise PermissionError("source_unavailable")
-            saved_producer = self.app.call_from_thread(
+            call_from_thread = self._host.call_from_thread
+            if not callable(call_from_thread):
+                raise RuntimeError("UI thread marshal unavailable")
+            saved_producer = call_from_thread(
                 self.store.reserve_saved_creation, conversation_id
             )
             # The new owning-loop hop can observe a committed source Close.
@@ -17654,12 +17657,14 @@ class ConsoleChatController:
                 "error": "creation validation failed",
             }
         finally:
-            if saved_producer is not None and not saved_producer.ready:
-                self.app.call_from_thread(
-                    self.store.abort_saved_creation,
-                    saved_producer,
-                    RuntimeError("Native chat creation did not publish."),
-                )
+            call_from_thread = self._host.call_from_thread
+            if saved_producer is not None and not saved_producer.ready and callable(call_from_thread):
+                with contextlib.suppress(RuntimeError):
+                    call_from_thread(
+                        self.store.abort_saved_creation,
+                        saved_producer,
+                        RuntimeError("Native chat creation did not publish."),
+                    )
             if isinstance(token, _ChatCreationToken):
                 token.close()
 
@@ -21226,24 +21231,10 @@ class ConsoleChatController:
         """Prepare fresh native MCP inputs before composing on the owning loop."""
         capture = self._host.capture_turn_configuration
         if capture is not None:
-            return await capture(
-                self,
-                session_id,
-                context_provider=context_provider,
-                selection=selection,
-                _prepared_skills=_prepared_skills,
-            )
-        from .console_configuration_preparation import (
-            _controller_capture_turn_configuration_snapshot,
-        )
-
+            return await capture(self, session_id, context_provider=context_provider, selection=selection, _prepared_skills=_prepared_skills)
+        from .console_configuration_preparation import _controller_capture_turn_configuration_snapshot
         return await _controller_capture_turn_configuration_snapshot(
-            self,
-            session_id,
-            context_provider=context_provider,
-            selection=selection,
-            _prepared_skills=_prepared_skills,
-            _app=None,
+            self, session_id, context_provider=context_provider, selection=selection, _prepared_skills=_prepared_skills, _app=None
         )
 
     async def capture_with_skill_trust(self, session_id: str) -> ConsoleTurnConfigurationSnapshot:
@@ -21359,10 +21350,7 @@ class ConsoleChatController:
             if remember is not None:
                 remember(self, session, configuration)
             else:
-                from .console_configuration_preparation import (
-                    remember_pending_mcp_capture,
-                )
-
+                from .console_configuration_preparation import remember_pending_mcp_capture
                 remember_pending_mcp_capture(self, session, configuration, app=None)
         return configuration
 
@@ -21418,7 +21406,7 @@ class ConsoleChatController:
             try:
                 from .console_received_dispatch import capture_received_library_policy
 
-                policy = await capture_received_library_policy(self, coordinator, session_id, app=self.app)
+                policy = await capture_received_library_policy(self, coordinator, session_id)
             except Exception:  # noqa: BLE001 - authority always fails closed
                 policy = ConsoleLibraryPolicySnapshot(
                     auto_retrieve=ConsoleAutoRetrieve.NEVER,

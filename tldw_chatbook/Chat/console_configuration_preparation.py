@@ -2874,6 +2874,7 @@ async def _controller_capture_turn_configuration_snapshot(
     if provider is not None and not standard_screen:
         return synchronous_capture()
     runtime = getattr(self, "_hooks_v2_runtime", None)
+    host = getattr(self, "_host", None)
     if runtime is not None:
         app = runtime._app
     elif _app is not _UNSET:
@@ -2926,6 +2927,7 @@ async def _controller_capture_turn_configuration_snapshot(
             self._disposed
             or self._shutdown_requested.is_set()
             or getattr(self, "_hooks_v2_runtime", None) is not runtime
+            or getattr(self, "_host", None) is not host
             or (runtime is not None and (runtime._disposed
                 or runtime._chat_controller is not self
                 or runtime._chat_store is not store

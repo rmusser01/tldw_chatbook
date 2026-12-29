@@ -378,6 +378,9 @@ async def restarted_goal(stores, monkeypatch):
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     runtime.set_agent_bridge(bridge)
     controller._confirm_project_instruction_dispatch = lambda notice: "proceed"
     co = runtime.ensure_goal_coordinator()

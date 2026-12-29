@@ -293,11 +293,9 @@ def execute_agent_chat_create(
             }
         new_conv = str(host.uuid4())
         call_from_thread = self._host.call_from_thread
-        saved_producer = (
-            call_from_thread(self.store.reserve_saved_creation, new_conv)
-            if callable(call_from_thread)
-            else None
-        )
+        if not callable(call_from_thread):
+            raise RuntimeError("UI thread marshal unavailable")
+        saved_producer = call_from_thread(self.store.reserve_saved_creation, new_conv)
         persistence.create_conversation(
             conversation_id=new_conv,
             conversation_title=title,

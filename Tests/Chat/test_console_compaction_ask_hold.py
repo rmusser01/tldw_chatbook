@@ -213,6 +213,9 @@ def _runtime_owned(tmp_path: Path, *, gateway: _LiveProviderGateway | None = Non
         provider="openai",
         model=_MODEL,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     controller.prompt_history = PromptHistory(tmp_path / "history.jsonl")
     return db, store, controller, runtime, live_gateway
 
@@ -351,10 +354,6 @@ async def test_send_without_compacting_holds_even_if_the_policy_turned_automatic
     tmp_path: Path,
 ) -> None:
     """Qodo #2: the answer is "do not compact this send", whatever the mode."""
-    from tldw_chatbook.Chat.console_context_policy import (
-        ConsoleContextPolicyOverrides,
-    )
-
     db, store, controller, gateway = _live_controller(tmp_path, overrides=_ASK)
     draft, held = await _send_until_held(controller, gateway)
     store.set_session_context_policy_overrides(

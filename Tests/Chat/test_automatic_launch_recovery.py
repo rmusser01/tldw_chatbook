@@ -46,6 +46,9 @@ def _controller(app, db):
         provider_gateway=object(),
         agent_bridge=SimpleNamespace(runs_db=db),
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     return runtime, controller
 
 
