@@ -123,14 +123,14 @@ class ConsolePromptMixinService:
         persistence: Any,
         preparation_owner: Any = None,
         settings_durability_owner: Any = None,
-        app: Any = None,
+        read_prompt_scope_service: Callable[[], Any] | None = None,
     ) -> None:
         self.store = store
         self.prompt_scope_service = prompt_scope_service
         self.persistence = persistence
         self.preparation_owner = preparation_owner
         self.settings_durability_owner = settings_durability_owner
-        self._app = app
+        self._read_prompt_scope_service = read_prompt_scope_service
         self._origins: dict[str, tuple[Any, str, int]] = {}
 
     def _session(self, session_id: str):
@@ -357,7 +357,8 @@ class ConsolePromptMixinService:
             raise MixinSnapshotUnavailableError("mixin_source_unavailable") from None
 
         owner_runtime = getattr(self.preparation_owner, "_hooks_v2_runtime", None)
-        owner_app = owner_runtime._app if owner_runtime is not None else self._app
+        owner_app = owner_runtime._app if owner_runtime is not None else None
+        read_scope = self._read_prompt_scope_service
 
         def current():
             if (
@@ -378,6 +379,10 @@ class ConsolePromptMixinService:
             ) or (
                 owner_app is not None
                 and getattr(owner_app, "prompt_scope_service", None) is not scope
+            ) or (
+                owner_app is None
+                and read_scope is not None
+                and read_scope() is not scope
             ):
                 raise MixinSourceChangedError("mixin_source_changed")
             for backend, identity in identities.items():

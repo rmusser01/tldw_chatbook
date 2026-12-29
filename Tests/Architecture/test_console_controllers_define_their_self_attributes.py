@@ -393,9 +393,16 @@ def _app_receiver(node: ast.AST) -> ast.AST | None:
     ):
         return None
     func = node.func
-    if isinstance(func, ast.Name) and func.id in {"getattr", "hasattr", "setattr", "delattr"}:
+    if isinstance(func, ast.Name) and func.id in {
+        "getattr",
+        "getattr_static",
+        "hasattr",
+        "setattr",
+        "delattr",
+    }:
         return node.args[0]
     if isinstance(func, ast.Attribute) and func.attr in {
+        "getattr_static",
         "setattr",
         "delattr",
         "__setattr__",
@@ -612,3 +619,484 @@ def test_no_custody_module_reads_the_console_controllers_app() -> None:
         f"{offenders} set or read a Console controller's ``app``; "
         "take the app from the controller's runtime instead (TASK-36947.4.2)"
     )
+
+
+# --- TASK-36947.4.3: ConsoleChatController uses ConsoleControllerHost ---
+
+#: Chat/ modules whose controller.app references are intentionally deferred to
+#: TASK-36947.4.4 (interrupt rounds / fleet wake) or TASK-36947.4.6 (closeout).
+_DEFERRED_CHAT_APP_MODULES = frozenset(
+    {
+        "tldw_chatbook/Chat/console_interrupt_rounds.py",
+        "tldw_chatbook/Chat/console_fleet_wake.py",
+        "tldw_chatbook/Chat/console_launch_wake.py",
+        "tldw_chatbook/Chat/console_remote_commands.py",
+        "tldw_chatbook/Chat/console_runtime.py",
+        "tldw_chatbook/Chat/archive_recovery/runtime.py",
+    }
+)
+
+#: Exact lines in ConsoleChatController.__init__ intentionally deferred to
+#: TASK-36947.4.4 (interrupt rounds) and TASK-36947.4.6 (attribute removal).
+_DEFERRED_CONTROLLER_APP_LINES = frozenset(
+    {
+        "read_controller_app=lambda: self.app,",
+        "self.app: Any | None = None",
+    }
+)
+
+_NOT_THE_CONSOLE_CONTROLLER_PROD = {
+    "tldw_chatbook/UI/Library_Modules/library_file_export.py",
+}
+
+_HOST_ATTR_NAMES = frozenset({"_host", "host"})
+
+
+def _is_host_key(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value in _HOST_ATTR_NAMES
+
+
+def _iter_assign_targets(target: ast.AST):
+    """Yield assignment/delete targets structurally without walking Load slices."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            yield from _iter_assign_targets(elt)
+    elif isinstance(target, ast.Starred):
+        yield from _iter_assign_targets(target.value)
+    else:
+        yield target
+
+
+def _function_param_names(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> set[str]:
+    names = {
+        a.arg
+        for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+    }
+    if node.args.vararg is not None:
+        names.add(node.args.vararg.arg)
+    if node.args.kwarg is not None:
+        names.add(node.args.kwarg.arg)
+    return names
+
+
+def _host_write_receivers(node: ast.AST):
+    """Yield every receiver when ``node`` writes or deletes ``_host`` or ``host``."""
+    if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            for leaf in _iter_assign_targets(target):
+                if isinstance(leaf, ast.Attribute) and leaf.attr in _HOST_ATTR_NAMES:
+                    yield leaf.value
+                elif isinstance(leaf, ast.Subscript) and _is_host_key(leaf.slice):
+                    owner = _instance_dict_owner(leaf.value)
+                    if owner is not None:
+                        yield owner
+        return
+    if isinstance(node, ast.Delete):
+        for target in node.targets:
+            for leaf in _iter_assign_targets(target):
+                if isinstance(leaf, ast.Attribute) and leaf.attr in _HOST_ATTR_NAMES:
+                    yield leaf.value
+                elif isinstance(leaf, ast.Subscript) and _is_host_key(leaf.slice):
+                    owner = _instance_dict_owner(leaf.value)
+                    if owner is not None:
+                        yield owner
+        return
+    if not isinstance(node, ast.Call):
+        return
+    func = node.func
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr in {"pop", "setdefault"}
+        and node.args
+        and _is_host_key(node.args[0])
+    ):
+        owner = _instance_dict_owner(func.value)
+        if owner is not None:
+            yield owner
+        return
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "update"
+        and _instance_dict_owner(func.value) is not None
+    ):
+        if any(kw.arg in _HOST_ATTR_NAMES for kw in node.keywords):
+            yield _instance_dict_owner(func.value)
+            return
+        if node.args and isinstance(node.args[0], ast.Dict):
+            if any(k is not None and _is_host_key(k) for k in node.args[0].keys):
+                yield _instance_dict_owner(func.value)
+                return
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "__setattr__"
+        and node.args
+        and _is_host_key(node.args[0])
+    ):
+        # controller.__setattr__("_host", h)
+        yield func.value
+        return
+    if (
+        len(node.args) > 1
+        and _is_host_key(node.args[1])
+    ):
+        if isinstance(func, ast.Name) and func.id in {"setattr", "delattr"}:
+            yield node.args[0]
+            return
+        if isinstance(func, ast.Attribute) and func.attr in {
+            "setattr",
+            "delattr",
+            "__setattr__",
+            "object",  # unittest.mock's patch.object
+        }:
+            yield node.args[0]
+            return
+
+
+def _controller_host_writes(
+    source: str, *, controller_helpers: bool = False
+) -> list[int]:
+    """Lines rebinding or deleting a Console controller's ``_host`` or ``host``."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(source)
+    lines: list[int] = []
+
+    def visit(
+        scope: ast.AST,
+        inherited: set[str],
+        *,
+        in_controller_class: bool = False,
+        top_level: bool = False,
+    ) -> None:
+        nodes = _scope_nodes(scope)
+        aliases = _scope_aliases(nodes, inherited)
+        for node in nodes:
+            if any(
+                _is_controller(receiver, aliases)
+                for receiver in _host_write_receivers(node)
+            ):
+                lines.append(node.lineno)
+            if isinstance(node, ast.ClassDef):
+                visit(
+                    node,
+                    aliases - {"self"},
+                    in_controller_class=(node.name == "ConsoleChatController"),
+                )
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn_aliases = set(aliases)
+                params = _function_param_names(node)
+                has_self = bool(node.args.args and node.args.args[0].arg == "self")
+                if in_controller_class and has_self:
+                    if node.name == "__init__":
+                        fn_aliases.discard("self")
+                    else:
+                        fn_aliases.add("self")
+                elif top_level and controller_helpers and has_self:
+                    fn_aliases.add("self")
+                elif "self" in params:
+                    fn_aliases.discard("self")
+                visit(node, fn_aliases)
+            elif isinstance(node, _SCOPES):
+                visit(node, aliases)
+
+    visit(tree, set(), top_level=True)
+    return sorted(set(lines))
+
+
+def _chat_controller_app_sites(
+    source: str, *, controller_helpers: bool = False
+) -> tuple[list[tuple[int, bool]], int]:
+    """Return ``((lineno, in_controller_init), init_count)`` for controller ``app`` sites."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(source)
+    hits: list[tuple[int, bool]] = []
+    init_count = 0
+
+    def visit(
+        scope: ast.AST,
+        inherited: set[str],
+        *,
+        in_controller_class: bool = False,
+        in_controller_init: bool = False,
+        top_level: bool = False,
+    ) -> None:
+        nonlocal init_count
+        nodes = _scope_nodes(scope)
+        aliases = _scope_aliases(nodes, inherited)
+        for node in nodes:
+            receiver = _app_receiver(node)
+            if receiver is not None and _is_controller(receiver, aliases):
+                hits.append((node.lineno, in_controller_init))
+            if isinstance(node, ast.ClassDef):
+                visit(
+                    node,
+                    aliases - {"self"},
+                    in_controller_class=(node.name == "ConsoleChatController"),
+                )
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn_aliases = set(aliases)
+                params = _function_param_names(node)
+                has_self = bool(node.args.args and node.args.args[0].arg == "self")
+                is_init = in_controller_class and node.name == "__init__"
+                if is_init:
+                    init_count += 1
+                if (in_controller_class or (top_level and controller_helpers)) and has_self:
+                    fn_aliases.add("self")
+                elif "self" in params:
+                    fn_aliases.discard("self")
+                next_in_init = is_init or (in_controller_init and "self" not in params)
+                visit(node, fn_aliases, in_controller_init=next_in_init)
+            elif isinstance(node, _SCOPES):
+                visit(node, aliases, in_controller_init=in_controller_init)
+
+    visit(tree, set(), top_level=True)
+    return hits, init_count
+
+
+def test_controller_and_moved_methods_read_host_not_app() -> None:
+    """Controller class and Chat/ moved-method modules read from ``_host`` (TASK-36947.4.3 AC #2)."""
+
+    chat_dir = _REPO_ROOT / "tldw_chatbook" / "Chat"
+    offenders: list[str] = []
+    deferred_seen: dict[str, int] = {line: 0 for line in _DEFERRED_CONTROLLER_APP_LINES}
+    for path in sorted(chat_dir.rglob("*.py")):
+        rel = path.relative_to(_REPO_ROOT).as_posix()
+        if rel in _DEFERRED_CHAT_APP_MODULES:
+            continue
+        source = path.read_text(encoding="utf-8")
+        if not _MENTIONS_APP.search(source):
+            continue
+        source_lines = source.splitlines()
+        hits, _ = _chat_controller_app_sites(source, controller_helpers=True)
+        seen_lines: set[int] = set()
+        for line, in_init in sorted(hits):
+            if line in seen_lines:
+                continue
+            seen_lines.add(line)
+            text = source_lines[line - 1].strip()
+            if (
+                rel == "tldw_chatbook/Chat/console_chat_controller.py"
+                and in_init
+                and text in _DEFERRED_CONTROLLER_APP_LINES
+            ):
+                deferred_seen[text] += 1
+                continue
+            offenders.append(f"{rel}:{line}: {text}")
+    assert not offenders, (
+        "ConsoleChatController and moved methods must read services and UI "
+        "capabilities from self._host, not self.app (TASK-36947.4.3):\n"
+        + "\n".join(offenders)
+    )
+    assert deferred_seen == {line: 1 for line in _DEFERRED_CONTROLLER_APP_LINES}, (
+        f"Expected each deferred ConsoleChatController.__init__ line once, saw {deferred_seen}"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "class ConsoleChatController:\n    def m(self):\n        return self.app\n",
+        "def moved(self):\n    return self.app.call_from_thread\n",
+        "def helper(creator):\n    return creator.app\n",
+        "def helper(controller):\n    return inspect.getattr_static(controller, 'app', None)\n",
+        "def helper(controller):\n    return vars(controller).get('app')\n",
+        "def helper(controller):\n    return controller.__dict__['app']\n",
+        "def helper(runtime):\n    ctrl = runtime.ensure_chat_controller()\n    return ctrl.app\n",
+        "class ConsoleChatController:\n    def outer(self):\n        def inner():\n            return self.app\n",
+    ],
+    ids=[
+        "controller-self-attr",
+        "moved-method-self-attr",
+        "creator-alias",
+        "getattr-static",
+        "vars-get",
+        "dunder-dict",
+        "local-alias",
+        "nested-closure",
+    ],
+)
+def test_controller_host_app_scan_flags_each_shape(source: str) -> None:
+    """Negative control (TASK-36947.4.3 AC #2): every controller.app shape is caught."""
+
+    hits, _ = _chat_controller_app_sites(source, controller_helpers=True)
+    assert len(hits) == 1
+
+
+def test_nothing_rebinds_the_console_controllers_host() -> None:
+    """The host is bound once, in ``ConsoleChatController.__init__`` (TASK-36947.4.3 AC #4)."""
+
+    package = _REPO_ROOT / "tldw_chatbook"
+    offenders: list[str] = []
+    for path in sorted(package.rglob("*.py")):
+        rel = path.relative_to(_REPO_ROOT).as_posix()
+        if rel in _NOT_THE_CONSOLE_CONTROLLER_PROD:
+            continue
+        source = path.read_text(encoding="utf-8")
+        if "_host" not in source and ".host" not in source and "'host'" not in source and '"host"' not in source:
+            continue
+        offenders += [
+            f"{rel}:{line}"
+            for line in _controller_host_writes(
+                source,
+                controller_helpers=rel.startswith("tldw_chatbook/Chat/"),
+            )
+        ]
+    assert not offenders, (
+        f"{offenders} rebind a Console controller's host; it is built once "
+        "where the app is and passed to the constructor (TASK-36947.4.3)"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "controller._host = host",
+        "controller.host = host",
+        "self._chat_controller._host = host",
+        "setattr(controller, '_host', host)",
+        "setattr(controller, 'host', host)",
+        "object.__setattr__(controller, '_host', host)",
+        "controller.__setattr__('_host', host)",
+        "controller.__dict__['_host'] = host",
+        "vars(controller)['_host'] = host",
+        "del controller._host",
+        "delattr(controller, '_host')",
+        "patch.object(controller, '_host', host)",
+        "ctrl = runtime.ensure_chat_controller()\nctrl._host = host",
+        "class ConsoleChatController:\n    def rebind(self):\n        self._host = h",
+        "class ConsoleChatController:\n    def outer(self):\n        def inner():\n            self._host = h",
+        "other.host, controller._host = 1, 2",
+        "def moved(self):\n    self._host = h",
+    ],
+    ids=[
+        "attr-private",
+        "attr-public",
+        "runtime-chat-controller",
+        "setattr-private",
+        "setattr-public",
+        "object-setattr",
+        "method-setattr",
+        "dunder-dict",
+        "vars-subscript",
+        "del-attr",
+        "delattr",
+        "patch-object",
+        "local-alias",
+        "method-rebind",
+        "nested-closure",
+        "tuple-target-rebind",
+        "moved-helper-rebind",
+    ],
+)
+def test_controller_host_write_scan_flags_each_shape(source: str) -> None:
+    """Negative control (TASK-36947.4.3 AC #4): each rebind shape is caught; ``__init__`` & subscript reads are not."""
+
+    assert len(_controller_host_writes(source, controller_helpers=True)) == 1
+    init = (
+        "class ConsoleChatController:\n"
+        "    def __init__(self):\n"
+        "        self._host = h\n"
+    )
+    assert _controller_host_writes(init, controller_helpers=True) == []
+    assert _controller_host_writes("cache[controller.host] = 1", controller_helpers=True) == []
+
+
+def test_controller_host_for_app_takes_each_member_from_its_real_slice() -> None:
+    """Each ``MEMBER_SOURCES`` entry names a real ``ApplicationServices`` slice field (AC #3)."""
+
+    import dataclasses
+    from types import SimpleNamespace
+
+    from tldw_chatbook import app_services
+    from tldw_chatbook.Chat.console_controller_host import (
+        MEMBER_SOURCES,
+        ConsoleControllerHost,
+        controller_host_for_app,
+    )
+
+    callable_fields = {
+        "notify",
+        "call_from_thread",
+        "post_message",
+        "on_ui_thread",
+        "is_headless",
+        "console_attention",
+        "set_fleet_unseen_completion",
+        "clear_fleet_unseen_completion",
+        "read_app_config",
+        "read_skills_scope_service",
+        "read_local_skills_service",
+        "read_calendar_scope_service",
+        "read_settings_durability_owner",
+        "read_new_chat_default_generation",
+        "read_watchlists_operation_coordinator",
+        "read_watchlists_command_service",
+        "read_personal_context_service",
+        "read_console_runtime",
+        "read_console_runtime_static",
+        "send_refusal",
+        "publish_cold_skill_trust",
+        "capture_turn_configuration",
+        "remember_pending_mcp_capture",
+        "capture_run_tool_read",
+        "preflight_tool_surface",
+        "read_project_index_service",
+        "read_project_index_key",
+        "publish_mcp_inspector_counts",
+        "publish_selected_tool_count",
+    }
+    host_fields = {f.name for f in dataclasses.fields(ConsoleControllerHost)}
+    assert host_fields == set(MEMBER_SOURCES) | {"has_host", "raw_cli_runtime"} | callable_fields
+
+    bundle_fields = {
+        f.name: f.type for f in dataclasses.fields(app_services.ApplicationServices)
+    }
+    slice_classes: dict[str, type] = {}
+    for slice_name, type_expr in bundle_fields.items():
+        base_name = str(type_expr).split("[", 1)[0].strip()
+        cls = getattr(app_services, base_name, None)
+        if cls is not None and dataclasses.is_dataclass(cls):
+            slice_classes[slice_name] = cls
+
+    expected: dict[str, object] = {}
+    slice_values: dict[str, dict[str, object]] = {}
+    for member, (slice_name, field_name) in MEMBER_SOURCES.items():
+        assert slice_name in bundle_fields, (
+            f"MEMBER_SOURCES[{member!r}] references unknown ApplicationServices slice {slice_name!r}"
+        )
+        slice_cls = slice_classes[slice_name]
+        real_fields = {f.name for f in dataclasses.fields(slice_cls)}
+        assert field_name in real_fields, (
+            f"MEMBER_SOURCES[{member!r}] references unknown field {field_name!r} "
+            f"on real slice class {slice_cls.__name__} (fields: {sorted(real_fields)})"
+        )
+        sentinel = object()
+        expected[member] = sentinel
+        slice_values.setdefault(slice_name, {})[field_name] = sentinel
+
+    # Instantiate each referenced real slice class (filling any other required
+    # fields with None) and verify controller_host_for_app extracts every member.
+    real_slices: dict[str, object] = {}
+    for slice_name, values in slice_values.items():
+        slice_cls = slice_classes[slice_name]
+        kwargs = {
+            f.name: values.get(f.name, None)
+            for f in dataclasses.fields(slice_cls)
+            if f.init
+        }
+        real_slices[slice_name] = slice_cls(**kwargs)
+
+    services = SimpleNamespace(**real_slices)
+    app = SimpleNamespace(services=services)
+    host = controller_host_for_app(app)
+    assert isinstance(host, ConsoleControllerHost)
+    assert host.has_host is True
+    assert host.raw_cli_runtime is None
+    for member, sentinel in expected.items():
+        assert getattr(host, member) is sentinel, (
+            f"host.{member} did not come from real slice {MEMBER_SOURCES[member]}"
+        )

@@ -493,13 +493,13 @@ async def test_driver_cancelled_before_first_step_retires_exact_reservation(
     operation = state.host.registries["hook_review"]["review"]["operation"]
     assert operation.task is not None
     if replace_controller:
-        state.runtime.set_chat_controller(
-            ConsoleChatController(
-                store=ConsoleChatStore(),
-                provider_gateway=None,
-                hook_permissions_accessor=state.runtime.ensure_hook_permissions,
-            )
+        replacement = ConsoleChatController(
+            store=ConsoleChatStore(),
+            provider_gateway=None,
+            hook_permissions_accessor=state.runtime.ensure_hook_permissions,
         )
+        bind_runtime_app(replacement, state.runtime)
+        state.runtime.set_chat_controller(replacement)
     operation.task.cancel()
     state.tasks.append(operation.task)
     try:

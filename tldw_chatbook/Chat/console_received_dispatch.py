@@ -120,6 +120,7 @@ def preparation_native_runner(
     from tldw_chatbook.app_services import read_app_config
 
     store = controller.store
+    host = getattr(controller, "_host", None)
     runtime = getattr(controller, "_hooks_v2_runtime", None)
     resolved_app = (
         runtime._app if runtime is not None else (None if app is _UNSET else app)
@@ -138,6 +139,7 @@ def preparation_native_runner(
         if (
             sys.modules.get("tldw_chatbook.config") is not config
             or (runtime is not None and runtime._app is not resolved_app)
+            or getattr(controller, "_host", None) is not host
             or controller.store is not store
             or read_app_config(resolved_app) is not app_config
             or config.current_config_identity() != identity

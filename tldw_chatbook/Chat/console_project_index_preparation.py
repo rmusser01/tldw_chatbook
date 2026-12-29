@@ -13,10 +13,11 @@ if TYPE_CHECKING:
 
 def prepare_project_index_scopes(self: ConsoleChatController, admitted_roots):
     """Retire registry handles opened by scope preparation, including guards."""
-    from tldw_chatbook.Workspaces.project_index.runtime import get_project_index_service
-
+    read_service = self._host.read_project_index_service
+    if read_service is None:
+        return None, {}
     try:
-        service = get_project_index_service(self.app)
+        service = read_service()
         with service.registry_connection_scope():
             return _prepare_project_index_scopes_owned(self, admitted_roots)
     except Exception:
@@ -28,11 +29,11 @@ def _prepare_project_index_scopes_owned(self: ConsoleChatController, admitted_ro
     """Read compatible immutable scopes off-loop after exact run capture."""
     from types import MappingProxyType
     from tldw_chatbook.Tools.remote_root_types import is_remote, local_root_path
-    from tldw_chatbook.Workspaces.project_index.runtime import (
-        get_project_index_service,
-        project_index_key,
-    )
 
+    read_service = self._host.read_project_index_service
+    read_key = self._host.read_project_index_key
+    if read_service is None or read_key is None:
+        return None, MappingProxyType({})
     scopes = {}
     service = None
     for authority in admitted_roots:
@@ -44,10 +45,8 @@ def _prepare_project_index_scopes_owned(self: ConsoleChatController, admitted_ro
             root = local_root_path(
                 authority.root, site="project index scope preparation"
             )
-            key = project_index_key(
-                self.app, authority.workspace_id, authority.binding_id, root
-            )
-            service = get_project_index_service(self.app)
+            key = read_key(authority.workspace_id, authority.binding_id, root)
+            service = read_service()
             status = service.status(key)
             compatible = status.state in {"Ready", "Partial"}
             if status.state == "Building" and status.indexed > 0:

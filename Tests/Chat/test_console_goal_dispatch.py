@@ -81,6 +81,9 @@ def build_goal_rig(stores, monkeypatch, provider=None, *, resolved=None, app=Non
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    from Tests.Chat.console_controller_factory import bind_app
+
+    bind_app(controller, runtime._app)
     runtime.set_agent_bridge(bridge)
     controller._confirm_project_instruction_dispatch = lambda notice: "proceed"
     coordinator = mod.ConsoleGoalCoordinator(controller, owner)

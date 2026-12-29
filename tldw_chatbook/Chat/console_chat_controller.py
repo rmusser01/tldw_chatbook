@@ -3572,7 +3572,7 @@ class ConsoleChatController:
             from .console_received_dispatch import resolve_received_provider
 
             return await asyncio.wait_for(
-                resolve_received_provider(self, selection, app=self.app),
+                resolve_received_provider(self, selection, app=self._host),
                 timeout=self.PROVIDER_VALIDATION_TIMEOUT_SECONDS,
             )
         except TimeoutError as exc:
@@ -3584,6 +3584,11 @@ class ConsoleChatController:
                     "your connection, then try again."
                 ),
             )
+
+    @property
+    def host(self) -> Any:
+        """Read-only host of services and narrow UI callables (TASK-36947.4.3)."""
+        return self._host
 
     def __init__(
         self,
@@ -3652,7 +3657,11 @@ class ConsoleChatController:
         ensure_run_hooks: "Callable[[], Any] | None" = None,
         hook_permissions_accessor: Callable[[], HookPermissions] | None = None,
         response_rules_changed: Callable[[str], None] | None = None,
+        host: Any | None = None,
     ) -> None:
+        from .console_controller_host import NO_HOST
+
+        self._host = host if host is not None else NO_HOST
         self.store = store
         self.provider_gateway = provider_gateway
         self.response_rules: ResponseRuleRuntime | None = None
@@ -9223,7 +9232,7 @@ class ConsoleChatController:
         one_shot_prefill, one_shot_prefill_revision = (
             self.store.session_one_shot_prefill_snapshot(session_id)
         )
-        runtime = getattr(getattr(self, "app", None), "console_runtime", None)
+        runtime = self._hooks_v2_runtime or self._host.read_console_runtime()
         accept_turn = getattr(runtime, "accept_turn", None)
         staged_evidence_snapshot = getattr(
             runtime, "snapshot_console_staged_evidence", None
@@ -9350,14 +9359,8 @@ class ConsoleChatController:
         )
         if session is None:
             raise VoicePreparationError("session_unavailable")
-        if self.app is not None and session.persisted_conversation_id:
-            from tldw_chatbook.Chat.conversation_archive_actions import (
-                conversation_send_refusal,
-            )
-
-            if await conversation_send_refusal(
-                self.app, session.persisted_conversation_id
-            ):
+        if self._host.send_refusal is not None and session.persisted_conversation_id:
+            if await self._host.send_refusal(session.persisted_conversation_id):
                 raise VoicePreparationError("session_unavailable")
         (
             resolution,
@@ -9641,7 +9644,6 @@ class ConsoleChatController:
         _hook_read: Any = None,
     ) -> ConsoleSubmitResult:
         """Observe the whole attempt, including refusals before trace setup."""
-        from .console_configuration_preparation import publish_cold_skill_trust
         from .console_send_diagnostics import send_diagnostic_scope
 
         runtime = self._hooks_v2_runtime
@@ -9660,7 +9662,8 @@ class ConsoleChatController:
         try:
             async with scope, send_diagnostic_scope("controller_submit") as diagnostic:
                 if configuration is None and _resume_preparation_id is None:
-                    await publish_cold_skill_trust(self.app)  # TASK-41507
+                    if self._host.publish_cold_skill_trust is not None:
+                        await self._host.publish_cold_skill_trust()  # TASK-41507
                 # Leave shutdown and closed-session outcomes to the submit lifecycle.
                 owner_id = session_id or self.store.active_session_id
                 if (
@@ -12968,7 +12971,7 @@ class ConsoleChatController:
             )
         if not state.project_instructions_enabled:
             return None
-        registry = getattr(self.app, "workspace_registry_service", None)
+        registry = self._host.workspace_registry_service
         try:
             if snapshot is not None:
                 if snapshot.selected is None:
@@ -14906,11 +14909,7 @@ class ConsoleChatController:
             canonical_settings_baseline=settings,
         )
         if creating_blank_session:
-            generation = getattr(
-                self.app,
-                "console_new_chat_default_generation",
-                0,
-            )
+            generation = self._host.read_new_chat_default_generation()
             session.new_chat_default_generation = (
                 generation if type(generation) is int and generation >= 0 else 0
             )
@@ -16389,32 +16388,25 @@ class ConsoleChatController:
         and the guaranteed post-``submit_draft`` sync (runtime custody) both
         re-derive inspector state from these attributes on their next pass.
         """
-        if self.app is None:
+        publish = self._host.publish_mcp_inspector_counts
+        if publish is None:
             return
         from tldw_chatbook.Agents.plain_chat_tool_surface import offered_builtin_tool_count
 
-        app = self.app
-        try:
-            counts = app.console_selected_tool_counts
-        except AttributeError:
-            counts = {}
-        counts.pop(session_id, None)
-        self.app.console_tool_count = offered_builtin_tool_count(
-            self._agent_bridge, session_id, composed_switch=composed_switch
+        publish(
+            session_id,
+            offered_builtin_tool_count(
+                self._agent_bridge, session_id, composed_switch=composed_switch
+            ),
+            tool_count,
+            not_connected_count,
         )
-        self.app.console_mcp_tool_count = tool_count
-        self.app.console_mcp_not_connected_count = not_connected_count
 
     def _publish_selected_tool_count(self, session_id: str, count: int) -> None:
         """Publish the selected first request on the controller loop."""
-        if self.app is not None:
-            app = self.app
-            try:
-                counts = app.console_selected_tool_counts
-            except AttributeError:
-                counts = {}
-            counts[session_id] = count
-            self.app.console_selected_tool_counts = counts
+        publish = self._host.publish_selected_tool_count
+        if publish is not None:
+            publish(session_id, count)
 
     def _console_tool_kill_switch_reader(self) -> Callable[[], bool] | None:
         """Forward to the documented InterruptRoundHost implementation."""
@@ -16669,7 +16661,7 @@ class ConsoleChatController:
         """
         if (
             session_id is None
-            or self.app is None
+            or not self._host.has_host
             or (
                 self.set_pending_question is None
                 and not self._interrupt_host.has_retained_decision_target(session_id)
@@ -16711,7 +16703,7 @@ class ConsoleChatController:
         Returns:
             ``{"character_service": CharacterToolService}`` or ``{}``.
         """
-        if session_id is None or self.app is None:
+        if session_id is None or not self._host.has_host:
             return {}
         session = next((s for s in self.store.sessions() if s.id == session_id), None)
         if session is None:
@@ -16722,10 +16714,10 @@ class ConsoleChatController:
         )
 
         guard = self._character_read_guards.setdefault(session_id, CharacterReadGuard())
-        app = self.app
+        host = self._host
 
         def _service() -> Any:
-            service = getattr(app, "local_character_persona_service", None)
+            service = host.local_character_persona_service
             if service is None:
                 raise RuntimeError("local character service unavailable")
             return service
@@ -16740,7 +16732,8 @@ class ConsoleChatController:
             # message_pump.py) and returns False once the app is closed;
             # call_from_thread would instead block this worker thread with
             # no timeout, and can hang at shutdown (task-32954 Task 5, R11).
-            app.post_message(CharacterCardChanged(character_id))
+            if host.post_message is not None:
+                host.post_message(CharacterCardChanged(character_id))
 
         return {
             "character_service": CharacterToolService(
@@ -17303,13 +17296,13 @@ class ConsoleChatController:
             scope_type=scope, workspace_id=workspace
         ):
             raise PermissionError("destination_unavailable")
-        runtime = getattr(self.app, "console_runtime", None)
+        runtime = self._hooks_v2_runtime or self._host.read_console_runtime()
         if runtime is None:
             raise PermissionError("runtime_unavailable")
         settings = (
             self._default_session_settings()
             if self._default_session_settings
-            else blank_console_session_settings(getattr(self.app, "app_config", {}))
+            else blank_console_session_settings(self._host.read_app_config({}))
         )
         if public["instructions"].strip():
             settings = replace(settings, system_prompt=public["instructions"])
@@ -17515,7 +17508,10 @@ class ConsoleChatController:
                 or not record["approved"]
             ):
                 raise PermissionError("source_unavailable")
-            saved_producer = self.app.call_from_thread(
+            call_from_thread = self._host.call_from_thread
+            if not callable(call_from_thread):
+                raise RuntimeError("UI thread marshal unavailable")
+            saved_producer = call_from_thread(
                 self.store.reserve_saved_creation, conversation_id
             )
             # The new owning-loop hop can observe a committed source Close.
@@ -17593,7 +17589,7 @@ class ConsoleChatController:
                     )
                     return created_session
 
-                target = self.app.call_from_thread(restore)
+                target = self._host.call_from_thread(restore)
                 if target is None:
                     result["reason"] = "source_unavailable"
                 else:
@@ -17623,7 +17619,7 @@ class ConsoleChatController:
                         conversation_id, launch
                     )
                     if result["reason"] == "runtime_unavailable":
-                        self.app.call_from_thread(
+                        self._host.call_from_thread(
                             setattr, target, "agent_handoff_launch", launch
                         )
                 except Exception:
@@ -17650,7 +17646,7 @@ class ConsoleChatController:
                     )
 
             try:
-                self.app.call_from_thread(complete_if_source_open)
+                self._host.call_from_thread(complete_if_source_open)
             except Exception:
                 pass
             return result
@@ -17661,12 +17657,14 @@ class ConsoleChatController:
                 "error": "creation validation failed",
             }
         finally:
-            if saved_producer is not None and not saved_producer.ready:
-                self.app.call_from_thread(
-                    self.store.abort_saved_creation,
-                    saved_producer,
-                    RuntimeError("Native chat creation did not publish."),
-                )
+            call_from_thread = self._host.call_from_thread
+            if saved_producer is not None and not saved_producer.ready and callable(call_from_thread):
+                with contextlib.suppress(RuntimeError):
+                    call_from_thread(
+                        self.store.abort_saved_creation,
+                        saved_producer,
+                        RuntimeError("Native chat creation did not publish."),
+                    )
             if isinstance(token, _ChatCreationToken):
                 token.close()
 
@@ -20284,9 +20282,7 @@ class ConsoleChatController:
         ordinary = current_ordinary_tree(self)
         if ordinary is not None:
             ordinary.check_personal_source()
-        getter = getattr(
-            getattr(self, "app", None), "get_personal_context_service", None
-        )
+        getter = self._host.read_personal_context_service
         if not callable(getter):
             return None
         owned_task = None
@@ -20583,7 +20579,7 @@ class ConsoleChatController:
             return None
         if not getattr(resolution, "ready", True):
             return None
-        registry = getattr(self.app, "workspace_registry_service", None)
+        registry = self._host.workspace_registry_service
         try:
             selection = resolve_project_instruction_binding(
                 session,
@@ -21190,13 +21186,13 @@ class ConsoleChatController:
         session = next(item for item in self.store.sessions() if item.id == session_id)
         workspace_id = self.store.session_workspace_id(session_id)
         roots, _aliases, _skipped = read_session_change_review_admission(
-            self.app, self.store, session_id
+            self._host, self.store, session_id
         )
         values: dict[str, Any] = {
             "workspace_roots": roots,
             "project_authority": capture_project_instruction_authority(
                 session,
-                getattr(self.app, "workspace_registry_service", None),
+                self._host.workspace_registry_service,
                 include_bindings=self._agent_dispatch_is_eligible(
                     session, prefill=self.store.session_one_shot_prefill(session_id)
                 ),
@@ -21204,10 +21200,10 @@ class ConsoleChatController:
         }
         if not _context_key_only:
             values["tool_policy_profile_id"] = resolve_turn_tool_policy_profile_id(
-                self.app, workspace_id
+                self._host, workspace_id
             )
             values["persona_policy_rules"] = resolve_turn_persona_policy_rules(
-                self.app, session
+                self._host, session
             )
         return values
 
@@ -21215,24 +21211,13 @@ class ConsoleChatController:
         """Compose the selection owner from this runtime's existing app services."""
         from .console_prompt_mixin_service import ConsolePromptMixinService
 
-        store = self.store
-        app = self.app
-        try:
-            prompt_scope_service = app.prompt_scope_service
-        except AttributeError:
-            prompt_scope_service = None
-        persistence = self.store.persistence
-        app = self.app
-        try:
-            settings_durability_owner = app.console_settings_durability_owner
-        except AttributeError:
-            settings_durability_owner = None
         return ConsolePromptMixinService(
-            store=store,
-            prompt_scope_service=prompt_scope_service,
-            persistence=persistence,
-            preparation_owner=self, app=self.app,
-            settings_durability_owner=settings_durability_owner,
+            store=self.store,
+            prompt_scope_service=self._host.prompt_scope_service,
+            persistence=self.store.persistence,
+            preparation_owner=self,
+            settings_durability_owner=self._host.read_settings_durability_owner(),
+            read_prompt_scope_service=lambda: self._host.prompt_scope_service,
         )
 
     async def capture_turn_configuration_snapshot(
@@ -21244,17 +21229,18 @@ class ConsoleChatController:
         _prepared_skills: Any = None,
     ) -> ConsoleTurnConfigurationSnapshot:
         """Prepare fresh native MCP inputs before composing on the owning loop."""
-        from .console_configuration_preparation import (
-            _controller_capture_turn_configuration_snapshot,
+        capture = self._host.capture_turn_configuration
+        if capture is not None:
+            return await capture(self, session_id, context_provider=context_provider, selection=selection, _prepared_skills=_prepared_skills)
+        from .console_configuration_preparation import _controller_capture_turn_configuration_snapshot
+        return await _controller_capture_turn_configuration_snapshot(
+            self, session_id, context_provider=context_provider, selection=selection, _prepared_skills=_prepared_skills, _app=None
         )
-
-        return await _controller_capture_turn_configuration_snapshot(self, session_id, context_provider=context_provider, selection=selection, _prepared_skills=_prepared_skills)
 
     async def capture_with_skill_trust(self, session_id: str) -> ConsoleTurnConfigurationSnapshot:
         """The sync capture, after building the skill trust it reads (TASK-47790)."""
-        from .console_configuration_preparation import publish_cold_skill_trust
-
-        await publish_cold_skill_trust(self.app)
+        if self._host.publish_cold_skill_trust is not None:
+            await self._host.publish_cold_skill_trust()
         return self.resolve_turn_configuration_snapshot(session_id)
 
     def resolve_turn_configuration_snapshot(
@@ -21294,7 +21280,7 @@ class ConsoleChatController:
         if not isinstance(console_config, Mapping):
             console_config = {}
         configuration = capture_console_turn_configuration(
-            self.app,
+            self._host,
             self.store,
             session_id,
             provider_selection=selection,
@@ -21342,7 +21328,7 @@ class ConsoleChatController:
             },
             project_authority=capture_project_instruction_authority(
                 session,
-                getattr(self.app, "workspace_registry_service", None),
+                self._host.workspace_registry_service,
                 include_bindings=self._agent_dispatch_is_eligible(
                     session, prefill=self.store.session_one_shot_prefill(session_id)
                 ),
@@ -21350,9 +21336,9 @@ class ConsoleChatController:
             skill_workspace_id=workspace_id,
             character_repository=self._visual_identity_repository,
             tool_policy_profile_id=resolve_turn_tool_policy_profile_id(
-                self.app, workspace_id
+                self._host, workspace_id
             ),
-            persona_policy_rules=resolve_turn_persona_policy_rules(self.app, session),
+            persona_policy_rules=resolve_turn_persona_policy_rules(self._host, session),
             mcp_definition_maximum=mcp_definition_maximum,
             _capture_creator=self,
         )
@@ -21360,9 +21346,12 @@ class ConsoleChatController:
             configuration.mcp_capture_pending
             or configuration.change_review_capture_pending
         ):
-            from .console_configuration_preparation import remember_pending_mcp_capture
-
-            remember_pending_mcp_capture(self, session, configuration, app=self.app)
+            remember = self._host.remember_pending_mcp_capture
+            if remember is not None:
+                remember(self, session, configuration)
+            else:
+                from .console_configuration_preparation import remember_pending_mcp_capture
+                remember_pending_mcp_capture(self, session, configuration, app=None)
         return configuration
 
     def resolve_turn_execution_context(
@@ -21417,7 +21406,9 @@ class ConsoleChatController:
             try:
                 from .console_received_dispatch import capture_received_library_policy
 
-                policy = await capture_received_library_policy(self, coordinator, session_id, app=self.app)
+                policy = await capture_received_library_policy(
+                    self, coordinator, session_id, app=self._host
+                )
             except Exception:  # noqa: BLE001 - authority always fails closed
                 policy = ConsoleLibraryPolicySnapshot(
                     auto_retrieve=ConsoleAutoRetrieve.NEVER,
@@ -21586,7 +21577,7 @@ class ConsoleChatController:
     async def _current_mixin_configuration(self, session_id):
         from .console_configuration_preparation import current_mixin_configuration
 
-        return await current_mixin_configuration(self, session_id, app=self.app)
+        return await current_mixin_configuration(self, session_id)
 
     def _current_mixin_refusal(self, session_id, current):
         from .console_prompt_mixins import (
@@ -22506,8 +22497,7 @@ class ConsoleChatController:
         turn a refusal into an exception on the send path.
         """
 
-        app = self.app
-        notify = getattr(app, "notify", None) if app is not None else None
+        notify = self._host.notify
         if not callable(notify):
             return
         try:
@@ -24196,9 +24186,12 @@ class ConsoleChatController:
         ))
 
     async def _preflight_tool_surface(self, resolution, **kwargs):
+        preflight = self._host.preflight_tool_surface
+        if preflight is not None:
+            return await preflight(self, resolution, **kwargs)
         from .console_tool_surface_preview import owned_preflight_tool_surface
 
-        return await owned_preflight_tool_surface(self, resolution, app=self.app, **kwargs)
+        return await owned_preflight_tool_surface(self, resolution, app=None, **kwargs)
 
     def _assess_request_capacity_only(
         self,
@@ -28896,11 +28889,8 @@ def _stock_console_tool_composition_current(controller):
 
     if not providers.controller_factory_current(MCPToolProvider):
         return False
-    app = controller.app
-    try:
-        service = app.unified_mcp_service
-    except AttributeError:
-        service = None
+    host = getattr(controller, "_host", None)
+    service = host.unified_mcp_service if host is not None else None
     if not standard_console_catalog_sources(service):
         return False
     for name, original, code, namespace, defaults, keyword_defaults, keyword_items, closure in _CONSOLE_TOOL_COMPOSITION_METHODS:
