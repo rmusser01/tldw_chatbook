@@ -1860,11 +1860,12 @@ async def test_enter_twice_during_a_notes_repaint_does_one_thing(
         other = screen.query_one("#library-notes-trash-restore-1")
         still_deleted.remove(other.note_title)
         other.press()
-        await _until(
+        # The Restore repaints once more after it has let go of the notes.
+        await _settled_on(
             pilot,
-            lambda: seed.deleted() == still_deleted
-            and not screen._library_notes_mutation_fenced()
-            and notes_settled(screen),
+            host,
+            screen,
+            lambda: seed.deleted() == still_deleted and notes_settled(screen),
             "the other row's note",
         )
         ready.set()
