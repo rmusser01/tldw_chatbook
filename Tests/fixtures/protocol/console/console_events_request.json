@@ -1,0 +1,12 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "request": {
+      "after_sequence": 0,
+      "operation": "read"
+    }
+  },
+  "request_id": "console-events-1",
+  "type": "console.events.request",
+  "version": 3
+}

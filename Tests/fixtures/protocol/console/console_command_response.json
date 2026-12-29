@@ -1,0 +1,31 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "receipt": {
+      "action": "send",
+      "command_id": "cmd-fixture-1",
+      "console_id": "console-fixture-1",
+      "expires_ns": 1766900300000000000,
+      "issued_ns": 1766900000000000000,
+      "native_id": "turn-fixture-1",
+      "payload_fingerprint": "ef73ae6a8b47cd3601ab3fad1fb8099eec54599cd43fc1b131df61bf50438a7e",
+      "reason": null,
+      "server_epoch": "epoch-fixture-1",
+      "state": "accepted",
+      "target": {
+        "console_id": "console-fixture-1",
+        "handle_id": null,
+        "incarnation_id": "inc-fixture-1",
+        "round_id": null,
+        "run_id": null,
+        "server_epoch": "epoch-fixture-1",
+        "session_id": "sess-fixture-1",
+        "turn_id": null
+      },
+      "updated_at": "2026-12-28T00:00:01+00:00"
+    }
+  },
+  "request_id": "console-cmd-1",
+  "type": "console.command.response",
+  "version": 3
+}

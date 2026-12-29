@@ -7,6 +7,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import re
 import threading
 from typing import TYPE_CHECKING
 
@@ -257,7 +258,7 @@ class ConsoleRemoteProjection:
             raise ValueError("Reply tail max_chars must be between 1 and 8192.")
         if expected_prefix_sha256 is not None and (
             not isinstance(expected_prefix_sha256, str)
-            or len(expected_prefix_sha256) != 64
+            or re.fullmatch(r"[0-9a-f]{64}", expected_prefix_sha256) is None
         ):
             raise ValueError("Invalid reply tail prefix digest.")
         from tldw_chatbook.Canvas.limits import validate_opaque_identifier
@@ -475,7 +476,11 @@ class ConsoleRemoteProjection:
         if token == self._last_change_token:
             return None
         self._last_change_token = token
-        sequence = self.events.publish("console.changed", {})
+        sequence = self.events.publish_coalesced(
+            "console.changed",
+            {},
+            coalesce_key=("poll_changes",),
+        )
         self.events.note_changed(sequence)
         return sequence
 

@@ -1,0 +1,9 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "sequence": 1
+  },
+  "request_id": "console-evt-1",
+  "type": "console.changed",
+  "version": 3
+}

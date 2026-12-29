@@ -1,0 +1,17 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "request": {
+      "limit": 50,
+      "target": {
+        "console_id": "console-fixture-1",
+        "incarnation_id": "inc-fixture-1",
+        "server_epoch": "epoch-fixture-1",
+        "session_id": "sess-fixture-1"
+      }
+    }
+  },
+  "request_id": "console-snap-1",
+  "type": "console.snapshot.request",
+  "version": 3
+}

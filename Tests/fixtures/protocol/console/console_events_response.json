@@ -1,0 +1,23 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "batch": {
+      "events": [
+        {
+          "kind": "console.changed",
+          "payload": {
+            "message_id": "00000000-0000-4000-8000-000000000004",
+            "reason": "reply_append",
+            "session_id": "sess-fixture-1"
+          },
+          "sequence": 1
+        }
+      ],
+      "reset_required": false,
+      "sequence": 1
+    }
+  },
+  "request_id": "console-events-1",
+  "type": "console.events.response",
+  "version": 3
+}

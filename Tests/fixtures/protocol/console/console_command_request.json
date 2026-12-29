@@ -1,0 +1,14 @@
+{
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "request": {
+      "payload": {
+        "text": "Hello"
+      },
+      "ticket": "ticket-fixture-token-0123456789abcdef"
+    }
+  },
+  "request_id": "console-cmd-1",
+  "type": "console.command.request",
+  "version": 3
+}

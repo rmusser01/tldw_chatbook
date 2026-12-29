@@ -19,7 +19,7 @@ import contextlib
 import hashlib
 import os
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, MutableMapping
 from typing import Any
 
 from tldw_chatbook.Canvas.control_protocol import (
@@ -56,10 +56,12 @@ class LogsShellHostBridge:
         runtime_snapshot_id: str,
         on_report_bug: Callable[[], bool] | None = None,
         on_shutdown: Callable[[], None] | None = None,
+        console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
     ) -> None:
         self._service = logs_service
         self._handler = LogsProtocolHandler(logs_service, on_report_bug=on_report_bug)
         self._on_shutdown = on_shutdown
+        self._console_handler = console_handler
         self._client = CanvasControlClient(
             environment,
             runtime_snapshot_id=runtime_snapshot_id,
@@ -69,6 +71,8 @@ class LogsShellHostBridge:
         self._shutdown_requested = asyncio.Event()
         self._pending_changed: LogsChangedEvent | None = None
         self._flush_task: asyncio.Task[None] | None = None
+        self._pending_console_changed: tuple[int, bool] | None = None
+        self._console_flush_task: asyncio.Task[None] | None = None
         self._bound_buffer_handler: Any | None = None
 
     @classmethod
@@ -80,6 +84,7 @@ class LogsShellHostBridge:
         runtime_snapshot_id: str,
         on_report_bug: Callable[[], bool] | None = None,
         on_shutdown: Callable[[], None] | None = None,
+        console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
         """Return a bridge only when launched with ``CHATBOOK_CANVAS_CONTROL_*`` env vars.
@@ -104,6 +109,7 @@ class LogsShellHostBridge:
             runtime_snapshot_id=runtime_snapshot_id,
             on_report_bug=on_report_bug,
             on_shutdown=on_shutdown,
+            console_handler=console_handler,
         )
 
     @property
@@ -173,11 +179,19 @@ class LogsShellHostBridge:
         """Unbind live log subscription, cancel pending pushes, and close the channel."""
         self.unbind_buffer_handler()
         self._loop = None
-        if self._flush_task is not None and not self._flush_task.done():
-            self._flush_task.cancel()
-            await asyncio.gather(self._flush_task, return_exceptions=True)
+        tasks = [
+            task
+            for task in (self._flush_task, self._console_flush_task)
+            if task is not None and not task.done()
+        ]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         self._flush_task = None
         self._pending_changed = None
+        self._console_flush_task = None
+        self._pending_console_changed = None
         await self._client.aclose()
 
     def publish_record(
@@ -246,6 +260,60 @@ class LogsShellHostBridge:
             except ControlProtocolError:
                 return
 
+    def publish_console_changed(
+        self, sequence: int, *, reset_required: bool = False
+    ) -> None:
+        """Schedule a coalesced content-free ``console.changed`` push (ADR-385 Q6).
+
+        Safe to call from any thread once :meth:`start` has captured the running loop.
+        Preserves ``reset_required=True`` across coalesced pushes until flushed.
+        """
+        if type(sequence) is not int or sequence < 0:
+            raise ValueError("sequence must be a non-negative integer")
+        if type(reset_required) is not bool:
+            raise TypeError("reset_required must be a bool")
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not loop:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(
+                    self._schedule_coalesced_console_push, sequence, reset_required
+                )
+            return
+        self._schedule_coalesced_console_push(sequence, reset_required)
+
+    def _schedule_coalesced_console_push(
+        self, sequence: int, reset_required: bool
+    ) -> None:
+        if self._loop is None or self._loop.is_closed():
+            return
+        if self._pending_console_changed is not None:
+            prev_seq, prev_reset = self._pending_console_changed
+            sequence = max(prev_seq, sequence)
+            reset_required = prev_reset or reset_required
+        self._pending_console_changed = (sequence, reset_required)
+        if self._console_flush_task is None or self._console_flush_task.done():
+            self._console_flush_task = asyncio.create_task(
+                self._flush_pending_console_changed()
+            )
+
+    async def _flush_pending_console_changed(self) -> None:
+        while self._pending_console_changed is not None:
+            sequence, reset_required = self._pending_console_changed
+            self._pending_console_changed = None
+            payload: dict[str, Any] = {"sequence": sequence}
+            if reset_required:
+                payload["reset_required"] = True
+            try:
+                await self._client.send_relay_event("console.changed", payload)
+            except ControlProtocolError:
+                return
+
     async def _handle_control_message(self, message: ControlMessage) -> ControlMessage:
         if message.message_type == "health.request":
             return ControlMessage(
@@ -273,6 +341,10 @@ class LogsShellHostBridge:
                 None,
                 {"status": "shutting_down"},
             )
+        if message.message_type.startswith("console."):
+            if self._console_handler is None:
+                raise ControlProtocolError("authority_unavailable")
+            return await self._console_handler(message)
         return await self._handler.handle_message_async(message)
 
 

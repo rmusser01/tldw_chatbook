@@ -120,6 +120,7 @@ class ServedRelayPublisher:
         self._sequence = 0
         self._drainer: asyncio.Task[None] | None = None
         self._poller: asyncio.Task[None] | None = None
+        self._attached_projection: Any | None = None
         # round ids of currently mounted approval rounds, newest last —
         # mirrors the TUI card slot (one deep) and the parent's capture.
         self._mounted_rounds: deque[str] = deque(maxlen=max_pending)
@@ -173,6 +174,7 @@ class ServedRelayPublisher:
     async def aclose(self) -> None:
         """Stop the drainer/poller tasks; safe to call more than once."""
 
+        self._detach_projection_stream()
         tasks = [task for task in (self._drainer, self._poller) if task is not None]
         self._drainer = None
         self._poller = None
@@ -181,6 +183,23 @@ class ServedRelayPublisher:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _attach_projection_stream(self, projection: Any) -> None:
+        if self._attached_projection is not None and self._attached_projection is not projection:
+            self._detach_projection_stream()
+        attach_fn = getattr(projection, "attach_reply_append_stream", None)
+        if callable(attach_fn):
+            with contextlib.suppress(Exception):
+                if attach_fn(loop=self._loop):
+                    self._attached_projection = projection
+
+    def _detach_projection_stream(self) -> None:
+        attached = self._attached_projection
+        self._attached_projection = None
+        detach_fn = getattr(attached, "detach_reply_append_stream", None)
+        if callable(detach_fn):
+            with contextlib.suppress(Exception):
+                detach_fn()
 
     async def wait_idle(self, *, timeout: float = 1.0) -> None:
         """Wait until every queued event has been sent (test surface).
@@ -271,7 +290,24 @@ class ServedRelayPublisher:
             return
         with self._queue_lock:
             self._sequence += 1
-            if len(self._queue) >= self._max_pending:
+            if message_type == "console.changed" and not payload.get("reset_required"):
+                # Coalesce unread Q6 console.changed invalidations so streaming bursts
+                # cannot exhaust _max_pending or starve approval/run-status events.
+                replaced = False
+                for idx in range(len(self._queue) - 1, -1, -1):
+                    queued_type, queued_payload = self._queue[idx]
+                    if queued_type == "console.changed" and not queued_payload.get(
+                        "reset_required"
+                    ):
+                        self._queue[idx] = (message_type, payload)
+                        replaced = True
+                        break
+                if not replaced:
+                    if len(self._queue) >= self._max_pending:
+                        self._reset_required = True
+                    else:
+                        self._queue.append((message_type, payload))
+            elif len(self._queue) >= self._max_pending:
                 self._reset_required = True
             else:
                 self._queue.append((message_type, payload))
@@ -322,18 +358,104 @@ class ServedRelayPublisher:
                             self._idle.set()
 
     async def _poll_projection(self, source: Callable[[], Any]) -> None:
-        while True:
-            await asyncio.sleep(self._poll_interval)
-            try:
-                projection = source()
-                if projection is not None:
-                    sequence = projection.poll_changes()
-                    if sequence is not None:
-                        self._enqueue("console.changed", {"sequence": sequence})
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 - projection failures cannot stop control
-                logger.debug("served Console projection poll unavailable")
+        tracked_projection: Any | None = None
+        last_pushed_sequence = 0
+        next_poll_at = 0.0
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                projection = None
+                try:
+                    projection = source()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - projection failures cannot stop control
+                    projection = None
+                if projection is None:
+                    if tracked_projection is not None:
+                        self._detach_projection_stream()
+                        tracked_projection = None
+                        last_pushed_sequence = 0
+                        next_poll_at = 0.0
+                    await asyncio.sleep(self._poll_interval)
+                    continue
+                events = getattr(projection, "events", None)
+                wait_changed = getattr(events, "wait_changed", None)
+                if not callable(wait_changed):
+                    await asyncio.sleep(self._poll_interval)
+                    try:
+                        sequence = projection.poll_changes()
+                        if sequence is not None:
+                            self._enqueue("console.changed", {"sequence": sequence})
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:  # noqa: BLE001 - projection failures cannot stop control
+                        logger.debug("served Console projection poll unavailable")
+                    continue
+
+                if projection is not tracked_projection:
+                    tracked_projection = projection
+                    last_pushed_sequence = 0
+                    next_poll_at = loop.time()
+                self._attach_projection_stream(projection)
+
+                def _emit_events_delta() -> None:
+                    nonlocal last_pushed_sequence
+                    current_seq = int(getattr(events, "sequence", 0))
+                    if current_seq <= last_pushed_sequence:
+                        return
+                    reset_required = False
+                    read_fn = getattr(events, "read", None)
+                    if callable(read_fn):
+                        batch = read_fn(last_pushed_sequence)
+                        reset_required = bool(getattr(batch, "reset_required", False)) or any(
+                            isinstance(ev, Mapping)
+                            and isinstance(ev.get("payload"), Mapping)
+                            and ev["payload"].get("reset_required") is True
+                            for ev in getattr(batch, "events", ())
+                        )
+                    last_pushed_sequence = current_seq
+                    payload: dict[str, Any] = {"sequence": current_seq}
+                    if reset_required:
+                        payload["reset_required"] = True
+                    self._enqueue("console.changed", payload)
+
+                try:
+                    _emit_events_delta()
+                    now = loop.time()
+                    if now >= next_poll_at:
+                        next_poll_at = now + self._poll_interval
+                        polled = projection.poll_changes()
+                        _emit_events_delta()
+                        if polled is not None and polled > last_pushed_sequence:
+                            last_pushed_sequence = polled
+                            self._enqueue("console.changed", {"sequence": polled})
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - projection failures cannot stop control
+                    await asyncio.sleep(self._poll_interval)
+                    continue
+
+                if getattr(events, "closed", False):
+                    await asyncio.sleep(self._poll_interval)
+                    continue
+                remaining = max(0.0, next_poll_at - loop.time())
+                if remaining == 0.0:
+                    await asyncio.sleep(0)
+                    continue
+                try:
+                    await asyncio.wait_for(
+                        wait_changed(last_pushed_sequence),
+                        timeout=remaining,
+                    )
+                except TimeoutError:
+                    pass
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - projection wait failure cannot stop control
+                    await asyncio.sleep(self._poll_interval)
+        finally:
+            self._detach_projection_stream()
 
     async def _poll_run_states(self, source: _RunStateSource) -> None:
         while True:
