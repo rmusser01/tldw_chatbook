@@ -53,6 +53,7 @@ from ...DB.Evals_DB import ConflictError, EvalsDB
 from ...Evals.character_probe.cards import snapshot_cards
 from ...Evals.character_probe.models import CharacterProbeConfig
 from ...Evals.character_probe.runner import (
+    CANCELLED_ERROR,
     CancelToken as CharacterCancelToken,
     ChatCallable,
     CharacterProbeRunner,
@@ -97,6 +98,7 @@ from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ..Evals import sample_bench
 from ..Evals.bench_editor import BenchEditor, ClassicTaskDetail
 from ..Evals.character_bench_editor import CharacterBenchEditor, ProbeSetDetail
+from ..Evals.execution_control import ExecutionControlMixin
 from ..Evals.evals_state import EvalsSelection, EvalsViewModel, SelectionKind
 from ..Evals.inspector import CharacterBenchEstimate, EvalsCellInspector, EvalsInspector
 from ..Evals.library_rail import RAIL_SECTIONS, LibraryRail
@@ -245,7 +247,7 @@ def _default_character_probe_chat_factory(
     return _chat
 
 
-class EvalsScreen(LabScreen):
+class EvalsScreen(ExecutionControlMixin, LabScreen):
     """Evals mode: library rail, detail body, readiness inspector -- on the Lab frame."""
 
     # TASK-24459: this screen's `evals-*` rules live in the generated
@@ -891,9 +893,20 @@ class EvalsScreen(LabScreen):
     def on_lab_body_ready(self) -> None:
         """Refresh support after the selected detail has finished mounting."""
         self._register_grid_shortcuts()
+        self._sync_skill_stop()
+        self._hide_opened_partial_results()
+        if self.lab_compact and (
+            getattr(self.focused, "id", None) == f"show-{self._lab_pane}"
+        ):
+            # Selecting in Catalog focused the pane switch because the new
+            # body was not mounted yet.
+            self.call_after_refresh(self._focus_lab_pane, self._lab_pane)
 
     def action_focus_next_workbench_pane(self) -> None:
         """Cycle available Evals panes through the existing global F6 delegate."""
+        if self.lab_compact:
+            super().action_focus_next_workbench_pane()
+            return
         body = self.query_one("#lab-body")
         body_targets = (
             "evals-grid-table",
@@ -930,6 +943,7 @@ class EvalsScreen(LabScreen):
             id=event.selection.id,
             rail_dirty=event.rail_dirty,
         )
+        self.show_lab_task()
 
     @on(BenchEditor.Saved)
     def _on_bench_editor_saved(self, event: BenchEditor.Saved) -> None:
@@ -1080,6 +1094,7 @@ class EvalsScreen(LabScreen):
                 markup=False,
             )
         self.select(kind="character_bench", id=bench_id)
+        self.show_lab_task()
 
     @on(LibraryRail.NewSkillEvalRequested)
     def _on_new_skill_eval_requested(
@@ -1109,13 +1124,15 @@ class EvalsScreen(LabScreen):
         literal would raise instead of creating the bench.
         """
         event.stop()
+        self._create_skill_draft(SkillEvalDepth.STANDARD)
+
+    def _create_skill_draft(self, depth: SkillEvalDepth) -> None:
         db = self._view_model.db
         if db is None:
             self.app_instance.notify(
                 "The evaluation service is unavailable.", severity="error"
             )
             return
-        targets = self._view_model.skill_eval_targets()
         # TASK-32888: drafts start with EMPTY target ids. The old pre-seed
         # of the first available target was invisible in the panel (the
         # pickers deliberately showed nothing) yet silently became the
@@ -1124,12 +1141,11 @@ class EvalsScreen(LabScreen):
         # (restore could not tell a user pick from the pre-seed). With
         # TASK-32884's teaching guidance and TASK-32885's guards, an
         # honest empty beats a hidden default.
-        _ = targets
         config = SkillEvalConfig(
             name=_unique_name("skill eval"),
             subject_ref="",
             subject_kind="store",
-            depth=SkillEvalDepth.STANDARD,
+            depth=depth,
             generator_target_id="",
             judge_target_id="",
         )
@@ -1150,6 +1166,7 @@ class EvalsScreen(LabScreen):
             "Skill eval bench created.", severity="information", markup=False
         )
         self.select(kind="skill_eval_bench", id=bench_id)
+        self.show_lab_task()
 
     @on(BenchEditor.CreateTargetRequested)
     async def _on_bench_create_target_requested(
@@ -1252,79 +1269,6 @@ class EvalsScreen(LabScreen):
         event.stop()
         self.select(kind="dataset", id=event.dataset_id)
 
-    @on(LibraryRail.SampleBenchRequested)
-    def _on_sample_bench_requested(
-        self, event: LibraryRail.SampleBenchRequested
-    ) -> None:
-        """Creates and runs the one-click sample bench (see
-        ``sample_bench.py``). Real DB writes plus a real HTTP call (in
-        production) -- run as a worker, never inline in a message handler,
-        per CLAUDE.md's "Workers for operations >100ms" rule.
-
-        Two guards cover two different race windows. If two requests are
-        already queued before either dispatches, both see
-        ``_sample_bench_running`` as ``False`` and both reach
-        ``run_worker(exclusive=True, ...)``; it is ``exclusive=True`` that
-        protects there, cancelling the second worker's Task before it takes
-        its first step, so only one worker body (and one flag-set) ever
-        runs. Once a worker IS running and has set the flag, THIS check is
-        what stops a later request from calling ``run_worker`` again --
-        without it, that call would cancel the already-running worker via
-        the same ``exclusive`` group after it has done real work, abandoning
-        its in-flight DB rows (see
-        ``sample_bench._mark_orphaned_runs_cancelled`` for the cleanup that
-        path needs).
-
-        A THIRD check, ``_bench_run_running``, closes a different race: PR
-        #1113 review (Qodo, seconding whole-branch review Note 6) found the
-        sample-bench worker and the bench-run worker (``_run_bench_worker``,
-        started from ``_on_primary_action_pressed``) were only ever guarded
-        against THEMSELVES -- each lived in its own ``exclusive`` group, so
-        neither worker's ``exclusive=True`` cancelled the other, and a press
-        of one while the other was genuinely in flight started two REAL,
-        overlapping runs (interleaved toasts, last-wins completion
-        ``select()``). The recompose-time UI already disables both controls
-        while EITHER flag is set (see ``_primary_action_state``'s and
-        ``LibraryRail.sample_bench_running``'s own in-flight branches), but
-        that alone does not stop a stale-render/queued-press race from
-        reaching this handler -- this cross-check is the same belt this
-        function's OTHER two guards already provide for the same-worker
-        case, just against the other worker.
-
-        The worker is handed as a CALLABLE, not a pre-built coroutine:
-        ``exclusive=True`` cancels the superseded worker's Task before its
-        first step, and a coroutine object constructed at the call site is
-        then never awaited at all (``RuntimeWarning: coroutine ... was
-        never awaited``). Textual only calls the callable when the worker
-        actually starts, so in the very race this docstring describes no
-        orphan coroutine is created.
-
-        ``self._selection`` is also snapshotted into
-        ``self._sample_bench_launch_selection`` HERE, before ``run_worker``
-        is even called -- not re-read from ``self._selection`` inside the
-        worker, mirroring ``_on_primary_action_pressed``'s own
-        ``_bench_run_task_id`` capture and for the identical reason: the
-        selection can move before the scheduled worker's first line
-        actually runs. The completing worker reads this snapshot to decide
-        whether it is still safe to move the selection to the new run
-        group, or whether the user has navigated elsewhere and a recompose
-        there would yank them (see ``_selection_unmoved_since_launch``,
-        task-1482 Task 2).
-        """
-        event.stop()
-        if (
-            self._sample_bench_running
-            or self._bench_run_running
-            or self._character_bench_run_running
-            or self._skill_eval_run_running
-        ):
-            return
-        self._sample_bench_launch_selection = self._selection
-        self.run_exclusive_worker(
-            self._create_sample_bench_worker,
-            group="evals-sample-bench",
-        )
-
     async def _create_sample_bench_worker(self) -> None:
         """Creates and runs the one-click sample bench (see
         ``sample_bench.create_and_run_sample_bench``).
@@ -1348,6 +1292,7 @@ class EvalsScreen(LabScreen):
         self._set_sample_bench_running_ui()
         result = None
         try:
+            await self._validate_execution(app_config)
             result = await sample_bench.create_and_run_sample_bench(
                 self._view_model,
                 app_config,
@@ -1392,38 +1337,13 @@ class EvalsScreen(LabScreen):
             # with no restore of its own. One shared restore closes both
             # workers' failure paths.
             self._reset_bench_run_running_ui()
-        # task-1483: read the token BEFORE the finally above nulled it -- a
-        # cooperatively-cancelled sample run returns a normal result (the
-        # engine marks its runs "cancelled" and returns the partial
-        # group), so the token is the only cancellation signal here.
-        was_cancelled = cancel_token.is_cancelled
-        if result is not None:
-            if self._selection_unmoved_since_launch(
-                self._sample_bench_launch_selection, result.task_id
-            ):
-                self.app_instance.notify(
-                    "Sample bench created; run cancelled."
-                    if was_cancelled
-                    else "Sample bench created and run.",
-                    severity="information",
-                    markup=False,
-                )
-                self.select(kind="run_group", id=result.run_group_id)
-            else:
-                # The user navigated elsewhere while the run was in flight
-                # -- see `_selection_unmoved_since_launch`'s own docstring.
-                # The bench and run group both still exist; only the
-                # auto-navigate is skipped.
-                self.app_instance.notify(
-                    "Sample bench created and run — see the Runs section.",
-                    severity="information",
-                    markup=False,
-                )
-                self._refresh_rail_for_settled_run()
-        else:
-            # task-1510/1512: the failure path never selects, so the rail
-            # would keep the in-flight ● row until the next interaction.
-            self._refresh_rail_for_settled_run()
+        self._settle_run(
+            result.run_group_id if result is not None else None,
+            result.task_id if result is not None else "",
+            self._sample_bench_launch_selection,
+            finished="Sample bench created and run",
+            cancelled="Sample bench created; run cancelled",
+        )
 
     def _on_sample_bench_progress(self, done: int, total: int) -> None:
         """``sample_bench.ProgressFn`` -- called synchronously from within
@@ -1439,7 +1359,7 @@ class EvalsScreen(LabScreen):
         self._set_sample_bench_running_ui(done=done, total=total)
 
     def _set_sample_bench_running_ui(self, *, done: int = 0, total: int = 0) -> None:
-        """Disables the "Create sample bench" button and gives it a live
+        """Disables the "Review sample" button and gives it a live
         running label for as long as a run is in flight -- see the class
         docstring note above on why a disabled-but-not-yet-rerendered
         button is not by itself a sufficient guard against a second click,
@@ -1467,7 +1387,7 @@ class EvalsScreen(LabScreen):
         except QueryError:
             cancel = None
         if cancel is not None:
-            cancel.display = True
+            self._show_run_progress(cancel, done, total)
 
     def _reset_sample_bench_running_ui(self) -> None:
         """Restores the button after a run ends -- on BOTH the success and
@@ -1497,7 +1417,7 @@ class EvalsScreen(LabScreen):
         except QueryError:
             return
         button.disabled = False
-        button.label = "Create sample bench"
+        button.label = "Review sample"
 
     def _any_run_in_flight(self) -> bool:
         """Whether ANY of the four run workers is currently in flight --
@@ -1572,41 +1492,19 @@ class EvalsScreen(LabScreen):
         inspector.show_cell(event)
 
     @on(Button.Pressed, "#evals-primary-action")
-    def _on_primary_action_pressed(self, event: Button.Pressed) -> None:
-        """Runs the selected bench -- a WORD bench via ``sample_bench.
-        run_existing_bench``, or (task-1691 phase 2 Task 6) a CHARACTER
-        bench via ``_run_character_bench_worker``. ``#evals-primary-action``
-        is the one physical button both kinds share (``_compose_inspector_
-        pane`` only ever composes it for whichever kind is currently
-        selected, never both), so this single handler dispatches to
-        whichever worker matches ``self._selection.kind`` at press time.
+    async def _on_primary_action_pressed(self, event: Button.Pressed) -> None:
+        """Run the selected bench, whichever kind it is.
 
-        Mirrors ``_on_sample_bench_requested``'s guard rationale exactly --
-        see that method's own docstring for the full three-part
-        explanation, repeated here only in brief. If two presses are
-        already queued before either dispatches, both see the relevant
-        running flag as ``False`` and both reach
-        ``run_worker(exclusive=True, ...)``; it is ``exclusive=True`` that
-        protects there, cancelling the second worker's Task before it takes
-        its first step, so only one worker body (and one flag-set) ever
-        runs. Once a worker IS running and has set its flag, THIS check is
-        what stops a later press from calling ``run_worker`` again --
-        without it, that call would cancel the already-running worker via
-        the same ``exclusive`` group after it has done real work,
-        abandoning its in-flight DB rows (see
-        ``sample_bench._mark_orphaned_runs_cancelled`` for the cleanup that
-        path needs). The other two flags close the cross-worker race PR
-        #1113 review found: this button, ``#evals-create-sample-bench``,
-        and (task-1691 phase 2) a character-bench run all live in separate
-        ``exclusive`` groups, so without cross-checking every OTHER flag a
-        press here while a DIFFERENT worker is in flight would start a
-        second, genuinely overlapping run.
+        ``#evals-primary-action`` is the one button word and character
+        benches share. A word bench goes through ``_review_execution``, which
+        may ask first. A character bench starts directly.
 
-        The selected bench id is resolved and stored on the instance HERE,
-        not re-read from ``self._selection`` inside the worker -- selection
-        can move (another rail click) while the worker is in flight, and
-        the worker must keep running the bench it was actually launched
-        against.
+        The flags are checked here because each run kind has its own
+        ``exclusive`` worker group: a second press would cancel a running
+        worker of the same kind after real work, abandoning its in-flight
+        rows, and a press during another kind's run would start a second,
+        overlapping one (PR #1113). The bench id is stored on the instance,
+        not re-read by the worker, because the selection can move first.
         """
         event.stop()
         if (
@@ -1618,11 +1516,7 @@ class EvalsScreen(LabScreen):
             return
         selection = self._selection
         if selection.kind == "bench" and selection.id:
-            self._bench_run_task_id = selection.id
-            self.run_exclusive_worker(
-                self._run_bench_worker,
-                group="evals-run-bench",
-            )
+            await self._review_execution(selection.id)
             return
         if selection.kind == "character_bench" and selection.id:
             self._character_bench_run_task_id = selection.id
@@ -1656,6 +1550,7 @@ class EvalsScreen(LabScreen):
         self._set_bench_run_running_ui()
         result = None
         try:
+            await self._validate_execution(app_config, task_id)
             result = await sample_bench.run_existing_bench(
                 self._view_model,
                 app_config,
@@ -1699,42 +1594,11 @@ class EvalsScreen(LabScreen):
             self._bench_run_running = False
             self._bench_run_cancel_token = None
             self._reset_bench_run_running_ui()
-        # task-1483: read the token BEFORE the finally above nulled it -- a
-        # cooperatively-cancelled run returns a NORMAL result (the engine
-        # marks its runs "cancelled" and hands back the partial group, so
-        # the select() below renders exactly the partial grid), and the
-        # token is the only signal distinguishing that from completion.
-        was_cancelled = cancel_token.is_cancelled
-        if result is not None:
-            launch_selection = EvalsSelection(kind="bench", id=task_id)
-            if self._selection_unmoved_since_launch(launch_selection, task_id):
-                # markup=False for uniformity with the error toast above --
-                # this string is static today, but pinning it keeps the
-                # pair consistent if it ever starts interpolating the
-                # bench name.
-                self.app_instance.notify(
-                    "Bench run cancelled." if was_cancelled else "Bench run finished.",
-                    severity="information",
-                    markup=False,
-                )
-                self.select(kind="run_group", id=result.run_group_id)
-            else:
-                # The user navigated elsewhere while the run was in flight
-                # -- see `_selection_unmoved_since_launch`'s own docstring.
-                # The run group still exists; only the auto-navigate is
-                # skipped.
-                self.app_instance.notify(
-                    "Bench run finished — see the Runs section.",
-                    severity="information",
-                    markup=False,
-                )
-                self._refresh_rail_for_settled_run()
-        else:
-            # task-1510/1512: the failure path never selects, so the rail
-            # would keep the in-flight ● row until the next interaction
-            # (and the inspector's mid-run Blocked badge is cleared by the
-            # shared restore in the finally above).
-            self._refresh_rail_for_settled_run()
+        self._settle_run(
+            result.run_group_id if result is not None else None,
+            task_id,
+            EvalsSelection(kind="bench", id=task_id),
+        )
 
     @staticmethod
     def _resolved_target_row(db: EvalsDB, target_id: str) -> Mapping[str, Any]:
@@ -1977,15 +1841,14 @@ class EvalsScreen(LabScreen):
                 progress=self._on_bench_run_progress,
             )
             save_conversations(db, new_group_id, run_ids, conversations)
-            # task-1483: a COOPERATIVELY cancelled probe run returns
-            # normally (the token stops SCHEDULING further conversations;
-            # already-run ones were recorded), so the token is the only
-            # signal -- stamping "completed" would make the rail's glyph
-            # lie about a run the user asked to stop. "cancelled" folds
-            # into the same group-level ✗ the run-level "failed" stamp
+            # task-1483: a COOPERATIVELY cancelled probe run returns normally,
+            # with the conversations it never finished marked. Read those, not
+            # the token: a Stop during the last turn skips nothing. "cancelled"
+            # folds into the same group-level ✗ the run-level "failed" stamp
             # uses (see `_mark_character_run_ids`'s own docstring).
+            stopped = any(c.error == CANCELLED_ERROR for c in conversations)
             self._mark_character_run_ids(
-                db, run_ids, "cancelled" if cancel_token.is_cancelled else "completed"
+                db, run_ids, "cancelled" if stopped else "completed"
             )
             group_id = new_group_id
         except asyncio.CancelledError:
@@ -2048,33 +1911,9 @@ class EvalsScreen(LabScreen):
             self._character_bench_run_running = False
             self._character_bench_run_cancel_token = None
             self._reset_bench_run_running_ui()
-        # task-1483: read the token BEFORE the finally above nulled it --
-        # same rule as the word-bench worker's identical line.
-        was_cancelled = cancel_token.is_cancelled
-        if group_id is not None:
-            launch_selection = EvalsSelection(kind="character_bench", id=task_id)
-            if self._selection_unmoved_since_launch(launch_selection, task_id):
-                self.app_instance.notify(
-                    "Bench run cancelled." if was_cancelled else "Bench run finished.",
-                    severity="information",
-                    markup=False,
-                )
-                self.select(kind="run_group", id=group_id)
-            else:
-                # The user navigated elsewhere while the run was in flight
-                # -- see `_selection_unmoved_since_launch`'s own docstring.
-                # The run group still exists; only the auto-navigate is
-                # skipped.
-                self.app_instance.notify(
-                    "Bench run finished — see the Runs section.",
-                    severity="information",
-                    markup=False,
-                )
-                self._refresh_rail_for_settled_run()
-        else:
-            # task-1510/1512: the failure path never selects, so the rail
-            # would keep the in-flight ● row until the next interaction.
-            self._refresh_rail_for_settled_run()
+        self._settle_run(
+            group_id, task_id, EvalsSelection(kind="character_bench", id=task_id)
+        )
 
     @on(SkillEvalPanel.RunRequested)
     def _on_skill_eval_run_requested(self, event: SkillEvalPanel.RunRequested) -> None:
@@ -2169,6 +2008,20 @@ class EvalsScreen(LabScreen):
                 severity="error",
                 markup=False,
             )
+            return
+        if (
+            config.depth is not SkillEvalDepth.QUICK
+            and {**event.reviewed, "name": config.name} != config.to_config_data()
+        ):
+            # The bench changed after this report. Show the launch panel, with
+            # its models and call estimate, instead of spending.
+            self.app_instance.notify(
+                f"This bench changed and is set to {config.depth.value}. "
+                "Review it, then Run.",
+                severity="warning",
+                markup=False,
+            )
+            self.select(kind="skill_eval_bench", id=event.bench_id)
             return
         self._skill_eval_bench_id = event.bench_id
         self._skill_eval_depth = config.depth
@@ -2490,10 +2343,10 @@ class EvalsScreen(LabScreen):
                 "LLM judge, and optional deep simulation).",
                 "Create things from the Catalog rail on the left; the "
                 "detail pane configures, the inspector runs and explains.",
-                "Skill evals need a subject (a store skill or a directory "
-                "containing SKILL.md) plus generator and judge models "
-                "('+ New target' in a bench editor, or 'Create sample "
-                "bench' once).",
+                "Quick checks a skill without models. Choose a skill or directory "
+                "containing SKILL.md. Other depths require generator and judge models "
+                "('Add prompt variant' in a bench editor, or create and run a sample "
+                "bench once).",
                 "Results grid commands act on loaded word-bench results. "
                 "Use F6 to reach the detail pane; text fields and open "
                 "selectors keep printable keys for typing or search.",
@@ -2601,12 +2454,16 @@ class EvalsScreen(LabScreen):
             detail_stop = None
         if detail_stop is not None:
             detail_stop.disabled = False
+        self._skill_progress = f"{done}/{total} calls" if total else "Starting"
+        self._sync_skill_stop()
 
     def _reset_skill_eval_running_ui(self) -> None:
         """Restores the panel's Run button after a run ends -- only matters
         on the failure path (the success path's ``select(...)`` swaps the
         whole panel out for ``SkillEvalDetail``), mirroring
         ``_reset_bench_run_running_ui``'s own QueryError-guarded shape."""
+        for stop_run in self.query("#evals-cancel-bench-run"):
+            stop_run.display = False
         try:
             button = self.query_one("#skill-eval-run", Button)
             button.disabled = False
@@ -2695,7 +2552,9 @@ class EvalsScreen(LabScreen):
             # comes from the stored bench.
             config = replace(config, depth=self._skill_eval_depth)
             if config.subject_kind == "directory":
-                subject = await asyncio.to_thread(subject_from_directory, config.subject_ref)
+                subject = await asyncio.to_thread(
+                    subject_from_directory, config.subject_ref
+                )
             else:
                 # Same store-dir resolution as app.py (see skill_eval_launch.store_skill_names).
                 service = LocalSkillsService(
@@ -2704,16 +2563,24 @@ class EvalsScreen(LabScreen):
                 subject = await subject_from_store(service, config.subject_ref)
             if cancel_token.is_cancelled:
                 return
-            generator = self._skill_eval_target(
-                db, self._skill_eval_generator_target_id
-            )
-            judge = self._skill_eval_target(db, self._skill_eval_judge_target_id)
+            if config.depth is SkillEvalDepth.QUICK:
+                # Keep any saved choices for a later depth change. They are
+                # not participants in this execution or its provenance.
+                config = replace(config, generator_target_id="", judge_target_id="")
+                generator = judge = None
+            else:
+                generator = self._skill_eval_target(
+                    db, self._skill_eval_generator_target_id
+                )
+                judge = self._skill_eval_target(db, self._skill_eval_judge_target_id)
             estimate = estimate_calls(config.depth, config.deep_sim_total)
             run_id, group_id = create_skill_eval_run(
                 db, bench_id, config, subject, generator, judge, estimate
             )
             app_config = self._current_app_config()
-            chat, problems = make_skill_eval_chat(app_config, generator, judge)
+            chat, problems = None, []
+            if generator is not None and judge is not None:
+                chat, problems = make_skill_eval_chat(app_config, generator, judge)
             if problems:
                 db.update_run(
                     run_id,
@@ -2744,7 +2611,7 @@ class EvalsScreen(LabScreen):
                 reserved_names=reserved_names_for(subject.name, skill_names, builtin),
                 progress=self._on_skill_eval_progress,
             )
-            status = "cancelled" if cancel_token.is_cancelled else "completed"
+            status = "cancelled" if runner.interrupted else "completed"
 
             def _persist() -> None:
                 """Every `eval_results` row + the report, on ONE thread.
@@ -2879,21 +2746,24 @@ class EvalsScreen(LabScreen):
             self._skill_eval_cancel = None
             self._reset_skill_eval_running_ui()
         if group_id is not None and finished_ok:
+            # The stored status: a Stop during the save comes too late.
+            outcome = "cancelled" if status == "cancelled" else "finished"
             launch_selection = EvalsSelection(kind="skill_eval_bench", id=bench_id)
             if self._selection_unmoved_since_launch(launch_selection, bench_id):
                 self.app_instance.notify(
-                    "Skill eval run finished.", severity="information", markup=False
+                    f"Skill eval run {outcome}.", severity="information", markup=False
                 )
                 # select() defaults rail_dirty=True -- the rail refresh
                 # that makes the new run row (and its status glyph) appear.
                 self.select(kind="run_group", id=group_id)
+                self.show_lab_task()
             else:
                 # The user navigated elsewhere while the run was in flight
                 # -- see `_selection_unmoved_since_launch`'s own docstring.
                 # The run group still exists; only the auto-navigate is
                 # skipped.
                 self.app_instance.notify(
-                    "Skill eval run finished — see the Runs section.",
+                    f"Skill eval run {outcome} — see the Runs section.",
                     severity="information",
                     markup=False,
                 )
@@ -2964,7 +2834,7 @@ class EvalsScreen(LabScreen):
         except QueryError:
             cancel = None
         if cancel is not None:
-            cancel.display = True
+            self._show_run_progress(cancel, done, total)
 
     def _reset_bench_run_running_ui(self) -> None:
         """Restores the FULL primary-action block after a run ends --
@@ -3061,11 +2931,12 @@ class EvalsScreen(LabScreen):
             self._bench_run_cancel_token,
             self._sample_bench_cancel_token,
             self._character_bench_run_cancel_token,
+            self._skill_eval_cancel,
         ):
             if token is not None:
                 token.cancel()
                 self.app_instance.notify(
-                    "Cancelling the run — captured cells are kept.",
+                    "Cancelling the run — completed work is kept.",
                     severity="information",
                     markup=False,
                 )
@@ -3348,6 +3219,7 @@ class EvalsScreen(LabScreen):
             title="Evals",
             subtitle="Run and review evaluation jobs.",
             status="ready",
+            status_label="Per-target checks",
         )
 
     def compose_lab_rail(self) -> ComposeResult:
@@ -3646,6 +3518,9 @@ class EvalsScreen(LabScreen):
             yield ResultsGrid(self._view_model, selection.id, id="evals-results-grid")
             return
 
+        if self._view_model.library_is_empty() and self._view_model.db is not None:
+            yield from self._compose_empty_library()
+            return
         yield Static(
             self._empty_detail_text(),
             id="evals-detail-empty",
@@ -3831,27 +3706,8 @@ class EvalsScreen(LabScreen):
             disabled=disabled,
             tooltip=tooltip,
         )
-        # task-1483: the Cancel affordance for an in-flight run -- composed
-        # for every selection kind that composes the primary action above
-        # (classic and skill-eval benches early-return BEFORE this point;
-        # the skill-eval panel carries its own Cancel). Always in the DOM
-        # at a stable id, hidden except while a word/character/sample run
-        # is genuinely in flight: a run starting does NOT recompose this
-        # pane (see `_set_bench_run_running_ui`, which shows it live by
-        # id), and a pane recomposed MID-run (a rail click) re-derives
-        # visibility from the running flags below -- the same
-        # fresh-instance seam `LibraryRail.sample_bench_running` closes
-        # for the rail's own Create button. `display`, not `disabled`: a
-        # permanently-disabled Cancel button next to Run is decoration a
-        # keyboard user has to tab past, not an affordance.
-        cancel_button = Button("Cancel run", id="evals-cancel-bench-run")
-        if not (
-            self._bench_run_running
-            or self._sample_bench_running
-            or self._character_bench_run_running
-        ):
-            cancel_button.display = False
-        yield cancel_button
+        if selection.kind == "bench" and selection.id and not disabled:
+            yield from self._compose_execution_preview(selection.id)
 
         # task-1482 Task 7 fix round 1: composed AFTER `#evals-primary-
         # action`, not before it -- the design spec's inspector mock

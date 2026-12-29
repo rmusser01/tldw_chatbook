@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from textual.widgets import Button
 
 from tldw_chatbook.TTS import (
     TTSPlaygroundSelectionPreset,
@@ -228,6 +229,21 @@ async def _wait_until(
             return
         await pilot.pause(0.02)
     pytest.fail("Timed out waiting for Playground state")
+
+
+async def _press_generate(lab: Any) -> None:
+    """Generate once, choosing Replace when that would lose an unsaved take."""
+    count = len(lab.app.requests)
+    replaces_take = lab.pane.current_audio_artifact is not None
+    lab.pane.action_generate_tts()
+    if replaces_take:
+        assert len(lab.app.requests) == count, "generated without asking"
+        await _wait_until(
+            lab.pilot, lambda: bool(lab.app.screen.query("#take-replace"))
+        )
+        lab.app.screen.query_one("#take-replace", Button).press()
+        await _wait_until(lab.pilot, lambda: len(lab.app.requests) > count)
+    assert len(lab.app.requests) == count + 1, lab.app.notices
 
 
 def _profile_preset(

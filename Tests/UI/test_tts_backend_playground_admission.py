@@ -24,7 +24,11 @@ from textual.app import App, ComposeResult
 from textual.widgets import Button, Input, Select, Static, TextArea
 from textual.worker import WorkerCancelled
 
-from Tests.UI.speech_playground_fixtures import _resolved, _wait_until
+from Tests.UI.speech_playground_fixtures import (
+    _press_generate,
+    _resolved,
+    _wait_until,
+)
 from tldw_chatbook.app_service_wiring import ServiceWiringMixin
 from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSEventHandler,
@@ -333,9 +337,7 @@ async def _generate(lab):
     lab.pane.query_one("#tts-text-input", TextArea).text = "A synthetic audio reply."
     await lab.pilot.pause()
     previous = lab.handler._current_playground_artifact
-    count = len(lab.app.requests)
-    lab.pane.action_generate_tts()
-    assert len(lab.app.requests) == count + 1, lab.app.notices
+    await _press_generate(lab)
     await lab.handler.handle_playground_generate(
         STTSPlaygroundGenerateEvent(lab.app.requests[-1])
     )
@@ -903,7 +905,7 @@ async def test_newer_manual_play_keeps_its_transport_until_stop_when_autoplay_ar
         lab.pane.query_one(
             "#tts-text-input", TextArea
         ).text = "Another synthetic reply."
-        lab.pane.action_generate_tts()
+        await _press_generate(lab)
         request = lab.app.requests[-1]
         dispatch = asyncio.Event()
         run_worker = lab.pane.run_worker

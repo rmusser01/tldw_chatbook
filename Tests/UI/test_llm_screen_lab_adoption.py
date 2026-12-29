@@ -817,6 +817,7 @@ def test_detached_audio_cpp_failure_releases_request_and_settles_lifecycle():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_all_provider_and_model_rows_live_in_the_rail():
     app = _app()
     async with app.run_test(size=(120, 40)) as pilot:
@@ -840,6 +841,7 @@ async def test_all_provider_and_model_rows_live_in_the_rail():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_empty_models_recovery_routes_hold_at_80_columns(
     tmp_path,
     monkeypatch,
@@ -867,6 +869,8 @@ async def test_empty_models_recovery_routes_hold_at_80_columns(
         keys = [row.lab_view_key for row in rows]
         assert "download-models" not in keys
         assert not screen.query("#lab-models-row-download-models")
+        await pilot.click("#show-lab-rail")
+        await pilot.pause()
         rail = screen.query_one("#lab-rail")
         for row in rows:
             _assert_painted_inside(app, row, rail)
@@ -887,7 +891,14 @@ async def test_empty_models_recovery_routes_hold_at_80_columns(
         installed._legacy_dir = legacy_root
         installed_row = next(row for row in rows if row.lab_view_key == "installed")
         installed_row.press()
-        assert await _wait_for(lambda: installed._loaded, pilot)
+        # The worker sets _loaded before the next paint publishes the empty row.
+        assert await _wait_for(
+            lambda: installed._loaded and any(
+                str(item.renderable).startswith("No managed or legacy models found.")
+                for item in installed.query(Static)
+            ),
+            pilot,
+        )
 
         recovery = next(
             item
@@ -935,7 +946,7 @@ async def test_empty_models_recovery_routes_hold_at_80_columns(
             assert "not imported, copied, deleted, or selected globally" in source_copy
 
         external_row = next(row for row in rows if row.lab_view_key == "external")
-        assert str(external_row.label) == "External"
+        assert str(external_row.label) == "Parakeet folders"
         external_row.press()
         await pilot.pause()
         external = window.query_one("#external-models-view", ExternalModelView)
@@ -1069,7 +1080,7 @@ async def test_remote_drill_down_install_action_stays_inside_real_models_body_at
 
 @pytest.mark.asyncio
 async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
-    """Production rails, drill-down, refresh, and remount retain memory facts."""
+    """Catalog trips, drill-down, refresh, and remount retain memory facts."""
     from dataclasses import replace
 
     from tldw_chatbook.Model_Artifacts.remote_huggingface import RemoteModelSummary
@@ -1290,32 +1301,35 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
             parent = window.query_one("#llm-view-remote")
 
             rail = screen.query_one("#lab-rail")
-            rail_handle = screen.query_one("#lab-rail-handle")
-            assert rail.display is True
-            assert rail_handle.display is False
-            assert await _wait_for(
-                lambda: (
-                    0 < remote.content_region.width < 72
-                    and remote.has_class("-single-pane")
-                ),
-                pilot,
-            )
-            verified_rail_state_widths = {
-                "expanded": remote.content_region.width,
-            }
-            screen.query_one("#lab-rail-collapse", Button).press()
             assert await _wait_for(
                 lambda: (
                     not rail.display
-                    and rail_handle.display
-                    and verified_rail_state_widths["expanded"]
-                    < remote.content_region.width
-                    < 72
+                    and remote.content_region.width > 0
                     and remote.has_class("-single-pane")
                 ),
                 pilot,
             )
-            verified_rail_state_widths["collapsed"] = remote.content_region.width
+            body_width = remote.content_region.width
+
+            async def visit_catalog_and_return() -> None:
+                """Hide the task pane and show it again, as compact Lab does."""
+                screen.query_one("#show-lab-rail", Button).press()
+                assert await _wait_for(
+                    lambda: rail.display and not screen.query_one("#lab-body").display,
+                    pilot,
+                )
+                screen.query_one("#show-lab-body", Button).press()
+                assert await _wait_for(
+                    lambda: (
+                        not rail.display
+                        and screen.query_one(RemoteView) is remote
+                        and remote.content_region.width == body_width
+                        and remote.has_class("-single-pane")
+                    ),
+                    pilot,
+                )
+
+            await visit_catalog_and_return()
 
             query = remote.query_one("#remote-model-query", Input)
             query.value = "memory model"
@@ -1352,10 +1366,7 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
 
             back = remote.query_one("#remote-back-to-results", Button)
             await assert_painted(back, parent, pilot, app)
-            assert not rail.display
-            assert (
-                remote.content_region.width == verified_rail_state_widths["collapsed"]
-            )
+            assert remote.content_region.width == body_width
             back.press()
             assert await _wait_for(
                 lambda: (
@@ -1366,19 +1377,7 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
             )
             assert remote.query_one(".remote-result", Button) is result
 
-            screen.query_one("#lab-rail-open", Button).press()
-            assert await _wait_for(
-                lambda: (
-                    rail.display
-                    and not rail_handle.display
-                    and remote.content_region.width
-                    == verified_rail_state_widths["expanded"]
-                    and remote.content_region.width
-                    < verified_rail_state_widths["collapsed"]
-                    and remote.has_class("-single-pane")
-                ),
-                pilot,
-            )
+            await visit_catalog_and_return()
 
             query.value = repository
             remote.query_one("#remote-model-search", Button).press()
@@ -1476,48 +1475,34 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
             )
             await assert_painted(selection, parent, pilot, app)
             await assert_painted(install, parent, pilot, app)
-            assert rail.display
-            assert remote.content_region.width == verified_rail_state_widths["expanded"]
-            verified_control_states = {"expanded"}
+            assert remote.content_region.width == body_width
 
-            screen.query_one("#lab-rail-collapse", Button).press()
-            assert await _wait_for(
-                lambda: (
-                    not rail.display
-                    and rail_handle.display
-                    and screen.query_one(RemoteView) is remote
-                    and remote.content_region.width
-                    == verified_rail_state_widths["collapsed"]
-                    and remote.content_region.width < 72
-                    and remote.has_class("-single-pane")
-                    and remote.query_one(".remote-candidate", Button) is candidate
-                ),
-                pilot,
-            )
+            await visit_catalog_and_return()
+            assert remote.query_one(".remote-candidate", Button) is candidate
 
-            collapsed_back = remote.query_one("#remote-back-to-results", Button)
-            collapsed_panel = remote.query_one(".remote-machine-panel")
-            collapsed_toggle = remote.query_one(
+            returned_back = remote.query_one("#remote-back-to-results", Button)
+            returned_panel = remote.query_one(".remote-machine-panel")
+            returned_toggle = remote.query_one(
                 "#remote-machine-details-toggle", Button
             )
-            collapsed_recheck = remote.query_one("#remote-machine-recheck", Button)
-            collapsed_candidate = remote.query_one(".remote-candidate", Button)
-            collapsed_selection = remote.query_one("#remote-model-selection", Static)
-            collapsed_install = remote.query_one("#remote-model-install", Button)
-            collapsed_model_details = remote.query_one("#remote-model-details")
-            assert collapsed_back is back
-            assert collapsed_panel is panel
-            assert collapsed_toggle is toggle
-            assert collapsed_recheck is recheck
-            assert collapsed_candidate is candidate
-            assert collapsed_selection is selection
-            assert collapsed_install is install
+            returned_recheck = remote.query_one("#remote-machine-recheck", Button)
+            returned_candidate = remote.query_one(".remote-candidate", Button)
+            returned_selection = remote.query_one("#remote-model-selection", Static)
+            returned_install = remote.query_one("#remote-model-install", Button)
+            returned_model_details = remote.query_one("#remote-model-details")
+            assert returned_back is back
+            assert returned_panel is panel
+            assert returned_toggle is toggle
+            assert returned_recheck is recheck
+            assert returned_candidate is candidate
+            assert returned_selection is selection
+            assert returned_install is install
 
             await assert_exact_filename_painted(parent, pilot, app)
 
             await assert_scroll_section_painted(
-                collapsed_panel,
-                collapsed_model_details,
+                returned_panel,
+                returned_model_details,
                 parent,
                 (
                     (
@@ -1533,19 +1518,18 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
                 app,
             )
             for control in (
-                collapsed_back,
-                collapsed_toggle,
-                collapsed_recheck,
-                collapsed_candidate,
-                collapsed_selection,
-                collapsed_install,
+                returned_back,
+                returned_toggle,
+                returned_recheck,
+                returned_candidate,
+                returned_selection,
+                returned_install,
             ):
                 await assert_painted(control, parent, pilot, app)
-            assert str(collapsed_selection.renderable).startswith(
+            assert str(returned_selection.renderable).startswith(
                 f"Selected: {filename}"
             )
-            assert collapsed_install.disabled is False
-            verified_control_states.add("collapsed")
+            assert returned_install.disabled is False
 
             initial_generation = screen._machine_memory_generation
             recheck.focus()
@@ -1618,16 +1602,14 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
             assert await _wait_for(
                 lambda: (
                     fresh_window.active_view == "remote"
-                    and fresh_remote.content_region.width
-                    == verified_rail_state_widths["collapsed"]
-                    and fresh_remote.content_region.width < 72
+                    and fresh_remote.content_region.width == body_width
                     and fresh_remote.has_class("-single-pane")
                 ),
                 pilot,
             ), (
                 fresh_window.active_view,
                 fresh_remote.content_region,
-                verified_rail_state_widths,
+                body_width,
                 fresh_remote.classes,
                 screen.query_one("#lab-rail").display,
                 screen.rail_layout,
@@ -1643,14 +1625,6 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
                 pilot,
             )
             assert probe_calls == [0, 1]
-            assert set(verified_rail_state_widths) == {"expanded", "collapsed"}
-            assert verified_rail_state_widths["expanded"] < 72
-            assert (
-                verified_rail_state_widths["expanded"]
-                < verified_rail_state_widths["collapsed"]
-                < 72
-            )
-            assert verified_control_states == {"expanded", "collapsed"}
     finally:
         for release in probe_releases:
             release.set()
@@ -1775,6 +1749,7 @@ async def test_the_rail_is_highlighted_on_arrival_before_any_press():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_pressing_a_rail_row_moves_both_the_body_and_the_highlight():
     """The highlight half fails SILENTLY -- query() returns empty rather than
     raising -- so a body-only assertion would pass with it dead."""
@@ -1798,6 +1773,7 @@ async def test_pressing_a_rail_row_moves_both_the_body_and_the_highlight():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_status_row_reports_running_servers():
     app = _app()
     app.llamacpp_server_process = None
@@ -1819,6 +1795,7 @@ async def test_the_status_row_reports_running_servers():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_model_install_progress_survives_switch_to_installed():
     """Curated progress remains visible in Installed and in the Lab status row.
 
@@ -1874,6 +1851,7 @@ async def test_model_install_progress_survives_switch_to_installed():
         chip = screen.query_one("#lab-status-chip-model-install", Static)
         assert "Downloading" in text
         assert "Model install: downloading" in str(chip.renderable)
+        assert str(screen.query_one("#lab-install", Button).label) == "View download"
 
         installed.ensure_loaded.reset_mock()
         screen._deliver_curated(
@@ -1882,7 +1860,8 @@ async def test_model_install_progress_survives_switch_to_installed():
         await pilot.pause()
 
         installed.ensure_loaded.assert_called_once_with(force=True)
-        assert "Model install: idle" in str(chip.renderable)
+        assert "Model install: installed" in str(chip.renderable)
+        assert str(screen.query_one("#lab-install", Button).label) == "Install local"
 
 
 @pytest.mark.asyncio
@@ -4241,6 +4220,7 @@ def test_remote_phase_copy_tracks_preflight_consent_and_active_transitions(
     screen = module.LLMScreen.__new__(module.LLMScreen)
     screen._remote_view = MagicMock(return_value=view)
     screen.refresh_lab_status = MagicMock()
+    screen._sync_install_action = MagicMock()
     screen._model_install_worker = MagicMock()
     screen._model_install_catalog = catalog
     screen._model_install_candidate = candidate

@@ -1,16 +1,38 @@
 # Lab — Models, speech, and evaluation runs
 
-> 🚧 **This page is a stub.** The full write-up is planned; the sections
-> below cover orientation only. See the [guide index](index.md).
-
 ## What this screen is for
 
-Lab is the nav label for Models, speech, and evaluation runs. Opening it
-lands on a screen titled **"Models"** ("Manage providers, models, and
-endpoints.") — its default sub-area; the other sub-areas (speech,
-evaluation runs) are reached from within that screen.
+Open **F2 Lab** for Models, Speech and Evals. Use the mode buttons, or
+press **[** or **]** outside a text field, then **Enter** to open a mode.
+On short or narrow terminals use **Catalog**, **Task** and **Inspector**
+or **F6** to switch panes. Switching to that layout does not change your saved rail preference.
+Search **Ctrl+P** for “Lab” to jump directly to setup, file ingestion,
+live dictation, generation or experiments. These shortcuts open the task
+without starting a download, recording or model request.
+
+### Get a working chat
+
+* **API key → Settings** opens Providers & Models. Choose the provider and
+  model, then save. New and unused chats take the defaults. In a chat with
+  existing work, press **Alt+M** in Console to change that chat.
+* Already running llama.cpp? Use the connection shortcut, enter its URL,
+  **Check connection**, then select the verified model. For vLLM choose
+  **vLLM** in Catalog and use its existing API setup. You do not need to
+  start a second server.
+* **Install local** opens **GGUF downloads**, which starts with a short list
+  of recommended chat models. **Speech models** and **Parakeet folders** are
+  for speech. A downloaded file still needs a compatible runtime. Check the API model
+  ID before choosing **Use in Console**. **Make default** is separate.
+* **Back to Console** returns without sending a prompt or changing models.
+  If repairing a failed turn, verify that the right conversation and model
+  are selected before retrying. A running process alone does not verify a
+  connection. A local URL can point to a forwarding proxy.
 
 ### Installing a managed model
+
+Use **View download** to return to the active transfer within Models.
+Stay in Models until completion. After interruption, reopen the same
+model and check the review for retained progress before trying again.
 
 Install review and progress are shared with the first-run wizard. The review
 leads with the download size, where the model installs and the free space
@@ -25,7 +47,7 @@ shows the bytes received, the speed and the time left. Only one model
 downloads at a time: an install started while another is running says which
 model is still downloading, by the name this screen shows for it.
 
-**Curated** lists only models that run on this computer. On an Apple Silicon
+**Speech models** lists only models that run on this computer. On an Apple Silicon
 Mac it also offers the dictation models for the `parakeet-mlx` speech provider:
 `mlx-community/parakeet-tdt-0.6b-v2` (the provider's default, 2357.1 MiB) and
 the smaller `mlx-community/parakeet-tdt_ctc-110m` (437.4 MiB), both CC-BY-4.0
@@ -59,8 +81,9 @@ you dictate.
 
 ### Choosing a model with Recommended Models
 
-New to local models? Open **Remote** in the Models screen. Before you search,
-the left side shows **Recommended Models**, a short list picked by Chatbook:
+New to local models? Choose **Install local**, or open **GGUF downloads** in
+the Models screen. Before you search, the left side shows **Recommended
+Models**, a short list picked by Chatbook:
 
 | Pick | Model | Good for | Download |
 |---|---|---|---|
@@ -86,7 +109,7 @@ with your installed runtime.
 Search results take the place of the cards. **Show Recommended Models** above
 the results brings the cards back.
 
-In a narrow window the model opens in place of the cards. Press **Back to
+In a narrow or short window the model opens in place of the cards. Press **Back to
 repositories** to return to them.
 
 ## Getting there
@@ -103,11 +126,24 @@ the row/column baseline, **s** cycles sorting, and **e** exports the results.
 These keys appear in the footer only where they work. They keep their normal
 text or search meaning in an editor or an open selector.
 
-Use **F6** to move between Catalog, detail and Inspector; collapsed panes are
-skipped. **Tab** moves between individual controls. **F1** lists the supported
+Use **F6** to move between Catalog, detail and Inspector. On wide layouts
+collapsed panes are skipped. **Tab** moves between controls. **F1** lists the supported
 grid keys even when the narrow footer cannot fit them, and tells you to focus
 the results grid when you are in another pane. A run with no loadable results
 shows its explanation without advertising grid commands.
+
+### What will the evaluation run?
+
+**Review sample** lets you check the destination before creating data and
+running a sample. **Add prompt variant** uses the configured llama.cpp
+model. Two names can refer to the same model. Compare the effective model
+IDs and steering, and check for route changes before rerunning. Model IDs
+alone cannot prove which weights a server has loaded. **Stop run** stops new
+work cooperatively. Wait for the partial run to settle and check coverage
+before comparing it to a complete run. A run counts as cancelled only if
+Stop skipped something. The text under **Run** names a word bench's models,
+size and destination. Character and skill runs have no such review; they
+start as soon as you press **Run**.
 
 ## Skill eval
 
@@ -121,8 +157,9 @@ mode strip, then:
 2. Pick the **subject**: either a skill from the store picker (each entry
    shows its trust tier) or, for a skill that lives outside the store, type
    its directory path in the input below the picker — whichever you set
-   last wins. Then pick a **depth** (quick / standard / deep) and the
-   **generator** and **judge** models. The panel shows the estimated LLM
+   last wins. Then pick a **depth**. Quick runs static checks without a
+   model. Standard and deep require **generator** and **judge** models.
+   The panel shows the estimated LLM
    call count for the chosen depth before anything is spent (quick 0,
    standard 16 with a worst case of 32, deep 67 with a worst case of 84 —
    the maximum counts each judge cell's one retry).
@@ -131,8 +168,8 @@ mode strip, then:
    subject, depth, and both models — is saved as you make it, so
    navigating away and back loses nothing; **Escape** on the panel closes
    it. If no eval models exist yet, the panel says so and names the two
-   ways to create one ("+ New target" in a bench editor, or "Create
-   sample bench" once).
+   ways to create one (add a prompt variant in a bench editor or review
+   and run a sample).
 
 When the run finishes it appears as a group in the library rail; selecting
 it opens the skill-eval report: the composite score with letter grade and
@@ -147,6 +184,35 @@ composite and per-dimension deltas between the two reports. A preflight check bl
 the run early if the chosen models aren't configured. Skill bodies longer
 than 8,000 characters are truncated in the prompts and the report says so.
 
+## Speech inputs and outputs
+
+For a recording, use **Transcribe file** to open Library ingest. Check
+where the audio will be processed before starting. Ingestion stores the
+result in Library. **Dictate live** is for microphone input. Changing
+provider, language or privacy stops recording. Verify the selection and
+start again. Local-only applies to dictation, not other providers. If the
+chosen engine is not ready, **Start** says "Capture blocked", gives the
+reason and leaves the microphone off. When Remote Whisper is chosen, the
+status names the host that receives the audio. Some engines, such as Parakeet
+MLX and Lightning Whisper, cannot be told a language. For anything but English
+the status then adds "not enforced by this engine"; choose Faster Whisper to
+enforce it. While you dictate, **Ctrl+P** pauses and resumes. Speech during a
+pause is ignored, even if you stop without resuming. The microphone stays open
+while paused, and words spoken just before the pause are still transcribed.
+Otherwise **Ctrl+P** opens the command palette.
+
+If part of a dictation fails, recording continues and the status says that some
+speech was not transcribed. After Stop, it also says when the last words failed
+or took too long. Repeat those words; Start replaces the transcript, so copy it
+first.
+
+Playground scripts are temporary. Keep your own copy before closing the
+app. Inserting a sample is undoable. Check the selected provider before
+generating speech, especially when using private text. **Stop playback**
+controls the player. Use **Save as…** to keep a generated take. Chatbook
+asks before a new generation, a guided sample or a voice preview replaces a
+take you have not saved.
+
 ## Speech: the OmniVoice (ONNX) provider
 
 The speech sub-area offers **OmniVoice (Local)** as a TTS provider: a
@@ -154,7 +220,7 @@ CPU-only ONNX int8hq engine for multilingual speech with zero-shot voice
 cloning, independent of the audio.cpp runtime.
 
 - **Install**: `pip install ".[omnivoice_tts]"` (onnxruntime + tokenizers),
-  then fetch the model in the model browser — the consent step states both
+  then fetch the model in Models ▸ **Speech models** — the consent step states both
   licenses. The LM weights are **Apache-2.0** (the model card forbids
   unauthorized voice cloning, impersonation and fraud). The audio tokenizer,
   which every synthesis needs, is under the **Boson Higgs Audio 2 Community
@@ -493,7 +559,7 @@ internet connection.
 - the **🎛️ Voice Mixer** row in the sidebar, under *Additional features*
   below Voice Cloning;
 - **Studio TTS Preferences** ▸ *Voice tools* ▸ **Voice Mixer**;
-- **Mix a voice** in the TTS Playground, under the text box. It appears only
+- **Mix a voice** in **Generate speech**, under the text box. It appears only
   while Kokoro is the provider.
 
 **Building a mix.**
@@ -544,11 +610,11 @@ made of those work in both.
 
 **Mixes as voices.** Every Kokoro voice list shows the stock voices, then the
 starters (`Grace · starter`) and then your saved mixes (`Narrator · mix`).
-That covers the TTS Playground, the AudioBook/Podcast narrator and
+That covers **Generate speech**, the AudioBook/Podcast narrator and
 per-character voices, and Settings ▸ Speech & TTS ▸ default voice. A mix you
 save appears in those lists straight away. **Use**, next to *Starter mixes*
-or *My mixes*, switches the TTS Playground to Kokoro with that mix selected
-and opens the playground.
+or *My mixes*, switches **Generate speech** to Kokoro with that mix selected
+and opens it.
 
 Each mix has a voice ID: `mix:starter-grace` for a starter, and `mix:`
 followed by 12 hexadecimal characters (such as `mix:9504000a4e57`) for a saved
@@ -589,7 +655,7 @@ asks first:
 > lists. Some screens may switch to another voice the next time they open.
 
 A deleted mix keeps speaking wherever it is already stored as a voice, such
-as the Settings default voice. The TTS Playground and the AudioBook voice
+as the Settings default voice. **Generate speech** and the AudioBook voice
 list pick another voice the next time they build their lists. Unsaved changes
 are dropped when you leave the mixer; **Edit** or **Duplicate** with unsaved
 changes asks before discarding them.
@@ -605,7 +671,7 @@ were converted to mixes automatically, with the same voices and weights, the
 blend's name and speed 1.00. Blends whose voices aren't valid are skipped and
 logged. The file is rewritten in the new format the first time you save in
 the mixer, and the old entries are kept in it unchanged. A voice stored as
-`blend:<name>` still speaks with the converted mix, and the TTS Playground
+`blend:<name>` still speaks with the converted mix, and **Generate speech**
 and the AudioBook voice list show it as that mix. One exception: a
 Settings ▸ Speech & TTS default voice stored as `blend:<name>` shows there as
 "blend:<name> (custom)", and still speaks with the converted mix.

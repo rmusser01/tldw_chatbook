@@ -18,6 +18,9 @@ from textual.widgets import Button
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 
+# Mount against the isolated config selected at collection, as the app does.
+pytestmark = pytest.mark.bootstrap_profile
+
 #: Ids composed unconditionally. Frozen as the yardstick: the behaviour
 #: queries these by id, so a dropped one is a dead handler.
 #:
@@ -104,6 +107,6 @@ async def test_the_primary_action_is_above_the_fold():
         screen = await _open(app, pilot)
         body = screen.query_one("#lab-body")
         toggle = screen.query_one("#dictation-toggle-btn")
-        assert body.region.contains_region(toggle.region), (
-            f"start/stop below the fold: y={toggle.region.y}"
-        )
+        assert body.region.contains_region(
+            toggle.region
+        ), f"start/stop below the fold: y={toggle.region.y}"

@@ -40,6 +40,9 @@ from tldw_chatbook.Evals.character_probe.storage import (
 
 from .test_evals_screen import EvalsHarness, _FakeAppInstance
 
+# EvalsScreen reads the config when it is built, so it needs the admitted profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 _REALISTIC_SIZE = (160, 45)
 
 
@@ -143,6 +146,23 @@ async def _wait_until(
     raise AssertionError("condition never became true")
 
 
+async def _select_runnable(pilot, bench_id: str) -> None:
+    """Select a character bench and wait for its own, enabled Run button.
+
+    Selecting rebuilds the screen. One ``pilot.pause()`` can still see the
+    previous selection's disabled, unplaced button on a busy machine.
+    """
+    screen = pilot.app.screen
+    screen.select(kind="character_bench", id=bench_id)
+    await _wait_until(
+        pilot,
+        lambda: any(
+            button.region.area and not button.disabled
+            for button in screen.query("#evals-primary-action")
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_estimate_counts_cards_probes_targets_samples_and_turns(
     evals_app, runnable_character_bench
@@ -159,8 +179,7 @@ async def test_the_estimate_counts_cards_probes_targets_samples_and_turns(
     (that kind only ever resolves a WORD bench, via ``bench_by_id``).
     """
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
-        pilot.app.screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
         estimate = pilot.app.screen.query_one(
             "#evals-inspector-estimate-calls"
         ).render()
@@ -188,8 +207,7 @@ async def test_running_a_character_bench_persists_conversations(
     """
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         pilot.app.screen._character_probe_chat_factory = lambda cfg: succeeding_chat
-        pilot.app.screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
         await pilot.click("#evals-primary-action")
         await _wait_until(
             pilot, lambda: pilot.app.screen._selection.kind == "run_group"
@@ -213,8 +231,7 @@ async def test_a_failing_provider_leaves_the_rest_of_the_grid_intact(
 ):
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         pilot.app.screen._character_probe_chat_factory = lambda cfg: failing_once_chat
-        pilot.app.screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
         await pilot.click("#evals-primary-action")
         await _wait_until(
             pilot, lambda: pilot.app.screen._selection.kind == "run_group"
@@ -233,8 +250,7 @@ async def test_the_run_snapshot_records_card_text_and_sampler(
 ):
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         pilot.app.screen._character_probe_chat_factory = lambda cfg: succeeding_chat
-        pilot.app.screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
         await pilot.click("#evals-primary-action")
         await _wait_until(
             pilot, lambda: pilot.app.screen._selection.kind == "run_group"
@@ -281,8 +297,7 @@ async def test_a_bench_with_no_resolvable_target_row_fails_loudly_instead_of_sil
 
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         pilot.app.screen._character_probe_chat_factory = lambda cfg: succeeding_chat
-        pilot.app.screen.select(kind="character_bench", id=bench_id)
-        await pilot.pause()
+        await _select_runnable(pilot, bench_id)
         # `_primary_action_state` reads the bench's own persisted
         # `target_ids` (still non-empty -- only the `eval_models` ROW was
         # deleted), so the button is enabled; this is the real,
@@ -335,7 +350,10 @@ async def test_the_worker_names_the_missing_character_database_if_reached_by_any
         assert screen._chacha_db is None
         screen._character_probe_chat_factory = lambda cfg: succeeding_chat
         screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: any(b.region.area for b in screen.query("#evals-primary-action")),
+        )
 
         # The button itself is disabled by Finding 1's other half -- reach
         # the worker directly, as any OTHER dispatch path would, rather
@@ -398,8 +416,7 @@ async def test_running_a_character_bench_does_not_yank_a_dirty_editor(
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         screen = pilot.app.screen
         screen._character_probe_chat_factory = lambda cfg: _pausable
-        screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
 
         await pilot.click("#evals-primary-action")
         await _wait_until(pilot, lambda: screen._character_bench_run_running)
@@ -462,8 +479,7 @@ async def test_an_in_flight_character_bench_run_reads_as_running_not_completed(
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         screen = pilot.app.screen
         screen._character_probe_chat_factory = lambda cfg: _pausable
-        screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
 
         await pilot.click("#evals-primary-action")
         await _wait_until(pilot, lambda: screen._character_bench_run_running)
@@ -513,8 +529,7 @@ async def test_a_hard_cancelled_character_bench_run_does_not_read_as_completed(
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         screen = pilot.app.screen
         screen._character_probe_chat_factory = lambda cfg: _pausable
-        screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
 
         await pilot.click("#evals-primary-action")
         await _wait_until(pilot, lambda: screen._character_bench_run_running)
@@ -561,8 +576,7 @@ async def test_a_character_bench_run_that_errors_ordinarily_does_not_read_as_com
     async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         screen = pilot.app.screen
         screen._character_probe_chat_factory = _broken_factory
-        screen.select(kind="character_bench", id=runnable_character_bench)
-        await pilot.pause()
+        await _select_runnable(pilot, runnable_character_bench)
 
         await pilot.click("#evals-primary-action")
 
@@ -590,3 +604,32 @@ async def test_a_character_bench_run_that_errors_ordinarily_does_not_read_as_com
         # docstring), so this is the real, deterministic value, not a
         # guess.
         assert run_groups[0]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stop_at, status, message",
+    [
+        (1, "cancelled", "Bench run cancelled."),
+        (6, "completed", "Bench run finished."),
+    ],
+)
+async def test_a_stopped_character_run_is_cancelled_only_if_it_skipped_work(
+    evals_app, runnable_character_bench, stop_at, status, message
+):
+    calls = []
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
+        screen = pilot.app.screen
+
+        def chat(**request) -> str:
+            calls.append(request)
+            if len(calls) == stop_at:
+                screen._character_bench_run_cancel_token.cancel()
+            return "In character."
+
+        screen._character_probe_chat_factory = lambda cfg: chat
+        await _select_runnable(pilot, runnable_character_bench)
+        screen.query_one("#evals-primary-action", Button).press()
+        await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
+        assert screen._view_model.run_groups()[0]["status"] == status
+        assert screen.app_instance.notifications[-1][0] == message

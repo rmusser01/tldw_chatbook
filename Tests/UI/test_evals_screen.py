@@ -40,6 +40,10 @@ from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 # Per-test profile redirects refused startup with raw_source_selection_changed.
 pytestmark = pytest.mark.bootstrap_profile
 
+# Wide enough for the rail, task and inspector side by side. Below
+# 105x30 Lab shows one pane at a time.
+_ALL_PANES = (160, 45)
+
 
 #: The real bundled stylesheet (mirrors HomeHarness in test_home_screen.py
 #: and CanvasAppWithBundledCSS in test_mcp_servers_mode.py). This is not what
@@ -322,7 +326,7 @@ async def test_workbench_panes_and_their_descendants_have_a_real_rendered_region
     amended test fails on the descendant assertion (region 0x0) while the
     pane-only assertions above it still pass -- see the Task 3 fix report.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_ALL_PANES) as pilot:
         await pilot.pause()
         screen = evals_app.screen
         for pane_id in (
@@ -776,7 +780,7 @@ async def test_selecting_a_bench_row_in_the_rail_updates_the_detail_pane(
     unexercised. That path is this screen's primary interaction, and the
     one Tasks 4/5 mount their editors on; drive it end to end here instead
     of stubbing it out."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_ALL_PANES) as pilot:
         await pilot.pause()
         await pilot.click("#evals-rail-row-benches-0")
         await pilot.pause()
@@ -789,7 +793,7 @@ async def test_collapsing_a_rail_section_hides_its_rows(evals_app, seeded_bench)
     """The collapse/expand toggle is the other rail interaction no test
     exercised; verify a press actually hides the section body rather than
     just flipping an internal flag nothing reads."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_ALL_PANES) as pilot:
         await pilot.pause()
         assert evals_app.screen.query_one("#evals-rail-row-benches-0")
         await pilot.click("#evals-rail-toggle-benches")
@@ -1097,10 +1101,11 @@ def runnable_bench(evals_db: EvalsDB) -> str:
 async def test_pressing_the_primary_action_runs_the_bench_and_selects_its_run_group(
     evals_app, runnable_bench
 ):
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         calls: list = []
         screen._sample_bench_client_factory = lambda t: _FakeCaptureClient(calls)
@@ -1114,7 +1119,16 @@ async def test_pressing_the_primary_action_runs_the_bench_and_selects_its_run_gr
         # `#evals-primary-action` out of the visible/painted area --
         # see `test_primary_action_paints_inside_the_inspector_viewport_
         # without_scrolling` for the dedicated regression test.
-        await pilot.click("#evals-primary-action")
+        button = screen.query_one("#evals-primary-action")
+        assert await pilot.click(button), (
+            button.region,
+            screen.query_one("#lab-inspector").region,
+        )
+        await pilot.pause()
+        assert (
+            not evals_app.app_instance.notifications
+            or evals_app.app_instance.notifications[-1][1] != "error"
+        ), evals_app.app_instance.notifications
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
         await pilot.pause()
 
@@ -1164,10 +1178,11 @@ async def test_bench_run_failure_toast_with_markup_hazard_text_does_not_crash_th
     exception) if a future edit ever drops ``markup=False`` from that call
     again.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         screen._sample_bench_client_factory = lambda t: _RaisingCaptureClient()
 
@@ -1197,10 +1212,11 @@ async def test_a_second_press_while_a_bench_run_is_in_flight_is_a_no_op(
     posts the Pressed event directly (simulating whatever might get past a
     disabled-but-not-yet-rerendered button) and proves it is a genuine
     no-op -- exactly one run group, never two."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1254,10 +1270,11 @@ async def test_action_buttons_stay_disabled_across_a_mid_run_recompose(
     other_dataset_id = evals_db.create_dataset(
         name="other-dataset", format="custom", source_path="inline:other-dataset"
     )
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1310,10 +1327,11 @@ async def test_rail_run_row_shows_the_running_glyph_while_the_run_is_in_flight(
     view-model's roll-up (TASK-1480) actually reaches the mounted rail
     row, not just ``run_groups()``'s own return value.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1450,8 +1468,8 @@ async def test_detail_empty_text_points_at_the_sample_bench_when_the_library_is_
         await pilot.pause()
         empty = evals_app.screen.query_one("#evals-detail-empty")
         text = str(empty.renderable)
-        assert "Nothing here yet" in text
-        assert "sample bench" in text
+        assert "Configure llama.cpp" in text
+        assert evals_app.screen.query_one("#evals-quick-skill")
 
 
 @pytest.mark.asyncio
@@ -1559,7 +1577,7 @@ async def test_inspector_pane_widens_at_a_wide_terminal_instead_of_staying_fixed
     ``test_every_pane_descendant_stays_within_its_pane`` above.
     """
     widths: dict[int, int] = {}
-    for columns in (80, 200):
+    for columns in (110, 200):
         app = EvalsHarness(_FakeAppInstance(EvalsDB(db_path=":memory:", client_id="t")))
         # Reseed a bench per app instance -- a Textual App is not re-runnable.
         base_model_id = app.app_instance.evaluation_orchestrator.db.create_model(
@@ -1585,10 +1603,10 @@ async def test_inspector_pane_widens_at_a_wide_terminal_instead_of_staying_fixed
             await pilot.pause()
             widths[columns] = app.screen.query_one("#lab-inspector").region.width
 
-    assert 30 <= widths[80] <= 50
+    assert 30 <= widths[110] <= 50
     assert 30 <= widths[200] <= 50
     assert (
-        widths[80] < widths[200]
+        widths[110] < widths[200]
     ), f"inspector did not scale with the terminal: {widths}"
 
 
@@ -1622,6 +1640,7 @@ async def test_primary_action_paints_inside_the_inspector_viewport_without_scrol
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
 
         lab_inspector = screen.query_one("#lab-inspector")
@@ -1671,6 +1690,7 @@ async def test_blocked_primary_action_badge_and_callout_paint_inside_the_inspect
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1724,10 +1744,11 @@ async def test_pressing_the_primary_action_while_a_sample_bench_run_is_in_flight
     than relying on the disabled attribute alone to prove the handler
     itself now cross-checks.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1736,6 +1757,11 @@ async def test_pressing_the_primary_action_while_a_sample_bench_run_is_in_flight
         )
 
         await pilot.click("#evals-create-sample-bench")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         await pilot.pause()
         # WordBenchRunner.run() creates its run group (status "running")
@@ -1773,10 +1799,11 @@ async def test_sample_bench_request_while_a_bench_run_is_in_flight_is_a_no_op(
     ``test_a_second_click_while_running_does_not_start_a_second_run``'s own
     technique in ``test_evals_empty_states.py``) must not start an
     overlapping sample-bench worker."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1830,10 +1857,11 @@ async def test_bench_run_completion_does_not_yank_a_selection_moved_away_mid_fli
     other_dataset_id = evals_db.create_dataset(
         name="other-dataset", format="custom", source_path="inline:other-dataset"
     )
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1867,10 +1895,11 @@ async def test_bench_run_completion_selects_the_run_group_when_selection_is_unch
     """The paired happy-path case: press Run and do not navigate away
     while it is in flight -- release still moves the selection to the new
     run group, exactly like before Task 2's guard existed."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1904,10 +1933,11 @@ async def test_bench_run_completion_treats_drilling_into_its_own_run_group_as_un
     finishes; this is deliberately a DIFFERENT branch than the "selection
     == launch_selection" one above, since the selection here is
     `kind="run_group"`, never `kind="bench"`."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -1948,7 +1978,7 @@ async def test_sample_bench_completion_does_not_yank_a_selection_moved_away_mid_
     other_dataset_id = evals_db.create_dataset(
         name="other-dataset", format="custom", source_path="inline:other-dataset"
     )
-    async with sample_bench_app.run_test() as pilot:
+    async with sample_bench_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = sample_bench_app.screen
         release = asyncio.Event()
@@ -1958,6 +1988,11 @@ async def test_sample_bench_completion_does_not_yank_a_selection_moved_away_mid_
         )
 
         await pilot.click("#evals-create-sample-bench")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         await pilot.pause()
 
@@ -1983,7 +2018,7 @@ async def test_sample_bench_completion_selects_the_run_group_when_selection_is_u
     """The paired happy-path case for the sample-bench worker: press
     Create sample bench and do not navigate away while it is in flight --
     release still moves the selection to the new run group."""
-    async with sample_bench_app.run_test() as pilot:
+    async with sample_bench_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = sample_bench_app.screen
         release = asyncio.Event()
@@ -1993,6 +2028,11 @@ async def test_sample_bench_completion_selects_the_run_group_when_selection_is_u
         )
 
         await pilot.click("#evals-create-sample-bench")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         await pilot.pause()
 
@@ -2031,10 +2071,11 @@ async def test_bench_run_completion_does_not_yank_a_dirty_bench_editor(
     proof this is a skipped recompose, not merely a value that happens to
     match after a rebuild.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -2078,10 +2119,11 @@ async def test_bench_run_completion_does_not_yank_a_bench_editor_with_unsaved_mi
     ``BenchEditor.is_dirty()`` had to learn about that mini-form for this
     to hold -- before that fix, this exact scenario recomposed right over
     the typed-but-never-created target name."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -2128,10 +2170,11 @@ async def test_sample_bench_completion_does_not_yank_a_dirty_bench_editor(
     presses Create sample bench -- the sample run's completion must not
     yank this dirty, unrelated bench editor either.
     """
-    async with sample_bench_app.run_test() as pilot:
+    async with sample_bench_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = sample_bench_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -2143,6 +2186,11 @@ async def test_sample_bench_completion_does_not_yank_a_dirty_bench_editor(
         name_input.value = "typed-while-sample-running"
 
         await pilot.click("#evals-create-sample-bench")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         await pilot.pause()
 
@@ -2178,10 +2226,11 @@ async def test_sample_bench_completion_selects_the_run_group_when_parked_on_a_cl
     (does not duplicate) ``test_sample_bench_completion_selects_the_run_
     group_when_selection_is_unchanged`` above, which starts from no
     selection at all rather than a clean, unrelated bench's editor."""
-    async with sample_bench_app.run_test() as pilot:
+    async with sample_bench_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = sample_bench_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -2190,6 +2239,11 @@ async def test_sample_bench_completion_selects_the_run_group_when_parked_on_a_cl
         )
 
         await pilot.click("#evals-create-sample-bench")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         await pilot.pause()
 
@@ -2269,7 +2323,7 @@ async def test_duplicate_and_delete_buttons_render_only_for_a_resolved_bench(
 
 @pytest.mark.asyncio
 async def test_pressing_duplicate_creates_and_selects_a_copy(evals_app, seeded_bench):
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_ALL_PANES) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=seeded_bench)
@@ -2329,7 +2383,7 @@ async def test_duplicate_of_a_corrupt_legacy_bench_toasts_instead_of_crashing(
         dataset_id=dataset_id,
     )
 
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_ALL_PANES) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=task_id)
@@ -2471,7 +2525,7 @@ async def test_delete_confirm_dialog_renders_the_bench_name_literally(
         dataset_id=dataset_id,
     )
 
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_ALL_PANES) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=task_id)
@@ -2517,13 +2571,16 @@ async def test_pressing_delete_then_confirming_in_the_real_dialog_deletes_the_be
     pinned against ``_apply_bench_deletion`` directly elsewhere in this
     file (bypassing the modal, per this task's own convention) -- this
     proves the pieces are actually wired together end to end."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_ALL_PANES) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=seeded_bench)
         await pilot.pause()
 
         await pilot.click("#evals-delete-bench")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
         await pilot.pause()
         assert isinstance(evals_app.screen, ConfirmationDialog)
 
@@ -2547,10 +2604,11 @@ async def test_delete_is_disabled_with_a_reason_while_this_benchs_run_is_in_flig
     primary action -- picks up the SAME in-flight state. Duplicate must
     stay enabled throughout: nothing about duplicating this bench's
     CONFIG conflicts with a run reading its already-loaded snapshot."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         release = asyncio.Event()
         calls: list = []
@@ -2607,8 +2665,9 @@ async def test_delete_stays_enabled_while_an_unrelated_sample_bench_run_is_in_fl
         screen.select(kind="bench", id=seeded_bench)
         await pilot.pause()
 
+        await screen.workers.wait_for_complete()
         screen._sample_bench_running = True
-        screen.refresh(recompose=True)
+        await screen.recompose()
         await pilot.pause()
 
         delete_button = screen.query_one("#evals-delete-bench", Button)
@@ -2678,11 +2737,8 @@ async def test_inspector_pane_buttons_compose_in_the_spec_order(
     order) so a future edit that reintroduces Duplicate/Delete BEFORE the
     primary action fails here.
 
-    task-1483 inserts ``#evals-cancel-bench-run`` directly after the
-    primary action -- part of the primary-action BLOCK (shown live by id
-    while a run is in flight, hidden otherwise), before the bench-level
-    Duplicate/Delete pair, matching the mock's ``[ Run bench ]`` row
-    carrying its own cancel affordance."""
+    TASK-46173.3 moved ``#evals-cancel-bench-run`` out of this pane into the
+    run strip above the panes, so Stop stays reachable at compact sizes."""
     async with evals_app.run_test() as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
@@ -2693,7 +2749,6 @@ async def test_inspector_pane_buttons_compose_in_the_spec_order(
         button_ids = [button.id for button in inspector_pane.query(Button) if button.id]
         assert button_ids == [
             "evals-primary-action",
-            "evals-cancel-bench-run",
             "evals-duplicate-bench",
             "evals-delete-bench",
         ], button_ids
@@ -3550,6 +3605,9 @@ async def test_a_character_bench_with_no_resolvable_target_can_be_deleted_throug
         assert not delete_button.disabled
 
         await pilot.click("#evals-delete-bench")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
         await pilot.pause()
         assert isinstance(pilot.app.screen, ConfirmationDialog)
 
@@ -3833,6 +3891,10 @@ class _FirstCellThenGatedCaptureClient:
 
 @pytest.fixture
 def three_snippet_bench(evals_db: EvalsDB) -> str:
+    return _create_three_snippet_bench(evals_db)
+
+
+def _create_three_snippet_bench(evals_db: EvalsDB) -> str:
     """A runnable word bench with THREE snippets -- enough cells that a
     cancellation after the first still leaves unattempted ones behind, so
     a partial-run assertion actually discriminates."""
@@ -3874,6 +3936,7 @@ async def test_the_running_rail_row_appears_without_further_interaction(
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=three_snippet_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         gate = asyncio.Event()
         calls: list = []
@@ -3914,6 +3977,7 @@ async def test_cancelling_an_in_flight_run_keeps_captured_cells_and_labels_the_g
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=three_snippet_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         gate = asyncio.Event()
         calls: list = []
@@ -3928,7 +3992,11 @@ async def test_cancelling_an_in_flight_run_keeps_captured_cells_and_labels_the_g
 
         # First cell captured (progress tick fired); later cells gated.
         await _wait_until(pilot, lambda: len(calls) >= 1)
-        await pilot.click("#evals-cancel-bench-run")
+        await _wait_until(
+            pilot, lambda: screen.query_one("#evals-cancel-bench-run").region.height > 0
+        )
+        assert await pilot.click("#evals-cancel-bench-run")
+        await _wait_until(pilot, lambda: screen._bench_run_cancel_token.is_cancelled)
         gate.set()
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
         await pilot.pause()
@@ -3965,6 +4033,7 @@ async def test_a_failed_run_restores_the_full_primary_action_block(
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         gate = asyncio.Event()
         screen._sample_bench_client_factory = lambda t: _GatedThenFailingCaptureClient(
@@ -3977,6 +4046,9 @@ async def test_a_failed_run_restores_the_full_primary_action_block(
         # the real-world shape) that composes the stale-prone badge.
         screen.select(kind="bench", id=runnable_bench)
         await pilot.pause()
+        await _wait_until(
+            pilot, lambda: bool(screen.query("#evals-primary-action-status"))
+        )
         assert screen.query_one("#evals-primary-action-status").display is True
         assert screen.query_one("#evals-primary-action-reason").display is True
 
@@ -4016,11 +4088,19 @@ async def test_a_failed_sample_run_restores_the_primary_actions_true_state(
         # Start the SAMPLE run (the rail's one-click flow) while the
         # bench stays selected.
         screen.post_message(LibraryRail.SampleBenchRequested())
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         # Mid-run recompose: reselecting the bench recomposes the
         # inspector, whose in-flight branch renders the badge.
         screen.select(kind="bench", id=runnable_bench)
         await pilot.pause()
+        await _wait_until(
+            pilot, lambda: bool(screen.query("#evals-primary-action-status"))
+        )
         assert screen.query_one("#evals-primary-action-status").display is True
         run_button = screen.query_one("#evals-primary-action", Button)
         assert run_button.disabled
@@ -4033,3 +4113,154 @@ async def test_a_failed_sample_run_restores_the_primary_actions_true_state(
         assert "loaded-nouns v1" in str(run_button.label)
         assert screen.query_one("#evals-primary-action-status").display is False
         assert screen.query_one("#evals-cancel-bench-run", Button).display is False
+
+
+@pytest.mark.asyncio
+async def test_sample_review_is_read_only_at_minimum_size(sample_bench_app, evals_db):
+    async with sample_bench_app.run_test(size=(80, 24)) as pilot:
+        screen = pilot.app.screen
+        await pilot.pause()
+        screen.show_lab_task()
+        await pilot.pause()
+        button = screen.query_one("#evals-review-sample", Button)
+        assert screen.region.contains_region(button.region)
+        assert button.region.width > 0
+        assert (
+            "sends" in str(screen.query_one("#evals-detail-empty").renderable).lower()
+        )
+        button.focus()
+        screen.action_focus_next_workbench_pane()
+        await pilot.pause()
+        assert screen.query_one("#lab-inspector").display
+        screen.action_focus_next_workbench_pane()
+        await pilot.pause()
+        assert screen.query_one("#lab-rail").display
+        screen.action_focus_next_workbench_pane()
+        await pilot.pause()
+        assert screen.focused is button
+        await pilot.press("enter")
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        await pilot.pause()
+        assert pilot.app.screen.focused.id == "cancel-button"
+        assert "Create & run sample" in str(
+            pilot.app.screen.query_one("#confirm-button").label
+        )
+        await pilot.press("escape")
+        await pilot.pause()
+        assert pilot.app.screen is screen
+        assert not evals_db.list_models()
+        assert not evals_db.list_tasks()
+        assert not evals_db.list_runs()
+
+
+@pytest.mark.asyncio
+async def test_word_run_review_compares_identity_without_leaking_path(
+    evals_db, three_snippet_bench
+):
+    from tldw_chatbook.UI.Evals import sample_bench
+
+    vm = sample_bench.EvalsViewModel(evals_db)
+    cfg = {
+        "api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:8080/private-name"}}
+    }
+    review = sample_bench.execution_review(vm, cfg, three_snippet_bench)
+    assert "private-name" not in review.text
+    assert "127.0.0.1:8080" in review.text
+    await sample_bench.run_existing_bench(
+        vm, cfg, three_snippet_bench, client_factory=lambda t: _FakeCaptureClient([])
+    )
+    cfg["api_settings"]["llama_cpp"]["api_url"] = "http://127.0.0.1:8080/second-path"
+    changed = sample_bench.execution_review(vm, cfg, three_snippet_bench)
+    assert changed.requires_choice and "route changed" in changed.text
+    assert "private-name" not in str(evals_db.list_runs())
+    assert "second-path" not in changed.text
+
+@pytest.mark.asyncio
+async def test_changing_sample_route_invalidates_open_review(
+    sample_bench_app, evals_db
+):
+    async with sample_bench_app.run_test(size=(120, 40)) as pilot:
+        screen = pilot.app.screen
+        calls = []
+        screen._sample_bench_client_factory = lambda target: _FakeCaptureClient(calls)
+        screen.query_one("#evals-review-sample", Button).press()
+        await _wait_until(
+            pilot, lambda: bool(pilot.app.screen.query("#confirm-button"))
+        )
+        settings = sample_bench_app.app_instance.app_config["api_settings"]["llama_cpp"]
+        settings["api_url"] = "http://localhost:7654"
+        pilot.app.screen.query_one("#confirm-button", Button).press()
+        await _wait_until(
+            pilot,
+            lambda: any(
+                "route changed" in m
+                for m, _ in sample_bench_app.app_instance.notifications
+            ),
+        )
+        assert not calls
+        assert not evals_db.list_tasks()
+        assert not evals_db.list_models()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leave", [False, True], ids=["stop", "remove-screen"])
+async def test_word_run_interruption_survives_database_reopen(tmp_path, leave):
+    """Assert persisted coverage after Stop and actual removal of the worker owner."""
+    from tldw_chatbook.Evals.word_bench.storage import load_grid
+
+    path = str(tmp_path / "evals-reopen.db")
+    db = EvalsDB(db_path=path, client_id="test")
+    gate = asyncio.Event()
+    calls = []
+    try:
+        bench_id = _create_three_snippet_bench(db)
+        config = {"api_settings": {"llama_cpp": {"api_url": "http://localhost:8080"}}}
+        app = EvalsHarness(_FakeAppInstance(db, app_config=config))
+        async with app.run_test(size=(160, 45)) as pilot:
+            screen = app.screen
+            screen._sample_bench_client_factory = (
+                lambda t: _FirstCellThenGatedCaptureClient(calls, gate)
+            )
+            screen.select(kind="bench", id=bench_id)
+            await screen.workers.wait_for_complete()
+            await pilot.pause()
+            screen.query_one("#evals-primary-action", Button).press()
+            await _wait_until(pilot, lambda: len(calls) == 1)
+            stop = screen.query_one("#evals-cancel-bench-run", Button)
+            assert "1/3" in str(stop.label)
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            assert stop.display and screen.region.contains_region(stop.region)
+            if leave:
+                await app.pop_screen()
+            else:
+                stop.focus()
+                await pilot.press("enter")
+                await _wait_until(
+                    pilot, lambda: screen._bench_run_cancel_token.is_cancelled
+                )
+                gate.set()
+                await _wait_until(pilot, lambda: not screen._bench_run_running)
+                # The stopped run is already open, so no shortcut to it.
+                assert screen._selection.kind == "run_group"
+                assert not screen.query_one("#evals-partial-results", Button).display
+            await _wait_until(pilot, lambda: db.list_runs()[0]["status"] == "cancelled")
+    finally:
+        gate.set()
+        db.close()
+
+    reopened = EvalsDB(db_path=path, client_id="test")
+    try:
+        (run,) = reopened.list_runs()
+        assert run["status"] == "cancelled"
+        assert (
+            run["config_overrides"]["snapshot"]["route_identity"]
+            == "http://localhost:8080"
+        )
+        assert len(load_grid(reopened, run["run_group_id"])["cells"]) == (
+            1 if leave else 2
+        )
+    finally:
+        reopened.close()

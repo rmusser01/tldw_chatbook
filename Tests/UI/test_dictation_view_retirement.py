@@ -308,7 +308,10 @@ async def test_failed_start_still_retires_owned_processor(
         await pilot.press("ctrl+d")
         await _until(lambda: bool(captures))
         service, recorder = captures[0]
-        assert service.state == DictationState.ERROR
+        # The view drops the failed service at once, so a later Start builds a
+        # new one instead of blaming the engine for a microphone fault.
+        await _until(lambda: view.dictation_service is None)
+        assert service.state == DictationState.IDLE
         assert not view.is_dictating
         # The failed start stops its own processor (TASK-33621.110.1): a
         # leaked one also kept a managed speech model's claim pending.

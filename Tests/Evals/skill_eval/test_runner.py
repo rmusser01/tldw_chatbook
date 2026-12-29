@@ -159,9 +159,15 @@ def test_oversize_body_warns_in_report():
 
     gen, jud = _targets()
     chat = _Chat()
-    report = asyncio.run(SkillEvalRunner(chat).run(
-        replace(_subject(), body="y" * 9001), _config(SkillEvalDepth.QUICK),
-        generator=gen, judge=jud, builtin_tool_names=frozenset({"fs_read"})))
+    report = asyncio.run(
+        SkillEvalRunner(chat).run(
+            replace(_subject(), body="y" * 9001),
+            _config(SkillEvalDepth.STANDARD),
+            generator=gen,
+            judge=jud,
+            builtin_tool_names=frozenset({"fs_read"}),
+        )
+    )
     assert any("body truncated to 8000 chars" in w for w in report.warnings)
 
 
@@ -273,3 +279,23 @@ def test_deep_run_warns_when_sim_prompt_generation_fails():
     assert any(
         "simulation prompt generation failed; no cells run" in w
         for w in report.warnings)
+
+
+def test_only_a_stop_that_skipped_work_interrupts_the_run():
+    gen, jud = _targets()
+    for depth, last in ((SkillEvalDepth.STANDARD, 16), (SkillEvalDepth.DEEP, 67)):
+        for stop_at in (1, last):
+            token, chat = CancelToken(), _Chat()
+
+            def stop(token=token, chat=chat, stop_at=stop_at):
+                if chat.calls == stop_at:
+                    token.cancel()
+
+            chat.on_call = stop
+            runner = SkillEvalRunner(chat, cancel_token=token)
+            report = asyncio.run(runner.run(
+                _subject(), _config(depth), generator=gen, judge=jud))
+            assert token.is_cancelled
+            assert runner.interrupted is (stop_at == 1)
+            assert ("run cancelled; partial results" in report.warnings) is (
+                stop_at == 1)

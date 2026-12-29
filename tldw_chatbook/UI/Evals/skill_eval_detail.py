@@ -12,6 +12,7 @@ bench names and exception text.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any, Optional
 
 from textual.app import ComposeResult
@@ -74,9 +75,13 @@ class SkillEvalDetail(Widget):
         run rows' task_id), resolved at press time from the same db the
         report was read from."""
 
-        def __init__(self, bench_id: str) -> None:
+        def __init__(
+            self, bench_id: str, reviewed: Mapping[str, Any] | None = None
+        ) -> None:
             super().__init__()
             self.bench_id = bench_id
+            #: The bench configuration this report ran with; empty if unknown.
+            self.reviewed = dict(reviewed or {})
 
     #: TASK-32890/32891 caps: artifact lines rendered per page (Qodo
     #: review: the cap must be expandable, never a hard truncation), the
@@ -97,6 +102,15 @@ class SkillEvalDetail(Widget):
         self._artifact_lines = self._ARTIFACT_LINES_INITIAL
         self._artifact_counts: list[tuple[str, int]] = []
         self._artifact_preview: list[str] = []
+
+    def _reviewed_config(self) -> dict[str, Any]:
+        """Return the bench configuration stored with this run, or ``{}``."""
+        db = getattr(self._view_model, "db", None)
+        try:
+            row = db.list_runs(run_group_id=self._run_group_id, limit=1)[0]
+            return dict(row["config_overrides"]["skill_eval"]["config"])
+        except Exception:
+            return {}
 
     def _bench_id_for_group(self) -> str:
         """The owning bench id: the first run row's task_id, or ''."""
@@ -203,7 +217,9 @@ class SkillEvalDetail(Widget):
         if event.button.id == "skill-eval-run-again":
             bench_id = self._bench_id_for_group()
             if bench_id:
-                self.post_message(self.RunAgainRequested(bench_id))
+                self.post_message(
+                    self.RunAgainRequested(bench_id, self._reviewed_config())
+                )
         elif event.button.id == "skill-eval-detail-stop":
             self.post_message(self.StopRequested())
         elif event.button.id == "skill-eval-compare":

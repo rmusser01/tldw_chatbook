@@ -855,7 +855,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._generate_audiobook | write | 4 | unsupported | miscellaneous |
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._handle_export_location | copy2 | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._handle_file_selection._read_audiobook_text | open | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._preview_chapter_audio | write | 2 | unsupported | miscellaneous |
+| tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._preview_chapter_audio | write | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._preview_chapter_audio.send | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget.audiobook_generation_complete | write | 3 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Console_Modules/realtime.py | ConsoleRealtimeController._connect_console_realtime | connect | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/chat_screen.py | ChatScreen._write_sidebar_state_snapshot | dump | 1 | unsupported | phase7 async source lifetime; runtime composition pending |
@@ -876,7 +877,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/UI/Speech/voice_mixer_pane.py | VoiceMixerPane._play.write | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Backup_Recovery/settings_backup_helpers.py | write_backup_manifest | create_private_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Backup_Recovery/settings_backup_helpers.py | write_backup_manifest | dump | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Voice_Cloning_Window.py | VoiceCloningWindow._test_generate_voice | write | 2 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Voice_Cloning_Window.py | VoiceCloningWindow._test_generate_voice | write | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Voice_Cloning_Window.py | VoiceCloningWindow._test_generate_voice.send | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Wizards/ChatbookCreationWizard.py | ProgressStep._export_chatbook | secure_private_directory | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Wizards/first_run_voice_omnivoice.py | OmniVoiceStepBase._play_sample.write_sample | write | 1 | process_artifact | process; writes only the exact temporary first-run sample handle returned by `NamedTemporaryFile` |
 | tldw_chatbook/UI/stts_profile_library.py | STTSProfileLibrary._write_profile_export | write_text | 1 | unsupported | miscellaneous |

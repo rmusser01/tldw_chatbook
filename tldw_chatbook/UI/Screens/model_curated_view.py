@@ -480,9 +480,7 @@ class CuratedView(Widget):
         elif self._load_error:
             yield Static(self._load_error, markup=False)
         elif not self._loaded:
-            yield Static(
-                "Open Curated to load the offline model catalog.", markup=False
-            )
+            yield Static("Open Speech models to load the offline list.", markup=False)
 
         with VerticalScroll(classes="curated-list", can_focus=False):
             for row in self._rows:
