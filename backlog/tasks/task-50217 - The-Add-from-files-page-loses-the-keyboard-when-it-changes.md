@@ -78,7 +78,7 @@ A fourth pass, on 2026-12-28, found two more important ones, both on the full sc
 - Two syncs during one rebuild of the folder list left focus on "‹ Notes" after a check that found nothing, so the next Enter left the list. On dev focus stayed on **Check changes**.
 - An Enter typed while the page rebuilt then pressed whatever had focus. In the setup review that had just opened that was "‹ Notes", and the setup was gone.
 
-Both are fixed, each with a test that failed first. In the real app, with every rebuild held open for two seconds, the code before lost the setup to a second Enter and left **Check changes** 3 of 3 times. Now the review stays open and focus stays on **Check changes**, and an Enter there checks again.
+Both are fixed, each with a test that failed first. In the real app, with every rebuild held open for two seconds, the code before lost the setup to a second Enter and left **Check changes** 3 of 3 times. Now the review stays open and focus stays on **Check changes**, and an Enter there checks again. A fifth pass, over these two fixes, found only a wrong word in the notes.
 
 **Behaviour that changed besides**
 - After **Next** or **Previous** the pager keeps focus and is scrolled into view, as in the Notes Trash list. A review page longer than the window therefore shows its end first; it showed its top when focus was lost.
@@ -87,7 +87,7 @@ Both are fixed, each with a test that failed first. In the real app, with every 
 **Rebased on 2026-12-28** onto dev `097186b3c3`, which has TASK-49587. There 10 of the 15 page tests still fail without this change, and all pass with it. A key pressed while the Work pane rebuilds now waits and then works the new task.
 
 **Known limits**
-- Letters typed before the setup form is there are lost, as on dev.
+- Letters typed before the setup form is there are lost. On dev they worked the Library's shortcuts: `i` opened Import.
 - At 60 columns the bottom row of a review is wider than the window, as on dev. "‹ Notes" is cut off or outside it when it has focus. At 80 columns it is in view.
 - As on dev: if the user opens the Notes list while an Apply or an activation runs, the list closes again when its notes are refreshed, and nothing has focus then. `_reconcile_library_entry_state` clears focus, the layout rule for this page closes the list, and the restore finds no filter to focus.
 <!-- SECTION:NOTES:END -->
