@@ -441,10 +441,19 @@ async def test_folders_read_before_the_list_is_mounted_are_painted(
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(profile.scope_service, "list_deleted_notes", unavailable)
+    list_built = asyncio.Event()
+    for name in ("page_note_folder_children", "page_note_placements"):
+        real_page = getattr(profile.scope_service, name)
+
+        async def after_the_list_is_built(_real_page=real_page, **kwargs):
+            await list_built.wait()
+            return await _real_page(**kwargs)
+
+        monkeypatch.setattr(profile.scope_service, name, after_the_list_is_built)
     async with host.run_test(size=SIZE) as pilot:
         screen = await _shell(host, pilot)
         mount_all = screen.mount_all
-        held: list[tuple[bool, bool]] = []
+        landed_before_the_mount: list[bool] = []
 
         def read() -> bool:
             branches = screen._notes_state.tree_branches
@@ -454,13 +463,16 @@ async def test_folders_read_before_the_list_is_mounted_are_painted(
             )
 
         async def mount_once_read(widgets, **kwargs):
-            if screen._library_selected_row_id == "browse-notes" and not held:
-                built_before_the_read = not read()
+            if (
+                screen._library_selected_row_id == "browse-notes"
+                and not list_built.is_set()
+            ):
+                list_built.set()
                 for _ in range(1000):
                     if read():
                         break
                     await asyncio.sleep(0.01)
-                held.append((built_before_the_read, read()))
+                landed_before_the_mount.append(read())
             await mount_all(widgets, **kwargs)
 
         monkeypatch.setattr(screen, "mount_all", mount_once_read)
@@ -472,7 +484,7 @@ async def test_folders_read_before_the_list_is_mounted_are_painted(
             "the folder rows to replace Loading folders…",
             timeout=10.0,
         )
-        assert held == [(True, True)], "the read did not land before the mount"
+        assert landed_before_the_mount == [True]
         assert "Loading" not in _painted_list(host, screen)
 
 
@@ -484,9 +496,9 @@ async def test_a_mounted_list_is_repainted_only_if_the_tree_moved(moved) -> None
         id="library-notes-canvas",
         tree_projection="built",
         screen=SimpleNamespace(
-            _library_notes_list_canvas_kwargs=lambda: {
-                "tree_projection": "newer" if moved else "built"
-            },
+            _build_library_notes_tree_projection=lambda: (
+                "newer" if moved else "built"
+            ),
             _sync_library_notes_tree_canvas_if_present=lambda: repaints.append(True),
         ),
     )
