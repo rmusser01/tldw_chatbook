@@ -1359,7 +1359,11 @@ class _DeferredConsoleTerminalController:
                 screen, modal
             ),
             marshal_to_ui=lambda callback: _marshal_terminal_to_ui(screen, callback),
-            schedule_frame=lambda callback: screen.call_after_refresh(callback),
+            # TASK-54643: not `call_after_refresh`, which queues on the screen on
+            # top. A frame lost with that screen stopped every later redraw.
+            schedule_frame=lambda callback: screen.call_later(
+                screen._invoke_later, callback, screen
+            ),
             shell_choices=discover_shell_choices,
         )
         screen._terminal = controller
