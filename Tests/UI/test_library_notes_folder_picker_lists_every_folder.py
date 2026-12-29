@@ -219,26 +219,36 @@ async def _leave_text_fields(screen, pilot) -> None:
     raise AssertionError(f"no non-text control took focus ({screen.focused!r})")
 
 
-def _unsettled(host, library) -> list[str]:
-    """What can still move or replace a Notes list button under a click.
+def _unsettled(host, library, *, held: str = "") -> list[str]:
+    """What can still move or replace a Notes button under a click.
 
     Pilot reads the button's cells, then pauses before MouseDown. A relayout
     in that gap sends the click to whatever moved there; a repaint drops a
     Click aimed at the button it replaces.
+
+    ``held`` names a worker group the test itself is holding open.
     """
     pending = [
         f"worker {worker.group}"
         for worker in library.workers
-        if worker.node is library and not worker.is_finished
+        if worker.node is library and not worker.is_finished and worker.group != held
     ]
     # An open batch holds the layout pass, so every region read is the old one.
     if host._batch_count:
         pending.append("an open batch")
     if library._recompose_required:
         pending.append("a screen repaint")
-    for canvas in library.query("#library-notes-canvas").results(LibraryNotesCanvas):
+    if library._layout_required:
+        pending.append("a layout")
+    # The list and the work pane; the two import pages repaint on their own.
+    for canvas in library.query(LibraryNotesCanvas):
         if canvas._recompose_required or not canvas._children_ready:
-            pending.append("a Notes list repaint")
+            pending.append(f"a repaint of {canvas.id}")
+    for page in library.query(
+        "LibraryNoteImportCanvas, LibraryNotesAddFromFilesCanvas"
+    ):
+        if page._recompose_required:
+            pending.append(f"a repaint of {page.id}")
     return pending
 
 
