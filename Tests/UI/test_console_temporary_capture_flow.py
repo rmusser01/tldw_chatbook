@@ -587,6 +587,75 @@ async def test_a_chat_with_a_reply_under_its_held_question_can_be_saved(
         assert sent.terminal_status is ConsoleRunStatus.COMPLETED, sent
 
 
+@pytest.mark.parametrize("draft", ["New question", "$unknown-skill hello"])
+async def test_a_draft_sent_while_the_chat_is_being_saved(monkeypatch, draft):
+    """TASK-58637: it waits for the save, is stored, and leaves the composer.
+
+    A draft that starts with ``$`` is sent without a turn preparation.
+    """
+    async with _received_console_case(
+        monkeypatch, f"send-in-save-{len(draft)}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _send_draft(case, "First question")
+        assert await _until(lambda: _replied(case, session_id), 60)
+        assert await _until(
+            lambda: (
+                store.dispatch_recovery_for_session(session_id) is None
+                and case.controller.run_state_for(session_id).status
+                is ConsoleRunStatus.COMPLETED
+            ),
+            15,
+        )
+        # Capture Off: see test_a_chat_saved_while_a_new_send_is_checked_gets_its_reply.
+        await _turn_capture_off(case, session_id)
+        writing, go_on = threading.Event(), threading.Event()
+        write = store.persistence.promote_console_conversation_bundle
+
+        def slow_write(**kwargs):
+            writing.set()
+            assert go_on.wait(60)
+            return write(**kwargs)
+
+        monkeypatch.setattr(
+            store.persistence, "promote_console_conversation_bundle", slow_write
+        )
+        saving = asyncio.create_task(
+            case.console._session._promote_console_temporary_session()
+        )
+        try:
+            assert await _until(writing.is_set, 20)
+            await _send_draft(case, draft)
+            assert await _until(
+                lambda: store.messages_for_session(session_id)[-1].content == draft, 30
+            )
+            await _until(lambda: len(store.messages_for_session(session_id)) == 4, 3)
+        finally:
+            go_on.set()
+        await asyncio.wait_for(saving, 20)
+
+        assert await _until(
+            lambda: (
+                [row.content for row in store.messages_for_session(session_id)]
+                == ["First question", _REPLY, draft, _REPLY]
+                and case.controller.run_state_for(session_id).status
+                is ConsoleRunStatus.COMPLETED
+            ),
+            30,
+        ), (
+            case.controller.run_state_for(session_id),
+            store.messages_for_session(session_id),
+        )
+        rows = store.messages_for_session(session_id)
+        assert all(row.persisted_message_id for row in rows)
+        assert [row.parent_message_id for row in rows[1:]] == [
+            row.persisted_message_id for row in rows[:-1]
+        ]
+        assert await _until(
+            lambda: case.console._console_composer_or_none().draft_text() == "", 5
+        )
+
+
 def _unsent_turns(runtime, session_id: str) -> list:
     """Every unsent turn the runtime keeps for the chat, offered or not."""
     return [
