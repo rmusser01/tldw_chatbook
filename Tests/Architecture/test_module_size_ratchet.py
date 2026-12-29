@@ -286,7 +286,10 @@ _BUDGETS: dict[str, int] = {
     # +2 -> 5,768, exact measurement.
     # 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
     # 2026-10-04, expand limits): +8 (dev 5,768 -> 5,776, measured).
-    "tldw_chatbook/app.py": 5776,
+    # 2026-12-28, TASK-45163: 5,776 -> 5,704, exact measurement on dev
+    # 51c7766b23 (5,763 there); the speech-stack startup diagnostic and its new
+    # thread-worker starter live in app_speech.py behind two stubs.
+    "tldw_chatbook/app.py": 5704,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
