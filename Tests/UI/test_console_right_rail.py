@@ -3228,6 +3228,8 @@ async def test_the_fold_hint_does_not_flip_while_updates_are_held(monkeypatch):
     the body the row it lacks. Until that is laid out the old geometry asks for
     the hint back, so measuring again after every refresh flipped it without end.
     """
+    import time
+
     from textual import events
     from textual.geometry import Size
 
@@ -3279,10 +3281,20 @@ async def test_the_fold_hint_does_not_flip_while_updates_are_held(monkeypatch):
                     break
                 size = Size(app.size.width, app.size.height + missing - 1)
                 app.post_message(events.Resize(size, size))
-                await asyncio.sleep(0.2)
+                deadline = time.monotonic() + 5.0
+                while screen.size != size:
+                    assert (
+                        time.monotonic() < deadline
+                    ), f"screen never resized to {size} while updates were held"
+                    await asyncio.sleep(0.02)
+                # Let the single post-resize reconcile pass settle before
+                # measuring rows_missing() for the next step.
+                for _ in range(3):
+                    await asyncio.sleep(0.02)
             assert rows_missing() == 1, "no height leaves exactly one row missing"
             passes.clear()
-            await asyncio.sleep(0.2)
+            for _ in range(10):
+                await asyncio.sleep(0.02)
             assert len(passes) <= 3, f"{len(passes)} passes while updates were held"
         finally:
             app._end_batch()
@@ -3295,4 +3307,57 @@ async def test_the_fold_hint_does_not_flip_while_updates_are_held(monkeypatch):
                 and rows_missing() <= 0
             ),
             description="the rail to settle without its hint after the hold",
+        )
+
+
+@pytest.mark.asyncio
+async def test_library_activity_focus_waits_for_layout_while_updates_are_held(
+    monkeypatch,
+):
+    """TASK-55037: pending library-activity focus waits for layout while held.
+
+    While updates are held, ``call_after_refresh`` fires without any layout
+    pass; consuming ``_library_activity_focus_pending`` there would run
+    ``_focus_library_activity`` against uncommitted geometry or burn its
+    refresh-attempt budget at idle.
+    """
+    from tldw_chatbook.UI.Console_Modules.right_rail import ConsoleInspectorRail
+
+    focus_calls: list[int] = []
+    original_focus = ConsoleInspectorRail._focus_library_activity
+
+    def counted_focus(rail, attempts=ConsoleInspectorRail._LIBRARY_ACTIVITY_FOCUS_ATTEMPTS):
+        focus_calls.append(attempts)
+        return original_focus(rail, attempts=attempts)
+
+    monkeypatch.setattr(ConsoleInspectorRail, "_focus_library_activity", counted_focus)
+    async with make_console_pilot(size=(160, 70)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=CAPPED_TRAY_ROWS, open_rail=True
+        )
+        rail = screen.query_one(ConsoleInspectorRail)
+        await _wait_reveal(
+            pilot,
+            lambda: not rail._outer_reconcile_scheduled,
+            description="the open rail to settle before holding updates",
+            stable_polls=3,
+        )
+
+        app._begin_batch()
+        try:
+            rail.request_library_activity_focus()
+            for _ in range(10):
+                await asyncio.sleep(0.02)
+            assert not focus_calls, "focus ran before layout while updates were held"
+            assert rail._library_activity_focus_pending
+            assert rail._outer_layout_signal is not None
+        finally:
+            app._end_batch()
+            app.refresh(layout=True)
+
+        await _wait_reveal(
+            pilot,
+            lambda: bool(focus_calls) and not rail._library_activity_focus_pending,
+            description="library-activity focus to run after the hold ends",
         )

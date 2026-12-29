@@ -1127,6 +1127,9 @@ class ConsoleInspectorRail(Vertical):
         if owner_demand:
             self._outer_owner_reconcile_count += 1
         if self._library_activity_focus_pending:
+            if not layout_follows_refresh(self):
+                self._wait_for_layout()
+                return
             self._library_activity_focus_pending = False
             self._focus_library_activity()
 

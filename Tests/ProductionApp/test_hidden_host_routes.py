@@ -46,8 +46,9 @@ pytestmark = pytest.mark.bootstrap_profile
 #: ADR-385 rule 3 hides each route for 10 s.
 HIDDEN_SECONDS = 10.0
 #: The most often one callback of one owner may be asked for while the route is
-#: entered, or at one size. On 2026-12-28 no healthy route asked more than 20
-#: times; the known loops made 330 requests or more.
+#: entered, at one size, or across the full 10 s hidden total. On 2026-12-28 no
+#: healthy route asked more than 20 times; the known loops made 330 requests or
+#: more.
 REPEAT_LIMIT = 100
 SIZE = (180, 55)
 #: The terminal's sizes while hidden: wide, single-pane, and back.
@@ -143,7 +144,9 @@ async def test_no_route_spins_while_the_application_is_hidden(
     counts = count_requeues(monkeypatch)
     app = _production_app(monkeypatch)
     # Start elsewhere: the route the application opens on is not entered hidden.
-    app._initial_tab_value = "stats" if "home" in routes else "home"
+    app._initial_tab_value = next(
+        route for route in ("home", "stats", "logs") if route not in routes
+    )
     first = resolve_screen_target(app._initial_tab_value)[2]
     found: dict[str, list[str]] = {}
     visited: list[str] = []
@@ -173,6 +176,10 @@ async def test_no_route_spins_while_the_application_is_hidden(
                 if app._batch_count:
                     app._end_batch()
                 app.refresh(layout=True)
+            windows["hidden_10s"] = sum(
+                (window for name, window in windows.items() if name != "entry"),
+                Counter(),
+            )
             if loops := [
                 f"{name}: {loop}"
                 for name, window in windows.items()
@@ -180,9 +187,12 @@ async def test_no_route_spins_while_the_application_is_hidden(
             ]:
                 found[route] = loops
             busiest = max(
-                (n, what, name)
-                for name, window in windows.items()
-                for what, n in window.most_common(1)
+                (
+                    (n, what, name)
+                    for name, window in windows.items()
+                    for what, n in window.most_common(1)
+                ),
+                default=(0, "none", "none"),
             )
             print(f"{route}: {cpu:.1f} CPU-s, busiest {busiest}")
             visited.append(route)
