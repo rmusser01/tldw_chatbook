@@ -26,7 +26,7 @@ use tldw_shell::logs_view::{
     encode_osc52_clipboard, matches_binding_key, render_logs_view, LogsUiIntent, LogsViewState,
     TransientNotice,
 };
-use tldw_shell::protocol::{ControlMessage, LogsSnapshotResponse};
+use tldw_shell::protocol::{ControlMessage, LogsSnapshotResponse, ShellHandoffRequest};
 use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
 use tldw_shell::transport::ShellControlBroker;
 
@@ -1141,15 +1141,24 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
     Ok(0)
 }
 
+enum ShellLoopAction {
+    Continue,
+    Quit,
+    Handoff(String),
+}
+
 fn execute_shell_intent(
     intent: ShellUiIntent,
     state: &mut ShellAppState,
     session: &tldw_shell::transport::ShellControlSession,
     next_console_reconcile: &mut Instant,
     next_logs_reconcile: &mut Instant,
-) -> bool {
+) -> ShellLoopAction {
     match intent {
-        ShellUiIntent::Quit => return true,
+        ShellUiIntent::Quit => return ShellLoopAction::Quit,
+        ShellUiIntent::UnmigratedDestination(dest_id) => {
+            return ShellLoopAction::Handoff(dest_id);
+        }
         ShellUiIntent::ConsoleSnapshot(snap_req) => {
             let prev_seq = state.console.snapshot.as_ref().map_or(0, |s| s.sequence);
             match session.request_console_snapshot(&snap_req, HOST_RPC_TIMEOUT) {
@@ -1161,6 +1170,9 @@ fn execute_shell_intent(
                     }
                 }
                 Err(err) => {
+                    if state.console_needs_hydration {
+                        state.console.pending_snapshot_refresh = true;
+                    }
                     *next_console_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
                     state.set_active_error(format!("Console snapshot failed: {err}"));
                 }
@@ -1234,9 +1246,9 @@ fn execute_shell_intent(
                     .set_active_error(format!("Logs command '{}' failed: {err}", cmd_req.action)),
             }
         }
-        ShellUiIntent::UnmigratedDestination(_) | ShellUiIntent::None => {}
+        ShellUiIntent::None => {}
     }
-    false
+    ShellLoopAction::Continue
 }
 
 fn run_live_shell(
@@ -1390,20 +1402,24 @@ fn run_live_shell(
     };
     drop(broker);
 
-    if let Err(err) = session.send_health_check(HOST_RPC_TIMEOUT) {
-        drop(term_guard);
-        let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
-        if session.send_shutdown(Duration::from_secs(1)).is_err() {
-            child.signal_graceful(term_sig == 0);
+    let health = match session.send_health_check_detail(HOST_RPC_TIMEOUT) {
+        Ok(h) => h,
+        Err(err) => {
+            drop(term_guard);
+            let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+            if session.send_shutdown(Duration::from_secs(1)).is_err() {
+                child.signal_graceful(term_sig == 0);
+            }
+            drop(session);
+            let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
+            let final_term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+            if final_term_sig != 0 {
+                return Ok(128 + final_term_sig);
+            }
+            return Err(format!("host health check failed: {err}"));
         }
-        drop(session);
-        let _ = child.wait_graceful(HOST_SHUTDOWN_GRACE);
-        let final_term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
-        if final_term_sig != 0 {
-            return Ok(128 + final_term_sig);
-        }
-        return Err(format!("host health check failed: {err}"));
-    }
+    };
+    let handoff_supported = health.handoff_supported.unwrap_or(false);
 
     // Hydrate the active start destination FIRST so a slow/failing secondary destination
     // never blocks initial startup; seed the secondary destination best-effort afterward.
@@ -1610,14 +1626,113 @@ fn run_live_shell(
                     Event::Key(key) => {
                         dirty = true;
                         let intent = state.handle_key_event(key, contract);
-                        if execute_shell_intent(
-                            intent,
-                            &mut state,
-                            &session,
-                            &mut next_console_reconcile,
-                            &mut next_logs_reconcile,
-                        ) {
-                            break;
+                        let mut pending_handoff: Option<(String, Vec<String>)> =
+                            match execute_shell_intent(
+                                intent,
+                                &mut state,
+                                &session,
+                                &mut next_console_reconcile,
+                                &mut next_logs_reconcile,
+                            ) {
+                                ShellLoopAction::Continue => None,
+                                ShellLoopAction::Quit => break,
+                                ShellLoopAction::Handoff(dest_id) => Some((dest_id, Vec::new())),
+                            };
+
+                        let mut handoff_hops = 0u8;
+                        while let Some((dest_id, forwarded_keys)) = pending_handoff.take() {
+                            if !handoff_supported {
+                                let label = contract
+                                    .destination(&dest_id)
+                                    .map_or(dest_id.as_str(), |d| d.label.as_str());
+                                state.set_active_info(format!(
+                                    "'{label}' stays on Textual host (headless host has no Textual UI)"
+                                ));
+                                break;
+                            }
+                            handoff_hops = handoff_hops.saturating_add(1);
+                            if handoff_hops > 4 {
+                                state.set_active_error(
+                                    "Stopped repeated terminal handoff loop".to_string(),
+                                );
+                                break;
+                            }
+
+                            // ADR-385 Rule 3: release terminal completely before asking the
+                            // Python host to show Textual (strictly one reader at a time).
+                            restore_terminal_safely();
+                            let handoff_req = ShellHandoffRequest {
+                                destination: dest_id.clone(),
+                                late_keys: if forwarded_keys.is_empty() {
+                                    None
+                                } else {
+                                    Some(forwarded_keys)
+                                },
+                            };
+                            match session.request_shell_handoff(&handoff_req, HOST_RPC_TIMEOUT) {
+                                Ok(resp) if resp.accepted => {
+                                    // Park without reading stdin until Textual returns the
+                                    // terminal, the host closes the channel, or a signal arrives.
+                                    let returned = loop {
+                                        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0
+                                            || session.is_closed()
+                                        {
+                                            break None;
+                                        }
+                                        if let Some(evt) = session
+                                            .wait_shell_handoff_returned(Duration::from_millis(50))
+                                        {
+                                            break Some(evt);
+                                        }
+                                    };
+                                    let Some(returned) = returned else {
+                                        return Ok(());
+                                    };
+                                    terminal =
+                                        ratatui::try_init().map_err(|err| err.to_string())?;
+                                    let _ = terminal.clear();
+                                    let outcome = state.apply_handoff_return(&returned, contract);
+                                    for ret_intent in outcome.intents {
+                                        match execute_shell_intent(
+                                            ret_intent,
+                                            &mut state,
+                                            &session,
+                                            &mut next_console_reconcile,
+                                            &mut next_logs_reconcile,
+                                        ) {
+                                            ShellLoopAction::Continue => {}
+                                            ShellLoopAction::Quit => return Ok(()),
+                                            ShellLoopAction::Handoff(next_dest) => {
+                                                pending_handoff =
+                                                    Some((next_dest, outcome.forwarded_late_keys));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    dirty = true;
+                                }
+                                Ok(resp) => {
+                                    terminal =
+                                        ratatui::try_init().map_err(|err| err.to_string())?;
+                                    let _ = terminal.clear();
+                                    let reason = resp
+                                        .reason
+                                        .unwrap_or_else(|| "handoff_refused".to_string());
+                                    state.set_active_info(format!(
+                                        "Handoff to '{dest_id}' declined ({reason})"
+                                    ));
+                                    dirty = true;
+                                }
+                                Err(err) => {
+                                    terminal =
+                                        ratatui::try_init().map_err(|err| err.to_string())?;
+                                    let _ = terminal.clear();
+                                    state.set_active_error(format!(
+                                        "Terminal handoff to '{dest_id}' failed: {err}"
+                                    ));
+                                    dirty = true;
+                                }
+                            }
                         }
                     }
                     Event::Resize(_, _) => dirty = true,

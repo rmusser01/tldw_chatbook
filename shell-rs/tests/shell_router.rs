@@ -10,8 +10,13 @@ use ratatui::Terminal;
 
 use tldw_shell::console_protocol::{ConsoleChangedEvent, ConsoleSnapshot};
 use tldw_shell::contract::ShellContract;
-use tldw_shell::protocol::{ControlMessage, LogsChangedEvent, LogsSnapshotResponse};
-use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
+use tldw_shell::protocol::{
+    ControlMessage, LogsChangedEvent, LogsSnapshotResponse, ShellHandoffRequest,
+    ShellHandoffResponse, ShellHandoffReturnedEvent,
+};
+use tldw_shell::shell_router::{
+    parse_late_key, render_shell_app, NativeDestination, ShellAppState, ShellUiIntent,
+};
 
 fn protocol_fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -275,4 +280,131 @@ fn shell_router_updates_logs_error_badge_live_while_viewing_console_and_clears_r
     assert!(!app.console.pending_snapshot_refresh);
     assert_eq!(app.console.latest_known_sequence, 12);
     assert!(!app.has_runnable_console_work());
+}
+
+#[test]
+fn shell_handoff_protocol_fixtures_roundtrip_and_reject_invalid_fields() {
+    let dir = protocol_fixture_dir().join("shell");
+
+    let req_msg: ControlMessage = serde_json::from_str(
+        &fs::read_to_string(dir.join("shell_handoff_request.json")).expect("read request"),
+    )
+    .expect("parse request msg");
+    let req = ShellHandoffRequest::from_control_message(&req_msg).expect("valid handoff request");
+    assert_eq!(req.destination, "settings");
+    assert_eq!(
+        req.late_keys.as_deref(),
+        Some(&["down".to_string(), "enter".to_string()][..])
+    );
+
+    let ok_msg: ControlMessage = serde_json::from_str(
+        &fs::read_to_string(dir.join("shell_handoff_response_accepted.json")).expect("read ok"),
+    )
+    .expect("parse ok msg");
+    let ok_resp = ShellHandoffResponse::from_control_message(&ok_msg).expect("valid ok resp");
+    assert!(ok_resp.accepted);
+    assert_eq!(ok_resp.destination.as_deref(), Some("settings"));
+
+    let ref_msg: ControlMessage = serde_json::from_str(
+        &fs::read_to_string(dir.join("shell_handoff_response_refused.json")).expect("read ref"),
+    )
+    .expect("parse ref msg");
+    let ref_resp = ShellHandoffResponse::from_control_message(&ref_msg).expect("valid ref resp");
+    assert!(!ref_resp.accepted);
+    assert_eq!(ref_resp.reason.as_deref(), Some("driver_cannot_suspend"));
+
+    let ret_msg: ControlMessage = serde_json::from_str(
+        &fs::read_to_string(dir.join("shell_handoff_returned.json")).expect("read returned"),
+    )
+    .expect("parse returned msg");
+    let ret = ShellHandoffReturnedEvent::from_control_message(&ret_msg).expect("valid returned");
+    assert_eq!(ret.return_destination.as_deref(), Some("logs"));
+    assert_eq!(
+        ret.late_keys.as_deref(),
+        Some(&["4".to_string(), "n".to_string()][..])
+    );
+
+    // Invalid destination (uppercase / control chars) and oversized late_keys must be rejected.
+    let bad_dest = ShellHandoffRequest {
+        destination: "Settings!".to_string(),
+        late_keys: None,
+    };
+    assert_eq!(
+        bad_dest.validate().unwrap_err().code,
+        "invalid_payload_field"
+    );
+    let bad_key = ShellHandoffRequest {
+        destination: "settings".to_string(),
+        late_keys: Some(vec!["\x1b[31m".to_string()]),
+    };
+    assert_eq!(
+        bad_key.validate().unwrap_err().code,
+        "invalid_payload_field"
+    );
+}
+
+#[test]
+fn shell_router_apply_handoff_return_replays_late_keys_and_forwards_re_handoff() {
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+    app.apply_console_snapshot(load_console_snapshot());
+    app.apply_logs_snapshot(load_logs_snapshot());
+
+    // Parse common late-key formats including single space and modified keys.
+    assert_eq!(
+        parse_late_key(" "),
+        Some(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE))
+    );
+    assert_eq!(
+        parse_late_key("ctrl+2"),
+        Some(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL))
+    );
+    assert_eq!(
+        parse_late_key("f4"),
+        Some(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE))
+    );
+    assert_eq!(parse_late_key("\x1b"), None);
+
+    // Returning to Logs with late key "4" switches to Logs, requests refresh, and sets error filter.
+    let outcome = app.apply_handoff_return(
+        &ShellHandoffReturnedEvent {
+            return_destination: Some("logs".to_string()),
+            late_keys: Some(vec!["4".to_string()]),
+            reason: Some("user_switched_destination".to_string()),
+        },
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Logs);
+    assert!(outcome.forwarded_late_keys.is_empty());
+    assert!(outcome
+        .intents
+        .iter()
+        .any(|i| matches!(i, ShellUiIntent::LogsSnapshot { .. })));
+    assert!(outcome.intents.iter().any(|i| matches!(
+        i,
+        ShellUiIntent::LogsCommand(cmd) if cmd.action == "set_level" && cmd.level_chip.as_deref() == Some("error")
+    )));
+
+    // ADR-385 Rule 3 Q3: a late key asking for Textual again (F4 Settings) stops shell replay
+    // and forwards the remaining keys behind it back to the host.
+    let re_handoff = app.apply_handoff_return(
+        &ShellHandoffReturnedEvent {
+            return_destination: Some("logs".to_string()),
+            late_keys: Some(vec![
+                "f4".to_string(),
+                "down".to_string(),
+                "enter".to_string(),
+            ]),
+            reason: None,
+        },
+        &contract,
+    );
+    assert!(re_handoff
+        .intents
+        .iter()
+        .any(|i| *i == ShellUiIntent::UnmigratedDestination("settings".to_string())));
+    assert_eq!(
+        re_handoff.forwarded_late_keys,
+        vec!["down".to_string(), "enter".to_string()]
+    );
 }

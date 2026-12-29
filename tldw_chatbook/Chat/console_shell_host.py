@@ -15,11 +15,12 @@ import argparse
 import asyncio
 import contextlib
 import hashlib
+import inspect
 import math
 import os
 import sqlite3
 import sys
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -47,6 +48,7 @@ from tldw_chatbook.DB.console_command_receipts import (
     ConsoleCommandReceiptRepository,
 )
 from tldw_chatbook.Logs.shell_host_bridge import (
+    _CONTROL_ENV_KEYS,
     LogsShellHostBridge,
     _build_demo_logs_service,
 )
@@ -367,6 +369,11 @@ class DemoConsoleHost:
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"chat", "logs"})
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
+_SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
+    "CHATBOOK_SHELL_PID",
+    "CHATBOOK_SHELL_FLIPPED_ROUTES",
+    "CHATBOOK_SHELL_START_HIDDEN",
+)
 _MISSING = object()
 
 
@@ -376,6 +383,54 @@ def _canonicalize_route(route_id: str) -> str:
     if normalized in {"console", "coding"}:
         return "chat"
     return normalized
+
+
+def is_external_shell_launch(environment: Mapping[str, str]) -> bool:
+    """Return ``True`` when launched as an opt-in child of ``tldw-shell``.
+
+    Strictly isolated from ``textual-serve`` (``CHATBOOK_SERVED_CHILD`` always
+    keeps served mode) and native launches (requires both control channel vars
+    and an explicit shell launch marker).
+    """
+    if "CHATBOOK_SERVED_CHILD" in environment:
+        return False
+    has_control = any(key in environment for key in _CONTROL_ENV_KEYS)
+    if not has_control:
+        return False
+    return any(bool(str(environment.get(marker, "")).strip()) for marker in _SHELL_LAUNCH_MARKERS)
+
+
+def capture_external_shell_launch(
+    app: Any,
+    environment: Mapping[str, str],
+) -> bool:
+    """Detect an external ``tldw-shell`` launch, scrub secrets, and arm route guard.
+
+    Called early in ``TldwCli.__init__`` (ADR-385 Rules 4, 5, and 6) before any
+    tool, hook, or MCP subprocess can inherit ``CHATBOOK_CANVAS_CONTROL_*``.
+    Returns ``True`` when external shell mode is active (so ``TldwCli`` skips
+    its ``textual-serve`` control branch).
+    """
+    if not is_external_shell_launch(environment):
+        app._external_shell_launch_env = None
+        app._external_shell_bridge = None
+        return False
+
+    snapshot = {
+        key: environment[key]
+        for key in (*_CONTROL_ENV_KEYS, _ENV_FLIPPED_ROUTES)
+        if key in environment
+    }
+    if isinstance(environment, MutableMapping):
+        for key in (*_CONTROL_ENV_KEYS, _ENV_FLIPPED_ROUTES):
+            environment.pop(key, None)
+
+    app._external_shell_launch_env = snapshot
+    app._external_shell_bridge = None
+    app._external_shell_start_task = None
+    app._external_shell_lifetime_task = None
+    app._shell_route_guard = ConsoleShellRouteGuard.from_environment(snapshot)
+    return True
 
 
 class ConsoleShellRouteGuard:
@@ -394,6 +449,27 @@ class ConsoleShellRouteGuard:
     def __init__(self, flipped_routes: frozenset[str] = frozenset()) -> None:
         canonical = {_canonicalize_route(route) for route in flipped_routes}
         self._flipped_routes: set[str] = set(canonical & _SUPPORTED_FLIPPED_ROUTES)
+        self._listeners: list[Callable[[frozenset[str]], None]] = []
+
+    def add_change_listener(
+        self, listener: Callable[[frozenset[str]], None]
+    ) -> None:
+        """Subscribe to route-ownership changes (flip, rollback, release_all)."""
+        if listener not in self._listeners:
+            self._listeners.append(listener)
+
+    def remove_change_listener(
+        self, listener: Callable[[frozenset[str]], None]
+    ) -> None:
+        """Unsubscribe a previously registered route-ownership listener."""
+        with contextlib.suppress(ValueError):
+            self._listeners.remove(listener)
+
+    def _notify_listeners(self) -> None:
+        current = frozenset(self._flipped_routes)
+        for listener in list(self._listeners):
+            with contextlib.suppress(Exception):
+                listener(current)
 
     @classmethod
     def from_environment(
@@ -427,16 +503,23 @@ class ConsoleShellRouteGuard:
         canonical = _canonicalize_route(route_id)
         if canonical not in _SUPPORTED_FLIPPED_ROUTES:
             return False
-        self._flipped_routes.add(canonical)
+        if canonical not in self._flipped_routes:
+            self._flipped_routes.add(canonical)
+            self._notify_listeners()
         return True
 
     def rollback_route(self, route_id: str) -> None:
         """Hand ``route_id`` back to Textual immediately."""
-        self._flipped_routes.discard(_canonicalize_route(route_id))
+        canonical = _canonicalize_route(route_id)
+        if canonical in self._flipped_routes:
+            self._flipped_routes.discard(canonical)
+            self._notify_listeners()
 
     def release_all(self) -> None:
         """Release all shell-owned routes (used on shell disconnect / rollback)."""
-        self._flipped_routes.clear()
+        if self._flipped_routes:
+            self._flipped_routes.clear()
+            self._notify_listeners()
 
 
 class AppConsoleShellBridge:
@@ -485,8 +568,10 @@ class AppConsoleShellBridge:
         logs_service: Any,
         runtime_snapshot_id: str,
         buffer_handler: Any = None,
+        route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
         on_shutdown: Any = None,
+        on_handoff: Callable[[str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         poll_interval: float = 0.5,
         scrub_environment: bool = True,
     ) -> AppConsoleShellBridge | None:
@@ -495,7 +580,11 @@ class AppConsoleShellBridge:
             _handle_served_control_request,
         )
 
-        route_guard = ConsoleShellRouteGuard.from_environment(environment)
+        resolved_guard = (
+            route_guard
+            if route_guard is not None
+            else ConsoleShellRouteGuard.from_environment(environment)
+        )
 
         async def _console_handler(request: ControlMessage) -> ControlMessage:
             return await _handle_served_control_request(app, request)
@@ -507,6 +596,7 @@ class AppConsoleShellBridge:
             on_report_bug=on_report_bug,
             on_shutdown=on_shutdown,
             console_handler=_console_handler,
+            on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
         if bridge is None:
@@ -516,7 +606,7 @@ class AppConsoleShellBridge:
         return cls(
             app,
             bridge,
-            route_guard,
+            resolved_guard,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -528,6 +618,20 @@ class AppConsoleShellBridge:
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
         return self._route_guard
+
+    async def return_to_shell(
+        self,
+        return_destination: str | None = None,
+        *,
+        late_keys: list[str] | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """Notify the parent shell that Textual released the terminal (ADR-385 Rule 3)."""
+        await self._bridge.send_handoff_returned(
+            return_destination,
+            late_keys=late_keys,
+            reason=reason,
+        )
 
     async def start(self) -> None:
         """Authenticate against the parent shell and attach Q6 Console + Logs push publishing."""
@@ -589,11 +693,199 @@ class AppConsoleShellBridge:
             await self._bridge.close()
 
 
+def _resolve_app_logs_service(app: Any) -> Any:
+    """Resolve the app-owned ``LogsViewService`` or fall back to an empty instance."""
+    from tldw_chatbook.Utils.logs_service import LogsViewService
+
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    candidate = getattr(platform, "logs_service", None) if platform is not None else None
+    if isinstance(candidate, LogsViewService):
+        return candidate
+    return LogsViewService()
+
+
+def _build_app_handoff_handler(
+    app: Any,
+    route_guard: ConsoleShellRouteGuard,
+) -> Callable[[str, list[str]], Awaitable[tuple[bool, str | None]]]:
+    """Build the ADR-385 Rule 3 host-side terminal handoff handler for ``TldwCli``."""
+
+    async def _on_handoff(
+        destination: str,
+        late_keys: list[str],
+    ) -> tuple[bool, str | None]:
+        driver = getattr(app, "_driver", None)
+        if driver is not None and not getattr(driver, "can_suspend", True):
+            return False, "driver_cannot_suspend"
+        if route_guard.owns_route(destination):
+            return False, "already_owned_by_shell"
+
+        custom_hook = getattr(app, "_enter_shell_handoff", None)
+        if callable(custom_hook):
+            outcome = custom_hook(destination, late_keys)
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
+            if isinstance(outcome, tuple) and len(outcome) == 2:
+                return bool(outcome[0]), outcome[1]
+            return bool(outcome), None
+
+        for nav_name in ("open_destination", "switch_to_tab"):
+            nav = getattr(app, nav_name, None)
+            if callable(nav):
+                result = nav(destination)
+                if inspect.isawaitable(result):
+                    await result
+                return True, None
+        return False, "handoff_unavailable"
+
+    return _on_handoff
+
+
+def start_external_shell_host(
+    app: Any,
+    *,
+    after_refresh: bool = False,
+) -> bool:
+    """Start the opt-in ``AppConsoleShellBridge`` captured during ``TldwCli.__init__``."""
+    launch_env = getattr(app, "_external_shell_launch_env", None)
+    if not isinstance(launch_env, Mapping):
+        return False
+    # Consume and clear the captured launch dict immediately so secrets never linger.
+    app._external_shell_launch_env = None
+    if getattr(app, "_external_shell_start_task", None) is not None:
+        return True
+
+    from tldw_chatbook.Canvas.profiles import (
+        load_application_profile_snapshot,
+        runtime_snapshot_id,
+    )
+    from tldw_chatbook.Web_Server import served_console_app
+
+    snapshot = getattr(app, "_canvas_profile_snapshot", None)
+    if snapshot is None:
+        snapshot = load_application_profile_snapshot()
+        app._canvas_profile_snapshot = snapshot
+    snap_id = runtime_snapshot_id(snapshot)
+
+    existing_guard = getattr(app, "_shell_route_guard", None)
+    route_guard = (
+        existing_guard
+        if isinstance(existing_guard, ConsoleShellRouteGuard)
+        else ConsoleShellRouteGuard.from_environment(launch_env)
+    )
+
+    def _on_shutdown() -> None:
+        exit_fn = getattr(app, "exit", None)
+        if callable(exit_fn):
+            exit_fn()
+
+    try:
+        adapter = AppConsoleShellBridge.from_environment(
+            app,
+            dict(launch_env),
+            logs_service=_resolve_app_logs_service(app),
+            runtime_snapshot_id=snap_id,
+            buffer_handler=getattr(app, "_persistent_log_handler", None),
+            route_guard=route_guard,
+            on_shutdown=_on_shutdown,
+            on_handoff=_build_app_handoff_handler(app, route_guard),
+            scrub_environment=True,
+        )
+    except ControlProtocolError:
+        adapter = None
+
+    if adapter is None:
+        app._external_shell_lifetime_task = asyncio.create_task(
+            served_console_app._retire_after_control_loss(app),
+            name="external-shell-unavailable",
+        )
+        return True
+
+    app._external_shell_bridge = adapter
+
+    async def _run_start() -> None:
+        if after_refresh:
+            refreshed: asyncio.Future[BaseException | None] = (
+                asyncio.get_running_loop().create_future()
+            )
+
+            def _done(error: BaseException | None = None) -> None:
+                if not refreshed.done():
+                    refreshed.set_result(error)
+
+            def _register() -> None:
+                if refreshed.done():
+                    return
+                try:
+                    screen = getattr(app, "screen", None)
+                    if screen is None or not screen.call_after_refresh(_done):
+                        _done(None)
+                except Exception as err:  # noqa: BLE001
+                    _done(err)
+
+            call_next = getattr(app, "call_next", None)
+            if callable(call_next):
+                call_next(_register)
+                error = await refreshed
+                if error is not None:
+                    raise error
+        if getattr(app, "_shutting_down", False) or getattr(app, "_exit", False):
+            raise asyncio.CancelledError
+        await adapter.start()
+
+    task = asyncio.create_task(_run_start(), name="start_external_shell_host")
+    app._external_shell_start_task = task
+
+    async def _watch_shell() -> None:
+        await adapter.bridge.wait_until_done()
+        if not getattr(app, "_shutting_down", False) and not getattr(app, "_exit", False):
+            await served_console_app._retire_after_control_loss(app)
+
+    def _observe(completed: asyncio.Task[None]) -> None:
+        try:
+            completed.result()
+            app._external_shell_lifetime_task = asyncio.create_task(
+                _watch_shell(),
+                name="external-shell-lifetime",
+            )
+        except asyncio.CancelledError:
+            pass
+        except Exception:  # noqa: BLE001 -- fail-closed retirement on shell attach failure
+            app._external_shell_lifetime_task = asyncio.create_task(
+                served_console_app._retire_after_control_loss(app),
+                name="external-shell-refused",
+            )
+
+    task.add_done_callback(_observe)
+    return True
+
+
+async def stop_external_shell_host(app: Any) -> None:
+    """Cancel external shell background tasks and close ``AppConsoleShellBridge``."""
+    app._external_shell_launch_env = None
+    lifetime = getattr(app, "_external_shell_lifetime_task", None)
+    app._external_shell_lifetime_task = None
+    if lifetime is not None and not lifetime.done():
+        lifetime.cancel()
+        await asyncio.gather(lifetime, return_exceptions=True)
+    start_task = getattr(app, "_external_shell_start_task", None)
+    app._external_shell_start_task = None
+    if start_task is not None and not start_task.done():
+        start_task.cancel()
+        await asyncio.gather(start_task, return_exceptions=True)
+    adapter = getattr(app, "_external_shell_bridge", None)
+    app._external_shell_bridge = None
+    if adapter is not None:
+        await adapter.close()
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
     emit_after_ms: int | None,
     emit_log_after_ms: int | None = None,
+    test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
     snapshot_id = hashlib.sha256(
@@ -601,6 +893,8 @@ async def _run_standalone_console_host(
     ).hexdigest()
 
     host_holder: dict[str, DemoConsoleHost] = {}
+    bridge_holder: dict[str, LogsShellHostBridge] = {}
+    emitter_tasks: list[asyncio.Task[None]] = []
 
     async def _console_handler(request: ControlMessage) -> ControlMessage:
         host = host_holder.get("host")
@@ -608,11 +902,39 @@ async def _run_standalone_console_host(
             raise ControlProtocolError("authority_unavailable")
         return await host.handle_control_message(request)
 
+    on_handoff: Callable[[str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None
+    if test_handoff_return_ms is not None and test_handoff_return_ms >= 0:
+
+        async def _test_handoff(
+            destination: str,
+            _late_keys: list[str],
+        ) -> tuple[bool, str | None]:
+            if destination in {"console", "chat", "logs"}:
+                return False, "already_owned_by_shell"
+
+            async def _return_later() -> None:
+                await asyncio.sleep(test_handoff_return_ms / 1000.0)
+                active_bridge = bridge_holder.get("bridge")
+                if active_bridge is not None:
+                    with contextlib.suppress(ControlProtocolError):
+                        await active_bridge.send_handoff_returned(
+                            "logs",
+                            late_keys=["4"],
+                            reason="user_switched_destination",
+                        )
+
+            task = asyncio.create_task(_return_later())
+            emitter_tasks.append(task)
+            return True, None
+
+        on_handoff = _test_handoff
+
     bridge = LogsShellHostBridge.from_environment(
         os.environ,
         logs_service=logs_service,
         runtime_snapshot_id=snapshot_id,
         console_handler=_console_handler,
+        on_handoff=on_handoff,
     )
     if bridge is None:
         print(
@@ -620,11 +942,11 @@ async def _run_standalone_console_host(
             file=sys.stderr,
         )
         return 2
+    bridge_holder["bridge"] = bridge
 
     await bridge.start()
     host: DemoConsoleHost | None = None
     publisher: Any | None = None
-    emitter_tasks: list[asyncio.Task[None]] = []
     try:
         raw_identity = bridge.client.host_identity
         if raw_identity is None:
@@ -701,6 +1023,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional test hook: emit a live ERROR log record after N milliseconds.",
     )
+    parser.add_argument(
+        "--test-handoff-return-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: accept shell.handoff.request and emit shell.handoff.returned after N ms.",
+    )
     args = parser.parse_args(argv)
     try:
         return asyncio.run(
@@ -708,6 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
                 seed_demo=bool(args.seed_demo),
                 emit_after_ms=args.emit_after_ms,
                 emit_log_after_ms=args.emit_log_after_ms,
+                test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )
     except ControlProtocolError as err:

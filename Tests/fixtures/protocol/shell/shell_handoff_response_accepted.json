@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "type": "shell.handoff.response",
+  "request_id": "handoff-1",
+  "deadline_ms": null,
+  "payload": {
+    "accepted": true,
+    "destination": "settings"
+  }
+}

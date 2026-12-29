@@ -53,6 +53,13 @@ def _start_served_canvas_control(
     after_refresh: bool = False,
 ) -> None:
     """Attach this authoritative child to its parent transport."""
+    if getattr(self, "_external_shell_mode", False) or (
+        getattr(self, "_external_shell_launch_env", None) is not None
+    ):
+        from ..Chat.console_shell_host import start_external_shell_host
+
+        start_external_shell_host(self, after_refresh=after_refresh)
+        return
 
     client = self.served_canvas_control
     # ADR-236: the relay publisher rides the same loop/lifetime as the
@@ -332,3 +339,35 @@ async def _handle_served_control_request(self: host.Any, request: host.Any) -> h
         except (RuntimeError, PermissionError) as error:
             raise ControlProtocolError("authority_unavailable") from error
     return await self.served_canvas_handler.handle(request)
+
+
+async def _stop_served_canvas_control(
+    self: host.Any, *, app_globals: dict[str, host.Any]
+) -> None:
+    """Close external shell or served child channels without affecting terminal exit."""
+    if (
+        getattr(self, "_external_shell_bridge", None) is not None
+        or getattr(self, "_external_shell_start_task", None) is not None
+        or getattr(self, "_external_shell_lifetime_task", None) is not None
+        or getattr(self, "_external_shell_launch_env", None) is not None
+    ):
+        from ..Chat.console_shell_host import stop_external_shell_host
+
+        await stop_external_shell_host(self)
+
+    lifetime = getattr(self, "_served_control_lifetime_task", None)
+    self._served_control_lifetime_task = None
+    if lifetime is not None and not lifetime.done():
+        lifetime.cancel()
+        await app_globals["asyncio"].gather(lifetime, return_exceptions=True)
+    task = getattr(self, "_served_canvas_control_start_task", None)
+    self._served_canvas_control_start_task = None
+    if task is not None and not task.done():
+        task.cancel()
+        await app_globals["asyncio"].gather(task, return_exceptions=True)
+    publisher = getattr(self, "served_relay_publisher", None)
+    if publisher is not None:
+        await publisher.aclose()
+    client = getattr(self, "served_canvas_control", None)
+    if client is not None:
+        await client.aclose()

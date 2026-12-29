@@ -18131,12 +18131,24 @@ class ChatScreen(BaseAppScreen):
 
     request_transcript_sync = _request_transcript_sync
 
+    def _shell_suppresses_console_poll(self) -> bool:
+        """ADR-385 Rule 5: pause hidden Textual Console poll while Ratatui owns ``chat``."""
+        guard = getattr(self.app_instance, "_shell_route_guard", None)
+        suppress = getattr(guard, "should_suppress_textual_screen_poll", None)
+        return bool(callable(suppress) and suppress("chat"))
+
     def _start_console_transcript_sync_timer(self) -> None:
+        if self._shell_suppresses_console_poll():
+            self._stop_console_transcript_sync_timer()
+            return
         self._console_transcript_poll_asked = True
         if self._console_transcript_sync_timer is not None:
             return
 
         async def _poll_transcript() -> None:
+            if self._shell_suppresses_console_poll():
+                self._stop_console_transcript_sync_timer()
+                return
             # TASK-34789: work ending mid-paint wrote rows this paint missed,
             # and nothing else repaints a finished turn (starters only ask for
             # this poll, a no-op while it runs). Only a paint begun with no live

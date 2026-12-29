@@ -86,6 +86,9 @@ pub const KNOWN_MESSAGE_TYPES: &[&str] = &[
     "relay.approval.raised",
     "relay.approval.cleared",
     "relay.run.status",
+    "shell.handoff.request",
+    "shell.handoff.response",
+    "shell.handoff.returned",
 ];
 
 /// Validate a `HostIdentity` component (`1..=256` bytes in `[A-Za-z0-9_:.-]`,
@@ -739,12 +742,181 @@ impl ControlErrorPayload {
 #[serde(deny_unknown_fields)]
 pub struct HealthResponsePayload {
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_supported: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShutdownResponsePayload {
     pub status: String,
+}
+
+// ---------------------------------------------------------------------------
+// Typed Shell Terminal Handoff payloads (ADR-385 Rules 3 & 4)
+// ---------------------------------------------------------------------------
+
+pub const MAX_HANDOFF_DESTINATION_CHARS: usize = 64;
+pub const MAX_HANDOFF_LATE_KEYS: usize = 64;
+pub const MAX_HANDOFF_LATE_KEY_CHARS: usize = 32;
+
+pub fn validate_handoff_destination(value: &str) -> Result<(), ProtocolError> {
+    if value.is_empty() || value.len() > MAX_HANDOFF_DESTINATION_CHARS {
+        return Err(ProtocolError::new(
+            "invalid_payload_field",
+            "handoff destination must be 1..=64 ASCII characters",
+        ));
+    }
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    {
+        return Err(ProtocolError::new(
+            "invalid_payload_field",
+            format!("invalid handoff destination '{value}'"),
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_handoff_late_keys(keys: &[String]) -> Result<(), ProtocolError> {
+    if keys.len() > MAX_HANDOFF_LATE_KEYS {
+        return Err(ProtocolError::new(
+            "invalid_payload_field",
+            "late_keys exceeds maximum count (64)",
+        ));
+    }
+    for key in keys {
+        if key.is_empty() || key.len() > MAX_HANDOFF_LATE_KEY_CHARS {
+            return Err(ProtocolError::new(
+                "invalid_payload_field",
+                "late_keys entry must be 1..=32 printable ASCII characters",
+            ));
+        }
+        if !key.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+            return Err(ProtocolError::new(
+                "invalid_payload_field",
+                "late_keys entry contains non-printable ASCII",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShellHandoffRequest {
+    pub destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_keys: Option<Vec<String>>,
+}
+
+impl ShellHandoffRequest {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        validate_handoff_destination(&self.destination)?;
+        if let Some(keys) = &self.late_keys {
+            validate_handoff_late_keys(keys)?;
+        }
+        Ok(())
+    }
+
+    pub fn to_control_message(
+        &self,
+        request_id: impl Into<String>,
+        deadline_ms: Option<i64>,
+    ) -> Result<ControlMessage, ProtocolError> {
+        self.validate()?;
+        let payload = serde_json::to_value(self)
+            .map_err(|err| ProtocolError::new("invalid_payload", err.to_string()))?;
+        ControlMessage::new("shell.handoff.request", request_id, deadline_ms, payload)
+    }
+
+    pub fn from_control_message(message: &ControlMessage) -> Result<Self, ProtocolError> {
+        if message.message_type != "shell.handoff.request" {
+            return Err(ProtocolError::new(
+                "unsupported_type",
+                &message.message_type,
+            ));
+        }
+        validate_payload_keys(&message.payload, &["destination"], &["late_keys"])?;
+        let parsed: Self = serde_json::from_value(message.payload.clone())
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShellHandoffResponse {
+    pub accepted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl ShellHandoffResponse {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        if let Some(dest) = &self.destination {
+            validate_handoff_destination(dest)?;
+        }
+        Ok(())
+    }
+
+    pub fn from_control_message(message: &ControlMessage) -> Result<Self, ProtocolError> {
+        if message.message_type != "shell.handoff.response" {
+            return Err(ProtocolError::new(
+                "unsupported_type",
+                &message.message_type,
+            ));
+        }
+        validate_payload_keys(&message.payload, &["accepted"], &["destination", "reason"])?;
+        let parsed: Self = serde_json::from_value(message.payload.clone())
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShellHandoffReturnedEvent {
+    pub return_destination: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl ShellHandoffReturnedEvent {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        if let Some(dest) = &self.return_destination {
+            validate_handoff_destination(dest)?;
+        }
+        if let Some(keys) = &self.late_keys {
+            validate_handoff_late_keys(keys)?;
+        }
+        Ok(())
+    }
+
+    pub fn from_control_message(message: &ControlMessage) -> Result<Self, ProtocolError> {
+        if message.message_type != "shell.handoff.returned" {
+            return Err(ProtocolError::new(
+                "unsupported_type",
+                &message.message_type,
+            ));
+        }
+        validate_payload_keys(
+            &message.payload,
+            &["return_destination"],
+            &["late_keys", "reason"],
+        )?;
+        let parsed: Self = serde_json::from_value(message.payload.clone())
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
 }
 
 // ---------------------------------------------------------------------------

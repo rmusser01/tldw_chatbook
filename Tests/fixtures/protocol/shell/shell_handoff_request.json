@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "type": "shell.handoff.request",
+  "request_id": "handoff-1",
+  "deadline_ms": 1900000005000,
+  "payload": {
+    "destination": "settings",
+    "late_keys": ["down", "enter"]
+  }
+}

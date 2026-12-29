@@ -38,7 +38,8 @@ use crate::protocol::{
     validate_runtime_snapshot_id, validate_secret, write_control_frame, AuthRequestPayload,
     AuthResponsePayload, ControlErrorPayload, ControlMessage, HealthResponsePayload, HostIdentity,
     LogsChangedEvent, LogsCommandRequest, LogsCommandResponse, LogsSnapshotRequest,
-    LogsSnapshotResponse, ProtocolError, ShutdownResponsePayload, CONTROL_PROTOCOL_VERSION,
+    LogsSnapshotResponse, ProtocolError, ShellHandoffRequest, ShellHandoffResponse,
+    ShellHandoffReturnedEvent, ShutdownResponsePayload, CONTROL_PROTOCOL_VERSION,
 };
 
 pub const ENV_HOST: &str = "CHATBOOK_CANVAS_CONTROL_HOST";
@@ -419,6 +420,7 @@ pub struct ShellControlSession {
     closed: Arc<AtomicBool>,
     logs_notify_rx: Receiver<()>,
     console_notify_rx: Receiver<()>,
+    handoff_returned_rx: Receiver<ShellHandoffReturnedEvent>,
     next_request_seq: AtomicU64,
 }
 
@@ -447,6 +449,8 @@ impl ShellControlSession {
         let closed = Arc::new(AtomicBool::new(false));
         let (logs_notify_tx, logs_notify_rx) = mpsc::channel::<()>();
         let (console_notify_tx, console_notify_rx) = mpsc::channel::<()>();
+        let (handoff_returned_tx, handoff_returned_rx) =
+            mpsc::channel::<ShellHandoffReturnedEvent>();
 
         let pending_bg = Arc::clone(&pending);
         let cancelled_bg = Arc::clone(&cancelled_ids);
@@ -493,6 +497,15 @@ impl ShellControlSession {
                                         *slot = Some(merged);
                                     }
                                     let _ = console_notify_tx.send(());
+                                }
+                                Err(err) => break err,
+                            }
+                            continue;
+                        }
+                        if msg.message_type == "shell.handoff.returned" {
+                            match ShellHandoffReturnedEvent::from_control_message(&msg) {
+                                Ok(evt) => {
+                                    let _ = handoff_returned_tx.send(evt);
                                 }
                                 Err(err) => break err,
                             }
@@ -587,6 +600,7 @@ impl ShellControlSession {
             closed,
             logs_notify_rx,
             console_notify_rx,
+            handoff_returned_rx,
             next_request_seq: AtomicU64::new(1),
         })
     }
@@ -805,8 +819,44 @@ impl ShellControlSession {
         LogsCommandResponse::from_control_message(&reply)
     }
 
-    /// Send one `health.request` and verify the host returns `health.response` with `status == "ok"`.
-    pub fn send_health_check(&self, timeout: Duration) -> Result<(), ProtocolError> {
+    /// Drain one queued `shell.handoff.returned` event without blocking.
+    pub fn take_shell_handoff_returned(&self) -> Option<ShellHandoffReturnedEvent> {
+        self.handoff_returned_rx.try_recv().ok()
+    }
+
+    /// Wait up to `timeout` for a `shell.handoff.returned` event from the Textual host.
+    pub fn wait_shell_handoff_returned(
+        &self,
+        timeout: Duration,
+    ) -> Option<ShellHandoffReturnedEvent> {
+        if let Some(evt) = self.take_shell_handoff_returned() {
+            return Some(evt);
+        }
+        if self.is_closed() {
+            return None;
+        }
+        self.handoff_returned_rx.recv_timeout(timeout).ok()
+    }
+
+    /// Send one `shell.handoff.request` (ADR-385 Rule 3) asking the Python host
+    /// to take the terminal and display an unmigrated destination.
+    pub fn request_shell_handoff(
+        &self,
+        request: &ShellHandoffRequest,
+        timeout: Duration,
+    ) -> Result<ShellHandoffResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("handoff");
+        let msg = request.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        ShellHandoffResponse::from_control_message(&reply)
+    }
+
+    /// Send one `health.request` and return the validated `HealthResponsePayload`.
+    pub fn send_health_check_detail(
+        &self,
+        timeout: Duration,
+    ) -> Result<HealthResponsePayload, ProtocolError> {
         let deadline_ms = checked_request_deadline_ms(timeout)?;
         let req_id = self.next_request_id("health");
         let msg = ControlMessage::new("health.request", req_id, Some(deadline_ms), json!({}))?;
@@ -825,6 +875,12 @@ impl ShellControlSession {
                 format!("unexpected health status '{}'", payload.status),
             ));
         }
+        Ok(payload)
+    }
+
+    /// Send one `health.request` and verify the host returns `health.response` with `status == "ok"`.
+    pub fn send_health_check(&self, timeout: Duration) -> Result<(), ProtocolError> {
+        let _ = self.send_health_check_detail(timeout)?;
         Ok(())
     }
 

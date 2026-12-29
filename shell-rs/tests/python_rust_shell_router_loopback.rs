@@ -7,9 +7,11 @@
 //! down cleanly with exit code 0.
 
 use std::env;
+use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ratatui::backend::TestBackend;
@@ -18,6 +20,7 @@ use ratatui::Terminal;
 use tldw_shell::console_protocol::{ConsoleCommandRequest, ConsoleSnapshotRequest};
 use tldw_shell::console_view::ConsoleViewState;
 use tldw_shell::contract::ShellContract;
+use tldw_shell::protocol::ShellHandoffRequest;
 use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
 use tldw_shell::transport::ShellControlBroker;
 
@@ -28,13 +31,27 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn make_isolated_probe_dir(tag: &str) -> PathBuf {
+    let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = env::temp_dir().join(format!(
+        "tldw-shell-loopback-{tag}-{}-{seq}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create isolated loopback probe dir");
+    dir
+}
+
 struct LoopbackChildGuard {
     child: Child,
+    probe_dir: PathBuf,
 }
 
 impl LoopbackChildGuard {
-    fn new(child: Child) -> Self {
-        Self { child }
+    fn new(child: Child, probe_dir: PathBuf) -> Self {
+        Self { child, probe_dir }
     }
 
     fn take_stderr(&mut self) -> String {
@@ -56,6 +73,7 @@ impl Drop for LoopbackChildGuard {
         if !stderr.trim().is_empty() && std::thread::panicking() {
             eprintln!("python unified shell host stderr:\n{stderr}");
         }
+        let _ = fs::remove_dir_all(&self.probe_dir);
     }
 }
 
@@ -75,6 +93,7 @@ fn real_python_host_and_rust_shell_router_switch_live_console_and_logs() {
     let broker = ShellControlBroker::bind("rust-py-router-loopback-1", secret, None)
         .expect("bind loopback broker");
 
+    let probe_dir = make_isolated_probe_dir("router");
     let mut cmd = Command::new(&python);
     cmd.current_dir(repo_root())
         .args([
@@ -91,9 +110,14 @@ fn real_python_host_and_rust_shell_router_switch_live_console_and_logs() {
         cmd.env(k, v);
     }
     cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "chat,logs");
+    for var in ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TLDW_DATA_DIR"] {
+        cmd.env(var, &probe_dir);
+    }
 
-    let mut child_guard =
-        LoopbackChildGuard::new(cmd.spawn().expect("spawn python unified shell host"));
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn python unified shell host"),
+        probe_dir,
+    );
     let session = broker
         .accept_authenticated(Duration::from_secs(15))
         .expect("Python host authenticates");
@@ -197,6 +221,127 @@ fn real_python_host_and_rust_shell_router_switch_live_console_and_logs() {
         .expect("render console view");
 
     // 4. Clean shutdown.
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}
+
+#[test]
+fn real_python_host_and_rust_shell_round_trip_two_phase_terminal_handoff() {
+    let python = match env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "e".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-handoff-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("handoff");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--test-handoff-return-ms",
+            "50",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "chat,logs");
+    for var in ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TLDW_DATA_DIR"] {
+        cmd.env(var, &probe_dir);
+    }
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn python unified shell host"),
+        probe_dir,
+    );
+    let session = broker
+        .accept_authenticated(Duration::from_secs(15))
+        .expect("Python host authenticates");
+
+    // 1. Health response advertises handoff capability.
+    let health = session
+        .send_health_check_detail(Duration::from_secs(5))
+        .expect("health detail");
+    assert_eq!(health.status, "ok");
+    assert_eq!(health.handoff_supported, Some(true));
+
+    // 2. Shell-owned destination is declined cleanly.
+    let declined = session
+        .request_shell_handoff(
+            &ShellHandoffRequest {
+                destination: "console".to_string(),
+                late_keys: None,
+            },
+            Duration::from_secs(5),
+        )
+        .expect("declined handoff");
+    assert!(!declined.accepted);
+    assert_eq!(declined.reason.as_deref(), Some("already_owned_by_shell"));
+
+    // 3. Unmigrated destination ("settings") is accepted, then host emits `shell.handoff.returned`.
+    let accepted = session
+        .request_shell_handoff(
+            &ShellHandoffRequest {
+                destination: "settings".to_string(),
+                late_keys: Some(vec!["down".to_string()]),
+            },
+            Duration::from_secs(5),
+        )
+        .expect("accepted handoff");
+    assert!(accepted.accepted);
+    assert_eq!(accepted.destination.as_deref(), Some("settings"));
+
+    let returned = session
+        .wait_shell_handoff_returned(Duration::from_secs(5))
+        .expect("receive shell.handoff.returned");
+    assert_eq!(returned.return_destination.as_deref(), Some("logs"));
+    assert_eq!(returned.late_keys.as_deref(), Some(&["4".to_string()][..]));
+
+    // 4. Router applies returned event and emits Logs refresh + level='error' command.
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+    let outcome = app.apply_handoff_return(&returned, &contract);
+    assert_eq!(app.active, NativeDestination::Logs);
+    assert!(outcome.intents.iter().any(|i| matches!(
+        i,
+        ShellUiIntent::LogsCommand(cmd) if cmd.action == "set_level" && cmd.level_chip.as_deref() == Some("error")
+    )));
+
     assert_eq!(
         session
             .send_shutdown(Duration::from_secs(5))

@@ -67,6 +67,7 @@ _REQUEST_REPLY = {
     "console.receipt.request": "console.receipt.response",
     "logs.snapshot.request": "logs.snapshot.response",
     "logs.command.request": "logs.command.response",
+    "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
 }
@@ -218,8 +219,17 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "shell.handoff.request": (frozenset({"destination"}), frozenset({"late_keys"})),
+    "shell.handoff.response": (
+        frozenset({"accepted"}),
+        frozenset({"destination", "reason"}),
+    ),
+    "shell.handoff.returned": (
+        frozenset({"return_destination"}),
+        frozenset({"late_keys", "reason"}),
+    ),
     "health.request": (frozenset(), frozenset()),
-    "health.response": (frozenset({"status"}), frozenset()),
+    "health.response": (frozenset({"status"}), frozenset({"handoff_supported"})),
     "shutdown.request": (frozenset(), frozenset()),
     "shutdown.response": (frozenset({"status"}), frozenset()),
     "control.cancel": (frozenset({"request_id"}), frozenset()),
@@ -235,6 +245,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "relay.approval.cleared",
         "relay.run.status",
         "logs.changed",
+        "shell.handoff.returned",
     }
 )
 # Coalescable content-free push events (ADR-385 Rule 4: overflow is not a fault;
@@ -410,11 +421,13 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "header_status",
         "header_label",
         "reason",
+        "destination",
     }
     nullable_string_fields = {
         "selected_canvas_id",
         "selected_revision_id",
         "after_event_id",
+        "return_destination",
     }
     mapping_fields = {
         "render_metadata",
@@ -438,6 +451,7 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "persist",
         "accepted",
         "persisted",
+        "handoff_supported",
     }
     non_negative_int_fields = {
         "source_bytes",
@@ -509,6 +523,28 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
             )
         ):
             raise ControlProtocolError("invalid_payload_field")
+        if key in {"destination", "return_destination"} and value is not None:
+            if (
+                not isinstance(value, str)
+                or not (1 <= len(value) <= 64)
+                or not all(
+                    ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in {"_", "-"}
+                    for ch in value
+                )
+            ):
+                raise ControlProtocolError("invalid_payload_field")
+        if key == "late_keys":
+            if (
+                not isinstance(value, list)
+                or len(value) > 64
+                or any(
+                    not isinstance(item, str)
+                    or not (1 <= len(item) <= 32)
+                    or any(not (0x20 <= ord(ch) <= 0x7E) for ch in item)
+                    for item in value
+                )
+            ):
+                raise ControlProtocolError("invalid_payload_field")
 
 
 @dataclass(frozen=True, slots=True)
