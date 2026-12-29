@@ -97,3 +97,200 @@ def test_rust_shell_and_python_console_host_q6_loopback_end_to_end() -> None:
         f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
     assert "skipping python_rust_console_loopback" not in proc.stderr
+
+
+@pytest.mark.unit
+def test_console_shell_route_guard_enforces_one_owner_and_rollback() -> None:
+    """ADR-385 Rule 5: flipped routes have one owner and suppress hidden Textual polling."""
+    from tldw_chatbook.Chat.console_shell_host import ConsoleShellRouteGuard
+
+    guard = ConsoleShellRouteGuard.from_environment(
+        {"CHATBOOK_SHELL_FLIPPED_ROUTES": "chat, logs, unknown_route"}
+    )
+    assert guard.flipped_routes == frozenset({"chat", "logs"})
+    assert guard.owns_route("chat") is True
+    assert guard.owns_route("console") is True
+    assert guard.owns_route("logs") is True
+    assert guard.owns_route("settings") is False
+    assert guard.should_suppress_textual_screen_poll("chat") is True
+    assert guard.should_suppress_textual_screen_poll("settings") is False
+
+    # Instant rollback hands the route back to Textual.
+    guard.rollback_route("chat")
+    assert guard.owns_route("chat") is False
+    assert guard.should_suppress_textual_screen_poll("chat") is False
+
+    assert guard.flip_route("console") is True
+    assert guard.owns_route("chat") is True
+    assert guard.flip_route("library") is False
+
+    guard.release_all()
+    assert guard.flipped_routes == frozenset()
+
+
+@pytest.mark.loopback_network
+@pytest.mark.asyncio
+async def test_app_console_shell_bridge_wires_real_console_runtime_and_logs_over_one_channel() -> None:
+    """AppConsoleShellBridge serves both logs.* and console.* from an app object over one channel."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from tldw_chatbook.Canvas.control_protocol import CanvasControlBroker
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore, ConsoleMessageRole
+    from tldw_chatbook.Chat.console_remote_models import (
+        ConsoleEventBuffer,
+        ConsoleHostIdentity,
+    )
+    from tldw_chatbook.Chat.console_remote_projection import ConsoleRemoteProjection
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.Chat.console_shell_host import AppConsoleShellBridge
+    from tldw_chatbook.Logs.shell_host_bridge import _build_demo_logs_service
+
+    store = ConsoleChatStore()
+    session = store.create_session(title="App Bridge Chat")
+    store.active_session_id = session.id
+    msg = store.append_message(session.id, role=ConsoleMessageRole.ASSISTANT, content="Ready")
+    controller = ConsoleChatController(store=store, provider_gateway=None)
+    runtime = ConsoleRuntime(SimpleNamespace())  # type: ignore[arg-type]
+    runtime._chat_store = store
+    runtime._chat_controller = controller
+
+    def _ensure_projection(identity):
+        if runtime._remote_projection is None:
+            runtime._remote_projection = ConsoleRemoteProjection(
+                runtime,
+                ConsoleHostIdentity.model_validate(identity),
+                ConsoleEventBuffer(limit=64),
+            )
+        return runtime._remote_projection
+
+    runtime.ensure_remote_projection = _ensure_projection  # type: ignore[method-assign]
+    fake_app = SimpleNamespace(
+        console_runtime=runtime,
+        served_canvas_control=None,
+        served_canvas_handler=MagicMock(),
+    )
+    logs_service, _records = _build_demo_logs_service()
+
+    snapshot_id = "d" * 64
+    broker = CanvasControlBroker(runtime_snapshot_id=snapshot_id)
+    await broker.start()
+    try:
+        launch = broker.issue_child("app-shell-bridge-1")
+        env = dict(launch.environment)
+        env["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "chat,logs"
+
+        adapter = AppConsoleShellBridge.from_environment(
+            fake_app,
+            env,
+            logs_service=logs_service,
+            runtime_snapshot_id=snapshot_id,
+        )
+        assert adapter is not None
+        assert adapter.route_guard.owns_route("chat") is True
+        await adapter.start()
+        try:
+            await broker.wait_connected("app-shell-bridge-1", timeout=5.0)
+            logs_resp = await broker.request(
+                "app-shell-bridge-1", "logs.snapshot.request", {"reseed": True}, timeout=5.0
+            )
+            assert logs_resp.payload["total_buffered"] == 4
+
+            console_resp = await broker.request(
+                "app-shell-bridge-1", "console.snapshot.request", {"request": {}}, timeout=5.0
+            )
+            chats = console_resp.payload["snapshot"]["chats"]
+            assert len(chats) == 1
+            assert chats[0]["title"] == "App Bridge Chat"
+
+            target = {
+                "server_epoch": chats[0]["server_epoch"],
+                "console_id": chats[0]["console_id"],
+                "session_id": session.id,
+                "incarnation_id": session.incarnation_id,
+            }
+            tail_resp = await broker.request(
+                "app-shell-bridge-1",
+                "console.reply_tail.request",
+                {"request": {"target": target, "message_id": msg.id, "after_offset": 0}},
+                timeout=5.0,
+            )
+            assert tail_resp.payload["tail"]["delta"] == "Ready"
+        finally:
+            await adapter.close()
+            assert adapter.route_guard.flipped_routes == frozenset()
+            assert fake_app.served_canvas_control is None
+    finally:
+        await broker.aclose()
+
+
+@pytest.mark.loopback_network
+def test_rust_shell_router_and_python_unified_host_loopback_end_to_end() -> None:
+    """Execute the real cross-language Rust ShellAppState <-> Python Console+Logs host test."""
+    cargo_bin = shutil.which("cargo")
+    if cargo_bin is None:
+        candidate = Path.home() / ".cargo" / "bin" / "cargo"
+        if candidate.is_file():
+            cargo_bin = str(candidate)
+    if cargo_bin is None or not (SHELL_RS_DIR / "Cargo.toml").is_file():
+        pytest.skip("Rust cargo toolchain or shell-rs crate not available in this environment")
+
+    env = dict(os.environ)
+    env["CHATBOOK_LOOPBACK_PYTHON"] = sys.executable
+    cargo_bin_dir = Path(cargo_bin).parent
+    env["PATH"] = f"{cargo_bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    if not env.get("CARGO_HOME") and cargo_bin_dir.name == "bin":
+        cargo_home = cargo_bin_dir.parent
+        env["CARGO_HOME"] = str(cargo_home)
+        rustup_candidate = cargo_home.parent / ".rustup"
+        if not env.get("RUSTUP_HOME") and rustup_candidate.is_dir():
+            env["RUSTUP_HOME"] = str(rustup_candidate)
+
+    proc = subprocess.run(
+        [
+            cargo_bin,
+            "test",
+            "--locked",
+            "--test",
+            "python_rust_shell_router_loopback",
+            "--",
+            "--nocapture",
+        ],
+        cwd=str(SHELL_RS_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"Rust<->Python unified shell router loopback failed (rc={proc.returncode}):\n"
+        f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    )
+    assert "skipping python_rust_shell_router_loopback" not in proc.stderr
+
+
+@pytest.mark.loopback_network
+@pytest.mark.asyncio
+async def test_q6_event_on_append_beats_timer_poll_latency_benchmark() -> None:
+    """ADR-385 Rule 9: Q6 event-on-append delivery latency is far below timer-poll baseline."""
+    import importlib.util
+
+    bench_path = REPO_ROOT / "scripts" / "benchmark_console_q6_latency.py"
+    spec = importlib.util.spec_from_file_location("benchmark_console_q6_latency", bench_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    result = await mod.run_benchmark(
+        chunks=4,
+        chunk_interval_ms=5.0,
+        timer_poll_interval_s=0.15,
+    )
+    q6_ms = result["q6_event_on_append"]["median_ms"]
+    timer_ms = result["timer_poll_baseline"]["median_ms"]
+    assert q6_ms < 50.0, f"Q6 median latency unexpectedly high: {q6_ms} ms"
+    assert timer_ms > q6_ms * 3.0, (
+        f"expected Q6 ({q6_ms} ms) to beat timer poll ({timer_ms} ms) by >3x"
+    )

@@ -652,9 +652,9 @@ impl ConsoleViewState {
             return ConsoleUiIntent::Quit;
         }
 
-        // Global destination shortcuts (F1..F8 / ctrl+N) switch destinations even while focused.
+        // Global destination shortcuts (from shell_contract.json) switch destinations even while focused.
         if let Some(dest_id) = resolve_destination_shortcut(key, contract) {
-            if dest_id != "chat" {
+            if dest_id != "console" {
                 return ConsoleUiIntent::SwitchDestination(dest_id.to_string());
             }
             return ConsoleUiIntent::None;
@@ -956,7 +956,7 @@ pub fn render_console_view(
     .split(area);
 
     render_shell_nav_bar(
-        "chat",
+        "console",
         state.attention_badge.as_deref(),
         contract,
         palette,
