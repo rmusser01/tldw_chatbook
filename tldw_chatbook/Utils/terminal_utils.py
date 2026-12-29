@@ -58,6 +58,46 @@ def warm_up_image_protocol() -> bool:
     # silently reinstate the bug this function exists to fix.
     from .optional_deps import check_dependency
 
+    shell_hidden = os.environ.get("CHATBOOK_SHELL_START_HIDDEN") == "1"
+    shell_term_answered = os.environ.get("CHATBOOK_SHELL_TERM_ANSWERED") is not None
+    if shell_hidden or shell_term_answered:
+        from .shell_quiet_start import seed_textual_image_capabilities
+
+        if shell_term_answered:
+            seeded, seed_reason = seed_textual_image_capabilities()
+            if not seeded:
+                if seed_reason == "missing_dependency":
+                    logger.debug(
+                        "textual_image not installed; images use mosaic/pixels rendering."
+                    )
+                    log_counter(
+                        "terminal_utils_image_protocol_warmup",
+                        labels={"result": "missing_dependency"},
+                    )
+                    return False
+                if shell_hidden:
+                    logger.warning(
+                        "Skipping textual_image protocol warm-up while hidden under shell "
+                        "(seed_reason={}); falling back to mosaic/pixels rendering.",
+                        seed_reason,
+                    )
+                    log_counter(
+                        "terminal_utils_image_protocol_warmup",
+                        labels={"result": "skipped_hidden_unseeded"},
+                    )
+                    return False
+        elif shell_hidden:
+            # ADR-385 Q8: never send a terminal escape query while the parent
+            # shell owns the terminal if the shell did not pass probed answers.
+            logger.debug(
+                "Skipping textual_image terminal query while hidden without shell capabilities."
+            )
+            log_counter(
+                "terminal_utils_image_protocol_warmup",
+                labels={"result": "skipped_hidden_unseeded"},
+            )
+            return False
+
     try:
         if not check_dependency("textual_image"):
             raise ImportError("textual_image unavailable")

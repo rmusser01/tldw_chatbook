@@ -311,10 +311,13 @@ def startup_preflight() -> tuple[str | None, str | None]:
             # Nothing is encrypted, so no password matters and the reset
             # loses nothing: offer it where someone can answer (review round
             # 1; the old copy sent the user to hand-edit config.toml).
-            if not _can_answer():
-                return "configuration_unlock_unavailable", None
-            _say(UNLOCK_VERIFIER_MISSING)
-            return _give_up_choice(UNLOCK_RESET_EXPLAINED), None
+            from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
+
+            with request_pre_show_terminal("startup_unlock"):
+                if not _can_answer():
+                    return "configuration_unlock_unavailable", None
+                _say(UNLOCK_VERIFIER_MISSING)
+                return _give_up_choice(UNLOCK_RESET_EXPLAINED), None
         return _unlock_interactively(ConfigEncryption(), document, verifier)
     except KeyboardInterrupt:
         # Ctrl+C anywhere before the TUI quits; it is not a recovery problem.
@@ -362,25 +365,28 @@ def _unlock_interactively(
     Raises:
         ValueError: No private terminal is available to ask for the password.
     """
-    _say(intro)
-    while True:
-        try:
-            password = _secret(UNLOCK_PROMPT)
-        except (EOFError, KeyboardInterrupt):
-            _say("")
-            return UNLOCK_QUIT_REASON, None
-        if not password:
-            return _give_up_choice(), None
-        try:
-            # Ctrl+C after Enter lands here, while scrypt runs: still a quit.
-            outcome = _check_password(engine, document, verifier, password)
-        except (EOFError, KeyboardInterrupt):
-            _say("")
-            return UNLOCK_QUIT_REASON, None
-        if outcome is None or outcome == UNLOCK_REKEY_REASON:
-            return outcome, password
-        password = None
-        _say(outcome)
+    from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
+
+    with request_pre_show_terminal("startup_unlock"):
+        _say(intro)
+        while True:
+            try:
+                password = _secret(UNLOCK_PROMPT)
+            except (EOFError, KeyboardInterrupt):
+                _say("")
+                return UNLOCK_QUIT_REASON, None
+            if not password:
+                return _give_up_choice(), None
+            try:
+                # Ctrl+C after Enter lands here, while scrypt runs: still a quit.
+                outcome = _check_password(engine, document, verifier, password)
+            except (EOFError, KeyboardInterrupt):
+                _say("")
+                return UNLOCK_QUIT_REASON, None
+            if outcome is None or outcome == UNLOCK_REKEY_REASON:
+                return outcome, password
+            password = None
+            _say(outcome)
 
 
 def _check_password(engine, document, verifier, password: str) -> str | None:
@@ -519,14 +525,17 @@ def _paused() -> int | None:
     Returns:
         None to start the app, or 0 when the user quits here instead.
     """
-    try:
-        _choice(UNLOCK_CONTINUE_PROMPT)
-    except EOFError:
-        pass
-    except KeyboardInterrupt:
-        _say("")
-        return 0
-    return None
+    from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
+
+    with request_pre_show_terminal("startup_unlock"):
+        try:
+            _choice(UNLOCK_CONTINUE_PROMPT)
+        except EOFError:
+            pass
+        except KeyboardInterrupt:
+            _say("")
+            return 0
+        return None
 
 
 def recovery_app(reason: str, *, restart_request=None):
@@ -661,10 +670,12 @@ def recovery_app(reason: str, *, restart_request=None):
 def minimal_recovery(reason: str, *, restart_request=None) -> int:
     """Run a recovery-only UI when ordinary startup cannot safely proceed."""
     from tldw_chatbook.app_services import resolve_app_exit_code
+    from tldw_chatbook.Utils.shell_quiet_start import request_pre_show_terminal
 
-    app = recovery_app(reason, restart_request=restart_request)
-    app.run()
-    return resolve_app_exit_code(app, crashed=False)
+    with request_pre_show_terminal(f"minimal_recovery:{reason}"):
+        app = recovery_app(reason, restart_request=restart_request)
+        app.run()
+        return resolve_app_exit_code(app, crashed=False)
 
 
 def _path(value: str) -> Path:

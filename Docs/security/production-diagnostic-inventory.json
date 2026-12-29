@@ -4803,8 +4803,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 3,
-      "diagnostic_digest": "9c9369e980e8d91cdb1e",
+      "call_count": 6,
+      "diagnostic_digest": "d56e0a39539d50e5d7ae",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Utils/terminal_utils.py",
       "reason": "remaining Chatbook production diagnostic owner"

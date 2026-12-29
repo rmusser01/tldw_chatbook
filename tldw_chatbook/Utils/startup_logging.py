@@ -136,6 +136,18 @@ def quiet_startup_stderr() -> None:
         None. Idempotent; safe to call before any tldw_chatbook import.
     """
     global _held_stdlib_handler, _exit_flush_registered, _original_showwarning
+    # ADR-385 Rule 2 (Q8): when started under a parent ratatui shell, redirect
+    # stdout/stderr to the start log and engage the early shell-loss watcher
+    # before anything can write to the terminal. Outside shell mode this stays
+    # a zero-import no-op so boot-budget module counts never change.
+    if (
+        os.environ.get("CHATBOOK_SHELL_START_HIDDEN") == "1"
+        or (os.environ.get("CHATBOOK_SHELL_START_LOG") or "").strip()
+        or (os.environ.get("CHATBOOK_SHELL_PID") or "").strip()
+    ):
+        from .shell_quiet_start import activate_quiet_start
+
+        activate_quiet_start()
     if os.environ.get(VERBOSE_STARTUP_ENV_VAR, "").strip():
         return
     if not _exit_flush_registered:
