@@ -662,6 +662,7 @@ ARCHITECTURE_GUARD_TARGETS = (
     "Tests/Architecture/test_profile_owned_path_inventory.py::test_python_outside_the_package_and_tests_parses",
     "Tests/Architecture/test_progress_widget_clock_guard.py",
     "Tests/Architecture/test_recovery_entrypoints.py",
+    "Tests/Architecture/test_shell_contract.py",
     "Tests/Architecture/test_task2062_3_legacy_downloader_retirement.py",
     "Tests/Architecture/test_worker_exclusive_group_inventory.py",
     # TASK-38989 review r10a-rev4: the forwarder's exception_type pins.
