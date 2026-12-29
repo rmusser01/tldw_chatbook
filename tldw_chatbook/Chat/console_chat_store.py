@@ -171,6 +171,7 @@ from tldw_chatbook.Chat.console_chat_fork import (
     fingerprint_console_fork_attachments,
     fingerprint_console_fork_configuration,
     fingerprint_console_fork_video,
+    fork_saved_settings_kwargs,
     normalize_fork_title,
     project_console_fork_message,
     validate_console_fork_image_payload,
@@ -8872,10 +8873,10 @@ class ConsoleChatStore(
             ephemeral=not snapshot.durable,
             prompt_mixin_history=history,
             **fork_session_tool_overrides_kwargs(configuration, snapshot),
+            **fork_saved_settings_kwargs(snapshot),
+            conversation_binding_revision=self._settings_binding_revision_tombstones.get(snapshot.fork_session_id, 0),
             fork_projection=True,
-            fork_trace_boundary=(
-                snapshot.trace_boundary if not snapshot.durable else None
-            ),
+            fork_trace_boundary=None if snapshot.durable else snapshot.trace_boundary,
         )
         nodes = {message.id: message for message in built_messages}
         parent_by_message = {
@@ -8938,6 +8939,7 @@ class ConsoleChatStore(
                 except Exception:
                     logger.warning("Console fork policy registration rollback failed")
             raise
+        self._advance_console_settings_session_incarnation(session.id)
         return session
 
     def publish_first_persisted_conversation(
@@ -19170,14 +19172,10 @@ class ConsoleChatStore(
             ),
             conversation_kwargs=conversation_kwargs,
             messages=prepared_messages,
-            active_leaf_message_id=staged_id(
-                self._active_leaf_by_session.get(session_id)
-            ),
+            active_leaf_message_id=staged_id(self._active_leaf_by_session.get(session_id)),
             context_summary=summary,
             context_summary_boundary_message_id=staged_id(boundary_native_id),
-            project_context_json=encode_project_context_json(
-                session.project_instruction_state
-            ),
+            project_context_json=encode_project_context_json(session.project_instruction_state),
             context_policy_overrides=session.context_policy_overrides,
             contributions=contributions,
             trace_boundary=session.fork_trace_boundary,
@@ -19208,6 +19206,8 @@ class ConsoleChatStore(
                 session.tool_overrides_persisted_revision = session.tool_overrides.revision
             if staged_generation_snapshot is not None:
                 session.generation_durable_snapshot = staged_generation_snapshot
+            # The bundle saved a non-empty policy as its first revision.
+            session.context_policy_durable_revision = None if session.context_policy_overrides.is_empty else 1
             session.library_policy_holder.snapshot = committed_policy
             session.library_policy_holder.explicitly_staged = False
             session.library_policy_holder.save_pending = False
