@@ -46,6 +46,25 @@ def restart(request: RecoveryRestart) -> None:
 
     if type(request) is not RecoveryRestart:
         raise ValueError("invalid_recovery_restart")
+    if "tldw_chatbook.Utils.shell_quiet_start" in sys.modules or any(
+        os.environ.get(k, "").strip()
+        for k in (
+            "CHATBOOK_SHELL_START_HIDDEN",
+            "CHATBOOK_SHELL_START_LOG",
+            "CHATBOOK_SHELL_PID",
+        )
+    ):
+        from tldw_chatbook.Utils.shell_quiet_start import (
+            EXIT_RECOVERY_RESTART_REQUESTED,
+            dispatch_shell_recovery_restart,
+        )
+
+        if dispatch_shell_recovery_restart(request):
+            # ADR-385 Rule 2: under a parent shell, let the shell launch the fresh
+            # recovery process rather than spawning a detached child or exec'ing
+            # over the host behind the shell's back.
+            raise SystemExit(EXIT_RECOVERY_RESTART_REQUESTED)
+
     # Fixed interpreter and code; reviewed path hints are separate argv values.
     argv = [
         sys.executable,
@@ -56,7 +75,11 @@ def restart(request: RecoveryRestart) -> None:
         str(request.target_config),
         "copies" if request.recovery_copies else "inspect",
     ]
-    environment = _recovery_launch_environment()
+    environment = {
+        k: v
+        for k, v in _recovery_launch_environment().items()
+        if not k.startswith(("CHATBOOK_CANVAS_CONTROL_", "CHATBOOK_SHELL_"))
+    }
     if os.name == "nt":
         # CreateProcess supplies argv quoting without UCRT execve's environment
         # construction. Forward only standard handles, then release this

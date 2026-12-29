@@ -56,7 +56,52 @@ def warm_up_image_protocol() -> bool:
     # package, which never loads textual_image.renderable where the
     # protocol is chosen, so routing the whole thing through it would
     # silently reinstate the bug this function exists to fix.
+    from . import optional_deps
     from .optional_deps import check_dependency
+
+    shell_hidden = os.environ.get("CHATBOOK_SHELL_START_HIDDEN") == "1"
+    shell_term_answered = os.environ.get("CHATBOOK_SHELL_TERM_ANSWERED") is not None
+    if shell_hidden or shell_term_answered:
+        from .shell_quiet_start import seed_textual_image_capabilities
+
+        seeded, seed_reason = seed_textual_image_capabilities(
+            fallback_when_missing=shell_hidden
+        )
+        if not seeded:
+            if seed_reason == "missing_dependency":
+                logger.debug(
+                    "textual_image not installed; images use mosaic/pixels rendering."
+                )
+                log_counter(
+                    "terminal_utils_image_protocol_warmup",
+                    labels={"result": "missing_dependency"},
+                )
+                return False
+            if shell_hidden:
+                # Neutralize both check_dependency("textual_image") and direct lazy
+                # `from textual_image.widget import Image` sites by poisoning the
+                # module slots so no later import can query the shell's terminal (Carbon R2-2).
+                import sys
+                from typing import Any, cast
+
+                optional_deps.DEPENDENCIES_AVAILABLE["textual_image"] = False
+                modules_map = cast(dict[str, Any], sys.modules)
+                for _mod in (
+                    "textual_image",
+                    "textual_image.renderable",
+                    "textual_image.widget",
+                ):
+                    modules_map[_mod] = None
+                logger.warning(
+                    "Skipping textual_image protocol warm-up while hidden under shell "
+                    "(seed_reason={}); falling back to mosaic/pixels rendering.",
+                    seed_reason,
+                )
+                log_counter(
+                    "terminal_utils_image_protocol_warmup",
+                    labels={"result": "skipped_hidden_unseeded"},
+                )
+                return False
 
     try:
         if not check_dependency("textual_image"):

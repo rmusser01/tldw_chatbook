@@ -1,4 +1,5 @@
 # ADR-126: fence recovery and enroll before any runtime/config imports.
+if __name__ == "__main__" and any(__import__("os").environ.get(k, "").strip() for k in ("CHATBOOK_SHELL_START_HIDDEN", "CHATBOOK_SHELL_START_LOG", "CHATBOOK_SHELL_PID")): __import__("tldw_chatbook.Utils.shell_quiet_start", fromlist=["activate_quiet_start"]).activate_quiet_start()  # noqa: E701 -- ADR-385 Rule 2: quiet start before Backup_Recovery admission
 from tldw_chatbook.Backup_Recovery.storage_admission import admit_startup
 if __name__ == "__main__": __import__("tldw_chatbook.Utils.launch_options").Utils.launch_options.adopt_config_flag()  # noqa: E701 -- TASK-34100.16: `--config PATH` picks the profile the fence admits; one line keeps app.py's size row
 admit_startup()
