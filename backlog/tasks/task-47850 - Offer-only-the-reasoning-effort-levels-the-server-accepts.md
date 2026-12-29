@@ -94,6 +94,7 @@ PR #4333 review round 3, 2026-12-28 (rebased onto dev 51c7766b23):
 - Nit, fixed: the console_transcript.py pin is 8,534 (dev 8,529 +5), exact.
 - Nit (F4 list after Save with an override set), no change: settings.md already states it.
 - P0's `test_the_warm_keeps_no_raw_key_and_a_bounded_memory` (PR #4319 review, 2026-12-26) counts window probes but lacked this stream's `_window_probe_only` fixture, so on this stack it counted the reasoning read's same `/props` request and failed (each model twice). It takes the fixture now, as the other four probe-counting tests do.
+- Verification (2026-12-28, code of 8dc7d55e47 on dev 51c7766b23): preflight, `ruff check --select F`, `ruff_gate.py` and the markup check pass. The CI light tier's 33 targets plus `Tests/UI/test_console_settings_reasoning_max_tokens.py`, each run alone: 32 of 34 pass. The other two are red on a `git archive` copy of dev 51c7766b23 too, run alone the same way: `test_console_agent_bridge.py::test_builtin_child_binds_its_own_native_continuation_under_custom_parent`, and `test_local_server_discovery.py` (5 of 1187 fail on both with `RecoveryRequired: raw_source_selection_changed` while the first config load registers a different test's config path).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
