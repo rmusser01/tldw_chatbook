@@ -164,8 +164,8 @@ must refresh the screen; a bare `batch_update()` around a change to a rail secti
 height leaves the rail stale until something else does.
 `Tests/ProductionApp/test_hidden_host_routes.py --run-slow` enters every route while
 updates are held, tries four terminal sizes, and fails if one callback of one widget
-is asked for more than 100 times on entry or at any of them (ADR-385 rule 3). Its docstring lists
-what it cannot see.
+is asked for more than 100 times on entry or at any of them (ADR-385 rule 3). Its
+docstring lists what it cannot see.
 
 CSS application retains upstream Textual style resolution. A bounded 1024-entry
 candidate LRU uses live subject/ancestor names and the parsed rules-map identity;
