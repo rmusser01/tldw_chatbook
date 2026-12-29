@@ -650,7 +650,9 @@ _BUDGETS: dict[str, int] = {
     # A queued prompt keeps the agent picked for it.
     # 2026-12-29, TASK-58147 (owner rule: raise by the change's own lines): +37,
     # every exit of a send settles its question: 29,231, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29229,
+    # 2026-12-29, TASK-58637 (owner rule: raise by the change's own lines): +16, a
+    # send waits for a running save of its temporary chat: 29,245, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29245,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -792,7 +794,9 @@ _BUDGETS: dict[str, int] = {
     # A queued request, its agent and its wakes keep their branch.
     # 2026-12-29, TASK-58147 (same rule): +5, a question whose own save fails stays
     # unsent: 22,506, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22506,
+    # 2026-12-29, TASK-58637: a send waits for the save, so the save no longer
+    # looks for a question accepted meanwhile: 22,495, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22495,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

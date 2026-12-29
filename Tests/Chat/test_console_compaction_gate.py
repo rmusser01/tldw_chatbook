@@ -47,7 +47,10 @@ class _Controller:
         self.alert = alert
         self.blocked: list[tuple[str, str]] = []
         self.assessed: list[dict] = []
-        self.store = SimpleNamespace(sessions=lambda: [SimpleNamespace(id="session-1")])
+        self.store = SimpleNamespace(
+            sessions=lambda: [SimpleNamespace(id="session-1")],
+            _ephemeral_promotion_reservations={},
+        )
 
     def _compaction_mode_for(self, _session):
         return self.mode
