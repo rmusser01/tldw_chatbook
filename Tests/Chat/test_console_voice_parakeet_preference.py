@@ -335,6 +335,40 @@ def test_naming_parakeet_loads_the_installed_model_for_the_language(monkeypatch,
     assert (effective.provider, effective.model) == ("parakeet-onnx", PARAKEET_V3_MODEL)
 
 
+@pytest.mark.parametrize(
+    ("language", "installed", "model"),
+    [
+        # No Parakeet model reads these, but the user named the engine: asking
+        # for the v2 that is not installed can only fail.
+        ("auto", (PARAKEET_V3_MODEL,), PARAKEET_V3_MODEL),
+        ("ja", (PARAKEET_V3_MODEL,), PARAKEET_V3_MODEL),
+        ("auto", (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL), PARAKEET_V3_MODEL),
+        # None is the engine's own default, v2.
+        ("auto", (PARAKEET_V2_MODEL,), None),
+        ("de", (PARAKEET_V2_MODEL,), None),
+        ("en", (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL), None),
+        ("auto", (), None),
+    ],
+)
+def test_naming_parakeet_never_asks_for_a_model_that_is_missing(
+    monkeypatch, language, installed, model
+):
+    _installed(monkeypatch, BOTH)
+    _stub_settings(
+        monkeypatch,
+        {
+            "dictation.provider": "parakeet-onnx",
+            "transcription.default_language": language,
+        },
+    )
+    _installed_models(monkeypatch, *installed)
+
+    effective = cvi.resolve()
+
+    assert effective is not None
+    assert (effective.provider, effective.model) == ("parakeet-onnx", model)
+
+
 # --- `dictation.model` belongs to one engine ---------------------------------
 
 

@@ -243,6 +243,36 @@ def _declared_path(root: Path, declared: ArtifactFile) -> Path:
     return candidate
 
 
+def external_files_present(descriptor: ArtifactDescriptor, directory: Path) -> bool:
+    """Whether a folder would get past everything but the digest check.
+
+    The verifier's own path rules (a folder reached through a link, a junction
+    or ``..`` is refused) and every declared file at its exact size. It reads
+    no file contents.
+
+    Args:
+        descriptor: Trusted catalog descriptor for the requested bundle.
+        directory: User-owned directory that supplies the declared files.
+
+    Returns:
+        True when only the digests are left to verify.
+    """
+    try:
+        root = _validated_root(directory)
+        for declared in descriptor.files:
+            path = _declared_path(root, declared)
+            _ancestor_identities(root, path.parent)
+            found = path.lstat()
+            if (
+                not stat.S_ISREG(found.st_mode)
+                or found.st_size != declared.size_bytes
+            ):
+                return False
+    except (ExternalParakeetVerificationError, OSError):
+        return False
+    return True
+
+
 def _ancestor_identities(
     root: Path,
     parent: Path,

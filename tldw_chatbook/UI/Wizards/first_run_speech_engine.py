@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 from urllib.parse import urlsplit
 
+from loguru import logger
+
 ENGINE_NONE = "none"
 ENGINE_INSTALLED = "installed"
 ENGINE_PARAKEET = "parakeet"
@@ -59,7 +61,7 @@ TEMPLATE_WHISPER_MODELS = frozenset({"base", "distil-large-v3"})
 #: default_model`` is not provider-scoped, so an engine change writes its own
 #: model too: parakeet-mlx asked for a Whisper model id 404s. faster-whisper
 #: takes ``base``, the shipped template's model since TASK-32755.4 and the
-#: service's own fallback, so a fresh profile's pick writes nothing.
+#: service's own fallback, so a fresh profile's pick writes no model.
 ENGINE_DEFAULT_MODELS: Mapping[str, str] = {
     "parakeet-mlx": "mlx-community/parakeet-tdt-0.6b-v2",
     "lightning-whisper-mlx": "distil-large-v3",
@@ -472,6 +474,33 @@ def dictation_follows(wizard: Any, provider_id: str) -> dict[str, dict[str, Any]
     return dictation_provider_commit(
         provider_id, wizard_state_sections(wizard, "dictation")
     )
+
+
+def outranking_engine(wizard: Any, provider_id: str) -> str:
+    """The saved dictation engine that keeps Console off ``provider_id``, or ""."""
+    if not dictation_follows(wizard, provider_id):
+        return ""
+    saved = wizard_state_sections(wizard, "dictation").get("provider")
+    return str(saved or "").strip()
+
+
+def parakeet_source_ready(model_id: str, precision: str) -> bool:
+    """Whether any saved source of this model could load (disk I/O; never raises)."""
+    from tldw_chatbook.STT.parakeet_sources import (
+        ParakeetSourceKey,
+        parakeet_source_available,
+    )
+
+    try:
+        return parakeet_source_available(
+            ParakeetSourceKey.from_values(model_id, precision)
+        )
+    except Exception as error:  # noqa: BLE001 - a probe fault means "not ready"
+        logger.warning(
+            "Speech setup could not check the Parakeet source; error_type={}",
+            type(error).__name__,
+        )
+        return False
 
 
 def build_engine_commit(

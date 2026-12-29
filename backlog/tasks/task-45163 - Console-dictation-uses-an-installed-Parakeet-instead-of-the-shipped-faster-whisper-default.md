@@ -37,6 +37,9 @@ A user (2026-12-04) could not dictate in the Console: it reported a model downlo
 - [x] #12 Meetings and the process-based hands-free pipeline, which cannot run Parakeet ONNX from an installed source, keep resolving the configured engine
 - [x] #13 The Speech Recognition view offers Parakeet ONNX, opens with any saved dictation.provider without changing it, and saves the engine the user picks
 - [x] #14 Choosing an installed engine or Parakeet in the setup wizard decides what Console dictation uses, whatever dictation.provider held before
+- [x] #15 Buddy's Dictate button works with the engine Console dictation uses, Parakeet included
+- [x] #16 With dictation.provider or default_provider naming Parakeet, dictation loads an installed model whatever the language, and never asks for one that is missing while another is there
+- [x] #17 The Speech Recognition view writes only the settings changed in it, and shows an engine saved over it (the setup wizard)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -80,6 +83,14 @@ Review fixes, 2026-12-28 (12 findings on PR 4005; AC 1 and 4 widened, 10-14 adde
   - ruff and mypy gates pass. Preflight: only "Canvas Mermaid generated assets" fails (needs Python 3.12.11).
   - Not verified: no live run with a real Parakeet model, microphone or meeting, and no Linux run.
 - Pins: template hash re-pinned for the one `[meetings]` comment, `first_run_speech_step.py` budget 1,724 -> 1,723, inventory +2 statements (one logs a fixed text with the exception, one names the provider id only).
+
+Second review, 2026-12-29 (five bugs in the PR's own code; AC 15-17 added):
+- Buddy (`UI/Navigation/buddy_conversation.py`) built its session without a service factory, so once Parakeet was preferred every Dictate press failed: that engine needs the app's executor. It now uses the app's `_create_console_dictation_service`. The other builders of a dictation service were listed and read: Console and the Speech Recognition view already ask the app, meetings use `resolve_configured()`, the troubleshooting dialog only lists and meters devices.
+- `parakeet_model_override()`: a user-named Parakeet looks for the language's models, then v3, then v2. `auto` with only v3 installed used to ask for v2 and fail. The automatic preference keeps its strict language rule.
+- `external_files_present()` in `STT/parakeet_external.py` applies the verifier's own path rules, so a folder reached through a link, a junction or `..` no longer counts as available when the loader would refuse it.
+- Wizard: with Parakeet already the default and `[dictation] provider` naming another engine, the step says so and offers "Use ... for Console dictation"; picking Parakeet again in the engine list does the same. It is offered and written only when some saved source of the model could load. An untouched re-run still writes nothing.
+- Speech Recognition view: it saved all its fields at once, from values read when it opened, over newer ones. It now writes only what changed (a failed write is retried with the next save) and takes a newly saved engine when a dialog over the screen closes.
+- Evidence: with the product files put back to the previous commit, the new tests for each of the five go red; the screen-resume hook was also removed on its own. `Tests/Architecture`: 60 red, 58 of them red on the base too; the other two (inventory pin, a re-arming timer) were fixed and rerun. ruff, mypy and markup gates pass; preflight fails only on the Canvas Mermaid assets (needs Python 3.12.11). The new diagnostic logs an exception type only. Not run: a real Parakeet model, a microphone, a meeting, Linux.
 
 Verification (branch `claude/console-dictation-prefers-parakeet` on dev `c760598803`, Windows, 2026-12-04):
 - New tests: 44 pass. Behavioural negative control: `test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet` goes through the real probe with only config stubbed. It fails on unchanged `resolve()` (`'faster-whisper' == 'parakeet-onnx'`) and passes with the change.

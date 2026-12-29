@@ -201,7 +201,12 @@ there keeps dictation on faster-whisper, unless `[dictation] provider` names
 another engine: a model that belongs to a different engine is ignored.
 
 If you pick **Parakeet ONNX** yourself and no installed model reads your
-language, dictation still uses v2, which writes everything as English.
+language (`auto` included), dictation uses an installed one anyway: v3 if you
+have it, else v2, which writes everything as English.
+
+A model folder counts only by its real path: one reached through a shortcut
+link, a junction or `..` is refused, as it is when you pick it in Lab ▸ Models.
+Buddy's **Dictate** button uses the same engine as the Console.
 
 [Meetings](../meetings.md) follow only steps 3 and 4.
 

@@ -1482,8 +1482,8 @@ _BUDGETS: dict[str, int] = {
     # selection changes via shared _selection_differs: +10 -> 1,724.
     # 2026-12-28, TASK-45163: 1,724 -> 1,723. The step's commits also keep
     # [dictation] provider in line; that and wizard_state_sections live in
-    # first_run_speech_engine.py.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1723,
+    # first_run_speech_engine.py. 2026-12-29: 1,723 -> 1,722, exact measurement.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1722,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained

@@ -123,6 +123,13 @@ def show_engine_choice(step: "SpeechSetupStep") -> None:
         line.update(detail)
     for block in step.query("#setup-speech-parakeet"):
         block.display = step._engine == engines.ENGINE_PARAKEET
+    if not step._outranked_by():
+        return
+    # Picking Parakeet is itself the switch then (``SpeechSetupStep._acted``).
+    for line in step.query("#setup-speech-prefill").results(Static):
+        line.update(step._prefill_status_text())
+    for button in step.query("#setup-speech-use-as-default"):
+        button.display = step._use_as_default_offer()
 
 
 def _engine_block(step: "SpeechSetupStep") -> Iterator[Widget]:
@@ -286,7 +293,11 @@ def compose_speech_step(step: "SpeechSetupStep") -> Iterator[Widget]:
             if step._use_as_default_offer():
                 # Review NEW-2: installed + active + configured elsewhere.
                 yield Button(
-                    f"Use {escape_markup(step._model_label())} as my default",
+                    escape_markup(
+                        speech_state.use_as_default_label(
+                            step._model_label(), step._outranked_by()
+                        )
+                    ),
                     id="setup-speech-use-as-default",
                     variant="primary",
                 )

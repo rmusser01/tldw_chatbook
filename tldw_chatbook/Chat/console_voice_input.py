@@ -481,10 +481,22 @@ def _parakeet_models_for(language: str) -> tuple[str, ...]:
     return ()
 
 
-def _installed_parakeet_model(language: str) -> str | None:
-    """The first installed Parakeet model that can transcribe `language`."""
+def _installed_parakeet_model(
+    language: str, *, any_language: bool = False
+) -> str | None:
+    """The first installed Parakeet model that can transcribe `language`.
+
+    Args:
+        language: The configured transcription language.
+        any_language: Then look for v3 and v2 whatever they read.
+
+    Returns:
+        The model id, or `None` when none of them is installed.
+    """
     try:
         models = _parakeet_models_for(language)
+        if any_language:
+            models += tuple(reversed(_parakeet_models_for("en")))
     except Exception:  # noqa: BLE001 - as in `_parakeet_source_ready`
         logger.opt(exception=True).warning(
             "Console dictation could not list the Parakeet models"
@@ -496,15 +508,19 @@ def _installed_parakeet_model(language: str) -> str | None:
 def parakeet_model_override(language: str) -> str | None:
     """The model to name when Parakeet ONNX was chosen without one.
 
+    The user named the engine, so an installed model is used even when none
+    reads `language` (`auto` included): asking for one that is not there would
+    only fail. v3 goes first then, since v2 writes everything as English.
+
     Args:
         language: The configured transcription language.
 
     Returns:
-        The installed model that reads `language`, or `None` when that is the
-        engine's own default or none is installed. Loading the default then
-        reports what is missing.
+        The first installed model of those that read `language`, then v3, then
+        v2; `None` when that is the engine's own default or none is installed.
+        Loading the default then reports what is missing.
     """
-    model = _installed_parakeet_model(language)
+    model = _installed_parakeet_model(language, any_language=True)
     return None if model == PARAKEET_ONNX_DEFAULT_MODEL else model
 
 

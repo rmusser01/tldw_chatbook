@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path, PurePosixPath
-import stat
+from pathlib import Path
 import threading
 from types import MappingProxyType
 from typing import Literal
@@ -43,7 +42,11 @@ from .executor import (
     validate_local_source_snapshot,
 )
 from .parakeet_dispatch import ParakeetDispatch, resolve_parakeet_dispatch
-from .parakeet_external import ExternalParakeetVerifier, VerifiedExternalParakeet
+from .parakeet_external import (
+    ExternalParakeetVerifier,
+    VerifiedExternalParakeet,
+    external_files_present,
+)
 
 
 class ParakeetSourceKey(str, Enum):
@@ -739,14 +742,11 @@ def _managed_vad_ready(service: ModelArtifactService | None = None) -> bool:
 
 
 def _has_declared_files(directory: Path, key: ParakeetSourceKey) -> bool:
-    """Whether a folder holds every file `key` declares, at its exact size."""
+    """Whether the loader would accept this folder, digests aside."""
 
-    for declared in parakeet_descriptor(key.model_id, key.precision).files:
-        # lstat: the loader rejects a symlinked model file.
-        found = directory.joinpath(*PurePosixPath(declared.path).parts).lstat()
-        if not stat.S_ISREG(found.st_mode) or found.st_size != declared.size_bytes:
-            return False
-    return True
+    return external_files_present(
+        parakeet_descriptor(key.model_id, key.precision), directory
+    )
 
 
 def parakeet_source_available(

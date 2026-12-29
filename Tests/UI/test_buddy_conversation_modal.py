@@ -858,6 +858,47 @@ async def test_dictation_finishes_into_reviewable_draft_without_sending():
 
 
 @pytest.mark.asyncio
+async def test_buddy_dictates_through_the_apps_own_service_factory(monkeypatch):
+    """TASK-45163: Parakeet runs only on the app's executor, so Buddy must ask the app."""
+    from Tests.UI.test_console_dictation_streaming import (
+        FakeDictationService,
+        _patch_availability,
+    )
+    from tldw_chatbook.Chat import console_voice_input
+    from tldw_chatbook.UI.Navigation.buddy_conversation import open_buddy_conversation
+
+    _patch_availability(monkeypatch, provider="parakeet-onnx")
+
+    def without_the_app(**_kwargs):
+        raise AssertionError("built a service without the app's executor")
+
+    monkeypatch.setattr(console_voice_input, "default_service_factory", without_the_app)
+    app = Harness()
+    service = FakeDictationService()
+    built = []
+    app._create_console_dictation_service = (
+        lambda **kwargs: built.append(kwargs) or service
+    )
+    async with app.run_test(size=(90, 28)) as pilot:
+        binding = BuddyBinding.for_session(app.target)
+        modal = open_buddy_conversation(app, binding)
+        await pilot.pause()
+        mic = modal.query_one("#buddy-mic", Button)
+        mic.press()
+        await until(
+            lambda: (
+                str(mic.label) == "Finish dictation"
+                or modal.coordinator.notices.get(binding)
+            )
+        )
+        assert not modal.coordinator.notices.get(binding)
+        await asyncio.to_thread(service.emit_final, "Dictated words")
+        mic.press()
+        await until(lambda: modal.coordinator.drafts.get(binding) == "Dictated words")
+    assert [kwargs["transcription_provider"] for kwargs in built] == ["parakeet-onnx"]
+
+
+@pytest.mark.asyncio
 async def test_buddy_cancels_model_preparation_and_ignores_late_notice():
     from tldw_chatbook.Chat.console_voice_input import (
         VoiceModelPreparing,

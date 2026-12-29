@@ -8,6 +8,8 @@ resolve()'s verification, migration or config writes.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,11 @@ from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
     PARAKEET_V3_MODEL,
 )
 from tldw_chatbook.STT import parakeet_sources
+from tldw_chatbook.STT.parakeet_external import (
+    ExternalParakeetErrorCode,
+    ExternalParakeetVerificationError,
+    ExternalParakeetVerifier,
+)
 from tldw_chatbook.STT.parakeet_sources import ParakeetSourceKey
 
 pytestmark = pytest.mark.unit
@@ -282,6 +289,49 @@ def test_a_folder_counts_only_with_every_file_at_its_size(tmp_path, settings) ->
     assert not available()
     paths[0].unlink()
     assert not available()
+
+
+@pytest.mark.parametrize("route", ["direct", "link", "dotdot"])
+def test_a_folder_counts_only_by_a_path_the_loader_accepts(tmp_path, route) -> None:
+    """The verifier refuses a folder reached through a link, a junction or ``..``."""
+    real = tmp_path / "real"
+    (tmp_path / "other").mkdir()
+    real.mkdir()
+    _write_declared_files(real, ParakeetSourceKey.V2_INT8)
+    folder = {
+        "direct": real,
+        "link": tmp_path / "link",
+        "dotdot": tmp_path / "other" / ".." / "real",
+    }[route]
+    if route == "link":
+        if sys.platform == "win32":  # a junction needs no special rights
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(folder), str(real)],
+                check=True,
+                capture_output=True,
+            )
+        else:
+            folder.symlink_to(real, target_is_directory=True)
+
+    available = parakeet_source_available(
+        ParakeetSourceKey.V2_INT8,
+        read_setting=_external(folder),
+        active_managed=_Managed(),
+        has_files=parakeet_sources._has_declared_files,
+    )
+
+    # The loader's own answer: past the path rules it stops at the (sparse) digest.
+    verifier = ExternalParakeetVerifier()
+    try:
+        with pytest.raises(ExternalParakeetVerificationError) as refusal:
+            verifier.verify(
+                parakeet_sources.parakeet_descriptor(PARAKEET_V2_MODEL, "int8"),
+                folder,
+            )
+    finally:
+        verifier.close()
+    loader_accepts = refusal.value.code is ExternalParakeetErrorCode.CORRUPT
+    assert available is loader_accepts is (route == "direct")
 
 
 def test_every_managed_or_folder_source_needs_the_vad(tmp_path) -> None:

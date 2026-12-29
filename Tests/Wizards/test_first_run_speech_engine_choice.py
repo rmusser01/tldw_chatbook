@@ -1031,6 +1031,114 @@ def test_picking_faster_whisper_beats_an_installed_parakeet(monkeypatch, start) 
     assert cvi.resolve().provider == "faster-whisper"
 
 
+def _outranked_step(monkeypatch, *, active=False, folder=False, runtime=True):
+    """A re-run: Parakeet v2 is the default, but dictation names faster-whisper."""
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V2_MODEL
+    from tldw_chatbook.UI.Wizards import first_run_speech_step as step_module
+
+    monkeypatch.setattr(
+        step_module,
+        "active_managed_parakeet_dir",
+        lambda *_args, **_kwargs: Path("/managed") if active else None,
+    )
+    monkeypatch.setattr(engines, "parakeet_source_ready", lambda *_args: folder)
+    return _step(
+        facts=engines.EngineFacts(installed_engine="faster-whisper", parakeet_mib=633),
+        runtime=runtime,
+        app_config={
+            "transcription": {
+                "default_provider": "parakeet-onnx",
+                "default_model": PARAKEET_V2_MODEL,
+                "default_language": "en",
+                "default_precision": "int8",
+            },
+            "dictation": {"provider": "faster-whisper"},
+        },
+    )
+
+
+def _status(step) -> str:
+    return str(step.query_one("#setup-speech-prefill", Static).render())
+
+
+async def _loaded(pilot, step) -> None:
+    await pilot.pause()
+    step.on_show()
+    for _ in range(100):
+        await pilot.pause(0.02)
+        if step._loaded and step.query("#setup-speech-prefill"):
+            break
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["active", "folder"])
+async def test_parakeet_is_offered_when_only_dictation_names_another_engine(
+    monkeypatch, source
+) -> None:
+    wizard, step = _outranked_step(monkeypatch, **{source: True})
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert "Console dictation is set to faster-whisper" in _status(step)
+        button = step.query_one("#setup-speech-use-as-default", Button)
+        assert f'"{button.label}"' in _status(step)
+
+        ok, error = await step.commit()
+        assert (ok, error) == (True, "")
+        wizard.commit_config.assert_not_awaited()  # an untouched re-run
+
+        button.press()
+        await pilot.pause(0.1)
+        assert "will use Parakeet v2" in _status(step)
+        assert not step.query("#setup-speech-use-as-default")
+        assert (await step.commit())[0]
+    assert wizard.commit_config.await_args.args[0]["dictation"] == {"provider": "auto"}
+
+
+@pytest.mark.asyncio
+async def test_picking_parakeet_again_moves_dictation_back_to_it(monkeypatch) -> None:
+    wizard, step = _outranked_step(monkeypatch, active=True)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            step.query_one(f"#setup-speech-engine-{choice}", RadioButton).value = True
+            await pilot.pause(0.1)
+        assert "will use Parakeet v2" in _status(step)
+        assert not any(b.display for b in step.query("#setup-speech-use-as-default"))
+        assert (await step.commit())[0]
+    assert wizard.commit_config.await_args.args[0]["dictation"] == {"provider": "auto"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [{}, {"active": True, "runtime": False}])
+async def test_dictation_keeps_its_engine_when_parakeet_cannot_load(
+    monkeypatch, state
+) -> None:
+    wizard, step = _outranked_step(monkeypatch, **state)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            step.query_one(f"#setup-speech-engine-{choice}", RadioButton).value = True
+            await pilot.pause(0.1)
+        assert not step.query("#setup-speech-use-as-default")
+        assert _status(step).endswith("but Console dictation is set to faster-whisper.")
+        assert (await step.commit())[0]
+    wizard.commit_config.assert_not_awaited()
+
+
+def test_parakeet_source_ready_never_raises(monkeypatch) -> None:
+    from tldw_chatbook.STT import parakeet_sources
+
+    asked = []
+    monkeypatch.setattr(
+        parakeet_sources, "parakeet_source_available", lambda key: asked.append(key) or True
+    )
+    key = parakeet_sources.ParakeetSourceKey.V3_INT8
+    assert engines.parakeet_source_ready(key.model_id, key.precision)
+    assert asked == [key]
+    assert not engines.parakeet_source_ready("no-such-model", "int8")
+
+
 @pytest.mark.parametrize("model", ["base", "distil-large-v3", ""])
 def test_already_available_replaces_a_model_the_engine_cannot_load(model) -> None:
     """parakeet-mlx asked for a Whisper id (the shipped template's ``base``,

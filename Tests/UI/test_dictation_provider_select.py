@@ -8,14 +8,21 @@ saved.
 
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Select, Switch
+from textual.screen import ModalScreen
+from textual.widgets import Button, Select, Switch
 
+from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.Chat import console_voice_input
 from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V3_MODEL
 from tldw_chatbook.UI import Dictation_Window_Improved as dictation_module
 from tldw_chatbook.UI.Dictation_Window_Improved import ImprovedDictationWindow
+from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
+from tldw_chatbook.config import get_cli_setting, save_settings_to_cli_config
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -36,6 +43,13 @@ def saved(monkeypatch):
     monkeypatch.setattr(dictation_module, "save_settings_to_cli_config", writes.append)
     values["writes"] = writes
     return values
+
+
+async def _until(pilot, predicate, seconds: float = 20) -> None:
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        assert time.monotonic() < deadline
+        await pilot.pause(0.02)
 
 
 async def _ready(pilot) -> tuple[ImprovedDictationWindow, Select]:
@@ -64,7 +78,7 @@ async def test_any_saved_provider_opens_the_view_and_is_kept(saved, provider, sh
         # Saving another setting must not replace what the user wrote.
         window.query_one("#punctuation-switch", Switch).toggle()
         await pilot.pause()
-    assert saved["writes"][-1]["dictation"]["provider"] == provider
+    assert saved["writes"] == [{"dictation": {"punctuation": False}}]
 
 
 async def test_a_picked_provider_is_saved_and_survives_the_privacy_switch(saved):
@@ -76,7 +90,104 @@ async def test_a_picked_provider_is_saved_and_survives_the_privacy_switch(saved)
         await pilot.pause()
         await pilot.pause()
         assert select.value == "faster-whisper"
-    assert saved["writes"][-1]["dictation"]["provider"] == "faster-whisper"
+    assert saved["writes"] == [
+        {
+            "dictation": {"provider": "faster-whisper"},
+            "dictation.privacy": {"local_only": False},
+        }
+    ]
+
+
+async def test_an_engine_saved_elsewhere_is_shown_unless_a_pick_is_waiting(saved):
+    """The setup wizard can open over this view and save another engine."""
+    saved["dictation.provider"] = "parakeet-onnx"
+    async with _Host().run_test() as pilot:
+        window, select = await _ready(pilot)
+        saved["dictation.provider"] = "faster-whisper"
+        window.adopt_saved_provider()
+        await pilot.pause()
+        assert select.value == window.settings["provider"] == "faster-whisper"
+        assert not window._settings_dirty, "showing it is not an edit"
+
+        select.value = "parakeet-mlx"
+        await pilot.pause()
+        window.adopt_saved_provider()
+        assert select.value == window.settings["provider"] == "parakeet-mlx"
+    assert saved["writes"] == [{"dictation": {"provider": "parakeet-mlx"}}]
+
+
+async def test_adopting_leaves_this_views_own_write_alone(saved):
+    async with _Host().run_test() as pilot:
+        window, select = await _ready(pilot)
+        select.value = "faster-whisper"
+        await pilot.pause()
+        # Its write has started, and the file does not hold the pick yet.
+        window._settings_dirty = False
+        window._settings_snapshot()
+        window._settings_persist_worker = SimpleNamespace(is_finished=False)
+        window.adopt_saved_provider()
+        assert select.value == window.settings["provider"] == "faster-whisper"
+        window._settings_persist_worker = None
+
+
+@pytest.mark.parametrize("failure", ["raises", "reports"])
+async def test_a_setting_whose_write_failed_is_written_next_time(
+    saved, monkeypatch, failure
+):
+    def failing(_snapshot):
+        if failure == "raises":
+            raise OSError("disk full")
+        return False
+
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        monkeypatch.setattr(dictation_module, "save_settings_to_cli_config", failing)
+        window.settings["commands"] = False
+        window._save_settings()
+        monkeypatch.setattr(
+            dictation_module, "save_settings_to_cli_config", saved["writes"].append
+        )
+        window.settings["punctuation"] = False
+        window._save_settings()
+        window._save_settings()
+    assert saved["writes"] == [{"dictation": {"punctuation": False, "commands": False}}]
+
+
+async def test_an_engine_saved_by_a_dialog_over_the_screen_is_kept():
+    """The real screen, app and config file: the view wrote its older provider
+    back over the one the setup wizard had just saved."""
+    save_settings_to_cli_config({"dictation": {"provider": "parakeet-onnx"}})
+    app = _build_test_app()
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen = STTSScreen(app)
+        await app.push_screen(screen)
+        await pilot.pause()
+        next(
+            row
+            for row in screen.query(Button)
+            if getattr(row, "lab_view_key", None) == "dictation"
+        ).press()
+        await _until(
+            pilot,
+            lambda: any(
+                not view._settings_are_mounting
+                for view in screen.query(ImprovedDictationWindow)
+            ),
+        )
+        window = screen.query_one(ImprovedDictationWindow)
+        select = screen.query_one("#provider-select", Select)
+        await _until(pilot, lambda: select.value == "parakeet-onnx")
+
+        await app.push_screen(ModalScreen())
+        await pilot.pause()
+        save_settings_to_cli_config({"dictation": {"provider": "faster-whisper"}})
+        await app.pop_screen()
+        await _until(pilot, lambda: select.value == "faster-whisper")
+
+        window.query_one("#punctuation-switch", Switch).toggle()
+        await _until(pilot, lambda: window.settings["punctuation"] is False)
+    assert get_cli_setting("dictation", "provider") == "faster-whisper"
+    assert get_cli_setting("dictation", "punctuation") is False
 
 
 async def test_parakeet_gets_the_apps_executor_and_a_change_rebuilds(saved, monkeypatch):

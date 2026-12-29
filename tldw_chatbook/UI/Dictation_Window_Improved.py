@@ -48,6 +48,9 @@ from ..Utils.prune_safe_select import PruneSafeMountMixin
 # quitting is not lost.
 DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS = 0.6
 
+#: A setting whose value in the config file is not known; it differs from any value.
+_UNKNOWN = object()
+
 
 def dictation_export_directory() -> Path:
     """Return the active user's directory for requested Dictation exports.
@@ -223,6 +226,9 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
 
         # Settings
         self.settings = self._load_settings()
+        # What the config file holds as far as this view knows: only a setting
+        # that differs from it is written (TASK-45163).
+        self._saved_settings: Dict[tuple[str, str], Any] = self._flat_settings()
 
         # task-15470: debounce state for `_persist_settings` -- see
         # `DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS`.
@@ -897,6 +903,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         if result:
             # Reload settings in case device preference changed
             self.settings = self._load_settings()
+            self._saved_settings = self._flat_settings()
 
             # Reset service to pick up new settings
             if self.dictation_service:
@@ -1027,7 +1034,12 @@ Performance Tips:
         return settings
 
     def _settings_snapshot(self) -> Dict[str, Any]:
-        """Copy the persisted fields off `self.settings`.
+        """Take the settings changed here since they were loaded or last taken.
+
+        Only those: writing every field put this view's older values back over
+        a newer choice made elsewhere, such as the setup wizard's engine
+        (TASK-45163). They count as saved from here on, so an edit undone while
+        the write is in flight is written too; a failed write un-counts them.
 
         `self.settings` is a plain mutable dict; taking this copy on the
         caller's thread (always the main/event-loop thread -- see
@@ -1036,23 +1048,61 @@ Performance Tips:
         further keystroke/switch arriving while that write is in flight
         cannot race it.
         """
-        return {
-            "dictation": {
-                "provider": self.settings["provider"],
-                "model": self.settings.get("model"),
-                "language": self.settings["language"],
-                "punctuation": self.settings["punctuation"],
-                "commands": self.settings["commands"],
-                "buffer_duration_ms": self.settings["buffer_duration_ms"],
-            },
-            "dictation.privacy": dict(self.settings["privacy"]),
+        snapshot: Dict[str, Any] = {}
+        for (section, key), value in self._flat_settings().items():
+            if self._saved_settings.get((section, key), _UNKNOWN) != value:
+                snapshot.setdefault(section, {})[key] = value
+                self._saved_settings[section, key] = value
+        return snapshot
+
+    def _flat_settings(self) -> Dict[tuple[str, str], Any]:
+        """The persisted fields of `self.settings`, by config section and key."""
+        flat = {
+            ("dictation", key): self.settings.get(key)
+            for key in (
+                "provider",
+                "model",
+                "language",
+                "punctuation",
+                "commands",
+                "buffer_duration_ms",
+            )
         }
+        for key, value in self.settings["privacy"].items():
+            flat["dictation.privacy", key] = value
+        return flat
+
+    def adopt_saved_provider(self) -> None:
+        """Show an engine saved elsewhere while this view was covered.
+
+        The setup wizard can open over this view from the command palette. A
+        pick made here and not saved yet wins over the file.
+        """
+        worker = self._settings_persist_worker
+        if self._settings_are_mounting or (
+            worker is not None and not worker.is_finished
+        ):
+            # Just opened, so already current; or the file is about to change,
+            # maybe to this view's own pick. At worst the selector stays old:
+            # a save here writes only what was changed here.
+            return
+        known = self._saved_settings.get(("dictation", "provider"), _UNKNOWN)
+        if self.settings["provider"] != known:
+            return
+        saved = self._load_settings()["provider"]
+        if saved == known:
+            return
+        self._saved_settings["dictation", "provider"] = saved
+        self.settings["provider"] = saved
+        for select in self.query("#provider-select").results(Select):
+            select.value = self._shown_provider()
 
     def _write_settings_snapshot(self, snapshot: Dict[str, Any]) -> None:
         """Persist a pre-captured settings snapshot with one atomic write.
 
         Safe to call from a worker thread: touches only the passed-in
-        `snapshot`, never `self.settings`. `save_settings_to_cli_config`
+        `snapshot`, never `self.settings` (and, when the write fails, single
+        keys of `self._saved_settings`). `save_settings_to_cli_config`
         applies every section/key in `snapshot` under a single config-file
         lock, atomic replace, and cache reload -- the 6-9 sequential
         `save_setting_to_cli_config` calls this replaced each did all three
@@ -1062,10 +1112,17 @@ Performance Tips:
         (`exit_on_error=True`) -- a config-write hiccup must not crash the
         session.
         """
+        if not snapshot:
+            return
         try:
-            save_settings_to_cli_config(snapshot)
+            failed = save_settings_to_cli_config(snapshot) is False
         except Exception:
+            failed = True
+        if failed:
             logger.error("Failed to persist dictation settings")
+            for section, values in snapshot.items():
+                for key in values:
+                    self._saved_settings.pop((section, key), None)
 
     def _save_settings(self):
         """Save dictation settings, synchronously, on this thread.

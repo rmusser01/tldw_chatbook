@@ -181,6 +181,7 @@ class SpeechSetupStep(SetupStep):
         # made THROUGH THIS STEP during this run -- see commit()'s use via
         # first_run_speech_step_state.should_persist_speech_config.
         self._acted_this_run = False
+        self._source_ready = False  # set on load, only while outranked
         app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
         # TASK-34100.10 AC#11: load_settings() drops [transcription] (a known
         # drop), so after a restart only the file's own table holds it.
@@ -406,16 +407,6 @@ class SpeechSetupStep(SetupStep):
         item = self._installed_item
         return bool(item is not None and item.active)
 
-    @staticmethod
-    def _selection_differs(
-        prefill: speech_state.SpeechPrefill,
-        selection: speech_state.SpeechSelection,
-    ) -> bool:
-        return (selection.model_id, selection.language) != (
-            prefill.model_id,
-            prefill.language,
-        ) or prefill.precision not in ("", selection.precision)
-
     def _prefill_status_text(self) -> str:
         """AC#5's "re-run prefills" clause: show what is already persisted.
 
@@ -426,34 +417,41 @@ class SpeechSetupStep(SetupStep):
         copy state-aware (review NEW-2): the "installing or activating"
         promise is only shown when one of those is still a real action.
         """
-        prefill, selection = self._prefill(), self._selection()
+        prefill = self._prefill()
         return speech_state.speech_prefill_status(
             prefill,
-            installed_active=self._installed_active(),
-            acted_this_run=self._acted_this_run,
+            installed_active=self._installed_active() or self._source_ready,
+            acted_this_run=self._acted(),
             runtime_installed=self._runtime_installed(),
             selected_label=self._model_label(),
             # TASK-34100.10 AC#11: picking another model warns before it replaces.
-            selection_differs=self._selection_differs(prefill, selection),
+            selection_differs=not prefill.is_exactly(self._selection()),
+            dictation_engine=self._outranked_by(),
         )
+
+    def _outranked_by(self) -> str:
+        """The ``[dictation]`` engine that outranks this pick, already the default."""
+        selection = self._selection()
+        saved = self._prefill().is_exactly(selection)
+        return engines.outranking_engine(self.wizard, selection.provider_id) if saved else ""
+
+    def _acted(self) -> bool:
+        """Opted in this run; picking Parakeet is enough when only dictation differs."""
+        return self._acted_this_run or bool(self._engine_chosen and self._outranked_by())
 
     def _use_as_default_offer(self) -> bool:
         """Review NEW-2: offer the real affordance the prefill sentence
         promises -- installed AND active (so neither Install nor Activate
         is available), a DIFFERENT provider or Parakeet selection is currently
-        persisted, the runtime can actually run Parakeet, and the user has not
-        already opted in this run (once acted, commit() already persists on Next).
+        persisted (or outranked by [dictation] provider, TASK-45163), the runtime
+        can run Parakeet, and the user has not already opted in this run (once
+        acted, commit() already persists on Next).
         """
-        if self._acted_this_run:
+        if self._acted() or not self._runtime_installed():
             return False
-        if not self._runtime_installed():
-            return False
-        if not self._installed_active():
-            return False
-        prefill, selection = self._prefill(), self._selection()
-        return prefill.provider_id != speech_state.routing_policy().parakeet_provider_id or self._selection_differs(
-            prefill, selection
-        )
+        if self._outranked_by():
+            return self._installed_active() or self._source_ready
+        return self._installed_active() and not self._prefill().is_exactly(self._selection())
 
     @property
     def _lifecycle_pending(self) -> bool:
@@ -1091,6 +1089,7 @@ class SpeechSetupStep(SetupStep):
                 ),
                 None,
             )
+            ready = bool(self._outranked_by() and self._check_active(self._selection()))
         except Exception:
             logger.opt(exception=True).error(
                 "Speech setup step could not read installed models"
@@ -1101,10 +1100,12 @@ class SpeechSetupStep(SetupStep):
                 "Could not check installed speech models.",
             )
             return
-        self.app.call_from_thread(self._apply_installed_state, item, None)
+        self.app.call_from_thread(self._apply_installed_state, item, None, ready)
 
-    def _apply_installed_state(self, item: Any, error: Optional[str]) -> None:
-        self._installed_item = item
+    def _apply_installed_state(
+        self, item: Any, error: Optional[str], ready: bool = False
+    ) -> None:
+        self._installed_item, self._source_ready = item, ready
         self._loading = False
         self._loaded = error is None
         self._load_error = error
@@ -1139,10 +1140,7 @@ class SpeechSetupStep(SetupStep):
         if self._lifecycle_pending or not self._use_as_default_offer():
             return
         self._acted_this_run = True
-        self.notify(
-            f"{self._model_label()} will become your default when you continue.",
-            severity="information",
-        )
+        self.notify(self._prefill_status_text(), markup=False)
         self.refresh(recompose=True)
 
     @on(Button.Pressed, "#setup-speech-choose-transcribe-cpp-gguf")
@@ -1560,7 +1558,7 @@ class SpeechSetupStep(SetupStep):
             None, self._check_active, selection
         )
         if not speech_state.should_persist_speech_config(
-            active=active_dir is not None, acted_this_run=self._acted_this_run
+            active=active_dir is not None, acted_this_run=self._acted()
         ):
             # Skip-safe: nothing verified active, OR the user never engaged
             # this step this run -- either way, leave [transcription] byte-
@@ -1712,12 +1710,13 @@ class SpeechSetupStep(SetupStep):
                 self.refresh(recompose=True)
 
     def _check_active(self, selection: speech_state.SpeechSelection) -> Any:
+        source = (selection.model_id, selection.precision)
         try:
-            return active_managed_parakeet_dir(
-                selection.model_id,
-                selection.precision,
-                service=self._service_for_worker(),
-            )
+            active = active_managed_parakeet_dir(*source, service=self._service_for_worker())
+            # When only [dictation] changes, any saved source of the model will do.
+            if active is None and self._outranked_by() and engines.parakeet_source_ready(*source):
+                return source
+            return active
         except Exception:
             logger.opt(exception=True).error("Speech setup active-check failed")
             return None

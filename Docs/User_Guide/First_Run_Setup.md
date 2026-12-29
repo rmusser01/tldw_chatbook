@@ -516,7 +516,8 @@ with precision, "Use model from disk…" and the transcribe.cpp GGUF option.
 Nothing is written to `[transcription]` unless you chose something in this run.
 On a re-run, even after a restart, the step starts from what config.toml
 saved: a saved Parakeet model has its language and precision preselected and
-reads "Already your default: …", a configured transcribe.cpp GGUF says so, and
+reads "Already your default: …" (or, when Console dictation is set to another
+engine, says so and offers **Use … for Console dictation**), a configured transcribe.cpp GGUF says so, and
 picking a different model or precision warns that installing or activating it
 will replace your default. On a first run the step names the dictation engine
 your new config.toml already uses (picked for this computer: parakeet-mlx or

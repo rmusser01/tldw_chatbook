@@ -343,6 +343,14 @@ class SpeechPrefill:
     language: str = ""
     precision: str = ""
 
+    def is_exactly(self, selection: SpeechSelection) -> bool:
+        """Whether the saved default is this pick (a blank precision matches any)."""
+        return (self.provider_id, self.model_id, self.language) == (
+            selection.provider_id,
+            selection.model_id,
+            selection.language,
+        ) and self.precision in ("", selection.precision)
+
 
 def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
     """Read the persisted transcription defaults straight from config.
@@ -372,6 +380,13 @@ def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
     )
 
 
+def use_as_default_label(selected_label: str, dictation_engine: str = "") -> str:
+    """The "use as default" button's words, which the status line also quotes."""
+    if dictation_engine:
+        return f"Use {selected_label} for Console dictation"
+    return f"Use {selected_label} as my default"
+
+
 def speech_prefill_status(
     prefill: SpeechPrefill,
     *,
@@ -380,6 +395,7 @@ def speech_prefill_status(
     runtime_installed: bool = True,
     selected_label: str = "Parakeet v2",
     selection_differs: bool = False,
+    dictation_engine: str = "",
 ) -> str:
     """Human copy describing what is currently persisted, or "" for nothing.
 
@@ -418,6 +434,10 @@ def speech_prefill_status(
         selection_differs: Whether that selection differs from a saved
             Parakeet default, so installing or activating it would replace
             the default (TASK-34100.10 AC#11).
+        dictation_engine: The engine ``[dictation] provider`` names, when it
+            keeps Console dictation off a saved Parakeet default
+            (TASK-45163); ``installed_active`` then also covers a saved
+            model folder.
 
     Returns:
         Empty when nothing is persisted at all; otherwise a sentence
@@ -432,7 +452,21 @@ def speech_prefill_status(
         # ("German, F32" -> "German, INT8") reads as no change at all.
         saved = parakeet_label(prefill.model_id, prefill.language, prefill.precision)
         if not selection_differs:
-            return f"Already your default: {saved}."
+            if not dictation_engine:
+                return f"Already your default: {saved}."
+            outranked = f"but Console dictation is set to {dictation_engine}"
+            if not (runtime_installed and installed_active):
+                return f"Your default is {saved}, {outranked}."
+            if acted_this_run:
+                return (
+                    f"Console dictation will use {saved} when you continue "
+                    f"(currently: {dictation_engine})."
+                )
+            return (
+                f"Your default is {saved}, {outranked} — choose "
+                f'"{use_as_default_label(selected_label, dictation_engine)}" '
+                "below to switch."
+            )
         if acted_this_run:
             return (
                 f"{selected_label} will become your default when you continue "
@@ -599,6 +633,7 @@ __all__ = [
     "speech_install_status",
     "speech_not_installed_status",
     "speech_prefill_status",
+    "use_as_default_label",
     "recommended_speech_selection",
     "resolve_speech_selection",
     "routing_policy",
