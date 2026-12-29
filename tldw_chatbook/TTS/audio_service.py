@@ -482,21 +482,20 @@ class AudioService:
                     result = subprocess.run(
                         cmd,
                         capture_output=True,
-                        text=True,
                         # ffmpeg reads stdin for interactive commands; with
                         # stdin inherited it competes with the TUI for the
                         # terminal and can block forever waiting on it.
                         stdin=subprocess.DEVNULL,
                         timeout=_FFMPEG_MUX_TIMEOUT_SECONDS,
                     )
+                    failure = result.returncode and f"exit code {result.returncode}"
                 except subprocess.TimeoutExpired:
-                    # A timeout is an ffmpeg failure; shaping it as one keeps
-                    # the reporting below (and its path-privacy census row)
-                    # exactly as it was, and takes the same chapterless
-                    # fallback rather than losing the whole book.
-                    result = subprocess.CompletedProcess(cmd, 1, "", "timed out")
-                if result.returncode != 0:
-                    logger.error(f"FFmpeg error: {result.stderr}")
+                    # A timeout is an ffmpeg failure: it takes the same
+                    # chapterless fallback rather than losing the whole book.
+                    failure = "timed out"
+                if failure:
+                    # Never log ffmpeg's own text: it can hold private paths.
+                    logger.error("FFmpeg could not add the chapters ({})", failure)
                     # Fallback: just save as M4B without chapters
                     combined.export(
                         output_path, format="mp4", codec="aac", bitrate="128k"
@@ -515,7 +514,8 @@ class AudioService:
             return True
 
         except Exception as e:
-            logger.error(f"Failed to create M4B with chapters: {e}")
+            # Its text can hold private paths.
+            logger.error("Failed to create M4B with chapters ({})", type(e).__name__)
             return False
 
     async def validate_audio(self, audio_data: bytes, expected_format: str) -> bool:

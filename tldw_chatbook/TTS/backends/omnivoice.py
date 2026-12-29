@@ -902,8 +902,8 @@ class OmniVoiceOnnxTTSBackend(LocalTTSBackend):
         Raises:
             TTSOperationError: ``request_invalid`` for formats outside the
                 supported set, ``dependency_missing`` when no converter for
-                the format is installed, ``generation_failed`` when the
-                conversion itself fails.
+                the format is installed, ``audio_response_invalid`` when the
+                conversion itself fails, as it does with pydub but no FFmpeg.
         """
         if target_format not in _SUPPORTED_FORMATS:
             raise TTSOperationError(
@@ -943,12 +943,17 @@ class OmniVoiceOnnxTTSBackend(LocalTTSBackend):
                 f"OmniVoiceOnnxTTSBackend: conversion to {target_format} failed: "
                 f"{redact_user_paths(str(e))}"
             )
+            # pydub is no proof of FFmpeg, which it starts even for FLAC.
             raise TTSOperationError(
-                code="generation_failed",
-                message=f"OmniVoice audio conversion to {target_format!r} failed.",
-                retryable=True,
+                code="audio_response_invalid",
+                message=(
+                    f"OmniVoice could not encode the audio as {target_format.upper()}. "
+                    "Install pydub and FFmpeg (plus audioop-lts on Python 3.13+), "
+                    "then restart, or choose WAV."
+                ),
+                retryable=False,
                 operation_id=_OPERATION_ID,
-                recovery_action="retry",
+                recovery_action="use_wav",
             ) from e
 
     @staticmethod

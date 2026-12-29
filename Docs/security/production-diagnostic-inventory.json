@@ -1640,7 +1640,7 @@
     },
     {
       "call_count": 28,
-      "diagnostic_digest": "d9da5efb1a3d884c6cf7",
+      "diagnostic_digest": "5b9cf1c8af17930a320a",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3005,7 +3005,7 @@
     },
     {
       "call_count": 10,
-      "diagnostic_digest": "edc356a942387df5b313",
+      "diagnostic_digest": "2430bde64f535fc064c7",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/audio_service.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3019,7 +3019,7 @@
     },
     {
       "call_count": 5,
-      "diagnostic_digest": "a2ef117127824ee42ee0",
+      "diagnostic_digest": "4276d469be94d9fe65fe",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/audiobook_generator.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -10277,10 +10277,10 @@
     {
       "candidates": [
         {
-          "call_digest": "da1fc5afb6a276c8",
+          "call_digest": "01dfe2a6823a677b",
           "method": "error",
           "path_expressions": [
-            "result.stderr"
+            "failure"
           ],
           "scope": "AudioService.create_m4b_with_chapters",
           "status": "legacy_unreviewed"

@@ -743,7 +743,8 @@ class AudioBookGenerator:
             )
             return audio_data  # Return unchanged
         except Exception as e:
-            logger.error(f"Failed to normalize audio: {e}")
+            # Its text can hold private paths.
+            logger.error("Failed to normalize audio ({})", type(e).__name__)
             return audio_data  # Return unchanged on error
 
     def _get_internal_model_id(self, provider: str, model: str) -> str:

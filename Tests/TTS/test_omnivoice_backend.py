@@ -86,6 +86,8 @@ def _make_backend(
     backend = OmniVoiceOnnxTTSBackend(config)
     tokenizer = _Tok()
     decoder = _FakeDecoder()
+    # The fakes need neither onnxruntime nor tokenizers; CI has neither.
+    monkeypatch.setattr(omnivoice_module, "_dependency_available", lambda: True)
     monkeypatch.setattr(backend, "_create_lm_runner", lambda: _StaticLM())
     monkeypatch.setattr(backend, "_create_decoder_session", lambda: decoder)
     monkeypatch.setattr(backend, "_load_tokenizer", lambda path: tokenizer)
@@ -215,6 +217,7 @@ async def test_generate_with_invalid_layout_maps_model_invalid(
 ) -> None:
     bad = tmp_path / "bad"
     bad.mkdir()
+    monkeypatch.setattr(omnivoice_module, "_dependency_available", lambda: True)
     backend = OmniVoiceOnnxTTSBackend({"OMNIVOICE_MODEL_ROOT": str(bad)})
     with pytest.raises(TTSOperationError, match="layout") as err:
         async for _ in backend.generate_speech_stream(text="hello", voice=""):
@@ -515,7 +518,7 @@ async def test_generate_mp3_request_converts_via_audio_service(
     assert str(call["dtype"]) == "float32"
 
 
-async def test_generate_conversion_failure_maps_generation_failed(
+async def test_generate_conversion_failure_maps_audio_response_invalid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tldw_chatbook.TTS import audio_service as audio_service_module
@@ -535,7 +538,7 @@ async def test_generate_conversion_failure_maps_generation_failed(
             text="hello world", voice="", response_format="mp3"
         ):
             pass
-    assert err.value.code == "generation_failed"
+    assert err.value.code == "audio_response_invalid"
 
 
 async def test_unsupported_format_maps_request_invalid() -> None:

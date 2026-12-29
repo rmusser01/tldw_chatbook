@@ -1398,7 +1398,7 @@ class AudioBookGenerationWidget(Widget):
             # Update log
             log = self.query_one("#audiobook-generation-log", RichLog)
             log.write("[bold green]✓ AudioBook generation complete![/bold green]")
-            log.write(f"Output file: {path.name}")
+            log.write(f"Output file: {escape_markup(path.name)}")
         else:
             # Update log
             log = self.query_one("#audiobook-generation-log", RichLog)
