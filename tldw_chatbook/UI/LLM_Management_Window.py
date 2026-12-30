@@ -66,6 +66,7 @@ from ..Event_Handlers.LLM_Management_Events.server_lifecycle import (
 from ..Model_Artifacts.service import ArtifactRef
 from ..Model_Artifacts.store import managed_service
 from ..Utils.log_widget_manager import LogWidgetManager
+from ..Utils.prune_safe_select import PruneSafeSelect
 from ..Widgets.ModelArtifacts import InstallProgressed, InstallStatusChanged
 
 if TYPE_CHECKING:
@@ -1001,7 +1002,7 @@ class LLMManagementWindow(Container):
         selection = self._gguf_sources[provider]
         with Horizontal(classes="gguf-source-mode-row"):
             yield Label("Model source:", classes="gguf-source-label")
-            yield Select(
+            yield PruneSafeSelect(
                 self._gguf_mode_options(provider),
                 value=selection.mode.value,
                 allow_blank=False,
@@ -1019,7 +1020,7 @@ class LLMManagementWindow(Container):
             ),
         ):
             with Horizontal(classes="gguf-source-choice-row"):
-                yield Select(
+                yield PruneSafeSelect(
                     self._gguf_managed_options(),
                     value=(
                         selection.managed_ref

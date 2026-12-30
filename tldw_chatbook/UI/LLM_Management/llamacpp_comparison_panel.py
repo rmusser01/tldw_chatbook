@@ -41,6 +41,7 @@ from tldw_chatbook.LLM_Management.llamacpp_profile_comparison import (
     runtime_supports_comparison,
     validate_comparison,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 if TYPE_CHECKING:
@@ -159,7 +160,7 @@ class LlamaCppComparisonPanel(Collapsible):
         self._service = service
         self._repository = ComparisonRepository()
         self._arms = {
-            arm: Select[str](
+            arm: PruneSafeSelect(
                 [], prompt="Choose a profile", id=f"llamacpp-comparison-{arm}"
             )
             for arm in ("a", "b")
@@ -186,7 +187,7 @@ class LlamaCppComparisonPanel(Collapsible):
         self._cancel = Button(
             "Cancel comparison", id="llamacpp-comparison-cancel", disabled=True
         )
-        self._history_select = Select[str](
+        self._history_select = PruneSafeSelect(
             [],
             prompt="Select a saved result",
             id="llamacpp-comparison-history",

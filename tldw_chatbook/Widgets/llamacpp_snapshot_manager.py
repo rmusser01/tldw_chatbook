@@ -19,6 +19,7 @@ from textual.widgets import Button, Checkbox, Collapsible, DataTable, Input, Sta
 from tldw_chatbook.LLM_Management import snapshot_settings as preferences
 from tldw_chatbook.LLM_Management.snapshot_models import ManagerView, SnapshotError
 from tldw_chatbook.LLM_Management.snapshot_service import LlamaCppSnapshotService
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeMountMixin
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 PREFERENCES_UNAVAILABLE = (
@@ -47,7 +48,7 @@ def local_time(value: str) -> str:
     return datetime.fromisoformat(value).astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
-class LlamaCppSnapshotManager(Vertical):
+class LlamaCppSnapshotManager(PruneSafeMountMixin, Vertical):
     """Project the app-owned service without taking ownership of its operations."""
 
     def __init__(self, service: LlamaCppSnapshotService):

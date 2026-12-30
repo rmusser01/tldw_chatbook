@@ -30,6 +30,7 @@ from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
     RuntimeRepository,
     RuntimeView,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 from .llamacpp_runtime_install_panel import LlamaCppRuntimeInstallPanel
@@ -121,7 +122,7 @@ class LlamaCppRuntimeControls(VerticalGroup):
         with Collapsible(
             title="Registered runtimes", collapsed=True, id="llamacpp-runtime-picker"
         ):
-            yield Select(
+            yield PruneSafeSelect(
                 [("Manual executable", _MANUAL)],
                 allow_blank=False,
                 value=_MANUAL,
@@ -176,7 +177,7 @@ class LlamaCppRuntimeControls(VerticalGroup):
             collapsed=True,
             id="llamacpp-runtime-history",
         ):
-            yield Select(
+            yield PruneSafeSelect(
                 [],
                 prompt="Choose a model and configuration",
                 id="llamacpp-runtime-context",
@@ -207,7 +208,7 @@ class LlamaCppRuntimeControls(VerticalGroup):
             id="llamacpp-args-help-collapsible",
         ):
             yield Label("Device for next launch")
-            yield Select(
+            yield PruneSafeSelect(
                 [("Runtime default", _DEFAULT_DEVICE)],
                 allow_blank=False,
                 value=_DEFAULT_DEVICE,
@@ -645,7 +646,7 @@ class LlamaCppRuntimeControls(VerticalGroup):
             catalog = await asyncio.to_thread(self.repository.observe)
         except RuntimeRegistryError as error:
             if (
-                self.is_mounted
+                not is_retired(self)
                 and not self._busy
                 and before is self._catalog
                 and self._ready
@@ -653,7 +654,7 @@ class LlamaCppRuntimeControls(VerticalGroup):
                 self._registry_unavailable(str(error))
             return
         if (
-            self.is_mounted
+            not is_retired(self)
             and not self._busy
             and before is self._catalog
             and catalog != before
@@ -1119,7 +1120,7 @@ class LlamaCppRuntimeControls(VerticalGroup):
                 self._history_notice = str(error)
             else:
                 self._notice = str(error)
-            if action in {"reload", "recover"} and self.is_mounted:
+            if action in {"reload", "recover"} and not is_retired(self):
                 self._registry_unavailable(self._notice)
         except QueryError:
             # Navigation can remove the view while a worker is settling.
