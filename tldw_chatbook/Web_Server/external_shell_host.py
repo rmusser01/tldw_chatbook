@@ -27,7 +27,6 @@ from tldw_chatbook.Chat.console_offscreen_reconciler import (
     console_offscreen_reconciler_for_app,
     filter_h3_attachment_from_app_stash,
 )
-from tldw_chatbook.Chat.console_roleplay_identity import normalize_chat_display_name
 from tldw_chatbook.Chat.console_session_settings import blank_console_session_settings
 from tldw_chatbook.Chat.console_shell_host import (
     _ENV_FLIPPED_ROUTES,
@@ -68,13 +67,19 @@ def _is_console_app_config_cold(app: Any) -> bool:
     )
 
 
+def _warm_console_app_config() -> None:
+    """Warm both the CLI config cache and the merged settings cache off-loop."""
+    _tldw_config.load_cli_config_and_ensure_existence()
+    _tldw_config.load_settings()
+
+
 def _read_warm_console_app_config(app: Any) -> Mapping[str, Any] | None:
     """Return the freshest Console config mapping without blocking on rebuild locks.
 
     Test doubles with explicit in-memory ``app_config`` dicts (not disk-loaded)
-    are returned directly. Disk-loaded apps serve from ``load_settings()`` only
-    when both config locks are free and both caches are already warm, deferring
-    cold reloads to off-loop warm-up so the asyncio loop never stalls.
+    are returned directly. Disk-loaded apps return the warm ``_settings_cache_hit``
+    mapping directly only when both config locks are free and both caches are warm,
+    guaranteeing zero synchronous disk rebuilds on the asyncio event loop.
     """
     app_config = getattr(app, "app_config", None)
     if not isinstance(app_config, Mapping):
@@ -89,17 +94,13 @@ def _read_warm_console_app_config(app: Any) -> Mapping[str, Any] | None:
             if not lock.acquire(blocking=False):
                 return None
             held.callback(lock.release)
-        if _tldw_config._warm_config_cache_hit() is None or (
-            _tldw_config._settings_cache_hit(_tldw_config._get_effective_config_path())
-            is None
-        ):
+        if _tldw_config._warm_config_cache_hit() is None:
             return None
-        try:
-            fresh = _tldw_config.load_settings()
-        except Exception:  # noqa: BLE001 - defer instead of regressing to stale snapshot
-            return None
-        if isinstance(fresh, Mapping) and fresh:
-            return fresh
+        cached = _tldw_config._settings_cache_hit(
+            _tldw_config._get_effective_config_path()
+        )
+        if isinstance(cached, Mapping) and cached:
+            return cached
         return None
 
 
@@ -110,17 +111,21 @@ def _read_console_default_generation(app: Any) -> int:
 
 
 def _is_console_ordered_resume_pending(app: Any) -> bool:
-    """Return ``True`` while an ordered saved-conversation resume owns startup scope."""
-    if getattr(app, "pending_console_resume_conversation_id", None) is not None:
-        return True
+    """Return ``True`` while an ordered resume, first-chat, or character target owns startup."""
     pending_handoffs = getattr(app, "pending_handoffs", None)
-    has_pending = getattr(pending_handoffs, "has_pending", None)
-    if callable(has_pending):
-        try:
-            if bool(has_pending(HandoffChannel.CONSOLE_CONVERSATION_RESUME)):
+    active_probe = getattr(pending_handoffs, "has_pending_or_in_flight", None)
+    if not callable(active_probe):
+        active_probe = getattr(pending_handoffs, "has_pending", None)
+    if callable(active_probe):
+        for channel in (
+            HandoffChannel.CONSOLE_CONVERSATION_RESUME,
+            HandoffChannel.CONSOLE_FIRST_CHAT,
+        ):
+            try:
+                if bool(active_probe(channel)):
+                    return True
+            except Exception:  # noqa: BLE001 - fail safe to preserve startup scope
                 return True
-        except Exception:  # noqa: BLE001 - fail safe to preserve resume scope
-            return True
     try:
         stack = getattr(app, "screen_stack", None)
         if stack is not None:
@@ -128,29 +133,11 @@ def _is_console_ordered_resume_pending(app: Any) -> bool:
                 probe = getattr(screen, "_console_ordered_resume_pending", None)
                 if callable(probe) and bool(probe()):
                     return True
-    except Exception:  # noqa: BLE001 - fail safe to preserve resume scope
+                if getattr(screen, "_pending_character_conversation_target", None) is not None:
+                    return True
+    except Exception:  # noqa: BLE001 - fail safe to preserve startup scope
         return True
     return False
-
-
-def _read_app_global_user_name(app: Any) -> str:
-    """Return the normalized global chat display name without touching disk."""
-    app_config = _read_warm_console_app_config(app)
-    if not isinstance(app_config, Mapping):
-        raw_cfg = getattr(app, "app_config", None)
-        app_config = raw_cfg if isinstance(raw_cfg, Mapping) else {}
-    chat_defaults = app_config.get("chat_defaults")
-    raw_value = (
-        chat_defaults.get("user_display_name", "User")
-        if isinstance(chat_defaults, Mapping)
-        else "User"
-    )
-    try:
-        return (
-            normalize_chat_display_name(raw_value, blank_means_none=False) or "User"
-        )
-    except Exception:  # noqa: BLE001
-        return "User"
 
 
 class _AppWorkspaceContextReader:
@@ -258,13 +245,8 @@ class AppConsoleShellBridge:
 
         def _read_agent_bridge() -> Any:
             runtime = _read_runtime()
-            rt_bridge = (
-                getattr(runtime, "agent_bridge", None)
-                if runtime is not None
-                else None
-            )
-            if rt_bridge is not None:
-                return rt_bridge
+            if runtime is not None and hasattr(runtime, "agent_bridge"):
+                return runtime.agent_bridge
             ctrl = (
                 getattr(runtime, "chat_controller", None)
                 if runtime is not None
@@ -290,9 +272,8 @@ class AppConsoleShellBridge:
             read_app_config=lambda: _read_warm_console_app_config(self._app),
             read_workspace_context=workspace_reader.read,
             read_agent_bridge=_read_agent_bridge,
-            read_global_user_name=lambda: _read_app_global_user_name(self._app),
             is_app_config_cold=lambda: _is_console_app_config_cold(self._app),
-            warm_app_config=lambda: _tldw_config.load_settings(),
+            warm_app_config=_warm_console_app_config,
             filter_attachment_stash=lambda sid, aid: filter_h3_attachment_from_app_stash(
                 self._app, sid, aid
             ),

@@ -1680,3 +1680,420 @@ async def test_slice3_app_console_shell_bridge_wires_convergence_core_sync_and_w
     assert ctrl.provider == "anthropic"
     assert ctrl._agent_runtime_enabled is False
 
+
+@pytest.mark.asyncio
+async def test_slice3_neon_r1_fixes_policy_blocks_dual_cache_in_flight_spans_and_teardown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify every Neon R1 fix: staged_sources preservation, dual-cache warm-up, single-pass convergence,
+    in-flight handoff claims, agent_bridge=None propagation, settings_revision_held spans, lock contention,
+    TOCTOU guard, endpoint_policy/identity_session, and warm-up cancellation/exception backoff."""
+    from tldw_chatbook import config as tldw_config
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleStagedSource,
+        ConsoleWorkspaceContext,
+    )
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+    from tldw_chatbook.Chat.console_session_settings import (
+        blank_console_session_settings,
+    )
+    from tldw_chatbook.UI.Console_Modules.session import settings_revision_held
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+        ConsoleConversationResumeIntent,
+        ConsoleFirstChatIntent,
+        HandoffChannel,
+        PendingHandoffStore,
+    )
+    from tldw_chatbook.Web_Server.external_shell_host import (
+        AppConsoleShellBridge,
+        _is_console_ordered_resume_pending,
+        _read_warm_console_app_config,
+        _warm_console_app_config,
+    )
+
+    reconciler = ConsoleOffscreenReconciler()
+
+    # (a) Critical #1: staged_sources, has_policy_blocks, active_run_id, and handoff_id
+    #     are preserved across off-screen ticks AND runtime staged evidence is projected + released.
+    store = ConsoleChatStore()
+    cfg_openai = {
+        "chat_defaults": {
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "user_display_name": "Capt. Picard",
+        },
+        "openai_api": {"model": "gpt-4o-mini"},
+        "console": {"agent_runtime": True},
+    }
+    defaults = blank_console_session_settings(cfg_openai)
+    store.ensure_session(
+        workspace_id="ws-target",
+        settings=defaults,
+        canonical_settings_baseline=defaults,
+    )
+    blocked_src = ConsoleStagedSource(
+        source_id="doc-99",
+        label="Other Workspace Secret",
+        source_type="note",
+        workspace_id="ws-other",
+    )
+    initial_ws = ConsoleWorkspaceContext(
+        active_workspace_id="ws-target",
+        staged_sources=(blocked_src,),
+        active_run_id="run-42",
+        handoff_id="hoff-7",
+    )
+    store.set_workspace_context(initial_ws)
+    assert store.workspace_context.has_policy_blocks is True
+
+    set_ws_calls: list[ConsoleWorkspaceContext] = []
+    orig_set_ws = store.set_workspace_context
+
+    def _spy_set_ws(ctx: ConsoleWorkspaceContext) -> None:
+        set_ws_calls.append(ctx)
+        orig_set_ws(ctx)
+
+    monkeypatch.setattr(store, "set_workspace_context", _spy_set_ws)
+
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            read_app_config=lambda: cfg_openai,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-registry"
+            ),
+            mark_hidden=True,
+        )
+        is False
+    )
+    assert set_ws_calls == []  # No spurious workspace_changed invalidation
+    assert store.workspace_context == initial_ws
+    assert store.workspace_context.has_policy_blocks is True
+
+    # Runtime-owned staged evidence launch projects into staged_sources and clears on release (rev > 0, launch=None).
+    launch = ConsoleLiveWorkLaunch(
+        source="library",
+        title="Cross-Workspace Brief",
+        payload={"workspace_id": "ws-other", "source_id": "brief-1"},
+    )
+    evidence_state: dict[str, object] = {"launch": launch, "rev": 1}
+    ev_runtime = SimpleNamespace(
+        chat_controller=None,
+        snapshot_console_staged_evidence=lambda _sid=None: (
+            evidence_state["launch"],
+            evidence_state["rev"],
+            None,
+        ),
+    )
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=ev_runtime,
+            read_app_config=lambda: cfg_openai,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-target"
+            ),
+        )
+        is True
+    )
+    assert len(store.workspace_context.staged_sources) == 1
+    assert store.workspace_context.staged_sources[0].source_id == "brief-1"
+    assert store.workspace_context.has_policy_blocks is True
+    assert store.workspace_context.active_run_id == "run-42"
+    assert store.workspace_context.handoff_id == "hoff-7"
+
+    # Explicit release on runtime clears staged_sources while keeping active_run_id/handoff_id.
+    evidence_state["launch"] = None
+    evidence_state["rev"] = 2
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=ev_runtime,
+            read_app_config=lambda: cfg_openai,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-target"
+            ),
+        )
+        is True
+    )
+    assert store.workspace_context.staged_sources == ()
+    assert store.workspace_context.active_run_id == "run-42"
+
+    # (b) Critical #2: _warm_console_app_config warms BOTH _CONFIG_CACHE and _SETTINGS_CACHE,
+    #     and _read_warm_console_app_config returns _settings_cache_hit directly & defers under lock contention.
+    warm_calls: list[str] = []
+    monkeypatch.setattr(
+        tldw_config,
+        "load_cli_config_and_ensure_existence",
+        lambda: warm_calls.append("cli") or {},
+    )
+    monkeypatch.setattr(
+        tldw_config,
+        "load_settings",
+        lambda: warm_calls.append("settings") or {},
+    )
+    _warm_console_app_config()
+    assert warm_calls == ["cli", "settings"]
+
+    disk_app = SimpleNamespace(
+        app_config={"general": {}, "logging": {}, "chat_defaults": {"provider": "openai"}}
+    )
+    fresh_settings = {
+        "general": {},
+        "logging": {},
+        "chat_defaults": {"provider": "anthropic"},
+    }
+    # Even if load_settings() would raise if invoked, warm hit returns _settings_cache_hit directly.
+    monkeypatch.setattr(tldw_config, "_warm_config_cache_hit", lambda: fresh_settings)
+    monkeypatch.setattr(
+        tldw_config, "_settings_cache_hit", lambda _p: fresh_settings
+    )
+    monkeypatch.setattr(
+        tldw_config,
+        "load_settings",
+        lambda: (_ for _ in ()).throw(AssertionError("must not call load_settings on warm hit")),
+    )
+    assert _read_warm_console_app_config(disk_app) is fresh_settings
+
+    # Contended _settings_rebuild_lock() on another thread causes immediate non-blocking None return.
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+    rebuild_lock = tldw_config._settings_rebuild_lock()
+
+    def _hold_lock() -> None:
+        with rebuild_lock:
+            lock_held.set()
+            release_lock.wait(timeout=2.0)
+
+    holder = threading.Thread(target=_hold_lock)
+    holder.start()
+    assert lock_held.wait(timeout=2.0)
+    try:
+        assert _read_warm_console_app_config(disk_app) is None
+    finally:
+        release_lock.set()
+        holder.join(timeout=2.0)
+
+    # (c) Important #3 & #6: single-pass blank-session creation + immediate convergence onto fresh config
+    #     AND settings_revision_held honors off-screen convergence spans (including merged in-screen + off-screen).
+    cfg_anthropic = {
+        "chat_defaults": {"provider": "anthropic", "model": "claude-3-7-sonnet"},
+        "anthropic_api": {"model": "claude-3-7-sonnet"},
+    }
+    sp_store = ConsoleChatStore()
+    sp_reconciler = ConsoleOffscreenReconciler()
+    assert (
+        sp_reconciler.reconcile_active_session_settings(
+            sp_store,
+            build_default_settings=lambda: blank_console_session_settings(cfg_openai),
+            read_app_config=lambda: cfg_anthropic,
+            mark_hidden=True,
+        )
+        is True
+    )
+    sp_session = next(s for s in sp_store.sessions() if s.id == sp_store.active_session_id)
+    assert sp_session.settings is not None
+    assert sp_session.settings.provider == "anthropic"
+    assert sp_session.settings.model == "claude-3-7-sonnet"
+
+    rev_before = sp_store.session_settings_revision(sp_session.id)
+    assert (
+        sp_reconciler.reconcile_active_session_settings(
+            sp_store,
+            read_app_config=lambda: cfg_openai,
+            mark_hidden=True,
+        )
+        is True
+    )
+    rev_after = sp_store.session_settings_revision(sp_session.id)
+    assert rev_after > rev_before
+    # Contiguous span merged creation-time convergence (0 -> 1) with second convergence (1 -> 2).
+    assert sp_reconciler.default_convergence_span(sp_session.id) == (0, rev_after)
+    fake_session_ctrl = SimpleNamespace(
+        _default_convergences={},
+        app_instance=SimpleNamespace(_console_offscreen_reconciler=sp_reconciler),
+    )
+    assert settings_revision_held(fake_session_ctrl, sp_store, sp_session.id, 0) is True
+    assert settings_revision_held(fake_session_ctrl, sp_store, sp_session.id, rev_before) is True
+    # After a real user edit bumps revision past the convergence span, older revisions are NOT held.
+    sp_store.replace_session_settings(
+        sp_session.id,
+        blank_console_session_settings(cfg_anthropic),
+        mark_user_work=True,
+    )
+    assert settings_revision_held(fake_session_ctrl, sp_store, sp_session.id, rev_before) is False
+
+    # (d) Important #4: in_flight CONSOLE_CONVERSATION_RESUME claim, CONSOLE_FIRST_CHAT, and character target.
+    handoffs = PendingHandoffStore()
+    handoffs.stage(
+        HandoffChannel.CONSOLE_CONVERSATION_RESUME,
+        ConsoleConversationResumeIntent(conversation_id="conv-in-flight"),
+    )
+    claim = handoffs.claim(HandoffChannel.CONSOLE_CONVERSATION_RESUME)
+    assert claim is not None
+    assert handoffs.has_pending(HandoffChannel.CONSOLE_CONVERSATION_RESUME) is False
+    assert handoffs.has_pending_or_in_flight(HandoffChannel.CONSOLE_CONVERSATION_RESUME) is True
+    h_app = SimpleNamespace(pending_handoffs=handoffs, screen_stack=[])
+    assert _is_console_ordered_resume_pending(h_app) is True
+    handoffs.acknowledge(claim)
+    assert _is_console_ordered_resume_pending(h_app) is False
+
+    handoffs.stage(
+        HandoffChannel.CONSOLE_FIRST_CHAT,
+        ConsoleFirstChatIntent(
+            session_id="sess-1", provider="openai", model="gpt-4o", config_revision=1
+        ),
+    )
+    assert _is_console_ordered_resume_pending(h_app) is True
+    handoffs.clear_pending(HandoffChannel.CONSOLE_FIRST_CHAT)
+    h_app.screen_stack = [SimpleNamespace(_pending_character_conversation_target="char-9")]
+    assert _is_console_ordered_resume_pending(h_app) is True
+
+    # (e) Important #5: runtime.agent_bridge = None teardown propagates to controller.
+    old_bridge = object()
+    teardown_calls: list[tuple[bool, object]] = []
+    td_ctrl = SimpleNamespace(
+        _agent_runtime_enabled=True,
+        _agent_bridge=old_bridge,
+        update_provider_selection=lambda _sel: None,
+        update_agent_runtime=lambda *, enabled, bridge: (
+            teardown_calls.append((enabled, bridge)),
+            setattr(td_ctrl, "_agent_runtime_enabled", enabled),
+            setattr(td_ctrl, "_agent_bridge", bridge),
+        ),
+    )
+    td_runtime = SimpleNamespace(chat_controller=td_ctrl, agent_bridge=None)
+    td_store = ConsoleChatStore()
+    td_store.ensure_session(settings=defaults, canonical_settings_baseline=defaults)
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            td_store, runtime=td_runtime, read_app_config=lambda: cfg_openai
+        )
+        is True
+    )
+    assert teardown_calls == [(True, None)]
+    assert td_ctrl._agent_bridge is None
+
+    # Also verify AppConsoleShellBridge._offscreen_poll_driver propagates runtime.agent_bridge = None.
+    td_ctrl2 = SimpleNamespace(
+        _agent_runtime_enabled=True,
+        _agent_bridge=old_bridge,
+        update_provider_selection=lambda _sel: None,
+        update_agent_runtime=lambda *, enabled, bridge: (
+            setattr(td_ctrl2, "_agent_runtime_enabled", enabled),
+            setattr(td_ctrl2, "_agent_bridge", bridge),
+        ),
+    )
+    td_app = SimpleNamespace(
+        app_config=cfg_openai,
+        console_runtime=SimpleNamespace(
+            chat_store=td_store, chat_controller=td_ctrl2, agent_bridge=None
+        ),
+        _console_offscreen_reconciler=ConsoleOffscreenReconciler(),
+        served_canvas_control=None,
+    )
+    td_adapter = AppConsoleShellBridge(
+        td_app,
+        SimpleNamespace(
+            client=SimpleNamespace(host_identity=None),
+            start=AsyncMock(),
+            close=AsyncMock(),
+            bind_buffer_handler=MagicMock(),
+        ),
+        ConsoleShellRouteGuard(frozenset({"chat"})),
+        poll_interval=0.05,
+    )
+    td_adapter._offscreen_poll_driver.tick_once()
+    assert td_ctrl2._agent_bridge is None
+
+    # (f) TOCTOU guard: concurrent user edit during read_app_config() aborts convergence cleanly.
+    toctou_store = ConsoleChatStore()
+    toctou_session = toctou_store.ensure_session(
+        settings=defaults, canonical_settings_baseline=defaults
+    )
+    user_edited = blank_console_session_settings(
+        {"chat_defaults": {"provider": "mistral", "model": "mistral-large"}}
+    )
+
+    def _racy_read_cfg():
+        toctou_store.replace_session_settings(
+            toctou_session.id, user_edited, mark_user_work=True
+        )
+        return cfg_anthropic
+
+    assert (
+        reconciler.reconcile_active_session_settings(
+            toctou_store, read_app_config=_racy_read_cfg, mark_hidden=True
+        )
+        is False
+    )
+    assert toctou_session.settings is not None
+    assert toctou_session.settings.provider == "mistral"
+
+    # (g) Identity session + global_user_name derived from already-read app_config + endpoint_policy.
+    from tldw_chatbook.Chat.console_chat_models import ConsoleEndpointProvenance
+    from tldw_chatbook.Chat.console_session_endpoint_policy import (
+        ConsoleEphemeralEndpointPolicy,
+    )
+
+    id_store = ConsoleChatStore()
+    id_session = id_store.ensure_session(
+        settings=defaults, canonical_settings_baseline=defaults
+    )
+    id_session.assistant_kind = "character"
+    id_session.character_name = "Data"
+    id_session.character_system_template = "Greet {{user}} warmly."
+    id_session.ephemeral_endpoint_policy = ConsoleEphemeralEndpointPolicy(
+        provider=defaults.provider,
+        model=defaults.model,
+        base_url="http://127.0.0.1:8080/v1",
+    )
+    captured_selections: list[object] = []
+    id_ctrl = SimpleNamespace(
+        _agent_runtime_enabled=True,
+        _agent_bridge=None,
+        update_provider_selection=lambda sel: captured_selections.append(sel),
+        update_agent_runtime=lambda *, enabled, bridge: None,
+    )
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            id_store, controller=id_ctrl, read_app_config=lambda: cfg_openai
+        )
+        is True
+    )
+    assert len(captured_selections) == 1
+    assert "Capt. Picard" in captured_selections[0].system_prompt
+    assert (
+        captured_selections[0].endpoint_provenance
+        is ConsoleEndpointProvenance.EPHEMERAL_SESSION
+    )
+    assert captured_selections[0].configured_endpoint_fallback_allowed is False
+
+    # (h) Warm-up exception backoff + clean cancellation on rollback/aclose.
+    fail_calls = {"n": 0}
+    driver_guard = ConsoleShellRouteGuard(frozenset({"chat"}))
+    driver = ConsoleOffscreenPollDriver(
+        route_guard=driver_guard,
+        reconciler=ConsoleOffscreenReconciler(),
+        read_store=lambda: None,
+        read_registry=lambda: None,
+        is_app_config_cold=lambda: True,
+        warm_app_config=lambda: (
+            fail_calls.__setitem__("n", fail_calls["n"] + 1),
+            (_ for _ in ()).throw(RuntimeError("parse error")),
+        ),
+        interval_seconds=0.02,
+    )
+    driver.start()
+    try:
+        await asyncio.sleep(0.08)
+        assert fail_calls["n"] == 1
+        driver_guard.rollback_route("chat")
+        await asyncio.sleep(0.02)
+        assert driver.is_polling is False
+    finally:
+        await driver.aclose()
+    assert driver._config_warmup_backoff_until == 0.0
+
+

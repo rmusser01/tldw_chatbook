@@ -155,6 +155,70 @@ def _apply_provider_selection_to_controller(ctrl: Any, selection: Any) -> None:
     ctrl.system_prompt = selection.system_prompt
 
 
+def staged_sources_from_launch(pending_launch: Any) -> tuple[Any, ...]:
+    """Build ``ConsoleStagedSource`` entries from a staged launch (parity with ``workspace.py``)."""
+    if pending_launch is None:
+        return ()
+    from tldw_chatbook.Chat.console_chat_models import ConsoleStagedSource
+    from tldw_chatbook.Chat.console_display_state import evidence_bundle_from_launch
+
+    payload = getattr(pending_launch, "payload", None)
+    if not isinstance(payload, Mapping):
+        payload = {}
+    source_workspace = payload.get("workspace_id")
+    launch_workspace_id = str(source_workspace) if source_workspace else None
+    staged_sources: list[ConsoleStagedSource] = []
+    bundle = evidence_bundle_from_launch(pending_launch)
+    references = bundle.references if bundle is not None else ()
+    for reference in references:
+        chunk_id = reference.metadata.get("chunk_id")
+        staged_sources.append(
+            ConsoleStagedSource(
+                source_id=str(
+                    chunk_id
+                    if isinstance(chunk_id, str) and chunk_id
+                    else reference.source_id
+                ),
+                label=reference.title,
+                source_type=reference.source_type,
+                workspace_id=reference.workspace_id or launch_workspace_id,
+            )
+        )
+    if not staged_sources:
+        title = getattr(pending_launch, "title", "")
+        source_id = (
+            payload.get("source_id")
+            or payload.get("target_id")
+            or payload.get("run_id")
+            or title
+        )
+        staged_sources.append(
+            ConsoleStagedSource(
+                source_id=str(source_id),
+                label=str(title),
+                source_type=str(getattr(pending_launch, "source", "")),
+                workspace_id=launch_workspace_id,
+            )
+        )
+    return tuple(staged_sources)
+
+
+def _global_user_name_from_config(app_config: Mapping[str, Any]) -> str:
+    """Derive the normalized global chat display name from an already-read config map."""
+    from tldw_chatbook.Chat.console_roleplay_identity import normalize_chat_display_name
+
+    chat_defaults = app_config.get("chat_defaults")
+    raw_value = (
+        chat_defaults.get("user_display_name", "User")
+        if isinstance(chat_defaults, Mapping)
+        else "User"
+    )
+    try:
+        return normalize_chat_display_name(raw_value, blank_means_none=False) or "User"
+    except Exception:  # noqa: BLE001
+        return "User"
+
+
 @dataclass(frozen=True, slots=True)
 class ConsoleOffscreenReconcileResult:
     """Summary of one off-screen or in-screen Console reconciliation pass."""
@@ -281,6 +345,7 @@ class ConsoleOffscreenReconciler:
         self._dirty_while_hidden: bool = False
         self._run_settled_while_hidden: bool = False
         self._pending_composer_draft_clears: OrderedDict[str, str] = OrderedDict()
+        self._default_convergences: OrderedDict[str, tuple[int, int]] = OrderedDict()
         self._speech_reconcilers: list[Callable[[], None]] = []
         self._run_settled_listeners: list[Callable[[], None]] = []
         self._core_state_reconcilers: list[Callable[[], None]] = []
@@ -412,6 +477,28 @@ class ConsoleOffscreenReconciler:
         with self._lock:
             return tuple(self._pending_composer_draft_clears.keys())
 
+    def default_convergence_span(self, session_id: str) -> tuple[int, int] | None:
+        """Return the ``(start_rev, end_rev)`` span of off-screen default convergence for ``session_id``."""
+        with self._lock:
+            return self._default_convergences.get(session_id)
+
+    def _record_default_convergence_span(
+        self, session_id: str, before: int, after: int
+    ) -> None:
+        """Record contiguous ``(start, end)`` settings revisions moved by off-screen convergence."""
+        with self._lock:
+            span = self._default_convergences.get(session_id)
+            start = span[0] if span is not None and span[1] == before else before
+            if session_id in self._default_convergences:
+                self._default_convergences[session_id] = (start, after)
+                self._default_convergences.move_to_end(session_id)
+                return
+            while (
+                len(self._default_convergences) >= MAX_PENDING_COMPOSER_DRAFT_CLEARS
+            ):
+                self._default_convergences.popitem(last=False)
+            self._default_convergences[session_id] = (start, after)
+
     def _record_deferred_composer_draft_clear(
         self, session_id: str, captured_draft: str
     ) -> None:
@@ -457,6 +544,7 @@ class ConsoleOffscreenReconciler:
                     self._known_session_ids - live_session_ids
                 ):
                     self._pending_composer_draft_clears.pop(missing_session_id, None)
+                    self._default_convergences.pop(missing_session_id, None)
                     dropped.append(missing_session_id)
             self._known_session_ids = set(live_session_ids)
             return dropped
@@ -667,6 +755,81 @@ class ConsoleOffscreenReconciler:
             callbacks = tuple(self._core_state_reconcilers)
         return self._invoke_callbacks(callbacks, phase="core_state")
 
+    def _converge_pristine_session_locked(
+        self,
+        store: ConsoleChatStore,
+        active_session: Any,
+        *,
+        read_app_config: Callable[[], Mapping[str, Any] | None],
+        effective_gen: int,
+    ) -> bool:
+        """Converge one pristine session onto fresh ``read_app_config()`` defaults.
+
+        Must be called while holding ``self._reconcile_lock``. Records contiguous
+        revision spans for ``settings_revision_held`` (TASK-36534) and preserves
+        persona identity fields (``system_prompt``, ``character_label``,
+        ``persona_memory_mode``).
+        """
+        app_config = read_app_config()
+        if not isinstance(app_config, Mapping):
+            return False
+        from tldw_chatbook.Chat.console_chat_store import follows_saved_defaults
+        from tldw_chatbook.Chat.console_session_settings import (
+            blank_console_session_settings,
+        )
+
+        if not follows_saved_defaults(store, active_session, effective_gen):
+            return False
+        current_settings = getattr(active_session, "settings", None)
+        if current_settings is None:
+            return False
+        fresh_defaults = blank_console_session_settings(app_config)
+        if getattr(active_session, "assistant_kind", None) == "persona":
+            fresh_defaults = replace(
+                fresh_defaults,
+                system_prompt=current_settings.system_prompt,
+                character_label=current_settings.character_label,
+                persona_memory_mode=getattr(
+                    active_session, "persona_memory_mode", None
+                ),
+            )
+        if fresh_defaults == current_settings:
+            return False
+        replace_fn = getattr(store, "replace_session_settings", None)
+        if not callable(replace_fn):
+            return False
+        # Re-check before replacing so a concurrent user edit is never overwritten.
+        if getattr(active_session, "settings", None) != current_settings or not (
+            follows_saved_defaults(store, active_session, effective_gen)
+        ):
+            return False
+        rev_fn = getattr(store, "session_settings_revision", None)
+        before_rev: int | None = None
+        if callable(rev_fn):
+            try:
+                raw_before = rev_fn(active_session.id)
+                if type(raw_before) is int:
+                    before_rev = raw_before
+            except KeyError:
+                return False
+        try:
+            replace_fn(
+                active_session.id,
+                fresh_defaults,
+                mark_user_work=False,
+                canonical_settings_baseline=fresh_defaults,
+            )
+        except KeyError:
+            return False
+        if before_rev is not None and callable(rev_fn):
+            with contextlib.suppress(KeyError):
+                raw_after = rev_fn(active_session.id)
+                if type(raw_after) is int:
+                    self._record_default_convergence_span(
+                        active_session.id, before_rev, raw_after
+                    )
+        return True
+
     def reconcile_active_session_settings(
         self,
         store: ConsoleChatStore | None,
@@ -682,13 +845,16 @@ class ConsoleOffscreenReconciler:
 
         Three invariants match ``UI/Console_Modules/session.py``:
         - Blank session creation runs only when ``build_default_settings`` is provided
-          and ``ordered_resume_pending()`` is not ``True`` (failing safe if it raises).
-        - Missing ``active_session.settings`` is repaired when ``follows_saved_defaults``
-          holds (if ``read_default_generation`` is supplied).
+          and ``ordered_resume_pending()`` is not ``True`` (failing safe if it raises),
+          and immediately converges against ``read_app_config`` in the same pass.
+        - Missing ``active_session.settings`` is repaired (preferring fresh
+          ``read_app_config`` over boot-time ``build_default_settings``) when
+          ``follows_saved_defaults`` holds (if ``read_default_generation`` is supplied).
         - When ``read_app_config`` is provided and ``active_session.settings`` is
           already populated, pristine sessions following saved defaults converge onto
           freshly saved defaults while preserving persona identity fields
-          (``system_prompt``, ``character_label``, ``persona_memory_mode``).
+          (``system_prompt``, ``character_label``, ``persona_memory_mode``) and
+          recording revision spans for ``settings_revision_held``.
         """
         if store is None or (
             build_default_settings is None and read_app_config is None
@@ -709,6 +875,9 @@ class ConsoleOffscreenReconciler:
                 default_generation = (
                     raw_gen if type(raw_gen) is int and raw_gen >= 0 else 0
                 )
+            effective_gen = (
+                default_generation if default_generation is not None else 0
+            )
 
             if (
                 active_session is not None
@@ -716,54 +885,15 @@ class ConsoleOffscreenReconciler:
             ):
                 if read_app_config is None:
                     return False
-                app_config = read_app_config()
-                if not isinstance(app_config, Mapping):
-                    return False
-                from tldw_chatbook.Chat.console_chat_store import (
-                    follows_saved_defaults,
+                converged = self._converge_pristine_session_locked(
+                    store,
+                    active_session,
+                    read_app_config=read_app_config,
+                    effective_gen=effective_gen,
                 )
-                from tldw_chatbook.Chat.console_session_settings import (
-                    blank_console_session_settings,
-                )
-
-                effective_gen = (
-                    default_generation if default_generation is not None else 0
-                )
-                if not follows_saved_defaults(store, active_session, effective_gen):
-                    return False
-                current_settings = active_session.settings
-                if current_settings is None:
-                    return False
-                fresh_defaults = blank_console_session_settings(app_config)
-                if getattr(active_session, "assistant_kind", None) == "persona":
-                    fresh_defaults = replace(
-                        fresh_defaults,
-                        system_prompt=current_settings.system_prompt,
-                        character_label=current_settings.character_label,
-                        persona_memory_mode=getattr(
-                            active_session, "persona_memory_mode", None
-                        ),
-                    )
-                if fresh_defaults == current_settings:
-                    return False
-                replace_fn = getattr(store, "replace_session_settings", None)
-                if not callable(replace_fn):
-                    return False
-                # Re-check before replacing so a concurrent user edit is never overwritten.
-                if (
-                    getattr(active_session, "settings", None) != current_settings
-                    or not follows_saved_defaults(store, active_session, effective_gen)
-                ):
-                    return False
-                replace_fn(
-                    active_session.id,
-                    fresh_defaults,
-                    mark_user_work=False,
-                    canonical_settings_baseline=fresh_defaults,
-                )
-                if mark_hidden:
+                if converged and mark_hidden:
                     self.mark_hidden_dirty()
-                return True
+                return converged
 
             if active_session is None:
                 if build_default_settings is None:
@@ -806,6 +936,15 @@ class ConsoleOffscreenReconciler:
                 if default_generation is not None and created is not None:
                     with contextlib.suppress(AttributeError, TypeError):
                         created.new_chat_default_generation = default_generation
+                # Match session.py:4650 -- immediately converge freshly created blank
+                # sessions onto warm saved defaults within the same pass.
+                if read_app_config is not None and created is not None:
+                    self._converge_pristine_session_locked(
+                        store,
+                        created,
+                        read_app_config=read_app_config,
+                        effective_gen=effective_gen,
+                    )
             else:
                 if default_generation is not None:
                     from tldw_chatbook.Chat.console_chat_store import (
@@ -820,9 +959,7 @@ class ConsoleOffscreenReconciler:
                 if not callable(replace_fn):
                     return False
                 defaults = None
-                if build_default_settings is not None:
-                    defaults = build_default_settings()
-                elif read_app_config is not None:
+                if read_app_config is not None:
                     app_config = read_app_config()
                     if isinstance(app_config, Mapping):
                         from tldw_chatbook.Chat.console_session_settings import (
@@ -830,17 +967,38 @@ class ConsoleOffscreenReconciler:
                         )
 
                         defaults = blank_console_session_settings(app_config)
+                if defaults is None and build_default_settings is not None:
+                    defaults = build_default_settings()
                 if defaults is None:
                     return False
                 # Re-check before replacing so a concurrent settings write is not overwritten.
                 if getattr(active_session, "settings", None) is not None:
                     return False
-                replace_fn(
-                    active_session.id,
-                    defaults,
-                    mark_user_work=False,
-                    canonical_settings_baseline=defaults,
-                )
+                rev_fn = getattr(store, "session_settings_revision", None)
+                before_rev: int | None = None
+                if callable(rev_fn):
+                    try:
+                        raw_before = rev_fn(active_session.id)
+                        if type(raw_before) is int:
+                            before_rev = raw_before
+                    except KeyError:
+                        return False
+                try:
+                    replace_fn(
+                        active_session.id,
+                        defaults,
+                        mark_user_work=False,
+                        canonical_settings_baseline=defaults,
+                    )
+                except KeyError:
+                    return False
+                if before_rev is not None and callable(rev_fn):
+                    with contextlib.suppress(KeyError):
+                        raw_after = rev_fn(active_session.id)
+                        if type(raw_after) is int:
+                            self._record_default_convergence_span(
+                                active_session.id, before_rev, raw_after
+                            )
 
             if mark_hidden:
                 self.mark_hidden_dirty()
@@ -909,13 +1067,15 @@ class ConsoleOffscreenReconciler:
             else:
                 selection_settings = blank_console_session_settings(app_config)
 
-            workspace_context = (
+            prev_ws = getattr(store, "workspace_context", None)
+            base_ws = (
                 read_workspace_context()
                 if callable(read_workspace_context)
-                else getattr(store, "workspace_context", None)
+                else prev_ws
             )
-            if workspace_context is None:
-                workspace_context = ConsoleWorkspaceContext()
+            if base_ws is None:
+                base_ws = ConsoleWorkspaceContext()
+            workspace_context = base_ws
 
             if active_id is None and ordered_resume_pending is not None:
                 resume_pending = True
@@ -923,10 +1083,8 @@ class ConsoleOffscreenReconciler:
                     resume_pending = bool(ordered_resume_pending())
                 except Exception:  # noqa: BLE001 - fail safe to preserve resume scope
                     resume_pending = True
-                if resume_pending:
-                    store_ws = getattr(store, "workspace_context", None)
-                    if store_ws is not None:
-                        workspace_context = store_ws
+                if resume_pending and prev_ws is not None:
+                    workspace_context = prev_ws
 
             endpoint_policy = None
             if active_id is not None:
@@ -940,8 +1098,14 @@ class ConsoleOffscreenReconciler:
                         getattr(workspace_context, "active_workspace_id", None)
                         != session_ws_id
                     ):
-                        workspace_context = ConsoleWorkspaceContext(
-                            active_workspace_id=session_ws_id
+                        workspace_context = (
+                            replace(
+                                workspace_context, active_workspace_id=session_ws_id
+                            )
+                            if isinstance(workspace_context, ConsoleWorkspaceContext)
+                            else ConsoleWorkspaceContext(
+                                active_workspace_id=session_ws_id
+                            )
                         )
                 ep_fn = getattr(store, "session_ephemeral_endpoint_policy", None)
                 if callable(ep_fn):
@@ -949,6 +1113,64 @@ class ConsoleOffscreenReconciler:
                         endpoint_policy = ep_fn(active_id)
                     except KeyError:
                         return False
+
+            # Preserve staged_sources (and runtime staged evidence), active_run_id,
+            # and handoff_id so off-screen ticks never wipe workspace policy blocks
+            # or trigger spurious workspace_changed invalidations.
+            if isinstance(workspace_context, ConsoleWorkspaceContext):
+                staged_sources = workspace_context.staged_sources
+                snap_evidence = (
+                    getattr(runtime, "snapshot_console_staged_evidence", None)
+                    if runtime is not None
+                    else None
+                )
+                if callable(snap_evidence):
+                    try:
+                        launch, evidence_rev, _sent = snap_evidence(active_id)
+                    except Exception:  # noqa: BLE001 - keep sync alive
+                        launch, evidence_rev = None, 0
+                    if launch is not None:
+                        staged_sources = staged_sources_from_launch(launch)
+                    elif evidence_rev > 0:
+                        staged_sources = ()
+                    elif not staged_sources and isinstance(
+                        prev_ws, ConsoleWorkspaceContext
+                    ):
+                        staged_sources = prev_ws.staged_sources
+                elif not staged_sources and isinstance(
+                    prev_ws, ConsoleWorkspaceContext
+                ):
+                    staged_sources = prev_ws.staged_sources
+
+                active_run_id = (
+                    workspace_context.active_run_id
+                    if workspace_context.active_run_id is not None
+                    else (
+                        prev_ws.active_run_id
+                        if isinstance(prev_ws, ConsoleWorkspaceContext)
+                        else None
+                    )
+                )
+                handoff_id = (
+                    workspace_context.handoff_id
+                    if workspace_context.handoff_id is not None
+                    else (
+                        prev_ws.handoff_id
+                        if isinstance(prev_ws, ConsoleWorkspaceContext)
+                        else None
+                    )
+                )
+                if (
+                    staged_sources != workspace_context.staged_sources
+                    or active_run_id != workspace_context.active_run_id
+                    or handoff_id != workspace_context.handoff_id
+                ):
+                    workspace_context = replace(
+                        workspace_context,
+                        staged_sources=staged_sources,
+                        active_run_id=active_run_id,
+                        handoff_id=handoff_id,
+                    )
 
             if getattr(selection_settings, "source", "derived") == "user":
                 legacy_model = getattr(selection_settings, "model", None)
@@ -960,6 +1182,11 @@ class ConsoleOffscreenReconciler:
                     else None
                 )
 
+            global_user_name_fn = (
+                read_global_user_name
+                if read_global_user_name is not None
+                else lambda: _global_user_name_from_config(app_config)
+            )
             selection = build_console_provider_selection_from_settings(
                 selection_settings,
                 app_config=app_config,
@@ -967,11 +1194,10 @@ class ConsoleOffscreenReconciler:
                 legacy_model=legacy_model,
                 endpoint_policy=endpoint_policy,
                 identity_session=active_session,
-                global_user_name=read_global_user_name or (lambda: "User"),
+                global_user_name=global_user_name_fn,
             )
 
             changed = False
-            prev_ws = getattr(store, "workspace_context", None)
             set_ws = getattr(store, "set_workspace_context", None)
             if callable(set_ws) and prev_ws != selection.workspace_context:
                 set_ws(selection.workspace_context)
@@ -995,17 +1221,10 @@ class ConsoleOffscreenReconciler:
                 )
                 if read_agent_bridge is not None:
                     bridge = read_agent_bridge()
+                elif runtime is not None and hasattr(runtime, "agent_bridge"):
+                    bridge = runtime.agent_bridge
                 else:
-                    rt_bridge = (
-                        getattr(runtime, "agent_bridge", None)
-                        if runtime is not None
-                        else None
-                    )
-                    bridge = (
-                        rt_bridge
-                        if rt_bridge is not None
-                        else getattr(ctrl, "_agent_bridge", None)
-                    )
+                    bridge = getattr(ctrl, "_agent_bridge", None)
 
                 prev_enabled = getattr(ctrl, "_agent_runtime_enabled", _UNSET)
                 prev_bridge = getattr(ctrl, "_agent_bridge", _UNSET)
@@ -1250,6 +1469,7 @@ class ConsoleOffscreenPollDriver:
         if self._started:
             return
         self._closed = False
+        self._config_warmup_backoff_until = 0.0
         self._loop = asyncio.get_running_loop()
         self._started = True
         add_listener = getattr(self._route_guard, "add_change_listener", None)
@@ -1405,4 +1625,5 @@ class ConsoleOffscreenPollDriver:
             t.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        self._config_warmup_backoff_until = 0.0
         self._reconciler.reset_run_activity_tracking()

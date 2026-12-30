@@ -423,9 +423,39 @@ def settings_revision_held(
         KeyError: When the chat is gone.
     """
     current = store.session_settings_revision(session_id)
+    if current == revision:
+        return True
     spans = getattr(controller, "_default_convergences", {})
-    start, end = spans.get(session_id, (current, current))
-    return current == revision or (end == current and start <= revision <= end)
+    in_screen = spans.get(session_id)
+    app = getattr(controller, "app_instance", None)
+    offscreen_reconciler = (
+        getattr(app, "_console_offscreen_reconciler", None) if app is not None else None
+    )
+    span_reader = getattr(offscreen_reconciler, "default_convergence_span", None)
+    offscreen = span_reader(session_id) if callable(span_reader) else None
+
+    intervals: list[tuple[int, int]] = []
+    for candidate in (in_screen, offscreen):
+        if (
+            isinstance(candidate, tuple)
+            and len(candidate) == 2
+            and type(candidate[0]) is int
+            and type(candidate[1]) is int
+            and candidate[0] <= candidate[1]
+        ):
+            intervals.append(candidate)
+    if not intervals:
+        return False
+    # Merge contiguous/overlapping convergence spans so an in-screen convergence
+    # followed by an off-screen convergence (or vice versa) still holds the revision.
+    intervals.sort()
+    merged_start, merged_end = intervals[0]
+    for start, end in intervals[1:]:
+        if start <= merged_end:
+            merged_end = max(merged_end, end)
+        elif end == current:
+            merged_start, merged_end = start, end
+    return merged_end == current and merged_start <= revision <= merged_end
 
 
 _MAX_CANONICAL_CHARACTER_ID = (1 << 63) - 1
