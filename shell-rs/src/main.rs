@@ -15,7 +15,11 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, Event, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use ratatui::layout::Rect;
 
 use tldw_shell::acp_protocol::AcpSnapshotResponse;
 use tldw_shell::acp_view::{render_acp_view, AcpUiIntent, AcpViewState};
@@ -26,6 +30,8 @@ use tldw_shell::console_view::{render_console_view, ConsoleUiIntent, ConsoleView
 use tldw_shell::contract::ShellContract;
 use tldw_shell::home_protocol::HomeSnapshotResponse;
 use tldw_shell::home_view::{render_home_view, HomeUiIntent, HomeViewState};
+use tldw_shell::kanban_protocol::KanbanSnapshotResponse;
+use tldw_shell::kanban_view::{render_kanban_view, KanbanUiIntent, KanbanViewState};
 use tldw_shell::logs_view::{
     encode_osc52_clipboard, matches_binding_key, render_logs_view, LogsUiIntent, LogsViewState,
     TransientNotice,
@@ -48,6 +54,8 @@ const DEMO_ACP_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/acp/acp_snapshot_response.json");
 const DEMO_PLUGINS_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/plugins/plugins_snapshot_response.json");
+const DEMO_KANBAN_SNAPSHOT_JSON: &str =
+    include_str!("../../Tests/fixtures/protocol/kanban/kanban_snapshot_response.json");
 
 struct TerminalGuard;
 
@@ -98,6 +106,40 @@ fn install_posix_signal_handlers() {
 #[cfg(not(unix))]
 fn install_posix_signal_handlers() {}
 
+/// Enable Kitty keyboard protocol + click-only SGR mouse reporting after `ratatui::try_init()`.
+///
+/// - Kitty keyboard protocol (`\x1b[>1u`, `DISAMBIGUATE_ESCAPE_CODES`, matching Textual)
+///   so modern terminals encode `Ctrl+1`..`Ctrl+0` as `CSI <code>;<mod>u` (which crossterm
+///   0.29 parses via `parse_csi_u_encoded_key_code`). Do NOT send xterm `modifyOtherKeys`
+///   (`\x1b[>4;2m`), because crossterm 0.29's `parse_csi_special_key_code` does not parse
+///   `CSI 27;<mod>;<code>~` and silently drops modified keys including `Ctrl+Q`.
+/// - Click-only SGR mouse reporting (`\x1b[?1000h\x1b[?1006h`) — deliberately omitting
+///   `?1002h`/`?1003h` (any-event mouse-move tracking) so cursor motion never floods stdin
+///   while still allowing left-clicking any tab in the top nav bar.
+fn enable_shell_terminal_modes() {
+    let mut stdout = io::stdout();
+    let _ = ratatui::crossterm::execute!(
+        stdout,
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES),
+    );
+    let _ = stdout.write_all(b"\x1b[?1000h\x1b[?1006h");
+    let _ = stdout.flush();
+}
+
+/// Tear down Kitty keyboard reporting and click-only mouse reporting before leaving alt screen.
+fn disable_shell_terminal_modes() {
+    let mut stdout = io::stdout();
+    let _ = stdout.write_all(b"\x1b[?1006l\x1b[?1000l");
+    let _ = ratatui::crossterm::execute!(stdout, PopKeyboardEnhancementFlags);
+    let _ = stdout.flush();
+}
+
+fn init_shell_terminal() -> Result<ratatui::DefaultTerminal, String> {
+    let terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    enable_shell_terminal_modes();
+    Ok(terminal)
+}
+
 /// Restore terminal modes without stopping on background `SIGTTOU` (ADR-385 Gate 5).
 #[cfg(unix)]
 fn restore_terminal_safely() {
@@ -111,6 +153,7 @@ fn restore_terminal_safely() {
         ignore.sa_flags = 0;
         let mut prev: libc::sigaction = std::mem::zeroed();
         let saved = libc::sigaction(libc::SIGTTOU, &ignore, &mut prev) == 0;
+        disable_shell_terminal_modes();
         ratatui::restore();
         if saved {
             libc::sigaction(libc::SIGTTOU, &prev, std::ptr::null_mut());
@@ -120,6 +163,7 @@ fn restore_terminal_safely() {
 
 #[cfg(not(unix))]
 fn restore_terminal_safely() {
+    disable_shell_terminal_modes();
     ratatui::restore();
 }
 
@@ -218,7 +262,7 @@ fn run_demo(contract: &ShellContract) -> Result<i32, String> {
         false,
     ));
 
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
@@ -226,6 +270,7 @@ fn run_demo(contract: &ShellContract) -> Result<i32, String> {
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -344,6 +389,7 @@ fn run_live_logs(contract: &ShellContract, host_cmd: &[String]) -> Result<i32, S
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -603,7 +649,7 @@ fn run_demo_console(contract: &ShellContract) -> Result<i32, String> {
         false,
     ));
 
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
@@ -611,6 +657,7 @@ fn run_demo_console(contract: &ShellContract) -> Result<i32, String> {
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -684,7 +731,7 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
 
     // Draw the shell's first frame BEFORE spawning/waiting on Python (ADR-385 Rule 2).
     let mut state = ConsoleViewState::new();
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let term_guard = TerminalGuard;
     terminal
         .draw(|frame| render_console_view(&mut state, contract, &palette, frame))
@@ -731,6 +778,7 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -1086,7 +1134,7 @@ fn run_demo_home(contract: &ShellContract) -> Result<i32, String> {
         false,
     ));
 
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
@@ -1094,6 +1142,7 @@ fn run_demo_home(contract: &ShellContract) -> Result<i32, String> {
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -1175,7 +1224,7 @@ fn run_demo_acp(contract: &ShellContract) -> Result<i32, String> {
         false,
     ));
 
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
@@ -1183,6 +1232,7 @@ fn run_demo_acp(contract: &ShellContract) -> Result<i32, String> {
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -1262,7 +1312,7 @@ fn run_demo_plugins(contract: &ShellContract) -> Result<i32, String> {
         false,
     ));
 
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
@@ -1270,6 +1320,7 @@ fn run_demo_plugins(contract: &ShellContract) -> Result<i32, String> {
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -1335,6 +1386,94 @@ fn run_demo_plugins(contract: &ShellContract) -> Result<i32, String> {
     Ok(0)
 }
 
+fn run_demo_kanban(contract: &ShellContract) -> Result<i32, String> {
+    let palette = contract.resolved_palette()?;
+    let msg: ControlMessage = serde_json::from_str(DEMO_KANBAN_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo kanban fixture: {err}"))?;
+    let snapshot = KanbanSnapshotResponse::from_control_message(&msg)
+        .map_err(|err| format!("invalid demo kanban snapshot: {err}"))?;
+
+    let mut state = KanbanViewState::new();
+    state.apply_snapshot(snapshot);
+    state.notice = Some(TransientNotice::sticky(
+        "Demo Kanban mode (offline fixture; no host attached)",
+        false,
+    ));
+
+    let mut terminal = init_shell_terminal()?;
+    let _guard = TerminalGuard;
+    let mut dirty = true;
+    loop {
+        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
+            let _ = terminal.clear();
+            dirty = true;
+        }
+        let had_notice = state.notice.is_some();
+        state.expire_notice_if_needed(Instant::now());
+        if had_notice && state.notice.is_none() {
+            dirty = true;
+        }
+        if dirty {
+            terminal
+                .draw(|frame| render_kanban_view(&mut state, contract, &palette, frame))
+                .map_err(|e| e.to_string())?;
+            dirty = false;
+        }
+        let poll_ready = match event::poll(Duration::from_millis(50)) {
+            Ok(ready) => ready,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        if poll_ready {
+            let ev = match event::read() {
+                Ok(ev) => ev,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            match ev {
+                Event::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    dirty = true;
+                    match state.handle_key_event(key, contract) {
+                        KanbanUiIntent::Quit => break,
+                        KanbanUiIntent::SendCommand(cmd) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: command '{}' requires live host",
+                                cmd.action
+                            )));
+                        }
+                        KanbanUiIntent::RequestSnapshot { .. } => {
+                            state.notice = Some(TransientNotice::info(
+                                "Demo mode: refresh requires live host",
+                            ));
+                        }
+                        KanbanUiIntent::SwitchDestination(dest) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: use --demo-shell to switch to '{dest}'"
+                            )));
+                        }
+                        KanbanUiIntent::None => {}
+                    }
+                }
+                Event::Resize(_, _) => dirty = true,
+                _ => {}
+            }
+        }
+    }
+    drop(_guard);
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
+    Ok(0)
+}
+
 fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<i32, String> {
     let palette = contract.resolved_palette()?;
     let logs_msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
@@ -1357,6 +1496,10 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
         .map_err(|err| format!("failed to parse demo plugins fixture: {err}"))?;
     let plugins_snap = PluginsSnapshotResponse::from_control_message(&plugins_msg)
         .map_err(|err| format!("invalid demo plugins snapshot: {err}"))?;
+    let kanban_msg: ControlMessage = serde_json::from_str(DEMO_KANBAN_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo kanban fixture: {err}"))?;
+    let kanban_snap = KanbanSnapshotResponse::from_control_message(&kanban_msg)
+        .map_err(|err| format!("invalid demo kanban snapshot: {err}"))?;
 
     let mut state = ShellAppState::new(start);
     state.apply_home_snapshot(home_snap);
@@ -1364,11 +1507,12 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
     state.apply_console_snapshot(console_snap);
     state.apply_acp_snapshot(acp_snap);
     state.apply_plugins_snapshot(plugins_snap);
+    state.apply_kanban_snapshot(kanban_snap);
     state.set_active_info(
-        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / F8 Plugins / Ctrl+0 ACP; offline)",
+        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / F8 Plugins / F9 Kanban / Ctrl+0 ACP; offline)",
     );
 
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let _guard = TerminalGuard;
     let mut dirty = true;
     loop {
@@ -1376,6 +1520,7 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -1388,15 +1533,28 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                 .map_err(|e| e.to_string())?;
             dirty = false;
         }
-        let poll_ready = match event::poll(Duration::from_millis(50)) {
-            Ok(ready) => ready,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(err.to_string()),
-        };
-        if poll_ready {
+        let mut should_quit = false;
+        let mut drained = 0usize;
+        let mut first_poll = true;
+        while drained < 32 {
+            let budget = if first_poll {
+                Duration::from_millis(50)
+            } else {
+                Duration::ZERO
+            };
+            first_poll = false;
+            let poll_ready = match event::poll(budget) {
+                Ok(ready) => ready,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
+                Err(err) => return Err(err.to_string()),
+            };
+            if !poll_ready {
+                break;
+            }
+            drained += 1;
             let ev = match event::read() {
                 Ok(ev) => ev,
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
                 Err(err) => return Err(err.to_string()),
             };
             match ev {
@@ -1405,59 +1563,32 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                         continue;
                     }
                     dirty = true;
-                    match state.handle_key_event(key, contract) {
-                        ShellUiIntent::Quit => break,
-                        ShellUiIntent::HomeCommand(cmd) => {
-                            state.set_active_info(format!(
-                                "Demo mode: Home command '{}' requires live host",
-                                cmd.action
-                            ));
+                    let intent = state.handle_key_event(key, contract);
+                    if apply_demo_shell_intent(intent, &mut state) {
+                        should_quit = true;
+                        break;
+                    }
+                }
+                Event::Mouse(mouse) => {
+                    let area = terminal
+                        .size()
+                        .map(|s| Rect::new(0, 0, s.width, s.height))
+                        .unwrap_or_default();
+                    let intent = state.handle_mouse_event(mouse, contract, area);
+                    if intent != ShellUiIntent::None {
+                        dirty = true;
+                        if apply_demo_shell_intent(intent, &mut state) {
+                            should_quit = true;
+                            break;
                         }
-                        ShellUiIntent::HomeSnapshot { refresh: true } => {
-                            state.set_active_info("Demo mode: Home refresh requires live host");
-                        }
-                        ShellUiIntent::ConsoleCommand { action, .. } => {
-                            state.set_active_info(format!(
-                                "Demo mode: Console command '{action}' requires live host"
-                            ));
-                        }
-                        ShellUiIntent::LogsCommand(cmd) => {
-                            state.set_active_info(format!(
-                                "Demo mode: Logs command '{}' requires live host",
-                                cmd.action
-                            ));
-                        }
-                        ShellUiIntent::AcpCommand(cmd) => {
-                            state.set_active_info(format!(
-                                "Demo mode: ACP command '{}' requires live host",
-                                cmd.action
-                            ));
-                        }
-                        ShellUiIntent::AcpSnapshot { refresh: true } => {
-                            state.set_active_info("Demo mode: ACP refresh requires live host");
-                        }
-                        ShellUiIntent::PluginsCommand(cmd) => {
-                            state.set_active_info(format!(
-                                "Demo mode: Plugins command '{}' requires live host",
-                                cmd.action
-                            ));
-                        }
-                        ShellUiIntent::PluginsSnapshot { refresh: true } => {
-                            state.set_active_info("Demo mode: Plugins refresh requires live host");
-                        }
-                        ShellUiIntent::HomeSnapshot { refresh: false }
-                        | ShellUiIntent::AcpSnapshot { refresh: false }
-                        | ShellUiIntent::PluginsSnapshot { refresh: false }
-                        | ShellUiIntent::ConsoleSnapshot(_)
-                        | ShellUiIntent::ConsoleReplyTail(_)
-                        | ShellUiIntent::LogsSnapshot { .. }
-                        | ShellUiIntent::UnmigratedDestination(_)
-                        | ShellUiIntent::None => {}
                     }
                 }
                 Event::Resize(_, _) => dirty = true,
                 _ => {}
             }
+        }
+        if should_quit {
+            break;
         }
     }
     drop(_guard);
@@ -1466,6 +1597,70 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
         return Ok(128 + term_sig);
     }
     Ok(0)
+}
+
+/// Apply one `ShellUiIntent` inside offline `--demo-shell`. Returns `true` to quit.
+fn apply_demo_shell_intent(intent: ShellUiIntent, state: &mut ShellAppState) -> bool {
+    match intent {
+        ShellUiIntent::Quit => return true,
+        ShellUiIntent::HomeCommand(cmd) => {
+            state.set_active_info(format!(
+                "Demo mode: Home command '{}' requires live host",
+                cmd.action
+            ));
+        }
+        ShellUiIntent::HomeSnapshot { refresh: true } => {
+            state.set_active_info("Demo mode: Home refresh requires live host");
+        }
+        ShellUiIntent::ConsoleCommand { action, .. } => {
+            state.set_active_info(format!(
+                "Demo mode: Console command '{action}' requires live host"
+            ));
+        }
+        ShellUiIntent::LogsCommand(cmd) => {
+            state.set_active_info(format!(
+                "Demo mode: Logs command '{}' requires live host",
+                cmd.action
+            ));
+        }
+        ShellUiIntent::AcpCommand(cmd) => {
+            state.set_active_info(format!(
+                "Demo mode: ACP command '{}' requires live host",
+                cmd.action
+            ));
+        }
+        ShellUiIntent::AcpSnapshot { refresh: true } => {
+            state.set_active_info("Demo mode: ACP refresh requires live host");
+        }
+        ShellUiIntent::PluginsCommand(cmd) => {
+            state.set_active_info(format!(
+                "Demo mode: Plugins command '{}' requires live host",
+                cmd.action
+            ));
+        }
+        ShellUiIntent::PluginsSnapshot { refresh: true } => {
+            state.set_active_info("Demo mode: Plugins refresh requires live host");
+        }
+        ShellUiIntent::KanbanCommand(cmd) => {
+            state.set_active_info(format!(
+                "Demo mode: Kanban command '{}' requires live host",
+                cmd.action
+            ));
+        }
+        ShellUiIntent::KanbanSnapshot { refresh: true } => {
+            state.set_active_info("Demo mode: Kanban refresh requires live host");
+        }
+        ShellUiIntent::HomeSnapshot { refresh: false }
+        | ShellUiIntent::AcpSnapshot { refresh: false }
+        | ShellUiIntent::PluginsSnapshot { refresh: false }
+        | ShellUiIntent::KanbanSnapshot { refresh: false }
+        | ShellUiIntent::ConsoleSnapshot(_)
+        | ShellUiIntent::ConsoleReplyTail(_)
+        | ShellUiIntent::LogsSnapshot { .. }
+        | ShellUiIntent::UnmigratedDestination(_)
+        | ShellUiIntent::None => {}
+    }
+    false
 }
 
 enum ShellLoopAction {
@@ -1480,6 +1675,7 @@ struct ReconcileSchedule {
     logs: Instant,
     acp: Instant,
     plugins: Instant,
+    kanban: Instant,
 }
 
 impl ReconcileSchedule {
@@ -1491,6 +1687,7 @@ impl ReconcileSchedule {
             logs: now,
             acp: now,
             plugins: now,
+            kanban: now,
         }
     }
 }
@@ -1676,6 +1873,27 @@ fn execute_shell_intent(
                 )),
             }
         }
+        ShellUiIntent::KanbanSnapshot { refresh } => {
+            match session.request_kanban_snapshot(refresh, HOST_RPC_TIMEOUT) {
+                Ok(snap) => {
+                    state.apply_kanban_snapshot_with_refresh(snap, refresh);
+                    if state.kanban.pending_reconcile {
+                        schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Kanban snapshot failed: {err}"));
+                }
+            }
+        }
+        ShellUiIntent::KanbanCommand(cmd_req) => {
+            match session.send_kanban_command(&cmd_req, HOST_RPC_TIMEOUT) {
+                Ok(resp) => state.apply_kanban_command_response(resp),
+                Err(err) => state
+                    .set_active_error(format!("Kanban command '{}' failed: {err}", cmd_req.action)),
+            }
+        }
         ShellUiIntent::None => {}
     }
     ShellLoopAction::Continue
@@ -1696,7 +1914,7 @@ fn run_live_shell(
 
     // Draw the shell's first frame BEFORE spawning/waiting on Python (ADR-385 Rule 2).
     let mut state = ShellAppState::new(start);
-    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let mut terminal = init_shell_terminal()?;
     let term_guard = TerminalGuard;
     terminal
         .draw(|frame| render_shell_app(&mut state, contract, &palette, frame))
@@ -1715,7 +1933,7 @@ fn run_live_shell(
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
         cmd.env(
             "CHATBOOK_SHELL_FLIPPED_ROUTES",
-            "home,acp,plugins,chat,logs",
+            "home,acp,plugins,kanban,chat,logs",
         );
         cmd.spawn()
     };
@@ -1747,6 +1965,7 @@ fn run_live_shell(
             break;
         }
         if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            enable_shell_terminal_modes();
             let _ = terminal.clear();
             dirty = true;
         }
@@ -1914,6 +2133,13 @@ fn run_live_shell(
             Ok(())
         };
 
+    let hydrate_kanban =
+        |state: &mut ShellAppState| -> Result<(), tldw_shell::protocol::ProtocolError> {
+            let snap = session.request_kanban_snapshot(true, HOST_RPC_TIMEOUT)?;
+            state.apply_kanban_snapshot_with_refresh(snap, true);
+            Ok(())
+        };
+
     let probe_optional_acp = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_acp(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -1926,6 +2152,14 @@ fn run_live_shell(
         if let Err(err) = hydrate_plugins(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
                 state.plugins_available = false;
+            }
+        }
+    };
+
+    let probe_optional_kanban = |state: &mut ShellAppState| {
+        if let Err(err) = hydrate_kanban(state) {
+            if err.code == "host_control_error" && err.detail == "authority_unavailable" {
+                state.kanban_available = false;
             }
         }
     };
@@ -1947,6 +2181,7 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1957,6 +2192,7 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1967,6 +2203,7 @@ fn run_live_shell(
                 probe_optional_home(&mut state);
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1978,6 +2215,7 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_home(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1989,6 +2227,19 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_home(&mut state);
                 probe_optional_acp(&mut state);
+                probe_optional_kanban(&mut state);
+            }
+            res.err()
+        }
+        NativeDestination::Kanban => {
+            let res = hydrate_kanban(&mut state)
+                .map_err(|err| format!("initial kanban snapshot failed: {err}"));
+            if res.is_ok() {
+                let _ = hydrate_console(&mut state, false);
+                let _ = hydrate_logs(&mut state);
+                probe_optional_home(&mut state);
+                probe_optional_acp(&mut state);
+                probe_optional_plugins(&mut state);
             }
             res.err()
         }
@@ -2047,6 +2298,11 @@ fn run_live_shell(
             }
             if let Some(evt) = session.take_plugins_changed() {
                 if state.note_plugins_changed(&evt) && state.active == NativeDestination::Plugins {
+                    dirty = true;
+                }
+            }
+            if let Some(evt) = session.take_kanban_changed() {
+                if state.note_kanban_changed(&evt) && state.active == NativeDestination::Kanban {
                     dirty = true;
                 }
             }
@@ -2175,6 +2431,26 @@ fn run_live_shell(
                 }
             }
 
+            if state.has_runnable_kanban_work() && now >= schedule.kanban {
+                let do_refresh = state.kanban.needs_host_refresh;
+                match session.request_kanban_snapshot(do_refresh, HOST_RPC_TIMEOUT) {
+                    Ok(snap) => {
+                        state.apply_kanban_snapshot_with_refresh(snap, do_refresh);
+                        if state.kanban.pending_reconcile {
+                            schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        }
+                        dirty = true;
+                    }
+                    Err(err) => {
+                        schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        state.kanban.notice = Some(TransientNotice::error(format!(
+                            "Failed to refresh Kanban: {err}"
+                        )));
+                        dirty = true;
+                    }
+                }
+            }
+
             if session.is_closed() {
                 break;
             }
@@ -2201,26 +2477,43 @@ fn run_live_shell(
             let runnable_acp = state.has_runnable_acp_work() && now_after >= schedule.acp;
             let runnable_plugins =
                 state.has_runnable_plugins_work() && now_after >= schedule.plugins;
+            let runnable_kanban = state.has_runnable_kanban_work() && now_after >= schedule.kanban;
             let poll_budget = if runnable_home
                 || runnable_console
                 || runnable_logs
                 || runnable_acp
                 || runnable_plugins
+                || runnable_kanban
             {
                 Duration::ZERO
             } else {
                 Duration::from_millis(25)
             };
 
-            let poll_ready = match event::poll(poll_budget) {
-                Ok(ready) => ready,
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) => return Err(err.to_string()),
-            };
-            if poll_ready {
+            // Drain up to 32 queued non-actionable events (e.g. key releases / mouse up)
+            // before redrawing so clicks and keystrokes never queue behind noise.
+            let mut drained = 0usize;
+            let mut first_poll = true;
+            let mut live_intent: Option<ShellUiIntent> = None;
+            while drained < 32 {
+                let budget = if first_poll {
+                    poll_budget
+                } else {
+                    Duration::ZERO
+                };
+                first_poll = false;
+                let poll_ready = match event::poll(budget) {
+                    Ok(ready) => ready,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
+                    Err(err) => return Err(err.to_string()),
+                };
+                if !poll_ready {
+                    break;
+                }
+                drained += 1;
                 let ev = match event::read() {
                     Ok(ev) => ev,
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
                     Err(err) => return Err(err.to_string()),
                 };
                 match ev {
@@ -2229,209 +2522,217 @@ fn run_live_shell(
                             continue;
                         }
                         dirty = true;
-                        let intent = state.handle_key_event(key, contract);
-                        let mut pending_handoff: Option<(String, Vec<String>)> =
-                            match execute_shell_intent(
-                                intent,
-                                &mut state,
-                                contract,
-                                &session,
-                                &mut schedule,
-                            ) {
-                                ShellLoopAction::Continue => None,
-                                ShellLoopAction::Quit => break,
-                                ShellLoopAction::Handoff(dest_id) => Some((dest_id, Vec::new())),
-                            };
-
-                        let mut handoff_hops = 0u8;
-                        let mut terminal_released = false;
-                        while let Some((dest_id, forwarded_keys)) = pending_handoff.take() {
-                            if validate_handoff_destination(&dest_id).is_err() {
-                                if terminal_released {
-                                    terminal =
-                                        ratatui::try_init().map_err(|err| err.to_string())?;
-                                    let _ = terminal.clear();
-                                }
-                                state.set_active_error(format!(
-                                    "Invalid handoff destination '{}'",
-                                    tldw_shell::logs_view::sanitize_display_line(&dest_id)
-                                ));
-                                break;
-                            }
-                            if !handoff_supported {
-                                let label = contract
-                                    .destination(&dest_id)
-                                    .map_or(dest_id.as_str(), |d| d.label.as_str());
-                                state.set_active_info(format!(
-                                    "'{label}' stays on Textual host (headless host has no Textual UI)"
-                                ));
-                                break;
-                            }
-                            handoff_hops = handoff_hops.saturating_add(1);
-                            if handoff_hops > 4 {
-                                if terminal_released {
-                                    terminal =
-                                        ratatui::try_init().map_err(|err| err.to_string())?;
-                                    let _ = terminal.clear();
-                                }
-                                state.set_active_error(
-                                    "Stopped repeated terminal handoff loop".to_string(),
-                                );
-                                break;
-                            }
-
-                            handoff_seq = handoff_seq.saturating_add(1);
-                            let handoff_id = format!("ho-{}-{handoff_seq}", std::process::id());
-                            // Drain any stale return event from a prior cycle before initiating.
-                            let _ = session.take_shell_handoff_returned();
-
-                            // ADR-385 Rule 3: release terminal completely before asking the
-                            // Python host to show Textual (strictly one reader at a time).
-                            if !terminal_released {
-                                restore_terminal_safely();
-                                terminal_released = true;
-                            }
-                            let handoff_req = ShellHandoffRequest {
-                                handoff_id: handoff_id.clone(),
-                                destination: dest_id.clone(),
-                                late_keys: if forwarded_keys.is_empty() {
-                                    None
-                                } else {
-                                    Some(forwarded_keys)
-                                },
-                            };
-                            match session.request_shell_handoff(&handoff_req, HOST_RPC_TIMEOUT) {
-                                Ok(resp) if resp.accepted => {
-                                    // Park without reading stdin until a matching handoff_id
-                                    // returns, the host closes the channel, or a signal arrives.
-                                    let returned = loop {
-                                        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0
-                                            || session.is_closed()
-                                        {
-                                            break None;
-                                        }
-                                        if let Some(evt) = session
-                                            .wait_shell_handoff_returned(Duration::from_millis(50))
-                                        {
-                                            if evt.handoff_id == handoff_id {
-                                                break Some(evt);
-                                            }
-                                        }
-                                    };
-                                    let Some(returned) = returned else {
-                                        return Ok(());
-                                    };
-                                    // Evaluate return intents BEFORE re-entering ratatui so an
-                                    // immediate late-key re-handoff causes zero terminal flash.
-                                    let outcome = state.apply_handoff_return(&returned, contract);
-                                    let immediate_re_handoff =
-                                        outcome.intents.iter().find_map(|i| match i {
-                                            ShellUiIntent::UnmigratedDestination(next_dest) => {
-                                                Some(next_dest.clone())
-                                            }
-                                            _ => None,
-                                        });
-                                    let immediate_quit = outcome
-                                        .intents
-                                        .iter()
-                                        .any(|i| matches!(i, ShellUiIntent::Quit));
-                                    if immediate_quit {
-                                        return Ok(());
-                                    }
-                                    if let Some(mut next_dest) = immediate_re_handoff {
-                                        let mut next_forwarded_keys = outcome.forwarded_late_keys;
-                                        for ret_intent in outcome.intents {
-                                            if matches!(
-                                                ret_intent,
-                                                ShellUiIntent::UnmigratedDestination(_)
-                                                    | ShellUiIntent::HomeSnapshot { .. }
-                                                    | ShellUiIntent::ConsoleSnapshot(_)
-                                                    | ShellUiIntent::LogsSnapshot { .. }
-                                                    | ShellUiIntent::AcpSnapshot { .. }
-                                                    | ShellUiIntent::PluginsSnapshot { .. }
-                                            ) {
-                                                continue;
-                                            }
-                                            match execute_shell_intent(
-                                                ret_intent,
-                                                &mut state,
-                                                contract,
-                                                &session,
-                                                &mut schedule,
-                                            ) {
-                                                ShellLoopAction::Continue => {}
-                                                ShellLoopAction::Quit => return Ok(()),
-                                                ShellLoopAction::Handoff(cmd_dest) => {
-                                                    next_dest = cmd_dest;
-                                                    next_forwarded_keys.clear();
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        pending_handoff = Some((next_dest, next_forwarded_keys));
-                                        continue;
-                                    }
-                                    terminal =
-                                        ratatui::try_init().map_err(|err| err.to_string())?;
-                                    let _ = terminal.clear();
-                                    terminal_released = false;
-                                    for ret_intent in outcome.intents {
-                                        match execute_shell_intent(
-                                            ret_intent,
-                                            &mut state,
-                                            contract,
-                                            &session,
-                                            &mut schedule,
-                                        ) {
-                                            ShellLoopAction::Continue => {}
-                                            ShellLoopAction::Quit => return Ok(()),
-                                            ShellLoopAction::Handoff(next_dest) => {
-                                                pending_handoff =
-                                                    Some((next_dest, outcome.forwarded_late_keys));
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    dirty = true;
-                                }
-                                Ok(resp) => {
-                                    terminal =
-                                        ratatui::try_init().map_err(|err| err.to_string())?;
-                                    let _ = terminal.clear();
-                                    terminal_released = false;
-                                    let reason = resp
-                                        .reason
-                                        .unwrap_or_else(|| "handoff_refused".to_string());
-                                    state.set_active_info(format!(
-                                        "Handoff to '{dest_id}' declined ({reason})"
-                                    ));
-                                    dirty = true;
-                                }
-                                Err(err) if err.code == "host_control_error" => {
-                                    // Allowlist ONLY explicit host control.error replies: the host
-                                    // definitely rejected the request and did not take the terminal.
-                                    terminal =
-                                        ratatui::try_init().map_err(|err| err.to_string())?;
-                                    let _ = terminal.clear();
-                                    terminal_released = false;
-                                    state.set_active_error(format!(
-                                        "Terminal handoff to '{dest_id}' failed: {err}"
-                                    ));
-                                    dirty = true;
-                                }
-                                Err(err) => {
-                                    // Fail closed (ADR-385 Rule 3): any timeout, EOF, closed socket,
-                                    // or decode error after releasing the terminal leaves ownership
-                                    // ambiguous; never reclaim stdin alongside a possibly live Textual.
-                                    return Err(format!(
-                                        "Terminal handoff to '{dest_id}' ambiguous ({err}); shutting down fail-closed"
-                                    ));
-                                }
-                            }
+                        live_intent = Some(state.handle_key_event(key, contract));
+                        break;
+                    }
+                    Event::Mouse(mouse) => {
+                        let area = terminal
+                            .size()
+                            .map(|s| Rect::new(0, 0, s.width, s.height))
+                            .unwrap_or_default();
+                        let intent = state.handle_mouse_event(mouse, contract, area);
+                        if intent != ShellUiIntent::None {
+                            dirty = true;
+                            live_intent = Some(intent);
+                            break;
                         }
                     }
                     Event::Resize(_, _) => dirty = true,
                     _ => {}
+                }
+            }
+            if let Some(intent) = live_intent {
+                let mut pending_handoff: Option<(String, Vec<String>)> = match execute_shell_intent(
+                    intent,
+                    &mut state,
+                    contract,
+                    &session,
+                    &mut schedule,
+                ) {
+                    ShellLoopAction::Continue => None,
+                    ShellLoopAction::Quit => break,
+                    ShellLoopAction::Handoff(dest_id) => Some((dest_id, Vec::new())),
+                };
+
+                let mut handoff_hops = 0u8;
+                let mut terminal_released = false;
+                while let Some((dest_id, forwarded_keys)) = pending_handoff.take() {
+                    if validate_handoff_destination(&dest_id).is_err() {
+                        if terminal_released {
+                            terminal = init_shell_terminal()?;
+                            let _ = terminal.clear();
+                        }
+                        state.set_active_error(format!(
+                            "Invalid handoff destination '{}'",
+                            tldw_shell::logs_view::sanitize_display_line(&dest_id)
+                        ));
+                        break;
+                    }
+                    if !handoff_supported {
+                        let label = contract
+                            .destination(&dest_id)
+                            .map_or(dest_id.as_str(), |d| d.label.as_str());
+                        state.set_active_info(format!(
+                            "'{label}' stays on Textual host (headless host has no Textual UI)"
+                        ));
+                        break;
+                    }
+                    handoff_hops = handoff_hops.saturating_add(1);
+                    if handoff_hops > 4 {
+                        if terminal_released {
+                            terminal = init_shell_terminal()?;
+                            let _ = terminal.clear();
+                        }
+                        state
+                            .set_active_error("Stopped repeated terminal handoff loop".to_string());
+                        break;
+                    }
+
+                    handoff_seq = handoff_seq.saturating_add(1);
+                    let handoff_id = format!("ho-{}-{handoff_seq}", std::process::id());
+                    // Drain any stale return event from a prior cycle before initiating.
+                    let _ = session.take_shell_handoff_returned();
+
+                    // ADR-385 Rule 3: release terminal completely before asking the
+                    // Python host to show Textual (strictly one reader at a time).
+                    if !terminal_released {
+                        restore_terminal_safely();
+                        terminal_released = true;
+                    }
+                    let handoff_req = ShellHandoffRequest {
+                        handoff_id: handoff_id.clone(),
+                        destination: dest_id.clone(),
+                        late_keys: if forwarded_keys.is_empty() {
+                            None
+                        } else {
+                            Some(forwarded_keys)
+                        },
+                    };
+                    match session.request_shell_handoff(&handoff_req, HOST_RPC_TIMEOUT) {
+                        Ok(resp) if resp.accepted => {
+                            // Park without reading stdin until a matching handoff_id
+                            // returns, the host closes the channel, or a signal arrives.
+                            let returned = loop {
+                                if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0
+                                    || session.is_closed()
+                                {
+                                    break None;
+                                }
+                                if let Some(evt) =
+                                    session.wait_shell_handoff_returned(Duration::from_millis(50))
+                                {
+                                    if evt.handoff_id == handoff_id {
+                                        break Some(evt);
+                                    }
+                                }
+                            };
+                            let Some(returned) = returned else {
+                                return Ok(());
+                            };
+                            // Evaluate return intents BEFORE re-entering ratatui so an
+                            // immediate late-key re-handoff causes zero terminal flash.
+                            let outcome = state.apply_handoff_return(&returned, contract);
+                            let immediate_re_handoff =
+                                outcome.intents.iter().find_map(|i| match i {
+                                    ShellUiIntent::UnmigratedDestination(next_dest) => {
+                                        Some(next_dest.clone())
+                                    }
+                                    _ => None,
+                                });
+                            let immediate_quit = outcome
+                                .intents
+                                .iter()
+                                .any(|i| matches!(i, ShellUiIntent::Quit));
+                            if immediate_quit {
+                                return Ok(());
+                            }
+                            if let Some(mut next_dest) = immediate_re_handoff {
+                                let mut next_forwarded_keys = outcome.forwarded_late_keys;
+                                for ret_intent in outcome.intents {
+                                    if matches!(
+                                        ret_intent,
+                                        ShellUiIntent::UnmigratedDestination(_)
+                                            | ShellUiIntent::HomeSnapshot { .. }
+                                            | ShellUiIntent::ConsoleSnapshot(_)
+                                            | ShellUiIntent::LogsSnapshot { .. }
+                                            | ShellUiIntent::AcpSnapshot { .. }
+                                            | ShellUiIntent::PluginsSnapshot { .. }
+                                            | ShellUiIntent::KanbanSnapshot { .. }
+                                    ) {
+                                        continue;
+                                    }
+                                    match execute_shell_intent(
+                                        ret_intent,
+                                        &mut state,
+                                        contract,
+                                        &session,
+                                        &mut schedule,
+                                    ) {
+                                        ShellLoopAction::Continue => {}
+                                        ShellLoopAction::Quit => return Ok(()),
+                                        ShellLoopAction::Handoff(cmd_dest) => {
+                                            next_dest = cmd_dest;
+                                            next_forwarded_keys.clear();
+                                            break;
+                                        }
+                                    }
+                                }
+                                pending_handoff = Some((next_dest, next_forwarded_keys));
+                                continue;
+                            }
+                            terminal = init_shell_terminal()?;
+                            let _ = terminal.clear();
+                            terminal_released = false;
+                            for ret_intent in outcome.intents {
+                                match execute_shell_intent(
+                                    ret_intent,
+                                    &mut state,
+                                    contract,
+                                    &session,
+                                    &mut schedule,
+                                ) {
+                                    ShellLoopAction::Continue => {}
+                                    ShellLoopAction::Quit => return Ok(()),
+                                    ShellLoopAction::Handoff(next_dest) => {
+                                        pending_handoff =
+                                            Some((next_dest, outcome.forwarded_late_keys));
+                                        break;
+                                    }
+                                }
+                            }
+                            dirty = true;
+                        }
+                        Ok(resp) => {
+                            terminal = init_shell_terminal()?;
+                            let _ = terminal.clear();
+                            terminal_released = false;
+                            let reason =
+                                resp.reason.unwrap_or_else(|| "handoff_refused".to_string());
+                            state.set_active_info(format!(
+                                "Handoff to '{dest_id}' declined ({reason})"
+                            ));
+                            dirty = true;
+                        }
+                        Err(err) if err.code == "host_control_error" => {
+                            // Allowlist ONLY explicit host control.error replies: the host
+                            // definitely rejected the request and did not take the terminal.
+                            terminal = init_shell_terminal()?;
+                            let _ = terminal.clear();
+                            terminal_released = false;
+                            state.set_active_error(format!(
+                                "Terminal handoff to '{dest_id}' failed: {err}"
+                            ));
+                            dirty = true;
+                        }
+                        Err(err) => {
+                            // Fail closed (ADR-385 Rule 3): any timeout, EOF, closed socket,
+                            // or decode error after releasing the terminal leaves ownership
+                            // ambiguous; never reclaim stdin alongside a possibly live Textual.
+                            return Err(format!(
+                                        "Terminal handoff to '{dest_id}' ambiguous ({err}); shutting down fail-closed"
+                                    ));
+                        }
+                    }
                 }
             }
         }
@@ -2463,12 +2764,12 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         }
         if arg == "--start" {
             let val = args.get(idx + 1).ok_or_else(|| {
-                "missing value after --start (expected home|console|chat|logs|acp|plugins)"
+                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban)"
                     .to_string()
             })?;
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban)"
                 )
             })?;
             idx += 2;
@@ -2477,7 +2778,7 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         if let Some(val) = arg.strip_prefix("--start=") {
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban)"
                 )
             })?;
             idx += 1;
@@ -2508,12 +2809,13 @@ fn main() {
         eprintln!("  tldw-shell --demo-home");
         eprintln!("  tldw-shell --demo-acp");
         eprintln!("  tldw-shell --demo-plugins");
+        eprintln!("  tldw-shell --demo-kanban");
         eprintln!("  tldw-shell --demo-console");
-        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins]");
+        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban]");
         eprintln!("  tldw-shell --live-logs -- <host-command> [args...]");
         eprintln!("  tldw-shell --live-console -- <host-command> [args...]");
         eprintln!(
-            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins] -- <host-command> [args...]"
+            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban] -- <host-command> [args...]"
         );
         std::process::exit(0);
     }
@@ -2550,6 +2852,16 @@ fn main() {
 
     if args[0] == "--demo-plugins" && args.len() == 1 {
         match run_demo_plugins(&contract) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tldw-shell: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args[0] == "--demo-kanban" && args.len() == 1 {
+        match run_demo_kanban(&contract) {
             Ok(code) => std::process::exit(code),
             Err(err) => {
                 eprintln!("tldw-shell: {err}");
@@ -2637,7 +2949,7 @@ fn main() {
     }
 
     eprintln!(
-        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
+        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
     );
     std::process::exit(1);
 }

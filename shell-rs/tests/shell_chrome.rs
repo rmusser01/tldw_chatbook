@@ -5,7 +5,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 
 use tldw_shell::chrome::{
-    ordered_destinations, render_shell_footer, render_shell_nav_bar, resolve_destination_shortcut,
+    nav_bar_tab_hitboxes, ordered_destinations, render_shell_footer, render_shell_nav_bar,
+    resolve_destination_shortcut, resolve_nav_bar_click,
 };
 use tldw_shell::contract::ShellContract;
 
@@ -132,4 +133,66 @@ fn resolve_destination_shortcut_maps_primary_and_compatibility_hotkeys() {
     // Global quit (ctrl+q) must not map to a destination.
     let quit_ev = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
     assert_eq!(resolve_destination_shortcut(quit_ev, &contract), None);
+}
+
+#[test]
+fn resolve_nav_bar_click_matches_rendered_tabs_at_140_80_and_60_columns() {
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    for width in [140u16, 80u16, 60u16] {
+        let nav_area = ratatui::layout::Rect::new(0, 0, width, 1);
+        let row = render_nav_row(width, "home", Some("2 err"), &contract);
+        let hitboxes = nav_bar_tab_hitboxes("home", Some("2 err"), &contract, nav_area);
+        assert!(
+            !hitboxes.is_empty(),
+            "width={width} must render at least active tab"
+        );
+        for tab in &hitboxes {
+            assert!(tab.start_col < tab.end_col);
+            assert!(tab.end_col <= width);
+            let slice: String = row
+                .chars()
+                .skip(usize::from(tab.start_col))
+                .take(usize::from(tab.end_col - tab.start_col))
+                .collect();
+            let meta = contract.destination(&tab.destination_id).expect("meta");
+            assert!(
+                slice.contains(&meta.label),
+                "width={width} hitbox {:?} slice {slice:?} did not contain label {:?}",
+                tab,
+                meta.label
+            );
+            assert_eq!(
+                resolve_nav_bar_click(tab.start_col, 0, "home", Some("2 err"), &contract, nav_area)
+                    .as_deref(),
+                Some(tab.destination_id.as_str())
+            );
+            assert_eq!(
+                resolve_nav_bar_click(
+                    tab.end_col - 1,
+                    0,
+                    "home",
+                    Some("2 err"),
+                    &contract,
+                    nav_area
+                )
+                .as_deref(),
+                Some(tab.destination_id.as_str())
+            );
+        }
+        assert_eq!(
+            resolve_nav_bar_click(1, 0, "home", Some("2 err"), &contract, nav_area),
+            None
+        );
+        assert_eq!(
+            resolve_nav_bar_click(
+                hitboxes[0].start_col,
+                1,
+                "home",
+                Some("2 err"),
+                &contract,
+                nav_area
+            ),
+            None
+        );
+    }
 }

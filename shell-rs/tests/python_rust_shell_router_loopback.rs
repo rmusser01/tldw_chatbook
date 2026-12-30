@@ -905,3 +905,214 @@ fn real_python_host_and_rust_shell_router_drive_live_plugins() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_kanban() {
+    let python = match env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "a".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-kanban-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("kanban-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-kanban-after-ms",
+            "250",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env(
+        "CHATBOOK_SHELL_FLIPPED_ROUTES",
+        "home,acp,plugins,kanban,chat,logs",
+    );
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn standalone console_shell_host"),
+        probe_dir,
+    );
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(20))
+        .expect("authenticate real Python host");
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+
+    // 1. Switch Console -> Kanban via F9 and hydrate live snapshot.
+    let f9_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE), &contract);
+    assert_eq!(app.active, NativeDestination::Kanban);
+    assert_eq!(f9_intent, ShellUiIntent::KanbanSnapshot { refresh: true });
+
+    let init_snap = session
+        .request_kanban_snapshot(true, Duration::from_secs(10))
+        .expect("initial kanban snapshot");
+    assert!(init_snap.has_board);
+    assert_eq!(init_snap.board_name, "Personal");
+    assert_eq!(init_snap.columns.len(), 3);
+    let init_rev = init_snap.revision;
+    app.apply_kanban_snapshot_with_refresh(init_snap, true);
+
+    // 2. Receive live pushed kanban.changed from --emit-kanban-after-ms and reconcile.
+    // Wait for the push BEFORE sending local mutations so no client mutation can
+    // overtake the emitter's revision under heavy CPU load.
+    let pushed = session
+        .wait_kanban_changed(Duration::from_secs(10))
+        .expect("live kanban.changed");
+    if pushed.revision > init_rev {
+        assert!(app.note_kanban_changed(&pushed));
+        assert!(app.has_runnable_kanban_work());
+        let live_snap = session
+            .request_kanban_snapshot(false, Duration::from_secs(10))
+            .expect("reconcile kanban snapshot");
+        app.apply_kanban_snapshot(live_snap);
+    }
+    assert!(app.kanban.snapshot.as_ref().is_some_and(|s| {
+        s.columns
+            .iter()
+            .flat_map(|col| col.cards.iter())
+            .any(|card| card.title == "Live pushed Kanban task")
+    }));
+
+    // 3. Move selection right (`l`) from To Do ("Live pushed Kanban task") to Doing
+    // ("Wire Ratatui Kanban board") if needed, then Shift+L (Doing -> Done) and `x` checklist toggle.
+    if app
+        .kanban
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.selected_column == "To Do")
+    {
+        let right_intent = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
+            &contract,
+        );
+        let ShellUiIntent::KanbanCommand(right_cmd) = right_intent else {
+            panic!("expected KanbanCommand(move_selection right), got {right_intent:?}");
+        };
+        let right_resp = session
+            .send_kanban_command(&right_cmd, Duration::from_secs(10))
+            .expect("move_selection right response");
+        assert!(right_resp.accepted);
+        app.apply_kanban_command_response(right_resp);
+    }
+    assert!(app
+        .kanban
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.selected_card.as_ref())
+        .is_some_and(|c| c.title == "Wire Ratatui Kanban board" && c.status == "Doing"));
+
+    let move_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT),
+        &contract,
+    );
+    let ShellUiIntent::KanbanCommand(move_cmd) = move_intent else {
+        panic!("expected KanbanCommand(move_card_relative), got {move_intent:?}");
+    };
+    let move_resp = session
+        .send_kanban_command(&move_cmd, Duration::from_secs(10))
+        .expect("move_card_relative response");
+    assert!(move_resp.accepted);
+    app.apply_kanban_command_response(move_resp);
+    assert!(app
+        .kanban
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.selected_card.as_ref())
+        .is_some_and(|c| c.status == "Done"));
+
+    let toggle_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::KanbanCommand(toggle_cmd) = toggle_intent else {
+        panic!("expected KanbanCommand(toggle_checklist_item), got {toggle_intent:?}");
+    };
+    let toggle_resp = session
+        .send_kanban_command(&toggle_cmd, Duration::from_secs(10))
+        .expect("toggle_checklist_item response");
+    assert!(toggle_resp.accepted);
+    app.apply_kanban_command_response(toggle_resp);
+    assert!(app
+        .kanban
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.selected_card.as_ref())
+        .and_then(|c| c.checklists.first())
+        .is_some_and(|item| item.text == "Verify live loopback" && item.checked));
+
+    // 4. Render Kanban through render_shell_app and assert both cards draw.
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render kanban");
+    let rendered: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Live pushed") && rendered.contains("Kanban task"),
+        "expected pushed Kanban card in rendered buffer:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Wire Ratatui Kanban board")
+            && rendered.contains("Done (1)")
+            && rendered.contains("[1/1]"),
+        "expected moved + toggled seeded Kanban card in rendered buffer:\n{rendered}"
+    );
+
+    // 5. Switch Kanban -> Console (Ctrl+2) cleanly and shut down.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}

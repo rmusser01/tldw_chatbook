@@ -1,21 +1,22 @@
 //! Unified multi-destination Ratatui shell router (ADR-385 Rule 5 Step 4).
 //!
-//! Owns both migrated Ratatui destinations (`Console` / `"console"` and `Logs` /
-//! `"logs"`) over a single authenticated `ShellControlSession`:
+//! Owns all migrated Ratatui destinations (`Home`, `Console`, `Logs`, `ACP`,
+//! `Plugins`, and `Kanban`) over a single authenticated `ShellControlSession`:
 //! - Switches active views cleanly via generated `ShellContract` shortcuts
-//!   (`Ctrl+2` Console, `F3` Logs, compatibility shortcuts) while preserving each
-//!   view's transient client state (scroll, draft, selection, filter).
-//! - Keeps background `console.changed` and `logs.changed` push events coalesced
-//!   and reconciles Console discovery in the background while viewing Logs so
-//!   pending approvals (even mid-stream or on another live chat) immediately
-//!   surface in the global nav bar (ADR-385 Rule 3).
+//!   (`Ctrl+1` Home, `Ctrl+2` Console, `F3` Logs, `Ctrl+0` ACP, `F8` Plugins,
+//!   `F9` Kanban, plus compatibility shortcuts) while preserving each view's
+//!   transient client state (scroll, draft, selection, filter).
+//! - Keeps background `*.changed` push events coalesced and reconciles Console
+//!   discovery in the background so pending approvals immediately surface in
+//!   the global nav bar (ADR-385 Rule 3).
 //! - Surfaces global attention badges (pending Console approvals take priority
-//!   even while viewing Logs; live Logs error counts surface when no approvals wait).
+//!   across all views; live Logs error counts surface when no approvals wait).
 
 use std::time::Instant;
 
 use ratatui::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    layout::Rect,
     Frame,
 };
 use serde_json::{json, Value};
@@ -25,6 +26,7 @@ use crate::acp_protocol::{
     AcpSnapshotResponse,
 };
 use crate::acp_view::{render_acp_view_with_attention, AcpUiIntent, AcpViewState};
+use crate::chrome::resolve_nav_bar_click;
 use crate::console_protocol::{
     ConsoleChangedEvent, ConsoleReceipt, ConsoleReplyTail, ConsoleReplyTailRequest,
     ConsoleSnapshot, ConsoleSnapshotRequest,
@@ -36,6 +38,10 @@ use crate::home_protocol::{
     HomeSnapshotResponse,
 };
 use crate::home_view::{render_home_view_with_attention, HomeUiIntent, HomeViewState};
+use crate::kanban_protocol::{
+    KanbanChangedEvent, KanbanCommandRequest, KanbanCommandResponse, KanbanSnapshotResponse,
+};
+use crate::kanban_view::{render_kanban_view_with_attention, KanbanUiIntent, KanbanViewState};
 use crate::logs_view::{
     render_logs_view_with_attention, sanitize_display_line, LogsUiIntent, LogsViewState,
     TransientNotice,
@@ -57,6 +63,7 @@ pub enum NativeDestination {
     Logs,
     Acp,
     Plugins,
+    Kanban,
 }
 
 impl NativeDestination {
@@ -67,6 +74,7 @@ impl NativeDestination {
             Self::Logs => "logs",
             Self::Acp => "acp",
             Self::Plugins => "plugins",
+            Self::Kanban => "kanban",
         }
     }
 
@@ -77,6 +85,7 @@ impl NativeDestination {
             "logs" => Some(Self::Logs),
             "acp" => Some(Self::Acp),
             "plugins" => Some(Self::Plugins),
+            "kanban" => Some(Self::Kanban),
             _ => None,
         }
     }
@@ -109,12 +118,16 @@ pub enum ShellUiIntent {
         refresh: bool,
     },
     PluginsCommand(PluginsCommandRequest),
+    KanbanSnapshot {
+        refresh: bool,
+    },
+    KanbanCommand(Box<KanbanCommandRequest>),
     /// User requested a destination not yet migrated to Ratatui (Textual handoff boundary).
     UnmigratedDestination(String),
     Quit,
 }
 
-/// Multi-destination Ratatui shell state spanning Home + Console + Logs + ACP + Plugins over one host session.
+/// Multi-destination Ratatui shell state spanning Home, Console, Logs, ACP, Plugins, and Kanban over one host session.
 #[derive(Debug, Clone)]
 pub struct ShellAppState {
     pub active: NativeDestination,
@@ -123,6 +136,7 @@ pub struct ShellAppState {
     pub logs: LogsViewState,
     pub acp: AcpViewState,
     pub plugins: PluginsViewState,
+    pub kanban: KanbanViewState,
     /// Whether the connected host serves `home.*` natively. When `false` (for example
     /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
     /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
@@ -133,6 +147,9 @@ pub struct ShellAppState {
     /// Whether the connected host serves `plugins.*` natively. When `false`, `F8` routes
     /// `"plugins"` through `UnmigratedDestination("plugins")` for terminal handoff.
     pub plugins_available: bool,
+    /// Whether the connected host serves `kanban.*` natively. When `false`, `F9` routes
+    /// `"kanban"` through `UnmigratedDestination("kanban")` for terminal handoff.
+    pub kanban_available: bool,
     /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
     /// (preserves deep-link `screen_context` for callers/handoff inspection).
     pub last_navigation_context: Option<HomeNavigationPayload>,
@@ -161,9 +178,11 @@ impl ShellAppState {
             logs: LogsViewState::new(),
             acp: AcpViewState::new(),
             plugins: PluginsViewState::new(),
+            kanban: KanbanViewState::new(),
             home_available: true,
             acp_available: true,
             plugins_available: true,
+            kanban_available: true,
             last_navigation_context: None,
             last_acp_follow_intent: None,
             pending_console_resume_conversation_id: None,
@@ -196,16 +215,19 @@ impl ShellAppState {
         let had_logs = self.logs.notice.is_some();
         let had_acp = self.acp.notice.is_some();
         let had_plugins = self.plugins.notice.is_some();
+        let had_kanban = self.kanban.notice.is_some();
         self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
         self.acp.expire_notice_if_needed(now);
         self.plugins.expire_notice_if_needed(now);
+        self.kanban.expire_notice_if_needed(now);
         (had_home && self.home.notice.is_none())
             || (had_console && self.console.notice.is_none())
             || (had_logs && self.logs.notice.is_none())
             || (had_acp && self.acp.notice.is_none())
             || (had_plugins && self.plugins.notice.is_none())
+            || (had_kanban && self.kanban.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -263,6 +285,28 @@ impl ShellAppState {
 
     pub fn apply_plugins_command_response(&mut self, response: PluginsCommandResponse) {
         self.plugins.apply_command_response(response);
+    }
+
+    /// Record a `kanban.changed` push event even when another destination is active.
+    pub fn note_kanban_changed(&mut self, event: &KanbanChangedEvent) -> bool {
+        self.kanban.note_changed_event(event)
+    }
+
+    pub fn apply_kanban_snapshot(&mut self, snapshot: KanbanSnapshotResponse) {
+        self.kanban.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_kanban_snapshot_with_refresh(
+        &mut self,
+        snapshot: KanbanSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.kanban
+            .apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    pub fn apply_kanban_command_response(&mut self, response: KanbanCommandResponse) {
+        self.kanban.apply_command_response(response);
     }
 
     pub fn apply_acp_snapshot(&mut self, snapshot: AcpSnapshotResponse) {
@@ -349,6 +393,27 @@ impl ShellAppState {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
+            let kanban_board_key = nav
+                .screen_context
+                .get("kanban_board_key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let kanban_column = nav
+                .screen_context
+                .get("kanban_column")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let kanban_card_id = nav
+                .screen_context
+                .get("kanban_card_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             self.last_navigation_context = Some(nav);
 
             if matches!(
@@ -358,6 +423,25 @@ impl ShellAppState {
                 if let Some(conv_id) = resume_conv_id {
                     return self.route_console_with_resume_conversation(conv_id);
                 }
+            }
+            if matches!(
+                NativeDestination::from_destination_id(&target_route),
+                Some(NativeDestination::Kanban)
+            ) && self.kanban_available
+                && (kanban_board_key.is_some()
+                    || kanban_column.is_some()
+                    || kanban_card_id.is_some())
+            {
+                self.active = NativeDestination::Kanban;
+                let cmd = KanbanCommandRequest::apply_nav_context(
+                    kanban_board_key,
+                    kanban_column,
+                    kanban_card_id,
+                );
+                if cmd.validate().is_ok() {
+                    return ShellUiIntent::KanbanCommand(Box::new(cmd));
+                }
+                return ShellUiIntent::KanbanSnapshot { refresh: true };
             }
             return self.route_destination_id(&target_route, contract);
         }
@@ -512,6 +596,15 @@ impl ShellAppState {
                     ShellUiIntent::None
                 }
             }
+            NativeDestination::Kanban => {
+                if self.kanban.snapshot.is_none() || self.kanban.needs_host_refresh {
+                    ShellUiIntent::KanbanSnapshot { refresh: true }
+                } else if self.kanban.pending_reconcile {
+                    ShellUiIntent::KanbanSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
         }
     }
 
@@ -558,6 +651,11 @@ impl ShellAppState {
         self.active == NativeDestination::Plugins && self.plugins.pending_reconcile
     }
 
+    /// Whether Kanban has immediate reconcile work runnable now.
+    pub fn has_runnable_kanban_work(&self) -> bool {
+        self.active == NativeDestination::Kanban && self.kanban.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
         self.has_runnable_home_work()
@@ -565,6 +663,7 @@ impl ShellAppState {
             || self.has_runnable_logs_work()
             || self.has_runnable_acp_work()
             || self.has_runnable_plugins_work()
+            || self.has_runnable_kanban_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -576,6 +675,7 @@ impl ShellAppState {
             NativeDestination::Logs => self.logs.notice = Some(notice),
             NativeDestination::Acp => self.acp.notice = Some(notice),
             NativeDestination::Plugins => self.plugins.notice = Some(notice),
+            NativeDestination::Kanban => self.kanban.notice = Some(notice),
         }
     }
 
@@ -588,6 +688,7 @@ impl ShellAppState {
             NativeDestination::Logs => self.logs.notice = Some(notice),
             NativeDestination::Acp => self.acp.notice = Some(notice),
             NativeDestination::Plugins => self.plugins.notice = Some(notice),
+            NativeDestination::Kanban => self.kanban.notice = Some(notice),
         }
     }
 
@@ -652,7 +753,54 @@ impl ShellAppState {
                     self.route_destination_id(&dest_id, contract)
                 }
             },
+            NativeDestination::Kanban => match self.kanban.handle_key_event(key, contract) {
+                KanbanUiIntent::None => ShellUiIntent::None,
+                KanbanUiIntent::Quit => ShellUiIntent::Quit,
+                KanbanUiIntent::RequestSnapshot { refresh } => {
+                    ShellUiIntent::KanbanSnapshot { refresh }
+                }
+                KanbanUiIntent::SendCommand(cmd) => ShellUiIntent::KanbanCommand(cmd),
+                KanbanUiIntent::SwitchDestination(dest_id) => {
+                    self.route_destination_id(&dest_id, contract)
+                }
+            },
         }
+    }
+
+    /// Handle a terminal mouse event against the shared top navigation bar.
+    ///
+    /// Left-clicking a rendered destination tab switches natively (or emits an
+    /// `UnmigratedDestination` handoff intent for Textual-owned routes), providing
+    /// a universal fallback on terminals where `Ctrl+<digit>` is unavailable or
+    /// intercepted by the OS.
+    pub fn handle_mouse_event(
+        &mut self,
+        mouse: MouseEvent,
+        contract: &ShellContract,
+        terminal_area: Rect,
+    ) -> ShellUiIntent {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left)
+            || terminal_area.width == 0
+            || terminal_area.height == 0
+        {
+            return ShellUiIntent::None;
+        }
+        let nav_area = Rect::new(terminal_area.x, terminal_area.y, terminal_area.width, 1);
+        let badge = self.global_attention_badge();
+        let Some(dest_id) = resolve_nav_bar_click(
+            mouse.column,
+            mouse.row,
+            self.active.destination_id(),
+            badge.as_deref(),
+            contract,
+            nav_area,
+        ) else {
+            return ShellUiIntent::None;
+        };
+        if dest_id == self.active.destination_id() {
+            return ShellUiIntent::None;
+        }
+        self.route_destination_id(&dest_id, contract)
     }
 
     fn route_destination_id(&mut self, dest_id: &str, contract: &ShellContract) -> ShellUiIntent {
@@ -662,6 +810,7 @@ impl ShellAppState {
                 NativeDestination::Home => self.home_available,
                 NativeDestination::Acp => self.acp_available,
                 NativeDestination::Plugins => self.plugins_available,
+                NativeDestination::Kanban => self.kanban_available,
                 NativeDestination::Console | NativeDestination::Logs => true,
             };
             if available {
@@ -721,6 +870,8 @@ impl ShellAppState {
         self.acp.needs_host_refresh = true;
         self.plugins.pending_reconcile = true;
         self.plugins.needs_host_refresh = true;
+        self.kanban.pending_reconcile = true;
+        self.kanban.needs_host_refresh = true;
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
@@ -729,6 +880,7 @@ impl ShellAppState {
                     NativeDestination::Home => self.home_available,
                     NativeDestination::Acp => self.acp_available,
                     NativeDestination::Plugins => self.plugins_available,
+                    NativeDestination::Kanban => self.kanban_available,
                     NativeDestination::Console | NativeDestination::Logs => true,
                 };
                 if !native_available {
@@ -765,6 +917,9 @@ impl ShellAppState {
                 }
                 NativeDestination::Plugins => {
                     intents.push(ShellUiIntent::PluginsSnapshot { refresh: true });
+                }
+                NativeDestination::Kanban => {
+                    intents.push(ShellUiIntent::KanbanSnapshot { refresh: true });
                 }
             }
         }
@@ -929,6 +1084,15 @@ pub fn render_shell_app(
         NativeDestination::Plugins => {
             render_plugins_view_with_attention(
                 &mut state.plugins,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
+        NativeDestination::Kanban => {
+            render_kanban_view_with_attention(
+                &mut state.kanban,
                 global_badge.as_deref(),
                 contract,
                 palette,

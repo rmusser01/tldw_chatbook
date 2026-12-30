@@ -265,7 +265,9 @@ impl HomeViewState {
         if key.kind == KeyEventKind::Release {
             return HomeUiIntent::None;
         }
-        if matches_binding_key(&key, quit_shortcut(contract)) {
+        if matches_binding_key(&key, quit_shortcut(contract))
+            || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
+        {
             return HomeUiIntent::Quit;
         }
         if let Some(dest) = resolve_destination_shortcut(key, contract) {

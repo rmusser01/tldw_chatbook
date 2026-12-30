@@ -5,8 +5,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use ratatui::backend::TestBackend;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::Rect;
 use ratatui::Terminal;
+
+use tldw_shell::chrome::nav_bar_tab_hitboxes;
 
 use tldw_shell::console_protocol::{ConsoleChangedEvent, ConsoleSnapshot};
 use tldw_shell::contract::ShellContract;
@@ -265,9 +270,111 @@ fn shell_router_updates_logs_error_badge_live_while_viewing_console_and_clears_r
         !app.has_runnable_logs_work(),
         "Logs snapshot reconcile should stay deferred while Console is active"
     );
+}
 
-    // Reset snapshot with lower sequence than an upstream publisher counter must reset
-    // `latest_known_sequence` and clear `pending_snapshot_refresh` (no busy-spin).
+#[test]
+fn shell_router_nav_bar_mouse_clicks_switch_native_and_handoff_destinations() {
+    let contract = ShellContract::load_embedded().expect("contract");
+    let mut app = ShellAppState::new(NativeDestination::Home);
+    let area = Rect::new(0, 0, 200, 30);
+    let nav_area = Rect::new(0, 0, 200, 1);
+    let hitboxes = nav_bar_tab_hitboxes("home", None, &contract, nav_area);
+
+    let home_tab = hitboxes
+        .iter()
+        .find(|t| t.destination_id == "home")
+        .expect("home tab");
+    let console_tab = hitboxes
+        .iter()
+        .find(|t| t.destination_id == "console")
+        .expect("console tab");
+    let library_tab = hitboxes
+        .iter()
+        .find(|t| t.destination_id == "library")
+        .expect("library tab");
+
+    // Clicking the already-active tab is a no-op.
+    assert_eq!(
+        app.handle_mouse_event(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: home_tab.start_col + 1,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            },
+            &contract,
+            area
+        ),
+        ShellUiIntent::None
+    );
+
+    // Right-click or click on row 1 is ignored.
+    assert_eq!(
+        app.handle_mouse_event(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: console_tab.start_col + 1,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            },
+            &contract,
+            area
+        ),
+        ShellUiIntent::None
+    );
+    assert_eq!(
+        app.handle_mouse_event(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: console_tab.start_col + 1,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            },
+            &contract,
+            area
+        ),
+        ShellUiIntent::None
+    );
+
+    // Left-clicking Console tab switches natively to Console and emits ConsoleSnapshot.
+    let intent = app.handle_mouse_event(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: console_tab.start_col + 1,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        },
+        &contract,
+        area,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert!(matches!(intent, ShellUiIntent::ConsoleSnapshot(_)));
+
+    // Left-clicking an unmigrated destination (Library) requests Textual handoff.
+    let hitboxes_from_console = nav_bar_tab_hitboxes("console", None, &contract, nav_area);
+    let lib_tab = hitboxes_from_console
+        .iter()
+        .find(|t| t.destination_id == "library")
+        .unwrap_or(library_tab);
+    let handoff = app.handle_mouse_event(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: lib_tab.start_col + 1,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        },
+        &contract,
+        area,
+    );
+    assert_eq!(
+        handoff,
+        ShellUiIntent::UnmigratedDestination("library".to_string())
+    );
+}
+
+#[test]
+fn shell_router_console_reset_clears_spin() {
+    let mut app = ShellAppState::new(NativeDestination::Console);
     assert!(app.note_console_changed(&ConsoleChangedEvent {
         sequence: 9_999,
         reset_required: Some(true),
