@@ -641,12 +641,17 @@ def test_programmatic_media_restore_releases_only_its_failed_focus_marker():
         _library_notes_programmatic_focus_target = None
         # TASK-34000.32 (L-07): the restore first checks for a pending form
         # focus target; none stands here, so the generic restore runs.
-        _media_state = SimpleNamespace(form_focus_target=None)
+        _media_state = SimpleNamespace(
+            form_focus_target=None, parked_focus_identity=lambda _focused: None
+        )
 
         def __init__(self, outcome):
             self.outcome = outcome
             self.focused = target if outcome == "already-focused" else None
             self.focus_calls = 0
+
+        def _library_focus_is_held(self):
+            return False
 
         def query_one(self, selector, widget_type):
             assert selector == "#restore-target"

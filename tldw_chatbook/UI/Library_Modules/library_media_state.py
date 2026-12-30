@@ -325,10 +325,14 @@ class LibraryMediaFormFocusTarget:
             capture finds another viewer, the one that queued the restore
             was torn down before its rebuild, so the target is dropped
             (review M1, fix round 1).
+        asked_from: Selector of what held focus when the target was asked
+            for. A control that holds focus at the landing instead was
+            chosen since, and keeps it (TASK-73519).
     """
 
     item_id: str
     selector: str
+    asked_from: str
     captured: bool = False
     fallback: str | None = None
     owner: Widget | None = None
@@ -712,8 +716,8 @@ class LibraryMediaState:
     def parked_focus_identity(self, focused: Any) -> str | None:
         """The selector Textual's reset took focus off, if it parked ``focused``."""
         saved = self.pending_row_focus
-        parked = saved is not None and focused is self.pending_row_focus_reset_target
-        return saved[1] if parked else None
+        parked = focused is not None and focused is self.pending_row_focus_reset_target
+        return saved[1] if saved is not None and parked else None
 
     def has_return_outcome(self, request_id: int, revision: int) -> bool:
         """Recognize this revision's outcome or a newer exact settlement."""
