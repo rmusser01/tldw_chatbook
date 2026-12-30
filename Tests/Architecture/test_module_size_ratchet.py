@@ -2464,7 +2464,9 @@ _BUDGETS: dict[str, int] = {
     # exact measurement 6,083.
     # 2026-12-23 batch merge (PR #3569 joined after the rows above): 6,089 and 6,083 were each
     # raised from 6,087; the merged file measures 6,085 (sum of both changes 6,085).
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6085,
+    # 2026-12-29, TASK-63587 (owner rule: raise by the change's own lines):
+    # 6,085 -> 6,097 (+12) -- fields that still show a replaced draft are not read.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6097,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.

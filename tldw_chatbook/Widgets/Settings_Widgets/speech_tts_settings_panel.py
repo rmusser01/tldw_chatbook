@@ -886,6 +886,8 @@ class SpeechTTSSettingsPanel(Vertical):
             profiles_unavailable
         )
         self.result_text = "No global Speech & TTS changes saved this session."
+        # True from a whole-draft replacement until `compose` rebuilds the fields:
+        # until then they show the replaced draft, so nothing may read them.
         self._syncing = False
         self._field_errors: dict[tuple[str, str], str] = {}
         self._next_request_id = 1
@@ -1066,6 +1068,7 @@ class SpeechTTSSettingsPanel(Vertical):
         if type(snapshot) is not SpeechTTSPanelDraftSnapshot:
             raise TypeError("Speech/TTS panel draft snapshot is invalid")
         restored = replace(snapshot)  # revalidates a copy of every field
+        self._syncing = True
         focus_id = self._focused_id() if self.is_mounted else None
         live_metadata = self.state
         original_metadata = self.original_state
@@ -2169,6 +2172,7 @@ class SpeechTTSSettingsPanel(Vertical):
         self._refresh_configuration_metadata()
 
     def compose(self) -> ComposeResult:
+        self._syncing = False
         yield Static(
             "Speech & TTS", classes="destination-section settings-column-title"
         )
@@ -3729,6 +3733,8 @@ class SpeechTTSSettingsPanel(Vertical):
 
     def _collect_visible_state(self) -> None:
         """Copy mounted widget values into the in-memory draft."""
+        if self._syncing:
+            return
         try:
             default_profile = self.query_one(
                 "#settings-speech-default-profile", Select
@@ -5289,9 +5295,13 @@ class SpeechTTSSettingsPanel(Vertical):
         self._restore_focus(focus_id)
         return False
 
+    def _is_late(self, event: Select.Changed) -> bool:
+        """Whether the event's Select shows a draft the panel has replaced."""
+        return self._syncing or not event.select.is_attached
+
     @on(Select.Changed, "#settings-speech-configure-provider")
     async def handle_configure_provider_changed(self, event: Select.Changed) -> None:
-        if self._syncing or not isinstance(event.value, str):
+        if self._is_late(event) or not isinstance(event.value, str):
             return
         if event.value != event.select.value:
             return
@@ -5338,7 +5348,7 @@ class SpeechTTSSettingsPanel(Vertical):
 
     @on(Select.Changed, "#settings-speech-default-provider")
     async def handle_default_provider_changed(self, event: Select.Changed) -> None:
-        if self._syncing or not isinstance(event.value, str):
+        if self._is_late(event) or not isinstance(event.value, str):
             return
         if event.value == self.state.defaults.provider_id:
             return
@@ -5375,7 +5385,7 @@ class SpeechTTSSettingsPanel(Vertical):
 
     @on(Select.Changed, "#settings-speech-model-policy")
     async def handle_model_policy_changed(self, event: Select.Changed) -> None:
-        if not isinstance(event.value, str):
+        if self._is_late(event) or not isinstance(event.value, str):
             return
         if event.value == self.state.defaults.model_mode:
             return
@@ -5393,7 +5403,7 @@ class SpeechTTSSettingsPanel(Vertical):
 
     @on(Select.Changed, "#settings-speech-voice-policy")
     async def handle_voice_policy_changed(self, event: Select.Changed) -> None:
-        if not isinstance(event.value, str):
+        if self._is_late(event) or not isinstance(event.value, str):
             return
         if event.value == self.state.defaults.voice_mode:
             return
@@ -5417,7 +5427,7 @@ class SpeechTTSSettingsPanel(Vertical):
             if event.select.id == "settings-speech-model-value"
             else "voice"
         )
-        if self._syncing or not isinstance(event.value, str):
+        if self._is_late(event) or not isinstance(event.value, str):
             return
         if self.state.defaults.provider_id != "audio_cpp":
             await self._handle_legacy_value_changed(event, axis=axis)
@@ -5576,7 +5586,7 @@ class SpeechTTSSettingsPanel(Vertical):
 
     @on(Select.Changed, "#settings-speech-audio_cpp-mode")
     def handle_audio_cpp_mode_changed(self, event: Select.Changed) -> None:
-        if self._syncing or not isinstance(event.value, str):
+        if self._is_late(event) or not isinstance(event.value, str):
             return
         self._fence_audio_cpp_package_scan()
         if event.value == "managed" and not _AUDIO_CPP_MANAGED_UI_SUPPORTED:
@@ -5616,7 +5626,7 @@ class SpeechTTSSettingsPanel(Vertical):
 
     @on(Select.Changed, "#settings-speech-audio_cpp-managed-setup-source")
     def handle_audio_cpp_setup_source_changed(self, event: Select.Changed) -> None:
-        if self._syncing or not isinstance(event.value, str):
+        if self._is_late(event) or not isinstance(event.value, str):
             return
         self._fence_audio_cpp_package_scan()
         self.state.providers["audio_cpp"]["managed_setup_source"] = event.value
@@ -5917,6 +5927,7 @@ class SpeechTTSSettingsPanel(Vertical):
                 severity="error",
             )
             return
+        self._syncing = True
         try:
             self._reset_to_saved()
             get_current_worker()
@@ -5963,6 +5974,7 @@ class SpeechTTSSettingsPanel(Vertical):
                 severity="error",
             )
             return
+        self._syncing = True
         self.state = restored
         self.result_text = (
             "Non-secret defaults restored in the draft — global defaults and "

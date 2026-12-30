@@ -3214,6 +3214,124 @@ async def test_panel_tracks_dirty_state_and_revert_restores_the_saved_snapshot(
         assert panel.has_unsaved_changes() is False, panel.result_text
 
 
+def _deliver_before_rebuild(monkeypatch, panel, deliver) -> None:
+    """Run `deliver` once the draft is replaced and the old fields still show."""
+    rebuild = panel.recompose
+
+    async def recompose() -> None:
+        await deliver()
+        await rebuild()
+
+    monkeypatch.setattr(panel, "recompose", recompose)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize(
+    "replace_draft",
+    ("revert", "revert_in_worker", "restore_defaults", "restore_snapshot"),
+)
+async def test_an_edit_event_that_lands_before_the_rebuild_stays_out_of_the_draft(
+    request, monkeypatch, replace_draft
+) -> None:
+    """A typed value's late `Changed` must not undo Revert (TASK-63587)."""
+    app = _PanelHarness(configure_provider="audio_cpp")
+    async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        selector = "#settings-speech-audio_cpp-synthesis-timeout-seconds"
+        field = app.query_one(selector, Input)
+        saved = field.value
+        clean = panel.draft_snapshot()
+        with field.prevent(Input.Changed):  # held back; delivered below
+            field.value = "321"
+        assert panel.has_unsaved_changes() is True
+        delivered = []
+
+        async def late_edit() -> None:
+            assert field.is_attached and field.value == "321"
+            if replace_draft == "restore_defaults":
+                # The panel's own queue waits for its handler; the screen can ask.
+                panel.has_unsaved_changes()
+            else:
+                panel.handle_draft_field_changed(Input.Changed(field, "321"))
+            delivered.append(True)
+
+        _deliver_before_rebuild(monkeypatch, panel, late_edit)
+        if replace_draft == "revert":
+            await panel.revert_to_saved()
+        elif replace_draft == "revert_in_worker":
+            await panel.run_worker(panel.revert_to_saved()).wait()
+        elif replace_draft == "restore_defaults":
+            panel.query_one("#settings-speech-restore-defaults", Button).press()
+        else:
+            panel.restore_draft_snapshot(clean)
+        await _wait_until(
+            pilot,
+            lambda: bool(app.query(selector))
+            and app.query_one(selector, Input) is not field,
+            "the rebuilt field",
+        )
+        await pilot.pause()
+
+        assert delivered == [True]
+        assert app.query_one(selector, Input).value == saved
+        assert panel.state.providers["audio_cpp"]["synthesis_timeout_seconds"] != "321"
+        if replace_draft != "restore_defaults":
+            assert panel.has_unsaved_changes() is False
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize(
+    ("control", "picked", "model_id"),
+    (
+        ("default-provider", "openai", "model-b"),
+        ("model-policy", "first_available", "model-b"),
+        ("voice-policy", "server_default", "model-a"),
+    ),
+)
+@pytest.mark.parametrize("after_rebuild", (False, True), ids=("before", "after"))
+async def test_a_late_select_event_does_not_undo_revert(
+    request, monkeypatch, control, picked, model_id, after_rebuild
+) -> None:
+    """These Selects write the draft themselves, not only by reading fields."""
+    app = _PanelHarness(
+        state=_audio_cpp_state(
+            model_mode="exact",
+            model_id=model_id,
+            voice_mode="exact",
+            voice_id="voice-b",
+        ),
+        # Two choices each, saved second: a lost ID is refilled with the first.
+        observation=_audio_cpp_observation(),
+    )
+    async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        select = app.query_one(f"#settings-speech-{control}", Select)
+        with select.prevent(Select.Changed):
+            select.value = picked
+        assert panel.has_unsaved_changes() is True
+        handler = getattr(panel, f"handle_{control.replace('-', '_')}_changed")
+        delivered = []
+
+        async def late_pick() -> None:
+            await handler(Select.Changed(select, picked))
+            delivered.append(True)
+
+        if not after_rebuild:
+            _deliver_before_rebuild(monkeypatch, panel, late_pick)
+        await panel.revert_to_saved()
+        if after_rebuild:
+            # The new fields' own events can hide the damage: let them pass first.
+            await pilot.pause()
+            await pilot.pause()
+            await late_pick()
+
+        assert delivered == [True]
+        assert panel.state.defaults == panel.original_state.defaults
+        assert panel.has_unsaved_changes() is False
+
+
 @pytest.mark.asyncio
 async def test_revert_clears_local_validation_errors() -> None:
     app = _PanelHarness(configure_provider="audio_cpp")
