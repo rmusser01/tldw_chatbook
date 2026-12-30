@@ -3723,6 +3723,7 @@ class ConsoleChatController:
         self._reasoning_prefill_retry_contexts: dict[str, ConsoleTurnExecutionContext] = {}
         self.store.on_message_subtree_deleted = self._retire_deleted_prefill_owners
         self._prepared_send_continuations: dict[str, _PreparedSendContinuation] = {}
+        # A send resumed from a Library pause is READY, not PAUSED, while it runs.
         self._sends_run_from_card: set[str] = set()
         # TASK-34350: sends held at the compaction threshold (Ask), and the
         # held sends the user already answered (Compact and send / Send
@@ -9164,8 +9165,9 @@ class ConsoleChatController:
         """End a send refused before its acceptance and mark its question unsent.
 
         TASK-64937: the send ends first. When its question cannot be removed (a
-        locked database), the send goes back to its card, and a question marked
-        as failed would be left out of the request its Retry sends.
+        locked database), a send run from its card goes back there, and a question
+        marked as failed would be left out of the request its Retry sends. A first
+        send has no card, so its question is marked in any case.
         """
         message_id = getattr(echoed_user, "id", None)
         current = None
@@ -10920,7 +10922,8 @@ class ConsoleChatController:
             try:
                 _prompt_mixin_capture[2]()
             except (MixinPreferenceConflictError, MixinSourceChangedError):
-                if echoed_user is not None and self.store is _prompt_mixin_capture[1]._store_ref():
+                # A resumed send ends first (``_end_refused_send``, in submit_draft).
+                if echoed_user is not None and resumed_preparation is None and self.store is _prompt_mixin_capture[1]._store_ref():
                     self._mark_transient_echo_blocked(echoed_user.id)
                 raise
 

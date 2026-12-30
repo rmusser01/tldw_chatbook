@@ -1742,7 +1742,7 @@ async def test_native_project_decision_refuses_before_both_fences(
         selection.assert_not_called()
         consent.assert_not_called()
         assert target.draft == "original" and target.agent_handoff_state == "pending"
-        # TASK-64937: the user's own send there is not refused as "still preparing".
+        # Else the user's own send there is refused as "still preparing".
         assert store.preparation_for_session(target.id) is None
         assert runs.automatic_work.snapshot(chain).used["generation"] == 0
         assert not store.persistence.db.get_messages_for_conversation(

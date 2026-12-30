@@ -5,12 +5,13 @@ removed (a locked database), the send goes back to its card. The question was
 already marked as failed then, and a failed question is not part of a request:
 the next Retry was accepted and sent without it.
 
-The first tests pin the refusals that ``test_console_unsettled_send_exits.py``
-(TASK-58147) does not cover.
+The tests of a question that *is* removed pass without this fix too. They pin
+refusals that ``test_console_unsettled_send_exits.py`` (TASK-58147) leaves out.
 """
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -32,6 +33,7 @@ from tldw_chatbook.Chat import console_ordinary_tree
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_library_policy import ConsoleAutoRetrieve
+from tldw_chatbook.Chat.console_prompt_mixins import MixinSourceChangedError
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     CONTEXT_CHANGED_REVIEW_NOTICE,
 )
@@ -291,22 +293,26 @@ async def test_a_first_send_whose_question_cannot_be_removed_is_marked_unsent(
     assert question.status == "failed" and gateway.provider_calls == 0
 
 
-async def test_a_queued_send_whose_question_cannot_be_removed_stays_retryable(
-    monkeypatch,
+@pytest.mark.parametrize("pause", ["search", "destination"])
+@pytest.mark.parametrize("refusal", ["stop", "hook input", "skill"])
+async def test_a_queued_retry_sends_the_question_that_could_not_be_removed(
+    monkeypatch, refusal, pause
 ):
-    """A locked database refuses the removal; the queue entry must not stay taken."""
+    gateway = _BlockingFirstFence() if pause == "search" else _ElsewhereOnce()
     controller, store, _, service, paused, first, second = await _paused_queued_send(
-        gateway=_ElsewhereOnce()
+        gateway=gateway
     )
     session_id = paused.session_id
     service.error = None
-    await controller.retry_library_preparation(paused.preparation_id)
-    _assert_destination_pause(store, session_id)
-    _set_stop()
+    if pause == "destination":
+        await controller.retry_library_preparation(paused.preparation_id)
+        _assert_destination_pause(store, session_id)
 
     with monkeypatch.context() as patch:
+        _refuse(patch, controller, refusal)
         patch.setattr(store, "delete_message", _locked)
         refused = await controller.retry_library_preparation(paused.preparation_id)
+    _clear_stop()
 
     assert not refused.accepted
     kept = store.preparation_for_session(session_id)
@@ -316,6 +322,64 @@ async def test_a_queued_send_whose_question_cannot_be_removed_stays_retryable(
         first.entry_id,
         second.entry_id,
     ]
-    _clear_stop()
+    sent, stream = [], gateway.stream_chat
+
+    def recorded(resolution, messages, **kwargs):
+        sent.append([m["content"] for m in messages if m["role"] == "user"][-1])
+        return stream(resolution, messages, **kwargs)
+
+    monkeypatch.setattr(gateway, "stream_chat", recorded)
     result = await controller.retry_library_preparation(paused.preparation_id)
     assert result.accepted, result.visible_copy
+    assert sent[0] == "frozen queued"
+
+
+@pytest.mark.parametrize("refusing_check", [1, 2], ids=["card", "send"])
+async def test_a_retry_refused_by_a_changed_mix_in_leaves_its_question_unmarked(
+    monkeypatch, tmp_path, owned_console_databases, refusing_check
+):
+    """The card checks the mix-ins before the send starts, the send once more."""
+    db = CharactersRAGDB(tmp_path / "mixin.sqlite", client_id="task-64937")
+    store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+    store.create_session(title="mix-ins")  # a chat's first send captures none
+    controller, gateway, paused = await _paused_on_destination(store)
+    owned_console_databases(db, controller)
+    continuation = controller._prepared_send_continuations[paused.preparation_id]
+    assert continuation.prompt_mixin_capture is not None
+    mixins, witness, real_current = continuation.prompt_mixin_capture
+    changed = False
+
+    def current():
+        if changed:
+            raise MixinSourceChangedError("mixin_source_changed")
+        real_current()
+
+    current.revision = real_current.revision
+
+    controller._prepared_send_continuations[paused.preparation_id] = replace(
+        continuation, prompt_mixin_capture=(mixins, witness, current)
+    )
+    real = controller._refresh_native_continuation_identity
+    calls = []
+
+    async def changes_inside_the_send(*args, **kwargs):
+        nonlocal changed
+        calls.append(args)
+        changed = len(calls) == refusing_check
+        return await real(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            controller, "_refresh_native_continuation_identity", changes_inside_the_send
+        )
+        patch.setattr(store, "delete_message", _locked)
+        with contextlib.suppress(RuntimeError):  # the locked database, for the card
+            await controller.retry_library_preparation(paused.preparation_id)
+    assert len(calls) == refusing_check and gateway.provider_calls == 0
+    changed = False
+
+    result = await controller.retry_library_preparation(paused.preparation_id)
+    assert result.accepted, result.visible_copy
+    assert [m["content"] for m in gateway.messages if m["role"] == "user"] == [
+        "held question"
+    ]
