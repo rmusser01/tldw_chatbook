@@ -279,6 +279,103 @@ async def test_a_resumed_send_that_is_refused_again(
     await _assert_settled(console, broken, "stuck question")
 
 
+@pytest.mark.parametrize("ephemeral", [False, True], ids=["saved", "temporary"])
+@pytest.mark.parametrize(
+    "site",
+    ["stop", "hook fails", "hook blocks", "hook cancelled", "check raises", "cancel"],
+)
+async def test_a_first_send_whose_question_cannot_be_removed(
+    tmp_path, databases, broken, site, ephemeral  # noqa: F811
+):
+    """TASK-68931: it has no card to go back to, so it must let the chat go."""
+    console = _chat(tmp_path, databases, ephemeral)
+    controller = console.controller
+    reached = asyncio.Event()
+
+    async def stopped():
+        return "Emergency stop is active."
+
+    async def fails(*_args, **_kwargs):
+        raise RuntimeError("hook crashed")
+
+    async def blocks(*_args, **_kwargs):
+        return SimpleNamespace(blocked=True, reason="no", context="")
+
+    async def parked(*_args, **_kwargs):
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def user_cancels():
+        held = console.store.preparation_for_session(console.session_id)
+        controller.cancel_library_preparation(held.preparation_id)
+
+    def locked(*_args, **_kwargs):
+        raise RuntimeError("database is locked")
+
+    if site == "stop":
+        broken.setattr(
+            console_automatic_submission, "emergency_stop_turn_refusal", stopped
+        )
+    elif site == "hook blocks":
+        broken.setattr(controller, "_legacy_submission_hook_input", blocks)
+    elif site in ("check raises", "cancel"):
+        _during_second_check(
+            broken, console, fails if site == "check raises" else user_cancels
+        )
+    else:
+        broken.setattr(
+            controller,
+            "_submission_hook_input",
+            fails if site == "hook fails" else parked,
+        )
+    broken.setattr(console.store, "delete_message", locked)
+    send = asyncio.create_task(controller.submit_draft("stuck question"))
+    if site == "hook cancelled":
+        await asyncio.wait_for(reached.wait(), 10)
+        send.cancel()
+    [result] = await asyncio.gather(send, return_exceptions=True)
+
+    if isinstance(result, BaseException):  # what ended the send, not its clean-up
+        assert site in ("hook cancelled", "check raises"), repr(result)
+        assert "database" not in str(result)
+    else:
+        assert not result.accepted and "database" not in result.visible_copy
+    assert console.gateway.seen == []
+    [question] = [row for row in _path(console) if row.role is USER]
+    assert is_refused_echo(question)
+    assert console.store.session_draft(console.session_id) == "stuck question"
+    await _assert_settled(console, broken, "stuck question")
+
+
+async def test_a_tab_closes_while_a_first_send_cannot_remove_its_question(
+    tmp_path, databases, broken  # noqa: F811
+):
+    console = _chat(tmp_path, databases)
+    controller, chat = console.controller, console.session_id
+    reached = asyncio.Event()
+
+    async def park():
+        reached.set()
+        await asyncio.Event().wait()
+
+    def locked(*_args, **_kwargs):
+        raise RuntimeError("database is locked")
+
+    _during_second_check(broken, console, park)
+    broken.setattr(console.store, "delete_message", locked)
+    send = asyncio.create_task(controller.submit_draft("stuck question"))
+    await asyncio.wait_for(reached.wait(), 10)
+
+    ticket = controller.begin_session_close(
+        chat, expected_revision=controller.lifecycle_impact(session_id=chat).revision
+    )
+    await asyncio.gather(send, return_exceptions=True)
+    controller.finalize_session_close(ticket)
+
+    assert chat not in {session.id for session in console.store.sessions()}
+    assert console.gateway.seen == []
+
+
 @pytest.mark.parametrize("why", ["hooks not ready", "raises", "provider blocked"])
 async def test_a_resumed_send_refused_before_it_starts_keeps_its_card(
     tmp_path, databases, broken, why  # noqa: F811

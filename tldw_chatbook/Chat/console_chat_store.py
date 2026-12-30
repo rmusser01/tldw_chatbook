@@ -5884,8 +5884,14 @@ class ConsoleChatStore(
         expected_state: ConsoleTurnPreparationState,
         restore_draft: bool = True,
     ) -> ConsoleTurnPreparation | None:
-        """Cancel one precommit owner only after transient cleanup succeeds."""
+        """Cancel one precommit owner and take its question back.
 
+        TASK-68931: a question that cannot be removed (a locked database) keeps
+        a paused send on its card. A send without a card would hold its chat for
+        good, so it ends anyway and its question stays, marked as not sent.
+        """
+
+        unremoved_id = None
         transition = ConsolePreparationTransition(
             preparation_id=preparation_id,
             expected_state=expected_state,
@@ -5918,7 +5924,13 @@ class ConsoleChatStore(
                     }
                 )
             ):
-                self.delete_message(transient_id)
+                try:
+                    self.delete_message(transient_id)
+                except Exception as exc:
+                    if current.state is ConsoleTurnPreparationState.PAUSED:
+                        raise
+                    logger.warning(f"Unsent question not removed: {type(exc).__name__}")
+                    unremoved_id = transient_id
             session = self._sessions.get(session_id)
             if session is not None:
                 if restore_draft and current.origin == "manual" and (
@@ -5935,7 +5947,10 @@ class ConsoleChatStore(
                 )
             self._preparations_by_session[session_id] = updated
             self._preparations_by_id[updated.preparation_id] = updated
-            return updated
+        if unremoved_id is not None:  # never under the preparation lock
+            with suppress(KeyError):  # it went, and a later step failed
+                self.mark_message_send_blocked(unremoved_id)
+        return updated
 
     def remove_preparation(
         self,

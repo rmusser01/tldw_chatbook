@@ -8874,6 +8874,13 @@ class ConsoleChatController:
         preparation = self._preparation_by_id(preparation_id)
         if preparation is None:
             return
+        if preparation_id in self._sends_run_from_card:
+            # Paused again, it goes back to its card if its question stays.
+            self._transition_preparation(
+                preparation_id,
+                ConsoleTurnPreparationState.READY,
+                ConsoleTurnPreparationState.COMMITTING,
+            )
         # A resumed send is COMMITTING until it is accepted, and only a pause can
         # be cancelled. A turn whose commit runs or is done stays as it is.
         if self.store.pause_unreserved_failed_commit(
@@ -9187,7 +9194,6 @@ class ConsoleChatController:
             if message_id is not None and (
                 current is None
                 or current.state is not ConsoleTurnPreparationState.PAUSED
-                and current.preparation_id not in self._sends_run_from_card
             ):
                 self._mark_transient_echo_blocked(message_id)
 
@@ -9241,11 +9247,11 @@ class ConsoleChatController:
                 # now (console_native_commit's precedent); leave both to it,
                 # and hand the queue no rollback.
                 return
-        if echoed_user is not None:
+        elif echoed_user is not None:  # a preparation takes its own echo back
             try:
                 self.store.get_message(echoed_user.id)
             except KeyError:
-                pass  # its preparation removed it
+                pass  # its chat was closed
             else:
                 self.store.rollback_transient_send(
                     session_id,

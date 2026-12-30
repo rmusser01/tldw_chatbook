@@ -12,6 +12,7 @@ those of a stopped queued send and of a first send. They pin what
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from dataclasses import replace
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from Tests.Chat.test_console_automatic_library_preparation import (
     _paused_queued_send,
     _PolicyCoordinator,
     _RagService,
+    _until_provider_starts,
 )
 from tldw_chatbook import emergency_stop
 from tldw_chatbook.Agents.execution_capacity import CapacityRefused
@@ -283,14 +285,14 @@ async def test_a_first_send_whose_question_cannot_be_removed_is_marked_unsent(
     with monkeypatch.context() as patch:
         _refuse(patch, controller, "hook input")
         patch.setattr(store, "delete_message", _locked)
-        with pytest.raises(RuntimeError, match="database is locked"):
-            await controller.submit_draft("first question")
+        refused = await controller.submit_draft("first question")
 
     [question] = [
         row
         for row in store.messages_for_session(store.active_session_id)
         if row.role is ConsoleMessageRole.USER
     ]
+    assert not refused.accepted and refused.visible_copy == "Required hook input failed."
     assert question.status == "failed" and gateway.provider_calls == 0
 
 
@@ -333,6 +335,68 @@ async def test_a_queued_retry_sends_the_question_that_could_not_be_removed(
     result = await controller.retry_library_preparation(paused.preparation_id)
     assert result.accepted, result.visible_copy
     assert sent[0] == "frozen queued"
+
+
+@pytest.mark.parametrize("refusal", ["stop", "hook input"])
+async def test_a_queued_first_send_whose_question_cannot_be_removed_goes_out_later(
+    monkeypatch, refusal
+):
+    """TASK-68931: the entry goes back to its queue, and the chat is free."""
+    store = ConsoleChatStore()
+    store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.NEVER)
+    session_id = store.create_session(session_id="session-1", ephemeral=True).id
+    gateway = _BlockingFirstFence()
+    controller = ConsoleChatController(store=store, provider_gateway=gateway)
+    bind_app(controller, SimpleNamespace())
+    sent, stream = [], gateway.stream_chat
+
+    def recorded(resolution, messages, **kwargs):
+        sent.append([m["content"] for m in messages if m["role"] == "user"])
+        return stream(resolution, messages, **kwargs)
+
+    monkeypatch.setattr(gateway, "stream_chat", recorded)
+    chain = asyncio.create_task(controller.run_prompt_chain("owner", session_id=session_id))
+    await _until_provider_starts(gateway.started, chain)
+    revision = controller.prompt_queue_registry.snapshot(session_id).revision
+    entry = await controller.queue_prompt(
+        session_id, text="queued", expected_revision=revision
+    )
+    resolve = gateway.resolve_for_send
+
+    async def stopped_inside_the_send(selection):
+        _set_stop()  # any earlier, and the queue would not start the send
+        return await resolve(selection)
+
+    with monkeypatch.context() as patch:
+        if refusal == "stop":
+            patch.setattr(gateway, "resolve_for_send", stopped_inside_the_send)
+        else:
+            _refuse(patch, controller, refusal)
+        patch.setattr(store, "delete_message", _locked)
+        gateway.release.set()
+        await chain
+    _clear_stop()
+
+    assert store.preparation_for_session(session_id) is None
+    queue = controller.prompt_queue_registry.snapshot(session_id)
+    assert [waiting.entry_id for waiting in queue.entries] == [entry.entry_id]
+    echoes = [
+        row
+        for row in store.messages_for_session(session_id)
+        if row.role is ConsoleMessageRole.USER and row.content == "queued"
+    ]
+    assert [row.status for row in echoes] == ["failed"]
+
+    coordinator = controller.prompt_queue_coordinator
+    resumed = await coordinator.resume_and_drain(session_id)
+    if resumed.detail == CONTEXT_CHANGED_REVIEW_NOTICE:
+        await coordinator.use_current_context_and_resume(
+            session_id,
+            expected_revision=resumed.snapshot.revision,
+            reviewed_context_epoch=store.conversation_context_epoch(session_id),
+        )
+    assert sent == [["owner"], ["owner", "queued"]]
+    assert controller.prompt_queue_registry.snapshot(session_id).total_count == 0
 
 
 @pytest.mark.parametrize("pause", ["search", "destination"])
