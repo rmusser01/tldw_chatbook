@@ -352,7 +352,7 @@ class SpeechSetupStep(SetupStep):
         self._discard_external_selection()
         self._selected_language = selection.language
         self._selected_precision = selection.precision
-        self._installed_item = None
+        self._installed_item, self._source_ready = None, False
         self._loaded = False
         self._load_error = None
         self._pending_report = None
@@ -410,17 +410,14 @@ class SpeechSetupStep(SetupStep):
     def _prefill_status_text(self) -> str:
         """AC#5's "re-run prefills" clause: show what is already persisted.
 
-        Reads the config file's ``[transcription]`` through ``_prefill()``
-        (``wizard_config_sections``; ``load_settings()`` drops that table,
-        TASK-34100.10 AC#11), a cached read, so this needs no worker.
-        ``installed_active``/``acted_this_run`` make the
-        copy state-aware (review NEW-2): the "installing or activating"
-        promise is only shown when one of those is still a real action.
+        ``_prefill()`` is a cached read, so this needs no worker. The copy is
+        state-aware (review NEW-2): it promises "installing or activating"
+        only while one of those is still a real action.
         """
         prefill = self._prefill()
         return speech_state.speech_prefill_status(
             prefill,
-            installed_active=self._installed_active() or self._source_ready,
+            installed_active=self._can_load(),
             acted_this_run=self._acted(),
             runtime_installed=self._runtime_installed(),
             selected_label=self._model_label(),
@@ -435,23 +432,25 @@ class SpeechSetupStep(SetupStep):
         saved = self._prefill().is_exactly(selection)
         return engines.outranking_engine(self.wizard, selection.provider_id) if saved else ""
 
+    def _can_load(self) -> bool:
+        """Installed and active, or some other saved source of the model is ready."""
+        return self._installed_active() or self._source_ready
+
     def _acted(self) -> bool:
-        """Opted in this run; picking Parakeet is enough when only dictation differs."""
-        return self._acted_this_run or bool(self._engine_chosen and self._outranked_by())
+        """Opted in this run; picking Parakeet is enough once it can be used."""
+        picked = self._engine_chosen and self._runtime_installed() and self._can_load()
+        return self._acted_this_run or picked
 
     def _use_as_default_offer(self) -> bool:
-        """Review NEW-2: offer the real affordance the prefill sentence
-        promises -- installed AND active (so neither Install nor Activate
-        is available), a DIFFERENT provider or Parakeet selection is currently
-        persisted (or outranked by [dictation] provider, TASK-45163), the runtime
-        can run Parakeet, and the user has not already opted in this run (once
-        acted, commit() already persists on Next).
+        """Review NEW-2: offer the affordance the prefill sentence promises --
+        the model can load, a DIFFERENT provider or Parakeet selection is
+        persisted (or outranked by [dictation] provider, TASK-45163), and the
+        user has not opted in this run (commit() then persists on Next anyway).
         """
         if self._acted() or not self._runtime_installed():
             return False
-        if self._outranked_by():
-            return self._installed_active() or self._source_ready
-        return self._installed_active() and not self._prefill().is_exactly(self._selection())
+        differs = not self._prefill().is_exactly(self._selection())
+        return self._can_load() and (differs or bool(self._outranked_by()))
 
     @property
     def _lifecycle_pending(self) -> bool:
@@ -1053,6 +1052,7 @@ class SpeechSetupStep(SetupStep):
         super().on_show()
         self._arriving = True  # see speech_layout.focus_inside
         engines.refresh_engine_facts(self)
+        speech_layout.show_engine_choice(self)  # Next may have saved since
         self._ensure_loaded()
 
     def _ensure_loaded(self, *, force: bool = False) -> None:
@@ -1089,7 +1089,7 @@ class SpeechSetupStep(SetupStep):
                 ),
                 None,
             )
-            ready = bool(self._outranked_by() and self._check_active(self._selection()))
+            ready = self._runtime_installed() and bool(self._check_active(self._selection()))
         except Exception:
             logger.opt(exception=True).error(
                 "Speech setup step could not read installed models"
@@ -1493,20 +1493,18 @@ class SpeechSetupStep(SetupStep):
         * the ``onnx-asr`` runtime extra is importable (Important 4) --
           persisting a provider the runtime cannot execute is worse than no
           config change at all;
-        * the exact selected Parakeet artifact is verified ACTIVE right now
-          (``_check_active``, run off the event loop in an executor, never
-          the possibly-stale ``self._installed_item``);
+        * the exact selected Parakeet model can load right now, managed or from
+          another saved source (``_check_active``, run in an executor, never the
+          possibly-stale ``self._installed_item``);
         * the user engaged this step THIS wizard run -- installed,
-          activated, or used "use as default" (``self._acted_this_run``) --
+          activated, used "use as default" (``self._acted_this_run``), or
+          picked Parakeet in the engine list (``self._engine_chosen``) --
           see ``first_run_speech_step_state.should_persist_speech_config``.
 
-        That last condition is Important 3's core no-clobber guarantee: an
-        artifact that merely happens to be active from an earlier session
-        (for example, installed via the Library screen) is not, on its
-        own, reason to overwrite whatever is already configured in
-        ``[transcription]`` (``remote-whisper``, ``default_language="auto"``,
-        ...) just because the user pressed Next through a re-run without
-        touching this step.
+        That last condition is Important 3's core no-clobber guarantee: a
+        model that is active from an earlier session is not, on its own,
+        reason to overwrite ``[transcription]`` just because the user pressed
+        Next through a re-run without touching this step.
 
         When it does write, provider/model/language/precision come
         from ``first_run_speech_step_state.resolve_speech_selection`` --
@@ -1558,7 +1556,9 @@ class SpeechSetupStep(SetupStep):
             None, self._check_active, selection
         )
         if not speech_state.should_persist_speech_config(
-            active=active_dir is not None, acted_this_run=self._acted()
+            # Not _acted(): the load it reads may still be running.
+            active=active_dir is not None,
+            acted_this_run=self._acted_this_run or self._engine_chosen,
         ):
             # Skip-safe: nothing verified active, OR the user never engaged
             # this step this run -- either way, leave [transcription] byte-
@@ -1713,8 +1713,8 @@ class SpeechSetupStep(SetupStep):
         source = (selection.model_id, selection.precision)
         try:
             active = active_managed_parakeet_dir(*source, service=self._service_for_worker())
-            # When only [dictation] changes, any saved source of the model will do.
-            if active is None and self._outranked_by() and engines.parakeet_source_ready(*source):
+            # The loader takes any saved source of the model, a folder included.
+            if active is None and engines.parakeet_source_ready(*source):
                 return source
             return active
         except Exception:

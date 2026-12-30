@@ -235,6 +235,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         self._settings_save_timer = None
         self._settings_dirty = False
         self._settings_persist_worker = None
+        # The snapshot the running save is writing; empty when none is.
+        self._settings_in_flight: Dict[str, Any] = {}
         # The provider `dictation_service` was built for.
         self._service_provider: str | None = None
         # Textual posts `Changed` when a Switch or Input is created with a
@@ -519,8 +521,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                 enable_commands=self.settings.get("commands", True),
             )
 
-            # Apply privacy settings
-            self.dictation_service.update_privacy_settings(self.settings["privacy"])
+            # The service has read the file, which may be newer than this view.
+            self.dictation_service.update_privacy_settings(self._privacy_to_apply())
 
             # Set buffer duration
             buffer_ms = self.settings.get("buffer_duration_ms", 500)
@@ -632,10 +634,30 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         Clearing right here instead means the dirty flag always answers
         "is there an edit newer than the snapshot this worker is holding",
         which a mid-flight edit correctly flips back to True.
+
+        A newer save cancels this one. While its write still waits for a free
+        thread, that drops the write, so its settings go back to unsaved for
+        the newer save to take; a write that has begun runs to its end.
         """
         snapshot = self._settings_snapshot()
         self._settings_dirty = False
-        await asyncio.to_thread(self._write_settings_snapshot, snapshot)
+        self._settings_in_flight = snapshot
+        begun = threading.Event()
+
+        def write() -> None:
+            begun.set()
+            self._write_settings_snapshot(snapshot)
+
+        try:
+            await asyncio.to_thread(write)
+        except asyncio.CancelledError:
+            if not begun.is_set():
+                self._forget_saved(snapshot)
+                self._settings_dirty = True
+            raise
+        finally:
+            if self._settings_in_flight is snapshot:
+                self._settings_in_flight = {}
 
     def cleanup(self) -> None:
         """Retire this foreground capture without waiting for transcription."""
@@ -702,6 +724,10 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         if event.switch.id == "local-only-switch":
             self.settings["privacy"]["local_only"] = event.value
             self._persist_settings()
+            if self.dictation_service:
+                self.dictation_service.update_privacy_settings(
+                    {"local_only": event.value}
+                )
             self._update_privacy_ui()
             # Update provider options
             provider_select = self.query_one("#provider-select", Select)
@@ -711,7 +737,9 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             self.settings["privacy"]["auto_clear_buffer"] = event.value
             self._persist_settings()
             if self.dictation_service:
-                self.dictation_service.update_privacy_settings(self.settings["privacy"])
+                self.dictation_service.update_privacy_settings(
+                    {"auto_clear_buffer": event.value}
+                )
         elif event.switch.id == "punctuation-switch":
             self.settings["punctuation"] = event.value
             self._persist_settings()
@@ -1055,6 +1083,25 @@ Performance Tips:
                 self._saved_settings[section, key] = value
         return snapshot
 
+    def _forget_saved(self, snapshot: Dict[str, Any]) -> None:
+        """Count a snapshot that was not written as unsaved again."""
+        for section, values in snapshot.items():
+            for key in values:
+                self._saved_settings.pop((section, key), None)
+
+    def _privacy_to_apply(self) -> Dict[str, Any]:
+        """The switches a new service must follow over the config file.
+
+        Those flipped here that the file may not hold yet, and every one shown
+        as on: the user must get the protection the screen promises.
+        """
+        chosen = dict(self._settings_in_flight.get("dictation.privacy", {}))
+        for key, value in self.settings["privacy"].items():
+            saved = self._saved_settings.get(("dictation.privacy", key), _UNKNOWN)
+            if value or saved != value:
+                chosen[key] = value
+        return chosen
+
     def _flat_settings(self) -> Dict[tuple[str, str], Any]:
         """The persisted fields of `self.settings`, by config section and key."""
         flat = {
@@ -1120,9 +1167,7 @@ Performance Tips:
             failed = True
         if failed:
             logger.error("Failed to persist dictation settings")
-            for section, values in snapshot.items():
-                for key in values:
-                    self._saved_settings.pop((section, key), None)
+            self._forget_saved(snapshot)
 
     def _save_settings(self):
         """Save dictation settings, synchronously, on this thread.

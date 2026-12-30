@@ -298,6 +298,7 @@ def _begin(
     channels: int = 1,
     sample_width: int = 2,
     callback: Callable[[int, str], None] = lambda _sequence, _text: None,
+    language: str = "en",
 ) -> Any:
     return coordinator.begin_dictation(
         capture_generation=capture_generation,
@@ -305,7 +306,7 @@ def _begin(
         sample_rate=sample_rate,
         channels=channels,
         sample_width=sample_width,
-        language="en",
+        language=language,
         on_logical_segment=callback,
     )
 
@@ -359,6 +360,31 @@ def test_idle_dictation_dispatches_immediately_and_delivers_ordered_text(
 
     assert delivered == [(0, "hello")]
     assert coordinator.dictation_reserved is False
+
+
+@pytest.mark.parametrize(
+    ("configured", "sent"),
+    [("en_US", "en-us"), (" de_DE ", "de-de"), ("pt-BR", "pt-br"), ("auto", "auto")],
+)
+def test_a_locale_spelling_is_sent_as_the_tag_every_request_needs(
+    coordinator_module: Any, configured: str, sent: str
+) -> None:
+    from tldw_chatbook.STT import contracts, persistence
+
+    executor = FakeExecutor()
+    coordinator = coordinator_module.LocalSTTDispatchCoordinator(executor)
+    handle = _begin(coordinator_module, coordinator, language=configured)
+    # The capture asks again for each segment and must get its own handle back.
+    again = _begin(coordinator_module, coordinator, language=configured)
+    assert again._capture is handle._capture
+
+    handle.append_segment(b"\x01\x00")
+    assert executor.wait_for_submissions(1)
+    language = executor.submissions[0]["options"]["language"]
+    assert language == sent
+    for pattern in (contracts._LANGUAGE_PATTERN, persistence._LANGUAGE_PATTERN):
+        assert pattern.fullmatch(language)
+    handle.cancel()
 
 
 def test_batch_terminal_submits_pending_dictation_before_original_callback(

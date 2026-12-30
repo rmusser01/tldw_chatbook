@@ -435,7 +435,9 @@ def _own_key_blanks(remote: Mapping[str, Any]) -> dict[str, str]:
 
 
 def dictation_provider_commit(
-    target: str, dictation: Mapping[str, Any]
+    target: str,
+    dictation: Mapping[str, Any],
+    installed: Optional[tuple[str, ...]] = None,
 ) -> dict[str, dict[str, Any]]:
     """The ``[dictation]`` write that makes ``target`` Console's engine.
 
@@ -444,18 +446,31 @@ def dictation_provider_commit(
     be named outright: as the default provider it is what every new config
     holds, and an installed Parakeet replaces it (TASK-45163).
 
+    Console honours only an installed local engine there
+    (``console_voice_input._dictation_provider_override``). Any other name, a
+    cloud engine included, outranks nothing and is left as it is: the Speech
+    Recognition view may still use it.
+
     Args:
         target: The engine chosen in this run.
         dictation: The saved ``[dictation]`` table.
+        installed: The installed local engines; ``None`` looks for them.
 
     Returns:
         The section mutation, or ``{}`` when dictation already follows.
     """
-    saved = str(dictation.get("provider") or "").strip()
-    wanted = target if target == FASTER_WHISPER_PROVIDER else "auto"
-    if saved == wanted or (saved in ("", "auto", target) and wanted == "auto"):
+    from tldw_chatbook.Utils import local_stt_providers
+
+    saved = local_stt_providers.normalize_provider_id(
+        str(dictation.get("provider") or "").strip()
+    )
+    if target == FASTER_WHISPER_PROVIDER:
+        return {} if saved == target else {"dictation": {"provider": target}}
+    if saved in ("", "auto", target):
         return {}
-    return {"dictation": {"provider": wanted}}
+    if installed is None:
+        installed = local_stt_providers.installed_local_providers()
+    return {"dictation": {"provider": "auto"}} if saved in installed else {}
 
 
 def wizard_state_sections(

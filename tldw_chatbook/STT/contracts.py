@@ -271,6 +271,21 @@ def _require_finite_nonnegative(
         raise ValueError(f"{field_name} must be finite and nonnegative")
 
 
+def canonical_language_tag(language: str) -> str:
+    """Spell a configured language the way this module's requests need it.
+
+    ``default_language`` is free text in config.toml, and the common locale
+    spelling (``en_US``) failed every request (TASK-45163).
+
+    Args:
+        language: The configured value, such as ``en``, ``en_US`` or ``auto``.
+
+    Returns:
+        The value in lower case with hyphens; it is not checked further.
+    """
+    return language.strip().lower().replace("_", "-")
+
+
 def _require_language(
     value: object,
     field_name: str,
@@ -960,4 +975,5 @@ __all__ = [
     "TranscriptionTask",
     "TranscriptionTimings",
     "TranscriptionWarningCode",
+    "canonical_language_tag",
 ]

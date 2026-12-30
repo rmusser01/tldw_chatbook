@@ -446,6 +446,8 @@ async def test_parakeet_path_reads_choice_then_action(monkeypatch, size) -> None
         step = wizard.query_one(SpeechSetupStep)
         await pilot.pause(0.2)
         step._runtime_installed = lambda: True
+        step.refresh(recompose=True)  # it was built for a missing runtime
+        await pilot.pause(0.2)
         await _parakeet_step(pilot, step)
         card = str(step.query_one("#setup-speech-recommendation", Static).render())
         language = step.query_one("#setup-speech-language", Select)
@@ -994,10 +996,19 @@ def test_already_available_keeps_a_model_the_user_chose_for_that_engine() -> Non
         ("parakeet-onnx", "parakeet-onnx", None),
         ("parakeet-onnx", "faster-whisper", "auto"),
         ("parakeet-mlx", "faster-whisper", "auto"),
+        # A legacy id is read as the engine it means.
+        ("parakeet-onnx", "lightning-whisper", "auto"),
+        # Console ignores a cloud engine and one that is not installed, so
+        # they outrank nothing and are the user's to keep.
+        ("parakeet-onnx", "openai-whisper", None),
+        ("parakeet-onnx", "canary", None),
+        ("faster-whisper", "openai-whisper", "faster-whisper"),
     ],
 )
 def test_dictation_provider_commit(target, saved, expected) -> None:
-    commit = engines.dictation_provider_commit(target, {"provider": saved})
+    commit = engines.dictation_provider_commit(
+        target, {"provider": saved}, ("faster-whisper", "lightning-whisper-mlx")
+    )
     assert commit == ({} if expected is None else {"dictation": {"provider": expected}})
     assert wizard_state.commit_sections_allowed(commit)
 
@@ -1031,11 +1042,24 @@ def test_picking_faster_whisper_beats_an_installed_parakeet(monkeypatch, start) 
     assert cvi.resolve().provider == "faster-whisper"
 
 
-def _outranked_step(monkeypatch, *, active=False, folder=False, runtime=True):
+def _outranked_step(
+    monkeypatch,
+    *,
+    active=False,
+    folder=False,
+    runtime=True,
+    dictation="faster-whisper",
+):
     """A re-run: Parakeet v2 is the default, but dictation names faster-whisper."""
     from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V2_MODEL
     from tldw_chatbook.UI.Wizards import first_run_speech_step as step_module
+    from tldw_chatbook.Utils import local_stt_providers
 
+    monkeypatch.setattr(
+        local_stt_providers,
+        "installed_local_providers",
+        lambda: ("parakeet-onnx", "faster-whisper"),
+    )
     monkeypatch.setattr(
         step_module,
         "active_managed_parakeet_dir",
@@ -1052,7 +1076,7 @@ def _outranked_step(monkeypatch, *, active=False, folder=False, runtime=True):
                 "default_language": "en",
                 "default_precision": "int8",
             },
-            "dictation": {"provider": "faster-whisper"},
+            "dictation": {"provider": dictation} if dictation else {},
         },
     )
 
@@ -1124,6 +1148,122 @@ async def test_dictation_keeps_its_engine_when_parakeet_cannot_load(
         assert _status(step).endswith("but Console dictation is set to faster-whisper.")
         assert (await step.commit())[0]
     wizard.commit_config.assert_not_awaited()
+
+
+def _saving(wizard) -> dict:
+    """Let the wizard's Next change the config the step reads; returns it."""
+    config = wizard.app_instance.app_config
+
+    async def commit(mutation) -> bool:
+        for section, values in mutation.items():
+            config.setdefault(section, {}).update(values)
+        return True
+
+    wizard.commit_config = AsyncMock(side_effect=commit)
+    return config
+
+
+async def _pick(pilot, step, choice: str) -> None:
+    step.query_one(f"#setup-speech-engine-{choice}", RadioButton).value = True
+    for _ in range(200):
+        await pilot.pause(0.02)
+        if step._engine == choice:
+            return
+    raise AssertionError(f"the step never took the pick {choice!r}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["active", "folder"])
+async def test_going_back_to_parakeet_after_another_engine_was_saved(
+    monkeypatch, source
+) -> None:
+    """It said "Already your default" from before Next, and saved nothing."""
+    wizard, step = _outranked_step(monkeypatch, dictation="", **{source: True})
+    config = _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert _status(step).startswith("Already your default: Parakeet v2")
+
+        await _pick(pilot, step, "installed")
+        assert (await step.commit())[0]
+        assert config["transcription"]["default_provider"] == "faster-whisper"
+        assert config["dictation"]["provider"] == "faster-whisper"
+
+        step.on_show()  # Back
+        await _pick(pilot, step, "parakeet")
+        assert _status(step) == (
+            "Parakeet v2 (English, INT8) will become your default when you "
+            "continue (currently: faster-whisper)."
+        )
+        assert not any(b.display for b in step.query("#setup-speech-use-as-default"))
+        assert (await step.commit())[0]
+        assert config["transcription"]["default_provider"] == "parakeet-onnx"
+        assert config["dictation"]["provider"] == "auto"
+
+        step.on_show()  # Back once more: it is saved, and says so
+        await pilot.pause(0.1)
+        assert _status(step).startswith("Already your default: Parakeet v2")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [{}, {"active": True, "runtime": False}])
+async def test_picking_a_parakeet_that_cannot_load_promises_and_saves_nothing(
+    monkeypatch, state
+) -> None:
+    wizard, step = _outranked_step(monkeypatch, dictation="", **state)
+    config = _saving(wizard)
+    config["transcription"].update(default_provider="faster-whisper", default_model="base")
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        assert "will become your default" not in _status(step)
+        assert (await step.commit())[0]
+    wizard.commit_config.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_next_right_after_picking_parakeet_saves_it(monkeypatch) -> None:
+    """The step's own check for the model may still be running then."""
+    wizard, step = _outranked_step(monkeypatch, dictation="", active=True)
+    config = _saving(wizard)
+    config["transcription"].update(default_provider="faster-whisper", default_model="base")
+    monkeypatch.setattr(step, "_load_installed_state", lambda: None)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        assert step._loading
+        assert (await step.commit())[0]
+    assert config["transcription"]["default_provider"] == "parakeet-onnx"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ignored", ["openai-whisper", "canary"])
+async def test_an_engine_console_ignores_is_not_named_or_erased(
+    monkeypatch, ignored
+) -> None:
+    from tldw_chatbook.Chat import console_voice_input as cvi
+
+    wizard, step = _outranked_step(monkeypatch, active=True, dictation=ignored)
+    config = _saving(wizard)
+    monkeypatch.setattr(
+        cvi, "installed_local_providers", lambda: ("parakeet-onnx", "faster-whisper")
+    )
+    monkeypatch.setattr(cvi, "_parakeet_source_ready", lambda model: True)
+    monkeypatch.setattr(
+        cvi,
+        "get_cli_setting",
+        lambda section, key, default=None: config.get(section, {}).get(key, default),
+    )
+    assert cvi.resolve().provider == "parakeet-onnx"
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert _status(step).startswith("Already your default: Parakeet v2")
+        assert not step.query("#setup-speech-use-as-default")
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        assert (await step.commit())[0]
+    assert config["dictation"] == {"provider": ignored}
 
 
 def test_parakeet_source_ready_never_raises(monkeypatch) -> None:

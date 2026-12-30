@@ -185,6 +185,8 @@ Which Parakeet model reads your language depends on
 | Another language v3 supports (`de`, `es`, `fr`, `it`, `pl`, `pt`, `ru`, `uk` and others) | v3 |
 | `auto`, or any other language | None — dictation stays on faster-whisper |
 
+A regional spelling (`en-US` or `en_US`) counts as its language.
+
 The model must also be installed at `[transcription] default_precision`
 (`int8` unless you changed it): with only an F32 model, set
 `default_precision = "f32"`.

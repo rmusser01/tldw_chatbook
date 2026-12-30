@@ -8,6 +8,9 @@ saved.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
+import threading
 import time
 from types import SimpleNamespace
 
@@ -151,6 +154,111 @@ async def test_a_setting_whose_write_failed_is_written_next_time(
         window._save_settings()
         window._save_settings()
     assert saved["writes"] == [{"dictation": {"punctuation": False, "commands": False}}]
+
+
+async def test_a_save_replaced_while_it_waited_for_a_thread_is_not_lost(saved):
+    """A newer save cancels an older one, whose settings counted as saved."""
+    async with _Host().run_test() as pilot:
+        window, select = await _ready(pilot)
+        loop = asyncio.get_running_loop()
+        free = threading.Event()
+        loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(1))
+        busy = loop.run_in_executor(None, free.wait)
+        try:
+            # Not through the timer: on Windows it needs a free thread as well.
+            select.value = "faster-whisper"
+            await _until(pilot, lambda: window._settings_dirty)
+            window._flush_settings_after_debounce()
+            first = window._settings_persist_worker
+            await _until(pilot, lambda: not window._settings_dirty)
+
+            window.query_one("#punctuation-switch", Switch).toggle()
+            await _until(pilot, lambda: window._settings_dirty)
+            window._flush_settings_after_debounce()
+            await _until(pilot, lambda: first.is_finished)
+            assert first.is_cancelled
+        finally:
+            free.set()
+        await busy
+        await _until(pilot, lambda: window._settings_persist_worker.is_finished)
+        assert saved["writes"] == [
+            {"dictation": {"provider": "faster-whisper", "punctuation": False}}
+        ]
+
+
+async def test_starting_leaves_a_newer_privacy_setting_alone():
+    """The real service and config file: Start wrote the view's older switches
+    back, and turned saved history off."""
+    save_settings_to_cli_config(
+        {"dictation.privacy": {"local_only": False, "save_history": True}}
+    )
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        save_settings_to_cli_config({"dictation.privacy": {"local_only": True}})
+        assert window._initialize_service(), window.initialization_error
+        service = window.dictation_service
+        assert service.privacy_settings["local_only"] is True
+
+        window.query_one("#auto-clear-switch", Switch).toggle()
+        await _until(
+            pilot,
+            lambda: "auto_clear_buffer" in get_cli_setting("dictation", "privacy"),
+        )
+        assert service.privacy_settings["auto_clear_buffer"] is False
+        assert get_cli_setting("dictation", "privacy")["auto_clear_buffer"] is False
+        assert service.privacy_settings["local_only"] is True
+        window.dictation_service = None
+    saved_privacy = get_cli_setting("dictation", "privacy")
+    assert saved_privacy["local_only"] is True
+    assert saved_privacy["save_history"] is True
+
+
+async def test_a_privacy_switch_reaches_the_service_before_it_is_saved(monkeypatch):
+    monkeypatch.setattr(
+        dictation_module, "DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS", 3600
+    )
+    save_settings_to_cli_config({"dictation.privacy": {"local_only": False}})
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+
+        async def flip(local_only: bool) -> None:
+            window.query_one("#local-only-switch", Switch).value = local_only
+            await _until(
+                pilot, lambda: window.settings["privacy"]["local_only"] is local_only
+            )
+
+        await flip(True)
+        assert get_cli_setting("dictation", "privacy")["local_only"] is False
+        assert window._initialize_service(), window.initialization_error
+        service = window.dictation_service
+        assert service.privacy_settings["local_only"] is True
+
+        # A service already built follows the switch as well.
+        for local_only in (False, True):
+            await flip(local_only)
+            assert service.privacy_settings["local_only"] is local_only
+
+        window._save_settings()
+        await flip(False)
+        assert window._privacy_to_apply()["local_only"] is False
+        # While the save itself runs, the file still holds the old value.
+        window._settings_in_flight = window._settings_snapshot()
+        assert window._privacy_to_apply()["local_only"] is False
+        window._settings_in_flight = {}
+        assert "local_only" not in window._privacy_to_apply()
+        window.dictation_service = None
+
+
+async def test_a_protection_the_view_shows_as_on_is_applied():
+    save_settings_to_cli_config({"dictation.privacy": {"local_only": True}})
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        save_settings_to_cli_config({"dictation.privacy": {"local_only": False}})
+        assert window._initialize_service(), window.initialization_error
+        service = window.dictation_service
+        assert service.privacy_settings["local_only"] is True
+        window.dictation_service = None
+    assert get_cli_setting("dictation", "privacy")["local_only"] is False
 
 
 async def test_an_engine_saved_by_a_dialog_over_the_screen_is_kept():

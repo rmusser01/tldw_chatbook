@@ -13,7 +13,11 @@ from enum import Enum
 from functools import wraps
 from typing import Any, Literal
 
-from .contracts import BufferAudioSource, TranscriptionFailureCode
+from .contracts import (
+    BufferAudioSource,
+    TranscriptionFailureCode,
+    canonical_language_tag,
+)
 from .executor import (
     ExecutorBusyError,
     ExecutorEvent,
@@ -375,6 +379,7 @@ class LocalSTTDispatchCoordinator:
         _validate_format(sample_rate, channels, sample_width)
         if type(language) is not str or not language.strip():
             raise ValueError("language must be a non-empty string")
+        language = canonical_language_tag(language)
         if not callable(on_logical_segment):
             raise TypeError("on_logical_segment must be callable")
         with self._lock:

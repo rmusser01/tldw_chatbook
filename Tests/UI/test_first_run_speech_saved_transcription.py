@@ -81,7 +81,7 @@ def restarted_settings(monkeypatch, tmp_path) -> dict:
 
 
 def _step(wizard, *, runtime: bool = True) -> SpeechSetupStep:
-    return SpeechSetupStep(
+    step = SpeechSetupStep(
         wizard=wizard,
         config=WizardStepConfig(id="speech", title="Speech", step_number=6),
         service_factory=_FakeService,
@@ -89,6 +89,8 @@ def _step(wizard, *, runtime: bool = True) -> SpeechSetupStep:
         engine=engines.ENGINE_PARAKEET,
         engine_facts=engines.EngineFacts(parakeet_mib=633),
     )
+    step._engine_chosen = False  # where a re-run starts, not a pick made in it
+    return step
 
 
 def _wizard(cls, app_config, *, rerun: bool = True) -> object:

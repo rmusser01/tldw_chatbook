@@ -16,7 +16,7 @@ from datetime import datetime
 from loguru import logger
 
 # Local imports
-from ..config import get_cli_setting, save_setting_to_cli_config
+from ..config import get_cli_setting
 
 # The shared boundary validator (`_resolve_buffer_duration_ms`). Already in
 # this module's import graph via `..config`, so it costs nothing new here.
@@ -1950,19 +1950,16 @@ class LazyLiveDictationService:
                 logger.info("Dictation resumed")
 
     def update_privacy_settings(self, settings: dict):
-        """Update privacy settings dynamically."""
+        """Apply privacy settings to this service only.
+
+        Nothing is saved: the caller's values may be older than the config
+        file's, and writing them back undid a newer choice (TASK-45163). The
+        view that owns the switches saves them.
+
+        Args:
+            settings: The values to change; the others stay as they are.
+        """
         self.privacy_settings.update(settings)
-        save_setting_to_cli_config(
-            "dictation.privacy", "local_only", settings.get("local_only", True)
-        )
-        save_setting_to_cli_config(
-            "dictation.privacy", "save_history", settings.get("save_history", False)
-        )
-        save_setting_to_cli_config(
-            "dictation.privacy",
-            "auto_clear_buffer",
-            settings.get("auto_clear_buffer", True),
-        )
         logger.info(f"Privacy settings updated: {settings}")
 
     def get_full_transcript(self) -> str:

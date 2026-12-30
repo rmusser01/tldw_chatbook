@@ -40,6 +40,7 @@ A user (2026-12-04) could not dictate in the Console: it reported a model downlo
 - [x] #15 Buddy's Dictate button works with the engine Console dictation uses, Parakeet included
 - [x] #16 With dictation.provider or default_provider naming Parakeet, dictation loads an installed model whatever the language, and never asks for one that is missing while another is there
 - [x] #17 The Speech Recognition view writes only the settings changed in it, and shows an engine saved over it (the setup wizard)
+- [x] #18 Parakeet dictation works with a regional spelling of its language in config.toml (`en_US` as well as `en-US`)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -91,6 +92,16 @@ Second review, 2026-12-29 (five bugs in the PR's own code; AC 15-17 added):
 - Wizard: with Parakeet already the default and `[dictation] provider` naming another engine, the step says so and offers "Use ... for Console dictation"; picking Parakeet again in the engine list does the same. It is offered and written only when some saved source of the model could load. An untouched re-run still writes nothing.
 - Speech Recognition view: it saved all its fields at once, from values read when it opened, over newer ones. It now writes only what changed (a failed write is retried with the next save) and takes a newly saved engine when a dialog over the screen closes.
 - Evidence: with the product files put back to the previous commit, the new tests for each of the five go red; the screen-resume hook was also removed on its own. `Tests/Architecture`: 60 red, 58 of them red on the base too; the other two (inventory pin, a re-arming timer) were fixed and rerun. ruff, mypy and markup gates pass; preflight fails only on the Canvas Mermaid assets (needs Python 3.12.11). The new diagnostic logs an exception type only. Not run: a real Parakeet model, a microphone, a meeting, Linux.
+
+Third review, 2026-12-29 (five bugs in the fixes above; AC 14 and 17 had been ticked but were not fully met, AC 18 added):
+- Wizard, Back: with Parakeet the default, saving another engine, going back and picking Parakeet kept the old "Already your default" line and wrote nothing. The line is now read again on every show and engine change, and picking Parakeet in the list is itself the choice, written only when a saved source of the model can load. The step checks that in its load worker (about 0.05 s, 0.5 s the first time here).
+- `update_privacy_settings()` no longer writes config. Start and the auto-clear switch in the Speech Recognition view had put back older privacy values and turned `save_history` off. A new service reads the file, then takes the switches flipped in the view and every protection the view shows as on. The local-only switch now also reaches a service that is already built.
+- A settings save cancelled while still waiting for a thread had its settings counted as saved. They go back to unsaved, for the save that replaced it.
+- The wizard named, and cleared, a `[dictation] provider` that Console ignores (cloud, or not installed). It now uses Console's own rule.
+- `begin_dictation()` sends the language as a canonical tag; `en_US` failed every segment.
+- Evidence: the new tests were red on the previous commit, and ten parts of the fixes were then undone one at a time, each caught. The first case was also replayed in the real wizard with a real config file.
+- Test changes to existing files: the wizard step helpers no longer count their injected engine as a pick, two tests stub the installed engines, one rebuilds the step after changing whether the runtime is installed, and one counts only the check made on Next.
+- Checks: `Tests/Architecture`, the 85 test files that touch this code, and the ruff, mypy and markup gates were run. Of the related files, 52 non-UI ones gave 2,674 passed and 15 failed; 32 UI and performance ones gave 802 passed and 50 failed; the dictation engine file gave 15 passed. No failure is specific to this change: they also fail on the previous or the base commit, fail at random on both (a model lease timeout, a voice clone test), or pass when the file or test is run alone. UI and profile-bound files ran with the `bootstrap_profile` marker added from outside. Preflight: only "Canvas Mermaid generated assets" fails (needs Python 3.12.11).
 
 Verification (branch `claude/console-dictation-prefers-parakeet` on dev `c760598803`, Windows, 2026-12-04):
 - New tests: 44 pass. Behavioural negative control: `test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet` goes through the real probe with only config stubbed. It fails on unchanged `resolve()` (`'faster-whisper' == 'parakeet-onnx'`) and passes with the change.

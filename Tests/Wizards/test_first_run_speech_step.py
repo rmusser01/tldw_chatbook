@@ -237,11 +237,21 @@ class _OwnerTrackingSource:
         self.accepted.append(commit)
 
 
+@pytest.fixture(autouse=True)
+def _no_other_parakeet_source(monkeypatch):
+    """The fake service is the only model store: never this machine's own."""
+    from tldw_chatbook.UI.Wizards import first_run_speech_engine
+
+    monkeypatch.setattr(
+        first_run_speech_engine, "parakeet_source_ready", lambda *_args: False
+    )
+
+
 def _step(*, installed=(), wizard=None, runtime_installed=None) -> SpeechSetupStep:
     # runtime_installed defaults to True (not the real probe) so these tests
     # are deterministic regardless of whether onnx-asr happens to be
     # installed in the environment running the suite -- see Important 4.
-    return SpeechSetupStep(
+    step = SpeechSetupStep(
         wizard=wizard or _wizard(),
         config=WizardStepConfig(id="speech", title="Speech", step_number=5),
         service_factory=lambda: _FakeService(installed=installed),
@@ -252,6 +262,10 @@ def _step(*, installed=(), wizard=None, runtime_installed=None) -> SpeechSetupSt
         engine="parakeet",
         engine_facts=_PARAKEET_FACTS,
     )
+    # Parakeet is where the step starts, as on a re-run; picking it in the
+    # list is a choice of its own (TASK-45163).
+    step._engine_chosen = False
+    return step
 
 
 _PARAKEET_FACTS = __import__(
@@ -1231,6 +1245,7 @@ async def test_commit_requires_and_persists_the_exact_v3_f32_artifact(
         await _pick_language(pilot, step, language)
         step.query_one("#setup-speech-precision-f32", RadioButton).value = True
         await pilot.pause()
+        active_calls.clear()  # the step looks at each pick as it is shown
         ok, error = await step.commit()
 
     assert ok, error
@@ -1321,7 +1336,7 @@ async def test_no_prefill_line_when_nothing_is_persisted():
     app = _StepHost(step)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        assert not step.query("#setup-speech-prefill")
+        assert not step.query_one("#setup-speech-prefill", Static).display
 
 
 # ---------------------------------------------------------------------------
@@ -2255,6 +2270,13 @@ async def test_choosing_parakeet_clears_a_dictation_engine_saved_before(
 ):
     """TASK-45163: `[dictation] provider` would outrank the choice just made."""
     import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
+    from tldw_chatbook.Utils import local_stt_providers
+
+    monkeypatch.setattr(
+        local_stt_providers,
+        "installed_local_providers",
+        lambda: ("parakeet-onnx", "faster-whisper"),
+    )
 
     monkeypatch.setattr(
         speech_step_module, "active_managed_parakeet_dir", _active_lookup(tmp_path)
