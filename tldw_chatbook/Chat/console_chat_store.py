@@ -18913,12 +18913,12 @@ class ConsoleChatStore(
         accepted = {
             batch.user_message_id for batch in session.prompt_mixin_attempts.values()
         }
-        # Unsent questions (pending or unaccepted refused) and SYSTEM notes
-        # chained under them stay unsaved so no orphan note becomes a parent.
+        # A question still being checked is saved once its send is accepted. The
+        # notes under it stay unsaved: a saved one would become the reply's
+        # parent, and cut the question off after a restore. Notes under a refused
+        # question stay saved (TASK-52593), re-parented via staged_id().
         pending = {message.id for message in all_messages if is_pending_echo(message)}
-        left_out = pending | {
-            m.id for m in all_messages if m.id not in accepted and is_refused_echo(m)
-        }
+        left_out = set(pending)
         for message in all_messages:  # parents come first
             if (
                 message.role is ConsoleMessageRole.SYSTEM
@@ -18928,7 +18928,9 @@ class ConsoleChatStore(
         messages = tuple(
             m
             for m in all_messages
-            if m.id != excluded_transient_message_id and m.id not in left_out
+            if m.id != excluded_transient_message_id
+            and (m.id in accepted or not is_refused_echo(m))
+            and m.id not in left_out
         )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}

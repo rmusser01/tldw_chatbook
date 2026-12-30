@@ -51,7 +51,10 @@ def is_pending_echo(message: ConsoleChatMessage) -> bool:
     Returns:
         True while its send is being checked, or is held for the user's choice.
     """
-    return message.awaits_acceptance and message.persisted_message_id is None
+    return (
+        bool(getattr(message, "awaits_acceptance", False))
+        and message.persisted_message_id is None
+    )
 
 
 def is_unsent_echo(message: ConsoleChatMessage) -> bool:
