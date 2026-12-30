@@ -816,7 +816,6 @@ class VllmSetupView(PruneSafeMountMixin, VerticalScroll):
 
     def _apply_width_class(self) -> None:
         """Apply exactly one width class from this mounted body's allocation."""
-
         width = self.size.width
         width_class = (
             "vllm-compact"
@@ -1749,6 +1748,7 @@ class VllmSetupView(PruneSafeMountMixin, VerticalScroll):
     def _on_dtype_selected(self, event: Select.Changed) -> None:
         if (
             self._rendering
+            or is_retired(self)  # Also posted while mounting.
             or not self._profiles_ready
             or not isinstance(event.value, str)
         ):

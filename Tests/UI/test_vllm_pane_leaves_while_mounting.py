@@ -4,7 +4,7 @@ Textual creates no children in a widget that is being removed, or in any widget
 once the app is exiting, but still sends it ``Mount``. The setup view and its
 stock ``Select`` controls then looked those children up and raised
 ``NoMatches``. The view also painted, with children missing, the values its own
-inputs announce as they mount, and once the app was exiting whatever a worker
+controls announce as they mount, and once the app was exiting whatever a worker
 brought it.
 """
 
@@ -162,7 +162,7 @@ async def test_a_refused_profile_change_as_the_app_exits_does_not_raise(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("leaving", ("removed", "exiting"))
-async def test_values_the_inputs_announce_as_the_view_leaves_do_not_raise(
+async def test_values_the_controls_announce_as_the_view_leaves_do_not_raise(
     monkeypatch, models_app, leaving
 ):
     """The saved profile arrives mid-mount, so the first values look like edits."""
@@ -171,7 +171,9 @@ async def test_values_the_inputs_announce_as_the_view_leaves_do_not_raise(
     mounting = threading.Event()
     announced: set[str | None] = set()
     painted_over: list[str] = []
-    profile = replace(default_vllm_profile(), python_environment="python3.12")
+    profile = replace(
+        default_vllm_profile(), python_environment="python3.12", dtype="half"
+    )
 
     def load_once_the_view_mounts(_repository):
         mounting.wait(60)
