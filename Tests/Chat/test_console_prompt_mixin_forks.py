@@ -1,5 +1,6 @@
 """Native live-fork receipt custody and transactional promotion."""
 
+import asyncio
 import json
 from dataclasses import replace
 
@@ -205,6 +206,7 @@ async def test_durable_fork_immediate_publication_and_original_retry(
         ]
     )
     if not durable:
+        await asyncio.sleep(0)  # a save is refused until the turn is over
         cid = h.store.promote_ephemeral_session(destination.id)
         copied = h.store.get_message(copied.id)
         replay = h.store.persistence.get_conversation_mixin_attempt(

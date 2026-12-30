@@ -2060,6 +2060,7 @@ class ConsoleChatStore(
         self._ephemeral_promotion_reservations: dict[
             str, _ConsoleEphemeralPromotionReservation
         ] = {}
+        self._temporary_save_holds: set[tuple] = set()  # session, reason, turn
         self._capture_policy_revision = 0
         self._capture_policy_lock = threading.RLock()
         self._capture_policy_mutation: object | None = None
@@ -18778,22 +18779,27 @@ class ConsoleChatStore(
             persistence adapter is configured.
 
         Raises:
+            TemporarySaveRefused: If a turn or a voice chat is still running.
             RuntimeError: If atomic promotion is unavailable or an unresolved
                 operation owns the session.
             Exception: Any atomic persistence failure, before live publication.
         """
+        from .console_ephemeral import (
+            TemporarySaveRefused,
+            refuse_save_over_running_work,
+        )
+
         session = self._session_or_raise(session_id)
         if not session.ephemeral:
             self.retry_pending_workspace_projection(session_id)
             return None
-        self.invalidate_response_rule_source(session_id, "saved")
         if self.persistence is None:
             return None
         if (
             session_id in self._unresolved_promotion_operations
             or self.dispatch_recovery_for_session(session_id) is not None
         ):
-            raise RuntimeError(CONSOLE_EPHEMERAL_PROMOTION_BLOCK_COPY)
+            raise TemporarySaveRefused(CONSOLE_EPHEMERAL_PROMOTION_BLOCK_COPY)
 
         atomic_promote = getattr(
             self.persistence,
@@ -18810,6 +18816,8 @@ class ConsoleChatStore(
         progress_inbox = None
         progress_contribution = None
         try:
+            refuse_save_over_running_work(self, session_id)
+            self.invalidate_response_rule_source(session_id, "saved")
             with self.progress_owner_scope(session_id) as progress_owner_id:
                 if (
                     self._progress_message_store is not None

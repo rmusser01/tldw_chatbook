@@ -360,6 +360,7 @@ async def test_temporary_attempts_promote_with_retry_lineage(
         .fetchone()[0]
         == 0
     )
+    await asyncio.sleep(0)  # a save is refused until the turn is over
     conversation = await asyncio.to_thread(
         run_owned, h.db, h.store.promote_ephemeral_session, "temp"
     )
@@ -1080,6 +1081,7 @@ async def test_promoted_history_gets_no_seal_and_first_durable_trace_can_retry_o
         if row.role.value == "assistant"
     )
     h.store.update_message_content(reply.id, "edited temporary result")
+    await asyncio.sleep(0)  # a save is refused until the turn is over
     conversation = await asyncio.to_thread(
         run_owned, h.db, h.store.promote_ephemeral_session, "temp"
     )

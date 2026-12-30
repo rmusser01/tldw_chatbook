@@ -50,6 +50,7 @@ from tldw_chatbook.Chat import Chat_Functions
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
 from tldw_chatbook.Chat.console_message_actions import left_out_notice
 from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
+from tldw_chatbook.Chat.console_ephemeral import hold_save_for_voice
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
@@ -217,6 +218,15 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         save = case.console.query_one("#console-trace-save-send", Button)
         assert await _until(lambda: save.display and not save.disabled, 10)
         assert case.provider_calls == []
+        # TASK-64713: a save that has to wait says what for, and keeps the send.
+        hold_save_for_voice(case.store, session_id, live=True)
+        held = case.store.preparation_for_session(session_id)
+        result = await case.controller.save_and_send(held.preparation_id)
+        assert not result.accepted
+        assert result.visible_copy == (
+            "End the voice chat before saving. Nothing was sent."
+        )
+        hold_save_for_voice(case.store, session_id, live=False)
 
         save.press()
 
@@ -542,6 +552,7 @@ async def test_a_chat_with_a_reply_under_its_held_question_can_be_saved(
             lambda: store.dispatch_recovery_for_session(session_id) is None, 10
         )
 
+        await asyncio.sleep(0)  # a save is refused until the turn is over
         assert store.promote_ephemeral_session(session_id)
 
         rows = store.messages_for_session(session_id)

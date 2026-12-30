@@ -50,6 +50,7 @@ class _Controller:
         self.store = SimpleNamespace(
             sessions=lambda: [SimpleNamespace(id="session-1")],
             _ephemeral_promotion_reservations={},
+            _temporary_save_holds=set(),
         )
 
     def _compaction_mode_for(self, _session):

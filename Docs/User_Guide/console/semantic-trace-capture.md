@@ -65,6 +65,10 @@ Notes that appeared under it while it was waiting, such as a command's answer, a
 not saved. A message you send while the chat is being saved waits until the save is
 done, and is then saved with its reply.
 
+While a reply is running, or a voice chat is live, a temporary chat cannot be saved.
+A notice says so and the chat stays temporary: let the reply finish or stop it, or end
+the voice chat, and save again.
+
 If you turn Capture On for a chat that is still temporary, a send pauses
 before the provider, because a Capture On call needs a durable owner: every
 send while **This conversation** is On, or only the next one when you chose

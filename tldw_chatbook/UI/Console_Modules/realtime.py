@@ -22,6 +22,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
 )
+from tldw_chatbook.Chat.console_ephemeral import (
+    hold_save_for_voice,
+    wait_for_temporary_save,
+)
 from tldw_chatbook.Chat.console_hands_free import ExitLoop, ModeChanged, SilenceSpeech
 from tldw_chatbook.Chat.console_realtime_loop import RealtimeLoopController
 
@@ -406,6 +410,7 @@ class ConsoleRealtimeController:
             buddy_generation=buddy_generation,
         )
         self.session = session
+        hold_save_for_voice(store, console_session_id, live=True)
         session.tick_timer = self._set_interval(0.1, self._tick_console_realtime)
         self._persist_console_realtime_event(
             "realtime_entry",
@@ -820,6 +825,10 @@ class ConsoleRealtimeController:
     ) -> None:
         """Build and connect one provider session, bounded by a timeout."""
         _load_console_voice_input()  # TASK-22504: bind the names this body uses
+        # A save that began before this voice chat must not miss its first rows.
+        await wait_for_temporary_save(
+            self._chat_store_accessor(), session.console_session_id
+        )
         config = RealtimeSessionConfig(
             api_key=self._console_realtime_api_key(),
             model=realtime_model(),
@@ -2344,6 +2353,9 @@ class ConsoleRealtimeController:
         # rather than leaving a `pending` assistant message that nothing
         # will ever complete.
         self._finish_console_realtime_reply_row(session, interrupted=True)
+        hold_save_for_voice(
+            self._chat_store_accessor(), session.console_session_id, live=False
+        )
         if session.tick_timer is not None:
             try:
                 session.tick_timer.stop()

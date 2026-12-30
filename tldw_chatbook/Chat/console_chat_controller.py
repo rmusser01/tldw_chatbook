@@ -7896,6 +7896,8 @@ class ConsoleChatController:
             preparation publication cannot complete.
         """
 
+        from .console_ephemeral import TemporarySaveRefused
+
         preparation = self._preparation_by_id(preparation_id)
         if (
             preparation is None
@@ -7911,6 +7913,10 @@ class ConsoleChatController:
                 self.store.promote_ephemeral_session,
                 preparation.session_id,
                 preparation.transient_user_message_id,
+            )
+        except TemporarySaveRefused as refused:
+            return self._prepared_action_refusal(
+                preparation, f"{refused} Nothing was sent."
             )
         except Exception:
             return self._prepared_action_refusal(

@@ -64,7 +64,11 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Chat.chat_handoff_models import ChatHandoffPayload
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleMessageRole,
+    ConsoleRunState,
+    ConsoleRunStatus,
+)
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.console_switcher_state import (
     ConsoleSwitcherEntry,
@@ -1180,6 +1184,58 @@ async def test_promote_console_temporary_session_writes_durable_rows_to_the_data
 
             messages = db.get_messages_for_conversation(conversation_id)
             assert [m["content"] for m in messages] == ["hello", "hi there"]
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_a_save_pressed_while_a_finished_turn_closes_waits_for_it(
+    tmp_path,
+    owned_console_apps,
+):
+    """TASK-64713: the run reads as complete a moment before its turn returns."""
+    app = _build_test_app()
+    db = _real_chachanotes_db(tmp_path)
+    owned_console_apps(app.console_runtime, db)
+    app.chachanotes_db = db
+    host = ConsoleHarness(app)
+
+    try:
+        async with host.run_test(size=(160, 44)) as pilot:
+            console = host.screen_stack[-1]
+            await _wait_for_selector(console, pilot, "#console-native-transcript")
+            store = console._ensure_console_chat_store()
+            controller = console._ensure_console_chat_controller()
+            session = store.create_session(title="Temp chat to save", ephemeral=True)
+            store.switch_session(session.id)
+            store.append_message(
+                session.id, role=ConsoleMessageRole.USER, content="hello", persist=True
+            )
+            closing = (session.id, "running", object())
+            store._temporary_save_holds.add(closing)
+
+            # While the reply is really running, the save is refused at once.
+            controller._set_run_state(
+                ConsoleRunState(ConsoleRunStatus.STREAMING, "Streaming"),
+                session_id=session.id,
+            )
+            await asyncio.wait_for(
+                console._session._promote_console_temporary_session(), 3
+            )
+            assert session.ephemeral
+
+            controller._set_run_state(
+                ConsoleRunState(ConsoleRunStatus.COMPLETED, "Response complete."),
+                session_id=session.id,
+            )
+            saving = asyncio.create_task(
+                console._session._promote_console_temporary_session()
+            )
+            await pilot.pause(0.2)
+            assert not saving.done()
+            store._temporary_save_holds.discard(closing)
+            await saving
+            assert not session.ephemeral
     finally:
         db.close()
 
