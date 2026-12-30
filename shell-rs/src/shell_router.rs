@@ -241,6 +241,8 @@ impl ShellAppState {
     fn route_console_with_resume_conversation(&mut self, conv_id: String) -> ShellUiIntent {
         self.active = NativeDestination::Console;
         self.console.pending_discovery_refresh = false;
+        self.console.active_reply_tail = None;
+        self.console.pending_reply_tail = false;
         if let Some(idx) = self
             .console
             .discovered_chats
@@ -257,6 +259,7 @@ impl ShellAppState {
             }
         }
         if let Some(snap) = &self.console.snapshot {
+            self.console.selected_target = None;
             self.pending_console_resume_conversation_id = None;
             return ShellUiIntent::ConsoleCommand {
                 action: "open".to_string(),
@@ -267,6 +270,7 @@ impl ShellAppState {
                 payload: json!({ "conversation_id": conv_id }),
             };
         }
+        self.console.selected_target = None;
         self.pending_console_resume_conversation_id = Some(conv_id);
         ShellUiIntent::ConsoleSnapshot(self.console.build_snapshot_request(50))
     }
@@ -277,7 +281,10 @@ impl ShellAppState {
             && snapshot.latest_message.is_none()
             && snapshot.chats.iter().any(|c| c.live);
         self.console.apply_snapshot(snapshot);
-        if let Some(conv_id) = self.pending_console_resume_conversation_id.clone() {
+        let applied_target = self.console.selected_target.clone();
+        if let Some(conv_id) = self.pending_console_resume_conversation_id.take() {
+            self.console.active_reply_tail = None;
+            self.console.pending_reply_tail = false;
             if let Some(idx) = self
                 .console
                 .discovered_chats
@@ -286,8 +293,13 @@ impl ShellAppState {
             {
                 self.console.selected_chat_index = idx;
                 if self.console.discovered_chats[idx].live {
-                    self.console.selected_target = self.console.selected_live_target();
-                    self.pending_console_resume_conversation_id = None;
+                    let target = self.console.selected_live_target();
+                    self.console.selected_target = target.clone();
+                    if is_discovery || applied_target != target {
+                        self.console.pending_snapshot_refresh = true;
+                    }
+                } else {
+                    self.console.selected_target = None;
                 }
             }
         }

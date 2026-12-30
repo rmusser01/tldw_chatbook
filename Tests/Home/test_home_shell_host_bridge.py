@@ -144,8 +144,8 @@ async def test_logs_shell_host_bridge_serves_home_protocol_and_coalesces_pushes(
             assert cmd_resp.snapshot.selected_row_id == "run-active-2"
 
             # Coalesced pushes: higher revision supersedes lower queued revision,
-            # stale lower revision after higher revision is ignored, and an in-flight
-            # send blocks stale lower revisions arriving while the write is awaited.
+            # stale lower revision after higher revision is ignored, and post-flush
+            # stale lower revisions are dropped by _last_sent_home_revision.
             bridge.publish_home_changed(
                 HomeChangedEvent(
                     revision=8,

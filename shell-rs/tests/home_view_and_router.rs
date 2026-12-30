@@ -211,6 +211,8 @@ fn home_view_sanitizes_ansi_and_osc_escape_sequences_on_render() {
         "APC payload leaked:\n{text}"
     );
     assert!(!text.contains("1+q"), "DCS payload leaked:\n{text}");
+    assert!(!text.contains("pm"), "PM payload leaked:\n{text}");
+    assert!(!text.contains("sos"), "SOS payload leaked:\n{text}");
     assert!(
         text.contains("EvilTitle"),
         "sanitized row title missing:\n{text}"
@@ -588,4 +590,171 @@ fn shell_router_switches_home_console_logs_routes_navigation_and_badges() {
         ShellUiIntent::UnmigratedDestination("home".to_string())
     );
     assert_eq!(app.active, NativeDestination::Console);
+}
+
+#[test]
+fn shell_router_resume_conversation_clears_prior_target_and_consumes_pending_resume() {
+    use tldw_shell::console_protocol::{ConsoleChatSummary, ConsoleSnapshot};
+    use tldw_shell::console_view::ActiveReplyTailState;
+
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let raw_console = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("Tests")
+            .join("fixtures")
+            .join("protocol")
+            .join("console")
+            .join("console_snapshot_response.json"),
+    )
+    .expect("read console snapshot fixture");
+    let console_msg: ControlMessage = serde_json::from_str(&raw_console).expect("parse console");
+    let mut base_snap =
+        ConsoleSnapshot::from_control_message(&console_msg).expect("validate console snapshot");
+    let mut live_a = base_snap.chats[0].clone();
+    live_a.conversation_id = Some("conv-live-a".to_string());
+    let mut live_c = base_snap.chats[0].clone();
+    live_c.session_id = Some("sess-live-c".to_string());
+    live_c.incarnation_id = Some("inc-live-c".to_string());
+    live_c.conversation_id = Some("conv-live-c".to_string());
+    let saved_b = ConsoleChatSummary {
+        server_epoch: None,
+        console_id: None,
+        session_id: None,
+        incarnation_id: None,
+        conversation_id: Some("conv-saved-b".to_string()),
+        title: "Saved B".to_string(),
+        scope_type: "local".to_string(),
+        workspace_id: None,
+        workspace_name: None,
+        status: None,
+        live: false,
+        last_modified: None,
+        pending_decision_count: None,
+        run_id: None,
+        turn_id: None,
+        expected_revisions: None,
+    };
+    base_snap.chats = vec![live_a, live_c, saved_b];
+
+    // 1. Resuming saved (non-live) chat B while live chat A is selected clears selected_target
+    //    and active_reply_tail so nothing can leak to chat A, and emits ConsoleCommand("open").
+    let mut app = ShellAppState::new(NativeDestination::Console);
+    app.apply_console_snapshot(base_snap.clone());
+    app.console.pending_reply_tail = true;
+    app.console.active_reply_tail = Some(ActiveReplyTailState {
+        target: app.console.selected_target.clone().unwrap(),
+        message_id: "m1".to_string(),
+        role: "assistant".to_string(),
+        status: "streaming".to_string(),
+        content: "hello".to_string(),
+        char_len: 5,
+        total_chars: 10,
+        prefix_sha256: Some("0".repeat(64)),
+        has_more: true,
+        last_sequence: 1,
+    });
+    assert!(app.console.selected_target.is_some());
+
+    app.active = NativeDestination::Home;
+    let mut ctx_b = Map::new();
+    ctx_b.insert(
+        "resume_local_conversation_id".to_string(),
+        Value::String("conv-saved-b".to_string()),
+    );
+    let intent_b = app.apply_home_command_response(
+        HomeCommandResponse {
+            action: "activate_primary".to_string(),
+            accepted: true,
+            revision: 2,
+            snapshot: None,
+            navigation: Some(HomeNavigationPayload {
+                target_route: "chat".to_string(),
+                screen_context: ctx_b,
+            }),
+            persisted: None,
+            reason: None,
+        },
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert!(app.console.selected_target.is_none());
+    assert!(app.console.active_reply_tail.is_none());
+    assert!(!app.console.pending_reply_tail);
+    assert!(matches!(
+        intent_b,
+        ShellUiIntent::ConsoleCommand { ref action, ref payload, .. }
+            if action == "open" && payload["conversation_id"] == "conv-saved-b"
+    ));
+
+    // 2. Cold Console (no snapshot yet): pending_console_resume_conversation_id matching live C
+    //    selects C, triggers pending_snapshot_refresh (since snapshot carried A's target), and clears pending.
+    let mut cold_live = ShellAppState::new(NativeDestination::Home);
+    let mut ctx_c = Map::new();
+    ctx_c.insert(
+        "resume_local_conversation_id".to_string(),
+        Value::String("conv-live-c".to_string()),
+    );
+    let _ = cold_live.apply_home_command_response(
+        HomeCommandResponse {
+            action: "activate_primary".to_string(),
+            accepted: true,
+            revision: 2,
+            snapshot: None,
+            navigation: Some(HomeNavigationPayload {
+                target_route: "chat".to_string(),
+                screen_context: ctx_c,
+            }),
+            persisted: None,
+            reason: None,
+        },
+        &contract,
+    );
+    assert_eq!(
+        cold_live.pending_console_resume_conversation_id.as_deref(),
+        Some("conv-live-c")
+    );
+    cold_live.apply_console_snapshot(base_snap.clone());
+    assert!(cold_live.pending_console_resume_conversation_id.is_none());
+    assert_eq!(cold_live.console.selected_chat_index, 1);
+    assert_eq!(
+        cold_live
+            .console
+            .selected_target
+            .as_ref()
+            .map(|t| t.session_id.as_str()),
+        Some("sess-live-c")
+    );
+    assert!(cold_live.console.pending_snapshot_refresh);
+
+    // 3. Cold Console: pending_console_resume_conversation_id for saved/missing chat is cleared
+    //    once catalog arrives (never stays armed forever).
+    let mut cold_missing = ShellAppState::new(NativeDestination::Home);
+    let mut ctx_missing = Map::new();
+    ctx_missing.insert(
+        "resume_local_conversation_id".to_string(),
+        Value::String("conv-saved-b".to_string()),
+    );
+    let _ = cold_missing.apply_home_command_response(
+        HomeCommandResponse {
+            action: "activate_primary".to_string(),
+            accepted: true,
+            revision: 2,
+            snapshot: None,
+            navigation: Some(HomeNavigationPayload {
+                target_route: "chat".to_string(),
+                screen_context: ctx_missing,
+            }),
+            persisted: None,
+            reason: None,
+        },
+        &contract,
+    );
+    cold_missing.apply_console_snapshot(base_snap);
+    assert!(cold_missing
+        .pending_console_resume_conversation_id
+        .is_none());
+    assert_eq!(cold_missing.console.selected_chat_index, 2);
+    assert!(cold_missing.console.selected_target.is_none());
 }

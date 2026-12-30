@@ -1950,6 +1950,7 @@ fn run_live_shell(
                                         return Ok(());
                                     }
                                     if let Some(mut next_dest) = immediate_re_handoff {
+                                        let mut next_forwarded_keys = outcome.forwarded_late_keys;
                                         for ret_intent in outcome.intents {
                                             if matches!(
                                                 ret_intent,
@@ -1973,12 +1974,12 @@ fn run_live_shell(
                                                 ShellLoopAction::Quit => return Ok(()),
                                                 ShellLoopAction::Handoff(cmd_dest) => {
                                                     next_dest = cmd_dest;
+                                                    next_forwarded_keys.clear();
                                                     break;
                                                 }
                                             }
                                         }
-                                        pending_handoff =
-                                            Some((next_dest, outcome.forwarded_late_keys));
+                                        pending_handoff = Some((next_dest, next_forwarded_keys));
                                         continue;
                                     }
                                     terminal =
