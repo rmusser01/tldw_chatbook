@@ -137,13 +137,19 @@ def test_a_start_with_nothing_to_write_takes_no_lock(
 
 
 @pytest.mark.parametrize("name", ["policy", "targets"])
+@pytest.mark.parametrize("why", ["read_only_folder", "no_locks_there"])
 def test_a_config_folder_that_cannot_hold_the_lock_does_not_stop_the_start(
-    monkeypatch: pytest.MonkeyPatch, name: str
+    monkeypatch: pytest.MonkeyPatch, name: str, why: str
 ) -> None:
     path, write, _module, _reader = _start_up_file(name)
+    monkeypatch.setattr(config, "_CONFIG_PERSISTENCE_ERROR", None)
+    refusals = []
 
     @contextmanager
     def refused(config_path):
+        refusals.append(config_path)
+        if why == "no_locks_there":
+            raise portalocker.exceptions.LockException("no locks")
         raise PrivatePathError(
             PrivatePathResult(
                 config_path, PrivatePathStatus.OPERATION_FAILED, reason="read-only"
@@ -151,15 +157,19 @@ def test_a_config_folder_that_cannot_hold_the_lock_does_not_stop_the_start(
         )
         yield
 
-    monkeypatch.setattr(bootstrap, "_config_write_lock", refused)
+    monkeypatch.setattr(config, "_config_interprocess_lock", refused)
     write()
-    assert path.exists()
+    assert path.exists() and refusals
+    # The config itself is fine: a backup can still pause this start.
+    assert config._CONFIG_PERSISTENCE_ERROR is None
 
 
 @pytest.mark.parametrize("built", [False, True])
 def test_the_watchlists_store_is_built_under_the_lock_only_when_unfinished(
     monkeypatch: pytest.MonkeyPatch, built: bool
 ) -> None:
+    # The error raised under the lock below would leave this set for later tests.
+    monkeypatch.setattr(config, "_CONFIG_PERSISTENCE_ERROR", None)
     path = config.get_subscriptions_db_path()
     path.unlink(missing_ok=True)
     if built:

@@ -6939,7 +6939,9 @@ class SubscriptionsDB(BaseDB):
                 return
             if connection:
                 try:
-                    if not self.is_memory_db and not connection.in_transaction:
+                    if not (
+                        self.is_memory_db or self._read_only or connection.in_transaction
+                    ):
                         mode = connection.execute("PRAGMA journal_mode;").fetchone()
                         if mode and str(mode[0]).lower() == "wal":
                             connection.execute("PRAGMA wal_checkpoint(TRUNCATE);")

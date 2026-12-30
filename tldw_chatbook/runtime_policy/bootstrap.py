@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
+from portalocker.exceptions import LockException
 
+from tldw_chatbook import config
 from tldw_chatbook.Utils.private_paths import PrivatePathError, lexical_path
 from tldw_chatbook.Utils.tls_trust import httpx_verify
 from tldw_chatbook.config import (
@@ -298,19 +300,21 @@ def first_write_turn(needed: object) -> Iterator[None]:
     """Let one start of a new profile write a file while the others wait.
 
     A start that has nothing to write takes no lock. One that cannot create the
-    lock file goes on without it: its config folder may be read-only while the
-    file it writes is somewhere else.
+    lock file, or lock it, goes on without it: its config folder may be read-only
+    while the file it writes is somewhere else.
 
     Args:
         needed: True when this start is about to write a file that is missing.
     """
     with ExitStack() as turn:
         if needed:
+            failure = config._CONFIG_PERSISTENCE_ERROR
             try:
                 turn.enter_context(_config_write_lock(get_cli_config_path()))
-            except PrivatePathError as exc:
+            except (PrivatePathError, LockException) as exc:
+                config._CONFIG_PERSISTENCE_ERROR = failure  # No config was written.
                 logger.warning(
-                    "Writing a start-up file without a lock: {}", exc.result.reason
+                    "Writing a start-up file without a lock: {}", type(exc).__name__
                 )
         yield
 

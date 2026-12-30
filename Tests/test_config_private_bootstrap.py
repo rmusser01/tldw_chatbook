@@ -135,6 +135,25 @@ def test_first_config_is_created_inside_a_write_transaction(missing_config):
     assert missing_config.exists()
 
 
+def test_a_drive_without_file_locks_takes_the_first_write_only(
+    missing_config, monkeypatch
+):
+    """TASK-68377: such a start worked before; a later save is still refused."""
+    monkeypatch.setattr(config_module, "_CONFIG_PERSISTENCE_ERROR", None)
+
+    def no_locks(*_args):
+        raise portalocker.exceptions.LockException("no locks on this drive")
+
+    monkeypatch.setattr(portalocker, "lock", no_locks)
+
+    assert config_module.load_cli_config_and_ensure_existence()["_first_run"] is True
+    assert config_module._FIRST_PROFILE_CREATED_THIS_SESSION is True
+    assert config_module._CONFIG_PERSISTENCE_ERROR is None
+    with pytest.raises(portalocker.exceptions.LockException):
+        with config_module._config_write_lock(missing_config):
+            pytest.fail("wrote without a lock")
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX replacement contract")
 def test_whole_config_replacement_uses_effective_private_path(tmp_path, monkeypatch):
     target = tmp_path / "custom" / "config.toml"
