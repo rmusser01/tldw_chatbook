@@ -264,10 +264,16 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
     fails at the pending-task check and quits in 13 s, so a failure before the quit no
     longer waits out the held thread.
   - ruff 0.16.6 `check`, the backlog checks and `check_markup_interpolation.py` pass.
-  - The census layout test fails on dev and head alike: dev `3751118836` added the approval
-    card's `warning_widgets[0].update(...)` without a census row. #4556 adds that row; this
-    PR does not copy it, so one PR owns it. CI runs that file for this PR because the PR
-    edits it, so the PR should leave draft only once dev has the row.
+  - The census layout test failed on dev and head alike: dev `3751118836` added the approval
+    card's `warning_widgets[0].update(...)` without a census row. #4556 adds that row. CI
+    runs that file for this PR because the PR edits it.
+- 2026-12-29: #4556 had not merged after a day (armed, behind dev, the merge queue off), so
+  at the owner's word this PR carries the same census row, byte for byte, beside its
+  `effect_widgets` and `reason_widgets` siblings in the same function; whichever PR lands
+  second picks up an identical change. Rebased onto dev `0dd8cc6063` (all 12 commits
+  unchanged, checked with `git range-diff`). On that base, Windows private profile: before
+  the row, the census file, `test_db_status_manager.py` and the start-up file's DB-size
+  tests gave 35 passed and 1 failed (the card row); with it, 36 passed.
 
 ### Not verified
 
