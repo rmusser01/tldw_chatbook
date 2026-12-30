@@ -2013,7 +2013,9 @@ _BUDGETS: dict[str, int] = {
     # names of a resumed chat moved to workspace_activation.py.
     # 2026-12-28, TASK-51217 +23 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): a character activation leaves the user on the chat they went to.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9225,
+    # 2026-12-30, TASK-70081 +4 (same rule): a character return that lands in a
+    # redraw of the Character list hands its focus to that redraw.
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9229,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
