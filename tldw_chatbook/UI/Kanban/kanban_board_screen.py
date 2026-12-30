@@ -1621,82 +1621,30 @@ class KanbanBoardScreen(BaseAppScreen):
                 self.call_later(self._render_board)
 
 
-# -- pure helpers (tested) ----------------------------------------------------
+# -- pure helpers (delegated to Kanban_Interop.board_models, TASK-51264) -----
 
 
 def _replace_card_in_snapshot(
     snapshot: BoardSnapshot, updated: CardView
 ) -> BoardSnapshot:
-    changed = False
-    new_columns: dict[str, tuple[CardView, ...]] = {}
-    for status, cards in snapshot.columns.items():
-        replaced = tuple(
-            updated if card.id == updated.id else card for card in cards
-        )
-        if replaced is not cards and any(
-            a is not b for a, b in zip(replaced, cards)
-        ):
-            changed = True
-        new_columns[status] = replaced
-    if not changed:
-        return snapshot
-    return replace(snapshot, columns=new_columns)
+    return _board_models().replace_card_in_snapshot(snapshot, updated)
 
 
 def next_column_selection(
     snapshot: BoardSnapshot, selection: SelectionState, delta: int
 ) -> SelectionState | None:
-    """The selection after moving one column in ``delta`` direction.
-
-    Empty columns are skipped (upstream's behavior): the cursor lands on
-    the nearest column in that direction that holds a card, keeping the
-    current row when it fits.
-    """
-    if not snapshot.statuses:
-        return None
-    current_status = selection.status or snapshot.statuses[0]
-    try:
-        current_index = snapshot.statuses.index(current_status)
-    except ValueError:
-        current_index = 0
-    ordered = range(
-        current_index + delta,
-        len(snapshot.statuses) if delta > 0 else -1,
-        delta,
-    )
-    for index in ordered:
-        cards = snapshot.columns.get(snapshot.statuses[index], ())
-        if cards:
-            row = max(0, min(selection.row, len(cards) - 1))
-            return _board_models().SelectionState(
-                card_id=cards[row].id, status=snapshot.statuses[index], row=row
-            )
-    return None
+    """The selection after moving one column in ``delta`` direction."""
+    return _board_models().next_column_selection(snapshot, selection, delta)
 
 
 def moved_row_selection(
     snapshot: BoardSnapshot, selection: SelectionState, delta: int
 ) -> SelectionState | None:
     """The selection after moving one row within the current column."""
-    if selection.status is None:
-        return None
-    cards = snapshot.columns.get(selection.status, ())
-    if not cards:
-        return None
-    row = max(0, min(selection.row + delta, len(cards) - 1))
-    return _board_models().SelectionState(
-        card_id=cards[row].id, status=selection.status, row=row
-    )
+    return _board_models().moved_row_selection(snapshot, selection, delta)
 
 
 def _selected_card(
     snapshot: BoardSnapshot, card_id: int | str | None
 ) -> CardView | None:
-    if card_id is None:
-        return None
-    target = str(card_id)
-    for cards in snapshot.columns.values():
-        for card in cards:
-            if card.id == target:
-                return card
-    return None
+    return _board_models().find_card_by_id(snapshot, card_id)

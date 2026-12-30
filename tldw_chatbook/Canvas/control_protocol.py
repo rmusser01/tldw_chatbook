@@ -73,6 +73,8 @@ _REQUEST_REPLY = {
     "acp.command.request": "acp.command.response",
     "plugins.snapshot.request": "plugins.snapshot.response",
     "plugins.command.request": "plugins.command.response",
+    "kanban.snapshot.request": "kanban.snapshot.response",
+    "kanban.command.request": "kanban.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -365,6 +367,79 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "kanban.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "kanban.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "boards",
+                "active_board_key",
+                "board_name",
+                "source_kind",
+                "has_board",
+                "capabilities",
+                "filter_text",
+                "filter_priority",
+                "filter_label",
+                "available_priorities",
+                "available_labels",
+                "status_line",
+                "parse_warnings",
+                "columns",
+                "selected_column",
+                "selected_card_id",
+                "actions",
+            }
+        ),
+        frozenset({"selected_card"}),
+    ),
+    "kanban.command.request": (
+        frozenset({"action"}),
+        frozenset(
+            {
+                "board_key",
+                "column",
+                "card_id",
+                "text",
+                "priority",
+                "label",
+                "direction",
+                "title",
+                "status",
+                "description",
+                "due_date",
+                "labels",
+                "assignees",
+                "milestone",
+                "clear_priority",
+                "clear_due_date",
+                "clear_milestone",
+                "target_status",
+                "delta",
+                "checklist_id",
+                "item_id",
+                "checked",
+            }
+        ),
+    ),
+    "kanban.command.response": (
+        frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
+        frozenset({"snapshot", "reason"}),
+    ),
+    "kanban.changed": (
+        frozenset(
+            {
+                "revision",
+                "active_board_key",
+                "board_count",
+                "column_count",
+                "visible_card_count",
+                "read_only",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -397,6 +472,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "home.changed",
         "acp.changed",
         "plugins.changed",
+        "kanban.changed",
         "shell.handoff.returned",
     }
 )
@@ -406,7 +482,13 @@ _LIFECYCLE_EVENT_TYPES = frozenset({"shell.handoff.returned"})
 # Coalescable content-free push events (ADR-385 Rule 4: overflow is not a fault;
 # a newer event supersedes any older queued copy of the same type).
 _COALESCABLE_EVENT_TYPES = frozenset(
-    {"logs.changed", "home.changed", "acp.changed", "plugins.changed"}
+    {
+        "logs.changed",
+        "home.changed",
+        "acp.changed",
+        "plugins.changed",
+        "kanban.changed",
+    }
 )
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
 # (ADR-236). `canvas.events` stays on `send_event`, which derives its request
@@ -1670,6 +1752,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "plugins.changed",
                 f"plugins-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_kanban_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``kanban.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "kanban.changed",
+                f"kanban-{uuid4().hex}",
                 None,
                 payload,
             ),

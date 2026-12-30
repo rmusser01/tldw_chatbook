@@ -1,0 +1,14 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "active_board_key": "local:1",
+    "board_count": 2,
+    "column_count": 3,
+    "read_only": false,
+    "revision": 3,
+    "visible_card_count": 1
+  },
+  "request_id": "kanban-evt-1",
+  "type": "kanban.changed",
+  "version": 3
+}

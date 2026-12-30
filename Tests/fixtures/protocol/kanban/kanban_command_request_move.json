@@ -1,0 +1,11 @@
+{
+  "deadline_ms": 1900000007000,
+  "payload": {
+    "action": "move_card_relative",
+    "card_id": "101",
+    "delta": 1
+  },
+  "request_id": "kanban-cmd-1",
+  "type": "kanban.command.request",
+  "version": 3
+}

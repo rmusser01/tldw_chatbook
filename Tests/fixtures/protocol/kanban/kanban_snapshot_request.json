@@ -1,0 +1,9 @@
+{
+  "deadline_ms": 1900000007000,
+  "payload": {
+    "refresh": true
+  },
+  "request_id": "kanban-snap-1",
+  "type": "kanban.snapshot.request",
+  "version": 3
+}
