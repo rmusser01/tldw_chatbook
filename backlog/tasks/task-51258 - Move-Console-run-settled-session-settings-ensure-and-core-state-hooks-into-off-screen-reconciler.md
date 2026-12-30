@@ -1,7 +1,7 @@
 ---
 id: task-51258
 title: Move Console run-settled, session-settings ensure, and core-state hooks into off-screen reconciler (Slice 2)
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-29 21:15'
@@ -29,9 +29,9 @@ Reason: Direct implementation of ADR-385 Rule 5 extending the `ConsoleOffscreenR
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] `tldw_chatbook/Chat/console_offscreen_reconciler.py` remains strictly Textual-free and `UI.*`-free while adding `console_runtime_has_active_run`, `seed_run_activity`, `reset_run_activity_tracking`, `reconcile_run_settled`, `register_run_settled_listener`/`unregister_run_settled_listener`, `consume_run_settled_while_hidden`, `reconcile_active_session_settings`, and `register_core_state_reconciler`/`unregister_core_state_reconciler`/`reconcile_core_state`.
-- [ ] `ConsoleOffscreenPollDriver` accepts optional `read_runtime`, `build_default_settings`, and `ordered_resume_pending`, seeds run activity on flip-to-hidden, resets run-activity tracking on rollback/close, and drives all Slice 2 hooks in `tick_once()`.
-- [ ] `AppConsoleShellBridge` wires `read_runtime` into `ConsoleOffscreenPollDriver`; `UI/Console_Modules/transcript.py` and `ChatScreen` attach/detach speech + run-settled cache invalidation callbacks and trigger `request_console_heap_refreeze(screen, "run_settled")` on rollback when a run settled off-screen, staying within `test_screen_size_ratchet.py`.
-- [ ] `Docs/security/production-diagnostic-inventory.json` is reviewed via `--statements` and regenerated if diagnostic statements change.
-- [ ] Unit, integration, architecture, and preflight checks pass with Carbon review sign-off.
+- [x] `tldw_chatbook/Chat/console_offscreen_reconciler.py` remains strictly Textual-free and `UI.*`-free while adding `console_runtime_has_active_run`, `seed_run_activity`, `reset_run_activity_tracking`, `reconcile_run_settled`, `register_run_settled_listener`/`unregister_run_settled_listener`, `consume_run_settled_while_hidden`, `reconcile_active_session_settings`, and `register_core_state_reconciler`/`unregister_core_state_reconciler`/`reconcile_core_state`.
+- [x] `ConsoleOffscreenPollDriver` accepts optional `read_runtime`, `build_default_settings`, and `ordered_resume_pending`, seeds run activity on flip-to-hidden, resets run-activity tracking on rollback/close, and drives all Slice 2 hooks in `tick_once()`.
+- [x] `AppConsoleShellBridge` wires `read_runtime` into `ConsoleOffscreenPollDriver`; `UI/Console_Modules/transcript.py` and `ChatScreen` attach/detach speech + run-settled cache invalidation callbacks and trigger `request_console_heap_refreeze(screen, "run_settled")` on rollback when a run settled off-screen, staying within `test_screen_size_ratchet.py`.
+- [x] `Docs/security/production-diagnostic-inventory.json` is reviewed via `--statements` and regenerated if diagnostic statements change.
+- [x] Unit, integration, architecture, and preflight checks pass with Carbon review sign-off.
 <!-- AC:END -->
