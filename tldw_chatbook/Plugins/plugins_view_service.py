@@ -273,7 +273,7 @@ def _row_badge(view: str, row: Any) -> str:
         trust = "reviewed" if getattr(row, "trusted", False) else "needs review"
         return f"{activation} · {trust}"
     if view == "browse":
-        return str(getattr(row, "support", "unknown") or "unknown")
+        return display_text(getattr(row, "support", "unknown") or "unknown", limit=64)
     cached = bool(getattr(row, "cached", False))
     err = getattr(row, "refresh_error", None)
     if cached and err:
@@ -444,11 +444,14 @@ class PluginsViewService:
             status = await source_service.plugins.authority_status()
             return str(status or "unknown")
 
+        def _search_entries(query: str, offset: int, limit: int) -> Sequence[Any]:
+            return source_service.search(query, offset=offset, limit=limit)
+
         return cls(
             read_active_workspace=read_active_workspace or _default_workspace,
             read_installed=_read_installed,
             load_cached=source_service.load_cached,
-            search_entries=source_service.search,
+            search_entries=_search_entries,
             list_sources=source_service.list_sources,
             refresh_source=source_service.refresh,
             read_readme=_read_readme,
@@ -511,7 +514,7 @@ class PluginsViewService:
             label=row_display_name(row),
             source_id=str(getattr(row, "source_id", None) or ""),
             badge=_row_badge(view, row),
-            support=str(getattr(row, "support", None) or ""),
+            support=display_text(getattr(row, "support", None) or "", limit=64),
             effective_active=bool(getattr(row, "effective_active", False)),
             trusted=bool(getattr(row, "trusted", False)),
             cached=cached,
@@ -577,6 +580,7 @@ class PluginsViewService:
         ws_id, ws_label = await self._resolve_workspace()
         if ws_id != self._browse.workspace_id:
             self._browse.workspace_id = ws_id
+            self._browse.request_generation += 1
             self._clear_readme()
 
         scope_line = format_scope_line(ws_label if ws_id is not None else None)
@@ -753,6 +757,7 @@ class PluginsViewService:
             self._browse.view = view
             self._browse.page = 0
             self._browse.details_open = False
+            self._browse.request_generation += 1
             self._clear_readme()
             snap = await self._build_snapshot_locked()
             return PluginsCommandResult(
@@ -769,6 +774,7 @@ class PluginsViewService:
         async with self._lock:
             self._browse.query = query
             self._browse.page = 0
+            self._browse.request_generation += 1
             self._clear_readme()
             snap = await self._build_snapshot_locked()
             return PluginsCommandResult(
@@ -795,6 +801,7 @@ class PluginsViewService:
                     reason="invalid_plugins_page",
                 )
             self._browse.page = page
+            self._browse.request_generation += 1
             self._clear_readme()
             snap = await self._build_snapshot_locked()
             return PluginsCommandResult(
@@ -815,6 +822,7 @@ class PluginsViewService:
             if not item_id:
                 self._set_selected_id_for_view(view, None)
                 self._browse.details_open = False
+                self._browse.request_generation += 1
                 self._clear_readme()
                 snap = await self._build_snapshot_locked()
                 return PluginsCommandResult(
@@ -842,6 +850,7 @@ class PluginsViewService:
                 )
             self._set_selected_id_for_view(view, item_id, row=row)
             self._browse.details_open = True
+            self._browse.request_generation += 1
             self._clear_readme()
             snap = await self._build_snapshot_locked()
             return PluginsCommandResult(
@@ -856,7 +865,12 @@ class PluginsViewService:
     async def refresh_selected_source(
         self, source_id: str | None = None
     ) -> PluginsCommandResult:
-        """Explicitly refresh a marketplace source and re-read the marketplaces view."""
+        """Explicitly refresh a marketplace source and re-read the marketplaces view.
+
+        Releases ``self._lock`` across network git I/O so concurrent snapshot reads
+        are never blocked, and refuses to mutate state if the active workspace or
+        browse generation changed while the refresh was in flight.
+        """
         async with self._lock:
             if self._cached_snapshot is None:
                 await self._build_snapshot_locked()
@@ -884,9 +898,50 @@ class PluginsViewService:
                     reason="no_source_selected",
                 )
             captured_ws_id, _ = await self._resolve_workspace()
-            try:
-                await _maybe_await(self._refresh_source(target_id))
-            except (OSError, ValueError, PermissionError, RuntimeError):
+            if captured_ws_id != self._browse.workspace_id:
+                snap = await self._build_snapshot_locked()
+                return PluginsCommandResult(
+                    action="refresh_source",
+                    accepted=False,
+                    status="declined",
+                    message="Workspace changed. Reload and select again.",
+                    severity="warning",
+                    snapshot=snap,
+                    reason="workspace_changed",
+                )
+            captured_gen = self._browse.request_generation
+            refresh_cb = self._refresh_source
+
+        # Perform potentially slow remote git fetch outside self._lock.
+        refresh_result: Any = None
+        refresh_exc: Exception | None = None
+        try:
+            refresh_result = await _maybe_await(refresh_cb(target_id))
+        except (OSError, ValueError, PermissionError, RuntimeError) as exc:
+            refresh_exc = exc
+
+        async with self._lock:
+            after_ws_id, _ = await self._resolve_workspace()
+            if after_ws_id != captured_ws_id or not accept_response(
+                captured_gen, self._browse.request_generation
+            ):
+                snap = await self._build_snapshot_locked()
+                return PluginsCommandResult(
+                    action="refresh_source",
+                    accepted=False,
+                    status="declined",
+                    message=(
+                        "Workspace or selection changed during refresh. Reload and select again."
+                    ),
+                    severity="warning",
+                    snapshot=snap,
+                    reason=(
+                        "workspace_changed"
+                        if after_ws_id != captured_ws_id
+                        else "selection_changed"
+                    ),
+                )
+            if refresh_exc is not None:
                 snap = await self._build_snapshot_locked()
                 return PluginsCommandResult(
                     action="refresh_source",
@@ -900,12 +955,28 @@ class PluginsViewService:
                     snapshot=snap,
                     reason="source_refresh_failed",
                 )
-            after_ws_id, _ = await self._resolve_workspace()
-            self._browse.view = "marketplaces"
+            refresh_err = getattr(refresh_result, "refresh_error", None)
+            if refresh_err:
+                snap = await self._build_snapshot_locked()
+                return PluginsCommandResult(
+                    action="refresh_source",
+                    accepted=False,
+                    status="error",
+                    message=(
+                        "Marketplace source refresh failed: "
+                        + display_text(refresh_err, limit=256)
+                    ),
+                    severity="error",
+                    snapshot=snap,
+                    reason="source_refresh_failed",
+                )
+            if self._browse.view != "marketplaces":
+                self._browse.view = "marketplaces"
+                self._browse.page = 0
             self._browse.selected_source_id = target_id
             self._clear_readme()
             snap = await self._build_snapshot_locked()
-            if after_ws_id != captured_ws_id:
+            if snap.workspace_id != captured_ws_id:
                 return PluginsCommandResult(
                     action="refresh_source",
                     accepted=False,
@@ -929,8 +1000,9 @@ class PluginsViewService:
     ) -> PluginsCommandResult:
         """Load literal untrusted README text for the selected installed revision.
 
-        Refuses to publish stale README output if the active workspace changes
-        between capture and completion (matching Textual ``PluginsScreen``).
+        Releases ``self._lock`` across README I/O and refuses to publish stale README
+        output if the active workspace or browse generation changes before or during
+        the read (matching Textual ``PluginsScreen``).
         """
         async with self._lock:
             if self._cached_snapshot is None:
@@ -957,6 +1029,19 @@ class PluginsViewService:
                     snapshot=snap,
                     reason="not_installed_view",
                 )
+            captured_ws_id, _ = await self._resolve_workspace()
+            if captured_ws_id != self._browse.workspace_id:
+                self._clear_readme()
+                snap = await self._build_snapshot_locked()
+                return PluginsCommandResult(
+                    action="read_readme",
+                    accepted=False,
+                    status="declined",
+                    message="Workspace changed. Reload and select again.",
+                    severity="warning",
+                    snapshot=snap,
+                    reason="workspace_changed",
+                )
             target_id = installation_id or self._browse.selected_installation_id
             row = next(
                 (r for r in self._raw_rows if row_identity(r) == target_id),
@@ -973,13 +1058,43 @@ class PluginsViewService:
                     snapshot=snap,
                     reason="no_installation_selected",
                 )
-            captured_ws_id, _ = await self._resolve_workspace()
+            captured_gen = self._browse.request_generation
             revision_digest = str(getattr(row, "revision_digest", ""))
-            try:
-                raw_readme = await _maybe_await(
-                    self._read_readme(target_id, revision_digest, captured_ws_id)
+            read_cb = self._read_readme
+
+        # Perform README file read outside self._lock.
+        raw_readme: str | None = None
+        read_exc: Exception | None = None
+        try:
+            raw_readme = await _maybe_await(
+                read_cb(target_id, revision_digest, captured_ws_id)
+            )
+        except (OSError, ValueError, PermissionError, RuntimeError) as exc:
+            read_exc = exc
+
+        async with self._lock:
+            after_ws_id, _ = await self._resolve_workspace()
+            if after_ws_id != captured_ws_id or not accept_response(
+                captured_gen, self._browse.request_generation
+            ):
+                self._clear_readme()
+                snap = await self._build_snapshot_locked()
+                return PluginsCommandResult(
+                    action="read_readme",
+                    accepted=False,
+                    status="declined",
+                    message=(
+                        "Result belongs to an earlier workspace or selection. Select again to continue."
+                    ),
+                    severity="warning",
+                    snapshot=snap,
+                    reason=(
+                        "workspace_changed"
+                        if after_ws_id != captured_ws_id
+                        else "selection_changed"
+                    ),
                 )
-            except (OSError, ValueError, PermissionError, RuntimeError):
+            if read_exc is not None:
                 self._clear_readme()
                 snap = await self._build_snapshot_locked()
                 return PluginsCommandResult(
@@ -994,10 +1109,12 @@ class PluginsViewService:
                     snapshot=snap,
                     reason="readme_read_failed",
                 )
-            after_ws_id, _ = await self._resolve_workspace()
-            if after_ws_id != captured_ws_id:
+            self._browse.selected_installation_id = target_id
+            self._readme_for_key = (captured_ws_id, target_id, revision_digest)
+            self._readme_text = format_readme_section(raw_readme)
+            snap = await self._build_snapshot_locked()
+            if snap.workspace_id != captured_ws_id:
                 self._clear_readme()
-                snap = await self._build_snapshot_locked()
                 return PluginsCommandResult(
                     action="read_readme",
                     accepted=False,
@@ -1007,10 +1124,6 @@ class PluginsViewService:
                     snapshot=snap,
                     reason="workspace_changed",
                 )
-            self._browse.selected_installation_id = target_id
-            self._readme_for_key = (captured_ws_id, target_id, revision_digest)
-            self._readme_text = format_readme_section(raw_readme)
-            snap = await self._build_snapshot_locked()
             return PluginsCommandResult(
                 action="read_readme",
                 accepted=True,

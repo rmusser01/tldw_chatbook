@@ -22,6 +22,7 @@ from ...Plugins.plugins_view_service import (
     PLUGINS_METADATA_UNAVAILABLE_STATUS,
     PluginsViewService,
     derive_status_message,
+    display_text,
     format_details_for_row,
     format_readme_section,
     format_scope_line,
@@ -433,8 +434,6 @@ class PluginsScreen(BaseAppScreen):
     def _status(self, message):
         if not self.is_running:
             return
-        from ..Plugins_Modules.details import display_text
-
         self.query_one("#plugins-status", Static).update(display_text(message))
 
     def _render_details(self):
@@ -724,8 +723,6 @@ class PluginsScreen(BaseAppScreen):
         )
 
     async def _perform(self, action, token, row, draft, catalog):
-        from ..Plugins_Modules.details import display_text
-
         focused_id = getattr(self.focused, "id", None)
         self._action_busy = True
         self._update_actions()

@@ -269,4 +269,65 @@ fn plugins_protocol_rejects_invalid_requests_snapshots_and_responses() {
             .code,
         "invalid_payload_field"
     );
+
+    // Duplicate item_id in plugin_rows rejected with invalid_plugins_item_id.
+    let mut dup_rows = load_fixture_message("plugins_snapshot_response.json");
+    let first_row = dup_rows.payload["plugin_rows"][0].clone();
+    dup_rows.payload["plugin_rows"]
+        .as_array_mut()
+        .unwrap()
+        .push(first_row);
+    assert_eq!(
+        PluginsSnapshotResponse::from_control_message(&dup_rows)
+            .unwrap_err()
+            .code,
+        "invalid_plugins_item_id"
+    );
+
+    // Explicit null on optional keys rejected with invalid_payload_field.
+    let null_refresh = ControlMessage::new(
+        "plugins.snapshot.request",
+        "req-null-refresh",
+        Some(1_900_000_006_000),
+        json!({ "refresh": null }),
+    )
+    .expect("envelope");
+    assert_eq!(
+        PluginsSnapshotRequest::from_control_message(&null_refresh)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    let null_view = ControlMessage::new(
+        "plugins.command.request",
+        "req-null-view",
+        Some(1_900_000_006_000),
+        json!({ "action": "set_view", "view": null }),
+    )
+    .expect("envelope");
+    assert_eq!(
+        PluginsCommandRequest::from_control_message(&null_view)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    let mut null_snapshot = load_fixture_message("plugins_command_response.json");
+    null_snapshot.payload["snapshot"] = Value::Null;
+    assert_eq!(
+        PluginsCommandResponse::from_control_message(&null_snapshot)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    let mut null_reason = load_fixture_message("plugins_command_response.json");
+    null_reason.payload["reason"] = Value::Null;
+    assert_eq!(
+        PluginsCommandResponse::from_control_message(&null_reason)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
 }

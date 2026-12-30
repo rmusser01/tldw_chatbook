@@ -12,6 +12,7 @@ from tldw_chatbook.Canvas.control_protocol import (
     CONTROL_PROTOCOL_VERSION,
     CanvasControlBroker,
     CanvasControlClient,
+    ControlMessage,
     ControlProtocolError,
     decode_control_frame,
     encode_control_frame,
@@ -382,3 +383,223 @@ async def test_plugins_protocol_handler_and_control_client_changed_event_loopbac
     finally:
         await client.aclose()
         await broker.aclose()
+
+
+@pytest.mark.asyncio
+async def test_from_source_service_keyword_only_search_and_refresh_error():
+    """Verify from_source_service wraps keyword-only SourceService.search & surfaces refresh_error."""
+    installed = [_sample_installed("inst-kw-1", "KW Review")]
+    entries = [_sample_entry("entry-kw-1", "src-kw")]
+    sources = [_sample_source("src-kw", stale=True)]
+
+    class FakePluginService:
+        async def management_snapshot(self, workspace_id, *, query="", offset=0, limit=50):
+            return installed[offset : offset + limit]
+
+        async def management_readme(self, installation_id, revision_digest, *, workspace_id=None):
+            return f"kw-readme:{installation_id}:{revision_digest}:{workspace_id}"
+
+        async def authority_status(self):
+            return "ready"
+
+    class FakeSourceService:
+        plugins = FakePluginService()
+
+        async def load_cached(self):
+            return None
+
+        # Exact keyword-only signature matching real SourceService.search!
+        def search(self, query: str, *, offset: int, limit: int = 50):
+            return entries[offset : offset + limit]
+
+        def list_sources(self):
+            return tuple(sources)
+
+        async def refresh(self, source_id: str):
+            return SimpleNamespace(source_id=source_id, refresh_error="catalog_refresh_failed")
+
+    svc = PluginsViewService.from_source_service(
+        FakeSourceService(),
+        read_active_workspace=lambda: ("ws-kw", "Workspace KW"),
+    )
+    snap_inst = await svc.snapshot()
+    assert [r.item_id for r in snap_inst.rows] == ["inst-kw-1"]
+    assert (await svc.select_item("inst-kw-1")).accepted
+    readme = await svc.read_selected_readme()
+    assert readme.accepted and "kw-readme:inst-kw-1" in readme.snapshot.readme_text
+
+    browse = await svc.set_view("browse")
+    assert browse.accepted
+    assert [r.item_id for r in browse.snapshot.rows] == ["entry-kw-1"]
+
+    mkt = await svc.set_view("marketplaces")
+    assert mkt.accepted
+    assert (await svc.select_item("src-kw")).accepted
+    ref = await svc.refresh_selected_source()
+    assert not ref.accepted
+    assert ref.status == "error"
+    assert ref.reason == "source_refresh_failed"
+    assert "catalog_refresh_failed" in ref.message
+
+
+@pytest.mark.asyncio
+async def test_preflight_stale_workspace_and_midflight_refresh_refusal():
+    ws_box = ["ws-a", "A"]
+    installed = [_sample_installed("inst-1", "Review")]
+    sources = [_sample_source("src-1")]
+    read_calls: list[str] = []
+
+    async def _read_readme(inst_id, _rev, _ws):
+        read_calls.append(inst_id)
+        return "SHOULD NEVER RUN"
+
+    async def _refresh_source(_src_id):
+        # Workspace shifts mid-flight during refresh.
+        ws_box[0] = "ws-c"
+        ws_box[1] = "C"
+        return SimpleNamespace(refresh_error=None)
+
+    svc = PluginsViewService(
+        read_active_workspace=lambda: (ws_box[0], ws_box[1]),
+        read_installed=lambda _ws, _q, _o, _l: installed,
+        list_sources=lambda: tuple(sources),
+        refresh_source=_refresh_source,
+        read_readme=_read_readme,
+        read_authority_status=lambda: "ready",
+    )
+    await svc.snapshot()
+    await svc.select_item("inst-1")
+    # Workspace changes BEFORE calling read_selected_readme -> pre-flight refusal without I/O.
+    ws_box[0], ws_box[1] = "ws-b", "B"
+    res_readme = await svc.read_selected_readme()
+    assert not res_readme.accepted
+    assert res_readme.reason == "workspace_changed"
+    assert read_calls == []
+    assert res_readme.snapshot.workspace_id == "ws-b"
+
+    # Stay in installed view and call refresh_selected_source("src-1"): mid-flight workspace
+    # shift must refuse WITHOUT hijacking view away from "installed".
+    res_refresh = await svc.refresh_selected_source("src-1")
+    assert not res_refresh.accepted
+    assert res_refresh.reason == "workspace_changed"
+    assert res_refresh.snapshot.view == "installed"
+    assert res_refresh.snapshot.workspace_id == "ws-c"
+
+
+@pytest.mark.asyncio
+async def test_protocol_handler_roundtrips_hashed_long_and_control_char_ids_and_dedups():
+    long_id = "inst-" + ("x" * (MAX_PLUGINS_ID_CHARS + 20))
+    ctrl_id = "inst\x1b[31m-ctrl"
+    installed = [
+        _sample_installed(long_id, "Long Plugin"),
+        _sample_installed(ctrl_id, "Ctrl Plugin"),
+        _sample_installed("", "Empty One"),
+        _sample_installed("", "Empty Two"),
+    ]
+    svc = PluginsViewService(
+        read_active_workspace=lambda: ("ws-1", "WS"),
+        read_installed=lambda _ws, _q, _o, _l: installed,
+        read_readme=lambda iid, _rev, _ws: f"readme-for:{iid}",
+        read_authority_status=lambda: "ready",
+    )
+    handler = PluginsProtocolHandler(svc)
+    snap_msg = await handler.handle_message_async(
+        PluginsSnapshotRequest(refresh=True).to_control_message("s-1", 1_900_000_006_000)
+    )
+    snap = PluginsSnapshotResponse.from_control_message(snap_msg)
+    assert len(snap.plugin_rows) == 4
+    # All projected item_ids are unique and wire-safe.
+    wire_ids = [r.item_id for r in snap.plugin_rows]
+    assert len(set(wire_ids)) == 4
+    assert wire_ids[0].startswith("pid:")
+    assert wire_ids[1].startswith("pid:")
+
+    # Select and read README via hashed wire ID -> reverse map resolves raw ID seamlessly!
+    sel_msg = await handler.handle_message_async(
+        PluginsCommandRequest(action="select_item", item_id=wire_ids[0]).to_control_message(
+            "c-1", 1_900_000_006_000
+        )
+    )
+    sel = PluginsCommandResponse.from_control_message(sel_msg)
+    assert sel.accepted is True
+    assert sel.snapshot is not None
+    assert sel.snapshot.selected_item_id == wire_ids[0]
+
+    rd_msg = await handler.handle_message_async(
+        PluginsCommandRequest(action="read_readme", installation_id=wire_ids[0]).to_control_message(
+            "c-2", 1_900_000_006_000
+        )
+    )
+    rd = PluginsCommandResponse.from_control_message(rd_msg)
+    assert rd.accepted is True
+    assert rd.snapshot is not None
+    assert f"readme-for:{long_id}" in rd.snapshot.readme_text
+
+
+def test_python_protocol_negative_parity_with_rust():
+    snap_msg = decode_control_frame(
+        (FIXTURES_DIR / "plugins_snapshot_response.json").read_bytes()
+    )
+    # Unsupported schema_version MUST be reported BEFORE nested row key errors (Rust parity).
+    v2_payload = dict(snap_msg.payload)
+    v2_payload["schema_version"] = 2
+    v2_payload["plugin_rows"] = [{"future_v2_only_key": True}]
+    with pytest.raises(ControlProtocolError) as exc:
+        PluginsSnapshotResponse.from_payload(v2_payload)
+    assert exc.value.code == "unsupported_plugins_schema_version"
+
+    # Duplicate item_id rejected.
+    dup_payload = dict(snap_msg.payload)
+    dup_payload["plugin_rows"] = [snap_msg.payload["plugin_rows"][0], snap_msg.payload["plugin_rows"][0]]
+    with pytest.raises(ControlProtocolError) as exc:
+        PluginsSnapshotResponse.from_payload(dup_payload)
+    assert exc.value.code == "invalid_plugins_item_id"
+
+    # Dangling selected_item_id rejected.
+    dangling = dict(snap_msg.payload, selected_item_id="missing-id")
+    with pytest.raises(ControlProtocolError) as exc:
+        PluginsSnapshotResponse.from_payload(dangling)
+    assert exc.value.code == "invalid_plugins_item_id"
+
+    # Command response revision mismatch & accepted+reason rejected.
+    resp_msg = decode_control_frame(
+        (FIXTURES_DIR / "plugins_command_response.json").read_bytes()
+    )
+    with pytest.raises(ControlProtocolError) as exc:
+        PluginsCommandResponse.from_control_message(
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "plugins.command.response",
+                "r-mismatch",
+                None,
+                dict(resp_msg.payload, revision=999),
+            )
+        )
+    assert exc.value.code == "invalid_payload_field"
+
+    with pytest.raises(ControlProtocolError) as exc:
+        PluginsCommandResponse.from_control_message(
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "plugins.command.response",
+                "r-acc-reason",
+                None,
+                dict(resp_msg.payload, reason="nope"),
+            )
+        )
+    assert exc.value.code == "invalid_payload_field"
+
+    # C0 / DEL / C1 control characters rejected in query and identifiers.
+    for bad in ("\x00", "\x1b", "\x7f", "\u009b"):
+        with pytest.raises(ControlProtocolError) as exc:
+            PluginsCommandRequest(action="set_query", query=f"q{bad}z").validate()
+        assert exc.value.code == "invalid_plugins_query"
+        with pytest.raises(ControlProtocolError) as exc:
+            PluginsCommandRequest(action="select_item", item_id=f"id{bad}z").validate()
+        assert exc.value.code == "invalid_plugins_item_id"
+
+    # Multi-byte Unicode scalar boundary passes at MAX_PLUGINS_QUERY_CHARS and fails at +1.
+    PluginsCommandRequest(action="set_query", query="é" * MAX_PLUGINS_QUERY_CHARS).validate()
+    with pytest.raises(ControlProtocolError) as exc:
+        PluginsCommandRequest(action="set_query", query="é" * (MAX_PLUGINS_QUERY_CHARS + 1)).validate()
+    assert exc.value.code == "invalid_plugins_query"

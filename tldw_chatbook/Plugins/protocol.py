@@ -32,7 +32,8 @@ from tldw_chatbook.Plugins.plugins_view_service import (
 PLUGINS_PROTOCOL_SCHEMA_VERSION = 1
 
 #: Upper bound on Plugins wire identifier lengths in Unicode scalar values.
-MAX_PLUGINS_ID_CHARS = 200
+#: Matches real ``Installation.installation_id`` / ``CatalogEntry.identity`` ceiling (256).
+MAX_PLUGINS_ID_CHARS = 256
 
 #: Upper bound on Plugins search query length in Unicode scalar values (matching Input max_length).
 MAX_PLUGINS_QUERY_CHARS = 1024
@@ -479,18 +480,37 @@ class PluginsSnapshotResponse:
 
     @classmethod
     def from_service_snapshot(
-        cls, snap: PluginsViewSnapshot
+        cls,
+        snap: PluginsViewSnapshot,
+        *,
+        wire_to_raw_out: dict[str, str] | None = None,
     ) -> PluginsSnapshotResponse:
         projected_rows: list[PluginsRowPayload] = []
         id_map: dict[str, str] = {}
-        for row in snap.rows[:MAX_PLUGINS_ROWS]:
-            wire_id = _project_wire_id(row.item_id, allow_empty=False)
-            id_map[row.item_id] = wire_id
+        used_wire_ids: set[str] = set()
+        for idx, row in enumerate(snap.rows[:MAX_PLUGINS_ROWS]):
+            base_wire_id = _project_wire_id(row.item_id, allow_empty=False)
+            wire_id = base_wire_id
+            if wire_id in used_wire_ids:
+                suffix = f"#{idx}"
+                wire_id = f"{base_wire_id[: MAX_PLUGINS_ID_CHARS - len(suffix)]}{suffix}"
+                while wire_id in used_wire_ids:
+                    idx += 1
+                    suffix = f"#{idx}"
+                    wire_id = f"{base_wire_id[: MAX_PLUGINS_ID_CHARS - len(suffix)]}{suffix}"
+            used_wire_ids.add(wire_id)
+            if row.item_id not in id_map:
+                id_map[row.item_id] = wire_id
+            if wire_to_raw_out is not None:
+                wire_to_raw_out[wire_id] = row.item_id
+            wire_source_id = _project_wire_id(row.source_id, allow_empty=True)
+            if wire_to_raw_out is not None and wire_source_id:
+                wire_to_raw_out[wire_source_id] = row.source_id
             projected_rows.append(
                 PluginsRowPayload(
                     item_id=wire_id,
                     label=_truncate_utf8(row.label),
-                    source_id=_project_wire_id(row.source_id, allow_empty=True),
+                    source_id=wire_source_id,
                     badge=_truncate_utf8(row.badge),
                     support=_truncate_utf8(row.support),
                     effective_active=bool(row.effective_active),
@@ -551,6 +571,10 @@ class PluginsSnapshotResponse:
     @classmethod
     def from_payload(cls, payload: Any) -> PluginsSnapshotResponse:
         obj = _validate_exact_keys(payload, _SNAPSHOT_KEYS)
+        # Validate schema_version before nested row/action decoding (parity with Rust).
+        ver = _validate_non_neg_int(obj["schema_version"])
+        if ver != PLUGINS_PROTOCOL_SCHEMA_VERSION:
+            raise ControlProtocolError("unsupported_plugins_schema_version")
         raw_rows = obj["plugin_rows"]
         if not isinstance(raw_rows, list):
             raise ControlProtocolError("invalid_payload_field")
@@ -762,9 +786,14 @@ class PluginsCommandResponse:
 
     @classmethod
     def from_command_result(
-        cls, result: PluginsCommandResult
+        cls,
+        result: PluginsCommandResult,
+        *,
+        wire_to_raw_out: dict[str, str] | None = None,
     ) -> PluginsCommandResponse:
-        snap_payload = PluginsSnapshotResponse.from_service_snapshot(result.snapshot)
+        snap_payload = PluginsSnapshotResponse.from_service_snapshot(
+            result.snapshot, wire_to_raw_out=wire_to_raw_out
+        )
         reason = None if result.accepted else result.reason
         parsed = cls(
             action=result.action,
@@ -901,10 +930,29 @@ class PluginsProtocolHandler:
 
     def __init__(self, service: PluginsViewService) -> None:
         self._service = service
+        self._wire_to_raw_id: dict[str, str] = {}
 
     @property
     def service(self) -> PluginsViewService:
         return self._service
+
+    def _resolve_raw_id(self, wire_id: str | None) -> str | None:
+        if not wire_id:
+            return None
+        return self._wire_to_raw_id.get(wire_id, wire_id)
+
+    def _serialize_snapshot(
+        self, snapshot: PluginsViewSnapshot
+    ) -> PluginsSnapshotResponse:
+        mapping: dict[str, str] = {}
+        payload = PluginsSnapshotResponse.from_service_snapshot(
+            snapshot, wire_to_raw_out=mapping
+        )
+        self._wire_to_raw_id.update(mapping)
+        # Keep reverse map bounded if many pages/workspaces are visited in one session.
+        if len(self._wire_to_raw_id) > 2048:
+            self._wire_to_raw_id = mapping
+        return payload
 
     def changed_event_from_snapshot(
         self, snapshot: PluginsViewSnapshot
@@ -915,9 +963,7 @@ class PluginsProtocolHandler:
         if message.message_type == "plugins.snapshot.request":
             req = PluginsSnapshotRequest.from_control_message(message)
             snap = await self._service.snapshot(refresh=bool(req.refresh))
-            return PluginsSnapshotResponse.from_service_snapshot(
-                snap
-            ).to_control_message(message.request_id)
+            return self._serialize_snapshot(snap).to_control_message(message.request_id)
 
         if message.message_type == "plugins.command.request":
             cmd = PluginsCommandRequest.from_control_message(message)
@@ -931,18 +977,29 @@ class PluginsProtocolHandler:
                 assert cmd.page is not None
                 result = await self._service.set_page(cmd.page)
             elif cmd.action == "select_item":
-                result = await self._service.select_item(cmd.item_id or None)
+                result = await self._service.select_item(
+                    self._resolve_raw_id(cmd.item_id)
+                )
             elif cmd.action == "refresh_source":
-                result = await self._service.refresh_selected_source(cmd.source_id)
+                result = await self._service.refresh_selected_source(
+                    self._resolve_raw_id(cmd.source_id)
+                )
             elif cmd.action == "read_readme":
-                result = await self._service.read_selected_readme(cmd.installation_id)
+                result = await self._service.read_selected_readme(
+                    self._resolve_raw_id(cmd.installation_id)
+                )
             elif cmd.action == "refresh":
                 result = await self._service.refresh()
             else:
                 raise ControlProtocolError("invalid_plugins_action")
-            return PluginsCommandResponse.from_command_result(
-                result
-            ).to_control_message(message.request_id)
+            mapping: dict[str, str] = {}
+            resp = PluginsCommandResponse.from_command_result(
+                result, wire_to_raw_out=mapping
+            )
+            self._wire_to_raw_id.update(mapping)
+            if len(self._wire_to_raw_id) > 2048:
+                self._wire_to_raw_id = mapping
+            return resp.to_control_message(message.request_id)
 
         raise ControlProtocolError("unsupported_type")
 

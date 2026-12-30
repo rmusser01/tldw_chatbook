@@ -16,7 +16,8 @@ use crate::protocol::{ControlMessage, ProtocolError, CONTROL_PROTOCOL_VERSION};
 pub const PLUGINS_PROTOCOL_SCHEMA_VERSION: u32 = 1;
 
 /// Upper bound on Plugins wire identifier lengths in Unicode scalar values.
-pub const MAX_PLUGINS_ID_CHARS: usize = 200;
+/// Matches real Python `Installation.installation_id` / `CatalogEntry.identity` ceiling (256).
+pub const MAX_PLUGINS_ID_CHARS: usize = 256;
 
 /// Upper bound on Plugins search query length in Unicode scalar values.
 pub const MAX_PLUGINS_QUERY_CHARS: usize = 1024;
