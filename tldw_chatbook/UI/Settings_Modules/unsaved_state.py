@@ -418,7 +418,8 @@ PANES: dict[SettingsCategoryId, Pane] = {
         form=(
             *_ids(
                 "settings-workspace-",
-                "restore-name rename-input folder-path ssh-target ssh-path ssh-python",
+                "restore-name rename-input description folder-path ssh-target "
+                "ssh-path ssh-python",
             ),
             "settings-workspace-excl-path-*",  # one per folder binding
         ),
