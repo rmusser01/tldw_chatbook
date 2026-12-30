@@ -397,6 +397,21 @@ def card_action_started(
     return take_draft_for_resend(controller.store, preparation_id, typed)
 
 
+def _turn_saved(store: Any, preparation_id: str) -> bool:
+    """Whether this send's durable commit is recorded, whatever its result said.
+
+    TASK-67411: an action that fails just after the save reports a refusal;
+    offered on the shelf, that message would be sent twice.
+    """
+    fingerprint = store.durable_acceptance_fingerprint_for(preparation_id)
+    if fingerprint is None:
+        return False
+    if preparation_id in store._durable_tombstones:  # committed and retired
+        return True
+    commit = store.durable_turn_commit_for(preparation_id, fingerprint=fingerprint)
+    return commit is not None
+
+
 def card_action_finished(
     runtime: Any,
     controller: Any,
@@ -414,7 +429,7 @@ def card_action_finished(
         runtime: The Console runtime owning the unsent-turn shelf, or None.
         controller: The Console chat controller.
         preparation_id: The paused send's preparation id.
-        accepted: The action sent the turn.
+        accepted: The action sent the turn (a recorded save counts too).
         return_to_composer: The action was a Cancel that took effect and the
             composer is empty -- or, after a tab switch, the turn's own draft
             is free (`own_draft_takes_it_back`) -- so the turn goes back there.
@@ -429,7 +444,7 @@ def card_action_finished(
         The unsent turn put back as the draft (its ``draft`` is the text to
         load), or None.
     """
-    if accepted:
+    if accepted or _turn_saved(controller.store, preparation_id):
         if runtime is not None:
             runtime.forget_turn_recoveries_for_preparation(preparation_id)
         return None

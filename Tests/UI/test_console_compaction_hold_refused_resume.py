@@ -89,6 +89,8 @@ async def _held_case(monkeypatch, name: str, follow_up: bool):
         # The send took the image; its card, not the shelf, offers the turn.
         assert store.pending_attachments(session_id) == []
         assert case.runtime.recoveries_for_session(session_id) == ()
+        (kept,) = case.runtime._turn_recoveries.values()
+        assert (kept.draft, kept.attachments) == (case.draft, (image,))
         if follow_up:
             case.composer.load_draft(FOLLOW_UP)
             assert await _until(
@@ -223,4 +225,40 @@ async def test_an_answered_held_send_is_not_offered_when_its_card_is_cut_off(
         ]
         assert len(sent) == 1 and sent[0].persisted_message_id
         assert case.runtime.recoveries_for_session(session_id) == ()
+        assert case.runtime._turn_recoveries == {}
+
+
+async def test_a_held_send_that_fails_after_its_save_is_not_offered_again(
+    monkeypatch,
+):
+    """It reports a refusal, but the message is in the chat: no second send."""
+    async with _held_case(monkeypatch, "hold-fails-saved", False) as (case, _image):
+        failed = []
+
+        def fail(*_args, **_kwargs):
+            failed.append(True)
+            raise RuntimeError("usage write failed")
+
+        mixins = type(case.controller.prompt_mixin_service())
+        monkeypatch.setattr(mixins, "publish_accepted_usage", fail)
+        await _press(case, "send-uncompacted")
+        assert await _until(lambda: failed, 20)
+        assert await _until(lambda: case.runtime._turn_recoveries == {}, 10), (
+            case.runtime.recoveries_for_session(case.session.id)
+        )
+
+
+async def test_cancel_pressed_just_before_a_tab_switch_loses_nothing(monkeypatch):
+    """The press reaches the screen when another chat is already in front."""
+    async with _held_case(monkeypatch, "hold-tab-switch", False) as (case, image):
+        store, session_id = case.store, case.session.id
+        held = store.preparation_for_session(session_id).preparation_id
+        store.create_session(workspace_id=case.session.workspace_id)
+        assert store.active_session_id != session_id
+
+        await case.console._session._dispatch_console_trace_recovery("cancel", held)
+
+        assert store.preparation_for_session(session_id) is None
+        assert store.session_draft(session_id) == case.draft
+        assert store.pending_attachments(session_id) == [image]
         assert case.runtime._turn_recoveries == {}
