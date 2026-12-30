@@ -1,10 +1,9 @@
 """Kanban domain view-models (TASK-18934, ADR-237, ADR-418).
 
-Pure dataclasses with zero Textual and zero store imports. Source adapters
-under ``Kanban_Interop`` map backend rows/files onto these models, and
-``tldw_chatbook.UI.Kanban.board_models`` re-exports them alongside UI-only
-filter/selection helpers so dependency direction stays strictly
-``presentation -> domain``.
+Pure dataclasses and filter/selection helpers with zero Textual and zero store
+imports. Source adapters under ``Kanban_Interop`` map backend rows/files onto
+these models, and ``tldw_chatbook.UI.Kanban.board_models`` re-exports them so
+dependency direction stays strictly ``presentation -> domain``.
 """
 
 from __future__ import annotations

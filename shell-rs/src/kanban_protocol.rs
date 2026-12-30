@@ -3,7 +3,7 @@
 //! Mirrors `tldw_chatbook/Kanban_Interop/protocol.py` 1:1 over the single v3
 //! `ControlMessage` framing in `crate::protocol`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,6 +30,7 @@ pub const MAX_KANBAN_BOARDS: usize = 128;
 pub const MAX_KANBAN_COLUMNS: usize = 32;
 pub const MAX_KANBAN_CARDS_PER_COLUMN: usize = 500;
 pub const MAX_KANBAN_TOTAL_CARDS: usize = 2_000;
+pub const MAX_KANBAN_COUNT: usize = 1_000_000;
 pub const MAX_KANBAN_CHECKLIST_ITEMS: usize = 200;
 pub const MAX_KANBAN_TAGS: usize = 64;
 pub const MAX_KANBAN_WARNINGS: usize = 32;
@@ -87,6 +88,16 @@ fn has_control_chars(value: &str) -> bool {
     })
 }
 
+fn has_disallowed_multiline_control_chars(value: &str) -> bool {
+    value.chars().any(|ch| {
+        let code = ch as u32;
+        if code == 0x09 || code == 0x0A || code == 0x0D {
+            return false;
+        }
+        code < 0x20 || code == 0x7F || (0x80..=0x9F).contains(&code)
+    })
+}
+
 pub fn validate_kanban_identifier(
     value: &str,
     allow_empty: bool,
@@ -120,7 +131,14 @@ fn validate_bounded_text(
             format!("text exceeds {max_bytes} UTF-8 bytes"),
         ));
     }
-    if !allow_multiline && has_control_chars(value) {
+    if allow_multiline {
+        if has_disallowed_multiline_control_chars(value) {
+            return Err(ProtocolError::new(
+                err_code,
+                "multiline text contains disallowed control characters",
+            ));
+        }
+    } else if has_control_chars(value) {
         return Err(ProtocolError::new(
             err_code,
             "single-line text contains control characters",
@@ -455,7 +473,7 @@ impl KanbanColumnPayload {
         }
         if self.visible_count != self.cards.len()
             || self.total_count < self.visible_count
-            || self.total_count > MAX_KANBAN_TOTAL_CARDS
+            || self.total_count > MAX_KANBAN_COUNT
         {
             return Err(ProtocolError::new(
                 "invalid_payload_field",
@@ -464,6 +482,12 @@ impl KanbanColumnPayload {
         }
         for card in &self.cards {
             card.validate()?;
+            if card.status != self.status {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "card.status must match enclosing column status",
+                ));
+            }
         }
         Ok(())
     }
@@ -529,6 +553,16 @@ impl KanbanSnapshotRequest {
             ));
         }
         validate_payload_keys(&msg.payload, &[], &["refresh"])?;
+        if let Some(obj) = msg.payload.as_object() {
+            if let Some(val) = obj.get("refresh") {
+                if !val.is_boolean() {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_field",
+                        "refresh must be a boolean",
+                    ));
+                }
+            }
+        }
         serde_json::from_value(msg.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))
     }
@@ -595,12 +629,12 @@ impl KanbanSnapshotResponse {
                 format!("unsupported snapshot source_kind {}", self.source_kind),
             ));
         }
-        if (!self.has_board && self.source_kind != "none")
+        if (!self.has_board && (self.source_kind != "none" || !self.active_board_key.is_empty()))
             || (self.has_board && self.source_kind == "none")
         {
             return Err(ProtocolError::new(
                 "invalid_payload_field",
-                "inconsistent has_board and source_kind",
+                "inconsistent has_board, source_kind, or active_board_key",
             ));
         }
         validate_query(&self.filter_text)?;
@@ -651,6 +685,7 @@ impl KanbanSnapshotResponse {
             ));
         }
         let mut seen_statuses = HashSet::new();
+        let mut card_status_by_id: HashMap<&str, &str> = HashMap::new();
         let mut total_cards = 0usize;
         for col in &self.columns {
             col.validate()?;
@@ -659,6 +694,17 @@ impl KanbanSnapshotResponse {
                     "invalid_payload_field",
                     format!("duplicate column status {}", col.status),
                 ));
+            }
+            for card in &col.cards {
+                if card_status_by_id
+                    .insert(card.card_id.as_str(), col.status.as_str())
+                    .is_some()
+                {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_field",
+                        format!("duplicate card_id {}", card.card_id),
+                    ));
+                }
             }
             total_cards = total_cards.saturating_add(col.cards.len());
         }
@@ -690,19 +736,51 @@ impl KanbanSnapshotResponse {
             MAX_KANBAN_ID_CHARS,
             "invalid_kanban_card_id",
         )?;
-        if let Some(detail) = &self.selected_card {
-            detail.validate()?;
-            if self.selected_card_id.is_empty() || detail.card_id != self.selected_card_id {
+        if self.selected_card_id.is_empty() {
+            if self.selected_card.is_some() {
                 return Err(ProtocolError::new(
                     "invalid_payload_field",
-                    "selected_card must match non-empty selected_card_id",
+                    "selected_card must be absent when selected_card_id is empty",
+                ));
+            }
+        } else {
+            let owner_col = card_status_by_id
+                .get(self.selected_card_id.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    ProtocolError::new(
+                        "invalid_payload_field",
+                        "selected_card_id must exist in snapshot columns",
+                    )
+                })?;
+            if self.selected_column != owner_col {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "selected_column must match selected card column",
+                ));
+            }
+            let detail = self.selected_card.as_ref().ok_or_else(|| {
+                ProtocolError::new(
+                    "invalid_payload_field",
+                    "selected_card must be present when selected_card_id is non-empty",
+                )
+            })?;
+            detail.validate()?;
+            if detail.card_id != self.selected_card_id || detail.status != owner_col {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "selected_card id/status must match selected_card_id and column",
                 ));
             }
         }
-        if !self.has_board && (!self.selected_card_id.is_empty() || self.selected_card.is_some()) {
+        if !self.has_board
+            && (!self.selected_column.is_empty()
+                || !self.selected_card_id.is_empty()
+                || self.selected_card.is_some())
+        {
             return Err(ProtocolError::new(
                 "invalid_payload_field",
-                "selected card must be absent when has_board is false",
+                "selection must be empty when has_board is false",
             ));
         }
 
@@ -737,6 +815,31 @@ impl KanbanSnapshotResponse {
                 &msg.message_type,
             ));
         }
+        validate_payload_keys(
+            &msg.payload,
+            &[
+                "schema_version",
+                "revision",
+                "boards",
+                "active_board_key",
+                "board_name",
+                "source_kind",
+                "has_board",
+                "capabilities",
+                "filter_text",
+                "filter_priority",
+                "filter_label",
+                "available_priorities",
+                "available_labels",
+                "status_line",
+                "parse_warnings",
+                "columns",
+                "selected_column",
+                "selected_card_id",
+                "actions",
+            ],
+            &["selected_card"],
+        )?;
         let decoded: Self = serde_json::from_value(msg.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         decoded.validate()?;
@@ -881,6 +984,12 @@ impl KanbanCommandRequest {
         let mut req = Self::empty("create_card");
         req.title = Some(title.into());
         req.status = status;
+        req
+    }
+
+    pub fn update_card(card_id: impl Into<String>) -> Self {
+        let mut req = Self::empty("update_card");
+        req.card_id = Some(card_id.into());
         req
     }
 
@@ -1354,6 +1463,63 @@ impl KanbanCommandRequest {
             .ok_or_else(|| ProtocolError::new("invalid_kanban_action", "missing string action"))?;
         let allowed = Self::allowed_optional_keys_for_action(action)?;
         validate_payload_keys(&msg.payload, &["action"], allowed)?;
+        // Enforce Python<->Rust 1:1 error codes and reject explicit null on request fields
+        // before serde deserialization turns null into None.
+        if let Some(val) = obj.get("board_key") {
+            if !val.is_string() {
+                return Err(ProtocolError::new(
+                    "invalid_kanban_board_key",
+                    "board_key must be a string",
+                ));
+            }
+        }
+        if let Some(val) = obj.get("card_id") {
+            if !val.is_string() {
+                return Err(ProtocolError::new(
+                    "invalid_kanban_card_id",
+                    "card_id must be a string",
+                ));
+            }
+        }
+        if let Some(val) = obj.get("direction") {
+            if !val.is_string() {
+                return Err(ProtocolError::new(
+                    "invalid_kanban_direction",
+                    "direction must be a string",
+                ));
+            }
+        }
+        if let Some(val) = obj.get("delta") {
+            match val.as_i64() {
+                Some(-1 | 1) => {}
+                _ => {
+                    return Err(ProtocolError::new(
+                        "invalid_kanban_delta",
+                        "delta must be -1 or 1",
+                    ));
+                }
+            }
+        }
+        if action == "set_filter" {
+            for key in ["text", "priority", "label"] {
+                if let Some(val) = obj.get(key) {
+                    if !val.is_string() {
+                        return Err(ProtocolError::new(
+                            "invalid_kanban_filter",
+                            format!("{key} must be a string"),
+                        ));
+                    }
+                }
+            }
+        }
+        for (key, val) in obj {
+            if val.is_null() {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    format!("explicit null not permitted for {key}"),
+                ));
+            }
+        }
         let decoded: Self = serde_json::from_value(msg.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         decoded.validate()?;
@@ -1453,6 +1619,13 @@ impl KanbanCommandResponse {
                 &msg.message_type,
             ));
         }
+        validate_payload_keys(
+            &msg.payload,
+            &[
+                "action", "accepted", "revision", "status", "message", "severity",
+            ],
+            &["snapshot", "reason"],
+        )?;
         let decoded: Self = serde_json::from_value(msg.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         decoded.validate()?;
@@ -1481,7 +1654,7 @@ impl KanbanChangedEvent {
         )?;
         if self.board_count > MAX_KANBAN_BOARDS
             || self.column_count > MAX_KANBAN_COLUMNS
-            || self.visible_card_count > MAX_KANBAN_TOTAL_CARDS
+            || self.visible_card_count > MAX_KANBAN_COUNT
         {
             return Err(ProtocolError::new(
                 "invalid_payload_field",

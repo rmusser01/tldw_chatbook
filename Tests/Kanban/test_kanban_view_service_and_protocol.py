@@ -19,6 +19,7 @@ from tldw_chatbook.Canvas.control_protocol import (
     decode_control_frame,
     encode_control_frame,
 )
+from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
 from tldw_chatbook.Kanban_Interop.board_models import (
     BoardCapabilities,
     BoardRef,
@@ -27,7 +28,16 @@ from tldw_chatbook.Kanban_Interop.board_models import (
     ChecklistItemView,
 )
 from tldw_chatbook.Kanban_Interop.board_source import StaleCardConflictError
-from tldw_chatbook.Kanban_Interop.kanban_view_service import KanbanViewService
+from tldw_chatbook.Kanban_Interop.kanban_view_service import (
+    KanbanActionDescriptor,
+    KanbanBoardSummary,
+    KanbanCapabilitiesView,
+    KanbanCardDetail,
+    KanbanCardSummary,
+    KanbanColumnSummary,
+    KanbanViewService,
+    KanbanViewSnapshot,
+)
 from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
 from tldw_chatbook.Kanban_Interop.protocol import (
     KANBAN_PROTOCOL_SCHEMA_VERSION,
@@ -57,9 +67,13 @@ def test_kanban_service_and_protocol_are_textual_free() -> None:
                 for alias in node.names:
                     assert not alias.name.startswith("textual")
                     assert not alias.name.startswith("tldw_chatbook.UI")
+                    assert not alias.name.startswith("tldw_chatbook.Widgets")
+                    assert not alias.name.startswith("tldw_chatbook.app")
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert not node.module.startswith("textual")
                 assert not node.module.startswith("tldw_chatbook.UI")
+                assert not node.module.startswith("tldw_chatbook.Widgets")
+                assert not node.module.startswith("tldw_chatbook.app")
 
 
 @pytest.mark.asyncio
@@ -447,6 +461,244 @@ def test_kanban_protocol_rejects_invalid_messages() -> None:
     bad_payload["schema_version"] = 99
     with pytest.raises(ControlProtocolError, match="unsupported_schema_version"):
         KanbanSnapshotResponse.from_payload(bad_payload)
+
+    # Disallowed control chars in multiline description (ANSI ESC, NUL, C1 CSI)
+    for bad_desc in ("ok\x1b[31mred", "ok\x00nul", "ok\u009b31m"):
+        with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
+            KanbanCommandRequest.from_control_message(
+                ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "kanban.command.request",
+                    "req-desc",
+                    None,
+                    {
+                        "action": "create_card",
+                        "title": "Valid",
+                        "description": bad_desc,
+                    },
+                )
+            )
+
+    # Missing required key -> missing_payload_field; unknown key -> unknown_payload_field
+    missing_payload = dict(snap_fixture["payload"])
+    missing_payload.pop("board_name")
+    with pytest.raises(ControlProtocolError, match="missing_payload_field"):
+        KanbanSnapshotResponse.from_payload(missing_payload)
+
+    extra_payload = dict(snap_fixture["payload"])
+    extra_payload["unexpected_extra"] = 1
+    with pytest.raises(ControlProtocolError, match="unknown_payload_field"):
+        KanbanSnapshotResponse.from_payload(extra_payload)
+
+    # Cross-field snapshot invariants:
+    # 1. has_board=False with non-empty active_board_key
+    bad_empty = dict(snap_fixture["payload"])
+    bad_empty.update(
+        has_board=False,
+        source_kind="none",
+        columns=[],
+        selected_column="",
+        selected_card_id="",
+    )
+    bad_empty.pop("selected_card", None)
+    with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
+        KanbanSnapshotResponse.from_payload(bad_empty)
+
+    # 2. selected_card_id missing from columns
+    bad_sel = dict(snap_fixture["payload"])
+    bad_sel["selected_card_id"] = "999"
+    with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
+        KanbanSnapshotResponse.from_payload(bad_sel)
+
+    # 3. selected_card omitted when selected_card_id is non-empty
+    bad_detail = dict(snap_fixture["payload"])
+    bad_detail.pop("selected_card", None)
+    with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
+        KanbanSnapshotResponse.from_payload(bad_detail)
+
+
+@pytest.mark.asyncio
+async def test_backlog_md_real_adapter_stale_conflict_detects_external_disk_edit(
+    tmp_path: Path,
+) -> None:
+    """Real BacklogMdBoardAdapter detects external on-disk edit via cached observed fingerprint."""
+    project_root = tmp_path / "proj"
+    backlog_dir = project_root / "backlog"
+    tasks_dir = backlog_dir / "tasks"
+    tasks_dir.mkdir(parents=True)
+    (backlog_dir / "config.yml").write_text(
+        'project_name: "Disk Test"\nstatuses:\n  - "To Do"\n  - "Done"\n',
+        encoding="utf-8",
+    )
+    task_file = tasks_dir / "task-1 - Original.md"
+    task_file.write_text(
+        "---\nid: task-1\ntitle: Original title\nstatus: To Do\n---\n\nInitial body.\n",
+        encoding="utf-8",
+    )
+
+    cfg: dict[str, dict[str, Any]] = {
+        "kanban": {"backlog_projects": [str(project_root)]}
+    }
+    lock_dir = tmp_path / "locks"
+    lock_dir.mkdir(parents=True)
+    catalog = KanbanBoardCatalog(
+        app_config_getter=lambda: cfg,
+        lock_dir=lock_dir,
+        config_reader=lambda section: cfg.get(section, {}),
+        config_saver=lambda section, key, val: (
+            cfg.setdefault(section, {}).__setitem__(key, val) or True
+        ),
+    )
+    service = KanbanViewService(catalog=catalog)
+
+    initial = await service.snapshot()
+    assert initial.has_board is True
+    assert initial.selected_card_id == "task-1"
+    assert initial.selected_card is not None
+    assert initial.selected_card.title == "Original title"
+
+    # Simulate concurrent external edit on disk (different size + content).
+    task_file.write_text(
+        "---\nid: task-1\ntitle: External disk edit\nstatus: To Do\n---\n\nEdited by another process.\n",
+        encoding="utf-8",
+    )
+
+    conflict = await service.update_card("task-1", title="Stale client edit")
+    assert conflict.accepted is False
+    assert conflict.status == "declined"
+    assert conflict.reason == "stale_card_conflict"
+    assert conflict.snapshot is not None
+    assert conflict.snapshot.selected_card is not None
+    assert conflict.snapshot.selected_card.title == "External disk edit"
+
+
+def test_kanban_wire_projection_caps_large_boards_and_sanitizes_control_chars() -> None:
+    """Host projection caps oversized 8308-task boards, preserves selection, and strips control chars."""
+    cards = tuple(
+        KanbanCardSummary(
+            card_id=f"task-{i}",
+            display_id=f"task-{i}",
+            title=f"Task {i}\nwith\x1b[31m escape",
+            status="To Do",
+            priority="high",
+            due_date="",
+            labels=tuple(f"lbl-{j}" for j in range(80)),
+            assignees=(),
+            milestone="",
+            checklist_done=5,
+            checklist_total=3,  # intentionally inconsistent; projection clamps done <= total
+            details_loaded=True,
+        )
+        for i in range(600)
+    )
+    selected_detail = KanbanCardDetail(
+        card_id="task-599",
+        display_id="task-599",
+        title="Task 599\nline2",
+        status="To Do",
+        description=("A" * 70_000) + "\x00\x1b[31m\nkeep",
+        priority="high",
+        due_date="",
+        labels=("architecture",),
+        assignees=(),
+        milestone="",
+        checklist_done=0,
+        checklist_total=0,
+        checklists=(),
+        updated_at="",
+        details_loaded=True,
+    )
+    huge_snap = KanbanViewSnapshot(
+        revision=5,
+        boards=(
+            KanbanBoardSummary(
+                board_key="local:1",
+                source_kind="local",
+                name="Massive\nBoard",
+                read_only=False,
+                origin="local_db",
+            ),
+        ),
+        active_board_key="local:1",
+        board_name="Massive\nBoard",
+        source_kind="local",
+        has_board=True,
+        capabilities=KanbanCapabilitiesView(),
+        filter_text="",
+        filter_priority="",
+        filter_label="",
+        available_priorities=("low", "medium", "high", "urgent"),
+        available_labels=tuple(f"label-{i}" for i in range(100)),
+        status_line="Massive\nStatus",
+        parse_warnings=tuple(f"YAML error line 1\nline 2\x1b[31m #{i}" for i in range(40)),
+        columns=(
+            KanbanColumnSummary(
+                status="To Do",
+                list_id="1",
+                total_count=8308,
+                visible_count=600,
+                cards=cards,
+            ),
+        ),
+        selected_column="To Do",
+        selected_card_id="task-599",
+        selected_card=selected_detail,
+        actions=(
+            KanbanActionDescriptor(
+                action_id="refresh", label="Refresh", enabled=True, reason=""
+            ),
+        ),
+    )
+
+    wire = KanbanSnapshotResponse.from_view_snapshot(huge_snap)
+    assert wire.columns[0].total_count == 8308
+    assert wire.columns[0].visible_count == 500
+    assert len(wire.columns[0].cards) == 500
+    assert wire.selected_card_id == "task-599"
+    assert wire.selected_card is not None
+    assert any(c.card_id == "task-599" for c in wire.columns[0].cards)
+    assert len(wire.available_labels) == 64
+    assert len(wire.parse_warnings) == 32
+    assert "\n" not in wire.parse_warnings[0]
+    assert "\x1b" not in wire.parse_warnings[0]
+    assert "\x00" not in wire.selected_card.description
+    assert "\x1b" not in wire.selected_card.description
+    assert len(wire.selected_card.description.encode("utf-8")) <= 65_536
+
+
+@pytest.mark.asyncio
+async def test_kanban_apply_nav_context_missing_board_and_lazy_init_hydration(
+    tmp_path: Path,
+) -> None:
+    """First-call decline still hydrates/bumps revision; missing nav board preserves state."""
+    store = LocalKanbanService(db_path=tmp_path / "kanban_nav.db")
+    service = KanbanViewService.from_local_service(store)
+    await service.bootstrap_board()
+    created = await service.create_card(title="Stay here", status="To Do")
+    assert created.snapshot is not None
+    orig_board_key = created.snapshot.active_board_key
+
+    # Fresh service over same DB: first call is a declined select_card -> must still bump rev >= 1
+    fresh = KanbanViewService.from_local_service(store)
+    declined = await fresh.select_card("does-not-exist")
+    assert declined.accepted is False
+    assert declined.revision >= 1
+    assert declined.snapshot is not None
+    assert declined.snapshot.has_board is True
+    assert declined.snapshot.selected_card is not None
+    assert declined.snapshot.selected_card.details_loaded is True
+
+    # Set filter on loaded service, then apply_nav_context for a missing board -> must preserve state
+    await service.set_filter(text="Stay")
+    rev_before = service.revision
+    bad_nav = await service.apply_nav_context(
+        board_key="local:999999", card_id="999"
+    )
+    assert bad_nav.accepted is False
+    assert bad_nav.reason == "board_not_found"
+    assert service.active_board_key == orig_board_key
+    assert service.filter_state.text == "Stay"
+    assert service.revision == rev_before
 
 
 @pytest.mark.asyncio

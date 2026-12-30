@@ -201,4 +201,133 @@ fn kanban_protocol_rejects_invalid_requests_snapshots_and_responses() {
     let err = KanbanSnapshotResponse::from_control_message(&wrong_type)
         .expect_err("wrong message_type must fail");
     assert_eq!(err.code, "unexpected_message_type");
+
+    // Disallowed control chars in multiline description (ANSI ESC, NUL, C1 CSI)
+    for bad_desc in ["line1\x1b[31mred", "line1\0nul", "line1\u{009B}31m"] {
+        let mut req = KanbanCommandRequest::create_card("Valid title", None);
+        req.description = Some(bad_desc.into());
+        let err = req
+            .validate()
+            .expect_err("control char in description must fail");
+        assert_eq!(err.code, "invalid_payload_field");
+    }
+
+    // Explicit null & wrong-type parity error codes on requests
+    let err = KanbanSnapshotRequest::from_control_message(
+        &ControlMessage::new(
+            "kanban.snapshot.request",
+            "req-null-refresh",
+            None,
+            json!({"refresh": null}),
+        )
+        .expect("envelope"),
+    )
+    .expect_err("explicit null refresh must fail");
+    assert_eq!(err.code, "invalid_payload_field");
+
+    let err = KanbanCommandRequest::from_control_message(
+        &ControlMessage::new(
+            "kanban.command.request",
+            "req-bool-delta",
+            None,
+            json!({"action": "reorder_card", "card_id": "101", "delta": true}),
+        )
+        .expect("envelope"),
+    )
+    .expect_err("bool delta must fail with invalid_kanban_delta");
+    assert_eq!(err.code, "invalid_kanban_delta");
+
+    let err = KanbanCommandRequest::from_control_message(
+        &ControlMessage::new(
+            "kanban.command.request",
+            "req-null-filter",
+            None,
+            json!({"action": "set_filter", "text": null}),
+        )
+        .expect("envelope"),
+    )
+    .expect_err("null filter must fail with invalid_payload_field");
+    assert_eq!(err.code, "invalid_payload_field");
+
+    let err = KanbanCommandRequest::from_control_message(
+        &ControlMessage::new(
+            "kanban.command.request",
+            "req-int-filter",
+            None,
+            json!({"action": "set_filter", "text": 123}),
+        )
+        .expect("envelope"),
+    )
+    .expect_err("non-string filter must fail with invalid_kanban_filter");
+    assert_eq!(err.code, "invalid_kanban_filter");
+
+    let err = KanbanCommandRequest::from_control_message(
+        &ControlMessage::new(
+            "kanban.command.request",
+            "req-null-desc",
+            None,
+            json!({"action": "create_card", "title": "Ok", "description": null}),
+        )
+        .expect("envelope"),
+    )
+    .expect_err("explicit null description must fail");
+    assert_eq!(err.code, "invalid_payload_field");
+
+    // Unknown / missing top-level keys on snapshot response match Python error codes
+    let mut extra_snap = load_fixture("kanban_snapshot_response.json");
+    extra_snap
+        .payload
+        .as_object_mut()
+        .expect("object")
+        .insert("extra_field".into(), json!(1));
+    let err = KanbanSnapshotResponse::from_control_message(&extra_snap)
+        .expect_err("unknown top-level key must fail");
+    assert_eq!(err.code, "unknown_payload_field");
+
+    let mut missing_snap = load_fixture("kanban_snapshot_response.json");
+    missing_snap
+        .payload
+        .as_object_mut()
+        .expect("object")
+        .remove("board_name");
+    let err = KanbanSnapshotResponse::from_control_message(&missing_snap)
+        .expect_err("missing top-level key must fail");
+    assert_eq!(err.code, "missing_payload_field");
+
+    // Cross-field snapshot invariants: selected_card_id missing from columns & selected_card absent
+    let mut bad_sel = load_fixture("kanban_snapshot_response.json");
+    bad_sel
+        .payload
+        .as_object_mut()
+        .expect("object")
+        .insert("selected_card_id".into(), json!("999"));
+    let err = KanbanSnapshotResponse::from_control_message(&bad_sel)
+        .expect_err("unlisted selected_card_id must fail");
+    assert_eq!(err.code, "invalid_payload_field");
+
+    let mut no_detail = load_fixture("kanban_snapshot_response.json");
+    no_detail
+        .payload
+        .as_object_mut()
+        .expect("object")
+        .remove("selected_card");
+    let err = KanbanSnapshotResponse::from_control_message(&no_detail)
+        .expect_err("missing selected_card for non-empty selected_card_id must fail");
+    assert_eq!(err.code, "invalid_payload_field");
+
+    // Large board unfiltered total_count (8308 tasks) with capped wire slice succeeds
+    let mut large_snap = load_fixture("kanban_snapshot_response.json");
+    if let Some(Value::Array(cols)) = large_snap
+        .payload
+        .as_object_mut()
+        .expect("object")
+        .get_mut("columns")
+    {
+        if let Some(Value::Object(col0)) = cols.get_mut(0) {
+            col0.insert("total_count".into(), json!(8308));
+        }
+    }
+    let decoded_large =
+        KanbanSnapshotResponse::from_control_message(&large_snap).expect("8308 total_count valid");
+    assert_eq!(decoded_large.columns[0].total_count, 8308);
 }

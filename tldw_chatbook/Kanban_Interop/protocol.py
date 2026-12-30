@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +25,7 @@ from tldw_chatbook.Kanban_Interop.board_models import (
     BoardSnapshot,
     CardView,
     ChecklistItemView,
+    FilterState,
 )
 from tldw_chatbook.Kanban_Interop.kanban_view_service import (
     VALID_KANBAN_DIRECTIONS_SET,
@@ -55,6 +56,7 @@ MAX_KANBAN_BOARDS = 128
 MAX_KANBAN_COLUMNS = 32
 MAX_KANBAN_CARDS_PER_COLUMN = 500
 MAX_KANBAN_TOTAL_CARDS = 2_000
+MAX_KANBAN_COUNT = 1_000_000
 MAX_KANBAN_CHECKLIST_ITEMS = 200
 MAX_KANBAN_TAGS = 64
 MAX_KANBAN_WARNINGS = 32
@@ -157,6 +159,63 @@ def _has_control_chars(value: str) -> bool:
     )
 
 
+def _has_disallowed_multiline_control_chars(value: str) -> bool:
+    """Allow \\t, \\n, \\r in multiline text; reject all other C0, DEL, and C1 controls."""
+    for ch in value:
+        code = ord(ch)
+        if code in (0x09, 0x0A, 0x0D):
+            continue
+        if code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
+            return True
+    return False
+
+
+def _truncate_utf8(value: str, max_bytes: int) -> str:
+    encoded = value.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return value
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _sanitize_identifier(value: str, *, max_chars: int = MAX_KANBAN_ID_CHARS) -> str:
+    cleaned = "".join(
+        ch
+        for ch in str(value)
+        if not (ord(ch) < 0x20 or ord(ch) == 0x7F or 0x80 <= ord(ch) <= 0x9F)
+    )
+    return cleaned[:max_chars]
+
+
+def _sanitize_single_line(
+    value: str, *, max_bytes: int = MAX_KANBAN_TEXT_BYTES
+) -> str:
+    out: list[str] = []
+    for ch in str(value):
+        code = ord(ch)
+        if code in (0x09, 0x0A, 0x0D):
+            out.append(" ")
+        elif code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
+            continue
+        else:
+            out.append(ch)
+    return _truncate_utf8("".join(out), max_bytes)
+
+
+def _sanitize_multiline(
+    value: str, *, max_bytes: int = MAX_KANBAN_DESCRIPTION_BYTES
+) -> str:
+    out: list[str] = []
+    for ch in str(value):
+        code = ord(ch)
+        if code in (0x09, 0x0A, 0x0D):
+            out.append(ch)
+        elif code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
+            continue
+        else:
+            out.append(ch)
+    return _truncate_utf8("".join(out), max_bytes)
+
+
 def _validate_identifier(
     value: Any,
     *,
@@ -186,7 +245,10 @@ def _validate_bounded_text(
         raise ControlProtocolError(err_code)
     if len(value.encode("utf-8")) > max_bytes:
         raise ControlProtocolError(err_code)
-    if not allow_multiline and _has_control_chars(value):
+    if allow_multiline:
+        if _has_disallowed_multiline_control_chars(value):
+            raise ControlProtocolError(err_code)
+    elif _has_control_chars(value):
         raise ControlProtocolError(err_code)
     return value
 
@@ -241,7 +303,7 @@ def _require_exact_keys(
         raise ControlProtocolError(err_code)
     keys = set(mapping.keys())
     if not required.issubset(keys):
-        raise ControlProtocolError(err_code)
+        raise ControlProtocolError("missing_payload_field")
     if not keys.issubset(required | optional):
         raise ControlProtocolError("unknown_payload_field")
     return mapping
@@ -592,11 +654,14 @@ class KanbanColumnPayload:
             data["visible_count"], max_value=MAX_KANBAN_CARDS_PER_COLUMN
         )
         total_count = _validate_non_negative_int(
-            data["total_count"], max_value=MAX_KANBAN_TOTAL_CARDS
+            data["total_count"], max_value=MAX_KANBAN_COUNT
         )
         if visible_count != len(cards) or total_count < visible_count:
             raise ControlProtocolError("invalid_payload_field")
         status = _validate_identifier(data["status"])
+        for card in cards:
+            if card.status != status:
+                raise ControlProtocolError("invalid_payload_field")
         return cls(
             status=status,
             list_id=_validate_identifier(data["list_id"], allow_empty=True),
@@ -730,108 +795,272 @@ class KanbanSnapshotResponse:
 
     @classmethod
     def from_view_snapshot(cls, snap: KanbanViewSnapshot) -> KanbanSnapshotResponse:
-        return cls(
-            schema_version=KANBAN_PROTOCOL_SCHEMA_VERSION,
-            revision=snap.revision,
-            boards=tuple(
+        # Cap boards while preserving active_board_key if present beyond cap.
+        active_board_key = (
+            _sanitize_identifier(
+                snap.active_board_key, max_chars=MAX_KANBAN_BOARD_KEY_CHARS
+            )
+            if snap.has_board
+            else ""
+        )
+        projected_boards: list[KanbanBoardPayload] = []
+        seen_board_keys: set[str] = set()
+        for b in snap.boards:
+            bkey = _sanitize_identifier(
+                b.board_key, max_chars=MAX_KANBAN_BOARD_KEY_CHARS
+            )
+            if not bkey or bkey in seen_board_keys:
+                continue
+            seen_board_keys.add(bkey)
+            projected_boards.append(
                 KanbanBoardPayload(
-                    board_key=b.board_key,
-                    source_kind=b.source_kind,
-                    name=b.name,
-                    read_only=b.read_only,
-                    origin=b.origin,
+                    board_key=bkey,
+                    source_kind=(
+                        b.source_kind
+                        if b.source_kind in VALID_KANBAN_BOARD_SOURCE_KINDS
+                        else "local"
+                    ),
+                    name=_sanitize_single_line(b.name),
+                    read_only=bool(b.read_only),
+                    origin=(
+                        b.origin if b.origin in VALID_KANBAN_ORIGINS_SET else "local_db"
+                    ),
                 )
-                for b in snap.boards
-            ),
-            active_board_key=snap.active_board_key,
-            board_name=snap.board_name,
-            source_kind=snap.source_kind,
-            has_board=snap.has_board,
+            )
+        if len(projected_boards) > MAX_KANBAN_BOARDS:
+            capped_boards = projected_boards[:MAX_KANBAN_BOARDS]
+            if active_board_key and not any(
+                b.board_key == active_board_key for b in capped_boards
+            ):
+                active_match = next(
+                    (b for b in projected_boards if b.board_key == active_board_key),
+                    None,
+                )
+                if active_match is not None:
+                    capped_boards[-1] = active_match
+            projected_boards = capped_boards
+
+        raw_selected_col = _sanitize_identifier(snap.selected_column)
+        raw_selected_id = _sanitize_identifier(snap.selected_card_id)
+
+        projected_columns: list[KanbanColumnPayload] = []
+        card_status_by_id: dict[str, str] = {}
+        seen_statuses: set[str] = set()
+
+        if snap.has_board:
+            # Cap columns while preserving selected_column if present beyond cap.
+            candidate_cols = []
+            for col in snap.columns:
+                st = _sanitize_identifier(col.status)
+                if not st or st in seen_statuses:
+                    continue
+                seen_statuses.add(st)
+                candidate_cols.append((st, col))
+            if len(candidate_cols) > MAX_KANBAN_COLUMNS:
+                capped_cols = candidate_cols[:MAX_KANBAN_COLUMNS]
+                if raw_selected_col and not any(
+                    st == raw_selected_col for st, _ in capped_cols
+                ):
+                    match = next(
+                        (
+                            pair
+                            for pair in candidate_cols
+                            if pair[0] == raw_selected_col
+                        ),
+                        None,
+                    )
+                    if match is not None:
+                        capped_cols[-1] = match
+                candidate_cols = capped_cols
+
+            # Allocate total card budget evenly while guaranteeing selected card fits.
+            remaining_total = MAX_KANBAN_TOTAL_CARDS
+            col_count = len(candidate_cols)
+            for idx, (col_status, col) in enumerate(candidate_cols):
+                cols_left = max(1, col_count - idx)
+                fair_share = max(1, remaining_total // cols_left)
+                col_budget = min(
+                    MAX_KANBAN_CARDS_PER_COLUMN,
+                    remaining_total,
+                    max(fair_share, min(len(col.cards), MAX_KANBAN_CARDS_PER_COLUMN)),
+                )
+                # Leave at least 1 slot for later columns that might hold selected_card_id.
+                if (
+                    raw_selected_id
+                    and raw_selected_col != col_status
+                    and remaining_total > 1
+                    and idx + 1 < col_count
+                ):
+                    col_budget = min(col_budget, remaining_total - 1)
+
+                col_cards: list[KanbanCardSummaryPayload] = []
+                selected_summary: KanbanCardSummaryPayload | None = None
+                for c in col.cards:
+                    cid = _sanitize_identifier(c.card_id)
+                    if not cid or cid in card_status_by_id:
+                        continue
+                    c_total = min(max(0, int(c.checklist_total)), MAX_KANBAN_CHECKLIST_ITEMS)
+                    c_done = min(max(0, int(c.checklist_done)), c_total)
+                    summary = KanbanCardSummaryPayload(
+                        card_id=cid,
+                        display_id=_sanitize_single_line(c.display_id),
+                        title=_sanitize_single_line(c.title),
+                        status=col_status,
+                        priority=_sanitize_single_line(c.priority),
+                        due_date=_sanitize_single_line(c.due_date),
+                        labels=tuple(
+                            _sanitize_single_line(x) for x in c.labels[:MAX_KANBAN_TAGS]
+                        ),
+                        assignees=tuple(
+                            _sanitize_single_line(x)
+                            for x in c.assignees[:MAX_KANBAN_TAGS]
+                        ),
+                        milestone=_sanitize_single_line(c.milestone),
+                        checklist_done=c_done,
+                        checklist_total=c_total,
+                        details_loaded=bool(c.details_loaded),
+                    )
+                    if cid == raw_selected_id:
+                        selected_summary = summary
+                    if len(col_cards) < col_budget:
+                        col_cards.append(summary)
+                        card_status_by_id[cid] = col_status
+
+                if (
+                    selected_summary is not None
+                    and selected_summary.card_id not in card_status_by_id
+                    and col_budget > 0
+                ):
+                    if col_cards:
+                        dropped = col_cards.pop()
+                        card_status_by_id.pop(dropped.card_id, None)
+                    col_cards.append(selected_summary)
+                    card_status_by_id[selected_summary.card_id] = col_status
+
+                remaining_total = max(0, remaining_total - len(col_cards))
+                vis_count = len(col_cards)
+                tot_count = min(
+                    max(vis_count, int(col.total_count)), MAX_KANBAN_COUNT
+                )
+                projected_columns.append(
+                    KanbanColumnPayload(
+                        status=col_status,
+                        list_id=_sanitize_identifier(col.list_id),
+                        total_count=tot_count,
+                        visible_count=vis_count,
+                        cards=tuple(col_cards),
+                    )
+                )
+
+        final_statuses = {c.status for c in projected_columns}
+        selected_card_id = ""
+        selected_card: KanbanCardDetailPayload | None = None
+        selected_column = (
+            raw_selected_col if raw_selected_col in final_statuses else ""
+        )
+        if (
+            snap.has_board
+            and raw_selected_id
+            and raw_selected_id in card_status_by_id
+            and snap.selected_card is not None
+        ):
+            owner_col = card_status_by_id[raw_selected_id]
+            selected_card_id = raw_selected_id
+            selected_column = owner_col
+            sc = snap.selected_card
+            cl_items = tuple(
+                KanbanChecklistItemPayload(
+                    checklist_id=_sanitize_identifier(i.checklist_id) or "cl",
+                    checklist_name=_sanitize_single_line(i.checklist_name),
+                    item_id=_sanitize_identifier(i.item_id) or "item",
+                    text=_sanitize_single_line(i.text),
+                    checked=bool(i.checked),
+                )
+                for i in sc.checklists[:MAX_KANBAN_CHECKLIST_ITEMS]
+            )
+            sc_total = min(
+                max(0, int(sc.checklist_total)), MAX_KANBAN_CHECKLIST_ITEMS
+            )
+            sc_done = min(max(0, int(sc.checklist_done)), sc_total)
+            selected_card = KanbanCardDetailPayload(
+                card_id=selected_card_id,
+                display_id=_sanitize_single_line(sc.display_id),
+                title=_sanitize_single_line(sc.title),
+                status=owner_col,
+                description=_sanitize_multiline(sc.description),
+                priority=_sanitize_single_line(sc.priority),
+                due_date=_sanitize_single_line(sc.due_date),
+                labels=tuple(
+                    _sanitize_single_line(x) for x in sc.labels[:MAX_KANBAN_TAGS]
+                ),
+                assignees=tuple(
+                    _sanitize_single_line(x) for x in sc.assignees[:MAX_KANBAN_TAGS]
+                ),
+                milestone=_sanitize_single_line(sc.milestone),
+                checklist_done=sc_done,
+                checklist_total=sc_total,
+                checklists=cl_items,
+                updated_at=_sanitize_single_line(sc.updated_at),
+                details_loaded=bool(sc.details_loaded),
+            )
+
+        source_kind = (
+            snap.source_kind
+            if snap.has_board and snap.source_kind in VALID_KANBAN_BOARD_SOURCE_KINDS
+            else ("local" if snap.has_board else "none")
+        )
+        response = cls(
+            schema_version=KANBAN_PROTOCOL_SCHEMA_VERSION,
+            revision=max(0, int(snap.revision)),
+            boards=tuple(projected_boards),
+            active_board_key=active_board_key,
+            board_name=_sanitize_single_line(snap.board_name),
+            source_kind=source_kind,
+            has_board=bool(snap.has_board),
             capabilities=KanbanCapabilitiesPayload(
-                can_manage_columns=snap.capabilities.can_manage_columns,
-                can_edit_due_date=snap.capabilities.can_edit_due_date,
-                can_edit_assignees=snap.capabilities.can_edit_assignees,
-                can_edit_milestone=snap.capabilities.can_edit_milestone,
-                can_reorder_cards=snap.capabilities.can_reorder_cards,
-                can_delete_cards=snap.capabilities.can_delete_cards,
-                can_add_checklist_items=snap.capabilities.can_add_checklist_items,
-                read_only=snap.capabilities.read_only,
+                can_manage_columns=bool(snap.capabilities.can_manage_columns),
+                can_edit_due_date=bool(snap.capabilities.can_edit_due_date),
+                can_edit_assignees=bool(snap.capabilities.can_edit_assignees),
+                can_edit_milestone=bool(snap.capabilities.can_edit_milestone),
+                can_reorder_cards=bool(snap.capabilities.can_reorder_cards),
+                can_delete_cards=bool(snap.capabilities.can_delete_cards),
+                can_add_checklist_items=bool(snap.capabilities.can_add_checklist_items),
+                read_only=bool(snap.capabilities.read_only),
             ),
-            filter_text=snap.filter_text,
-            filter_priority=snap.filter_priority,
-            filter_label=snap.filter_label,
-            available_priorities=snap.available_priorities,
-            available_labels=snap.available_labels,
-            status_line=snap.status_line,
-            parse_warnings=snap.parse_warnings,
-            columns=tuple(
-                KanbanColumnPayload(
-                    status=col.status,
-                    list_id=col.list_id,
-                    total_count=col.total_count,
-                    visible_count=col.visible_count,
-                    cards=tuple(
-                        KanbanCardSummaryPayload(
-                            card_id=c.card_id,
-                            display_id=c.display_id,
-                            title=c.title,
-                            status=c.status,
-                            priority=c.priority,
-                            due_date=c.due_date,
-                            labels=c.labels,
-                            assignees=c.assignees,
-                            milestone=c.milestone,
-                            checklist_done=c.checklist_done,
-                            checklist_total=c.checklist_total,
-                            details_loaded=c.details_loaded,
-                        )
-                        for c in col.cards
-                    ),
-                )
-                for col in snap.columns
+            filter_text=_sanitize_identifier(
+                snap.filter_text, max_chars=MAX_KANBAN_QUERY_CHARS
             ),
-            selected_column=snap.selected_column,
-            selected_card_id=snap.selected_card_id,
-            selected_card=(
-                KanbanCardDetailPayload(
-                    card_id=snap.selected_card.card_id,
-                    display_id=snap.selected_card.display_id,
-                    title=snap.selected_card.title,
-                    status=snap.selected_card.status,
-                    description=snap.selected_card.description,
-                    priority=snap.selected_card.priority,
-                    due_date=snap.selected_card.due_date,
-                    labels=snap.selected_card.labels,
-                    assignees=snap.selected_card.assignees,
-                    milestone=snap.selected_card.milestone,
-                    checklist_done=snap.selected_card.checklist_done,
-                    checklist_total=snap.selected_card.checklist_total,
-                    checklists=tuple(
-                        KanbanChecklistItemPayload(
-                            checklist_id=i.checklist_id,
-                            checklist_name=i.checklist_name,
-                            item_id=i.item_id,
-                            text=i.text,
-                            checked=i.checked,
-                        )
-                        for i in snap.selected_card.checklists
-                    ),
-                    updated_at=snap.selected_card.updated_at,
-                    details_loaded=snap.selected_card.details_loaded,
-                )
-                if snap.selected_card is not None
-                else None
+            filter_priority=_sanitize_single_line(snap.filter_priority),
+            filter_label=_sanitize_single_line(snap.filter_label),
+            available_priorities=tuple(
+                _sanitize_single_line(x)
+                for x in snap.available_priorities[:MAX_KANBAN_TAGS]
             ),
+            available_labels=tuple(
+                _sanitize_single_line(x)
+                for x in snap.available_labels[:MAX_KANBAN_TAGS]
+            ),
+            status_line=_sanitize_single_line(snap.status_line),
+            parse_warnings=tuple(
+                _sanitize_single_line(x)
+                for x in snap.parse_warnings[:MAX_KANBAN_WARNINGS]
+            ),
+            columns=tuple(projected_columns),
+            selected_column=selected_column,
+            selected_card_id=selected_card_id,
+            selected_card=selected_card,
             actions=tuple(
                 KanbanActionPayload(
-                    action_id=a.action_id,
-                    label=a.label,
-                    enabled=a.enabled,
-                    reason=a.reason,
+                    action_id=_sanitize_identifier(a.action_id) or "action",
+                    label=_sanitize_single_line(a.label),
+                    enabled=bool(a.enabled),
+                    reason=_sanitize_single_line(a.reason),
                 )
-                for a in snap.actions
+                for a in snap.actions[:MAX_KANBAN_ACTIONS]
             ),
         )
+        # Self-validate projected wire response before emitting.
+        return cls.from_payload(response.to_payload())
 
     @classmethod
     def from_payload(cls, raw: Any) -> KanbanSnapshotResponse:
@@ -886,7 +1115,7 @@ class KanbanSnapshotResponse:
         ):
             raise ControlProtocolError("invalid_payload_field")
         has_board = _validate_bool(data["has_board"])
-        if not has_board and source_kind != "none":
+        if not has_board and (source_kind != "none" or active_board_key):
             raise ControlProtocolError("invalid_payload_field")
         if has_board and source_kind == "none":
             raise ControlProtocolError("invalid_payload_field")
@@ -909,11 +1138,16 @@ class KanbanSnapshotResponse:
         if not has_board and columns:
             raise ControlProtocolError("invalid_payload_field")
         seen_statuses: set[str] = set()
+        card_status_by_id: dict[str, str] = {}
         total_cards = 0
         for col in columns:
             if col.status in seen_statuses:
                 raise ControlProtocolError("invalid_payload_field")
             seen_statuses.add(col.status)
+            for card in col.cards:
+                if card.card_id in card_status_by_id:
+                    raise ControlProtocolError("invalid_payload_field")
+                card_status_by_id[card.card_id] = col.status
             total_cards += len(col.cards)
         if total_cards > MAX_KANBAN_TOTAL_CARDS:
             raise ControlProtocolError("invalid_payload_field")
@@ -933,11 +1167,22 @@ class KanbanSnapshotResponse:
             if raw_selected_card is not None
             else None
         )
-        if not selected_card_id and selected_card is not None:
-            raise ControlProtocolError("invalid_payload_field")
-        if selected_card is not None and selected_card.card_id != selected_card_id:
-            raise ControlProtocolError("invalid_payload_field")
-        if not has_board and (selected_card_id or selected_card is not None):
+        if not selected_card_id:
+            if selected_card is not None:
+                raise ControlProtocolError("invalid_payload_field")
+        else:
+            owner_col = card_status_by_id.get(selected_card_id)
+            if owner_col is None or selected_column != owner_col:
+                raise ControlProtocolError("invalid_payload_field")
+            if (
+                selected_card is None
+                or selected_card.card_id != selected_card_id
+                or selected_card.status != owner_col
+            ):
+                raise ControlProtocolError("invalid_payload_field")
+        if not has_board and (
+            selected_column or selected_card_id or selected_card is not None
+        ):
             raise ControlProtocolError("invalid_payload_field")
 
         raw_actions = data["actions"]
@@ -1056,6 +1301,8 @@ class KanbanCommandRequest:
         allowed = _ALLOWED_COMMAND_KEYS[action]
         if not set(payload.keys()).issubset(allowed):
             raise ControlProtocolError("unknown_payload_field")
+        if any(value is None for value in payload.values()):
+            raise ControlProtocolError("invalid_payload_field")
 
         if action in ("refresh", "clear_filters", "bootstrap_board"):
             return cls(action=action)
@@ -1362,20 +1609,28 @@ class KanbanCommandResponse:
 
     @classmethod
     def from_command_result(cls, result: KanbanCommandResult) -> KanbanCommandResponse:
-        return cls(
+        clean_reason = (
+            _sanitize_identifier(result.reason, max_chars=MAX_KANBAN_REASON_CHARS)
+            if result.reason
+            else ""
+        )
+        if not result.accepted and not clean_reason:
+            clean_reason = "command_declined"
+        resp = cls(
             action=result.action,
-            accepted=result.accepted,
-            revision=result.revision,
+            accepted=bool(result.accepted),
+            revision=max(0, int(result.revision)),
             status=result.status,
-            message=result.message,
+            message=_sanitize_single_line(result.message),
             severity=result.severity,
             snapshot=(
                 KanbanSnapshotResponse.from_view_snapshot(result.snapshot)
                 if result.snapshot is not None
                 else None
             ),
-            reason=result.reason or None,
+            reason=clean_reason or None,
         )
+        return cls.from_control_message(resp.to_control_message("validate"))
 
     @classmethod
     def from_control_message(cls, message: ControlMessage) -> KanbanCommandResponse:
@@ -1493,7 +1748,7 @@ class KanbanChangedEvent:
                 data["column_count"], max_value=MAX_KANBAN_COLUMNS
             ),
             visible_card_count=_validate_non_negative_int(
-                data["visible_card_count"], max_value=MAX_KANBAN_TOTAL_CARDS
+                data["visible_card_count"], max_value=MAX_KANBAN_COUNT
             ),
             read_only=_validate_bool(data["read_only"]),
         )
@@ -1511,6 +1766,22 @@ class KanbanProtocolHostHandler:
     @property
     def service(self) -> KanbanViewService:
         return self._service
+
+    def changed_event_from_snapshot(
+        self, snapshot: KanbanViewSnapshot
+    ) -> dict[str, Any]:
+        """Build and validate a content-free ``kanban.changed`` payload."""
+        raw = self._service.changed_event_payload(snapshot)
+        evt = KanbanChangedEvent.from_control_message(
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "kanban.changed",
+                "kanban-validate",
+                None,
+                raw,
+            )
+        )
+        return evt.to_payload()
 
     async def handle_message(self, message: ControlMessage) -> ControlMessage:
         if message.message_type == "kanban.snapshot.request":
@@ -1728,27 +1999,23 @@ def build_kanban_protocol_fixtures() -> dict[str, dict[str, Any]]:
         parse_warnings=(),
     )
 
-    async def _snap_loader() -> BoardSnapshot:
-        return domain_snap
-
-    async def _boards_loader() -> Sequence[BoardRef]:
-        return (personal_ref, backlog_ref)
-
-    service = KanbanViewService(
-        snapshot_loader=_snap_loader, boards_loader=_boards_loader
+    service = KanbanViewService()
+    service._apply_loaded_snapshot_locked(
+        (personal_ref, backlog_ref),
+        domain_snap,
+        reselect_card_id="101",
     )
+    service._revision = 2
+    populated_snap = service._project_snapshot_locked()
 
-    import asyncio
-
-    async def _build_snapshots() -> tuple[KanbanViewSnapshot, KanbanViewSnapshot]:
-        await service.snapshot()
-        selected_res = await service.select_card("101")
-        assert selected_res.snapshot is not None
-        filtered_res = await service.set_filter(text="ratatui", priority="high")
-        assert filtered_res.snapshot is not None
-        return selected_res.snapshot, filtered_res.snapshot
-
-    populated_snap, filtered_snap = asyncio.run(_build_snapshots())
+    service._filter_state = FilterState(text="ratatui", priority="high")
+    service._apply_loaded_snapshot_locked(
+        (personal_ref, backlog_ref),
+        domain_snap,
+        reselect_card_id="101",
+    )
+    service._revision = 3
+    filtered_snap = service._project_snapshot_locked()
 
     snap_req = KanbanSnapshotRequest(refresh=True).to_control_message(
         "kanban-snap-1", FIXTURE_REQUEST_DEADLINE_MS
@@ -1819,6 +2086,7 @@ __all__ = [
     "MAX_KANBAN_CARDS_PER_COLUMN",
     "MAX_KANBAN_CHECKLIST_ITEMS",
     "MAX_KANBAN_COLUMNS",
+    "MAX_KANBAN_COUNT",
     "MAX_KANBAN_DESCRIPTION_BYTES",
     "MAX_KANBAN_ID_CHARS",
     "MAX_KANBAN_QUERY_CHARS",

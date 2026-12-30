@@ -319,9 +319,13 @@ def _build_actions(
             ro_reason
             if caps.read_only
             else (
-                no_card_reason
-                if selected is None
-                else "Card is already in the first column."
+                no_board_reason
+                if not has_board
+                else (
+                    no_card_reason
+                    if selected is None
+                    else "Card is already in the first column."
+                )
             )
         )
     )
@@ -340,9 +344,13 @@ def _build_actions(
             ro_reason
             if caps.read_only
             else (
-                no_card_reason
-                if selected is None
-                else "Card is already in the last column."
+                no_board_reason
+                if not has_board
+                else (
+                    no_card_reason
+                    if selected is None
+                    else "Card is already in the last column."
+                )
             )
         )
     )
@@ -364,12 +372,16 @@ def _build_actions(
             ro_reason
             if caps.read_only
             else (
-                "Reordering is unsupported on this board."
-                if not caps.can_reorder_cards
+                no_board_reason
+                if not has_board
                 else (
-                    no_card_reason
-                    if selected is None
-                    else "Card is already at the top of the column."
+                    "Reordering is unsupported on this board."
+                    if not caps.can_reorder_cards
+                    else (
+                        no_card_reason
+                        if selected is None
+                        else "Card is already at the top of the column."
+                    )
                 )
             )
         )
@@ -389,12 +401,16 @@ def _build_actions(
             ro_reason
             if caps.read_only
             else (
-                "Reordering is unsupported on this board."
-                if not caps.can_reorder_cards
+                no_board_reason
+                if not has_board
                 else (
-                    no_card_reason
-                    if selected is None
-                    else "Card is already at the bottom of the column."
+                    "Reordering is unsupported on this board."
+                    if not caps.can_reorder_cards
+                    else (
+                        no_card_reason
+                        if selected is None
+                        else "Card is already at the bottom of the column."
+                    )
                 )
             )
         )
@@ -404,7 +420,11 @@ def _build_actions(
     archive_reason = (
         ""
         if archive_enabled
-        else (ro_reason if caps.read_only else no_card_reason)
+        else (
+            ro_reason
+            if caps.read_only
+            else (no_board_reason if not has_board else no_card_reason)
+        )
     )
 
     delete_enabled = (
@@ -420,9 +440,13 @@ def _build_actions(
             ro_reason
             if caps.read_only
             else (
-                "Deleting cards is unsupported on this board."
-                if not caps.can_delete_cards
-                else no_card_reason
+                no_board_reason
+                if not has_board
+                else (
+                    "Deleting cards is unsupported on this board."
+                    if not caps.can_delete_cards
+                    else no_card_reason
+                )
             )
         )
     )
@@ -508,6 +532,7 @@ class KanbanViewService:
         self._filter_state: FilterState = FilterState()
         self._selection: SelectionState = SelectionState()
         self._status_override: str = ""
+        self._observed_fingerprints: dict[tuple[str, str], tuple[int, int]] = {}
         self._mutation_lock = asyncio.Lock()
         self._listeners: list[KanbanChangeListener] = []
 
@@ -648,27 +673,51 @@ class KanbanViewService:
         return boards, loaded, note
 
     async def _ensure_selected_card_detail_locked(self) -> None:
-        """Lazily load full details for the currently selected card if unloaded."""
+        """Lazily load full details and capture Backlog.md fingerprint for selected card."""
         if self._visible_snapshot is None or self._catalog is None:
             return
         selected = find_card_by_id(self._visible_snapshot, self._selection.card_id)
-        if selected is None or selected.details_loaded:
+        if selected is None:
             return
         board_ref = self._current_board_ref()
         if board_ref is None:
             return
-        try:
-            detailed = await self._catalog.load_card_detail(board_ref, selected.id)
-        except Exception:  # noqa: BLE001 — lazy detail load is best-effort
+        if not selected.details_loaded:
+            try:
+                detailed = await self._catalog.load_card_detail(board_ref, selected.id)
+            except Exception:  # noqa: BLE001 — lazy detail load is best-effort
+                detailed = None
+            if detailed is not None:
+                if self._raw_snapshot is not None:
+                    self._raw_snapshot = replace_card_in_snapshot(
+                        self._raw_snapshot, detailed
+                    )
+                if self._visible_snapshot is not None:
+                    self._visible_snapshot = replace_card_in_snapshot(
+                        self._visible_snapshot, detailed
+                    )
+                selected = detailed
+        if board_ref.source_kind == "backlog_md":
+            key = (board_ref.board_key, selected.id)
+            if key not in self._observed_fingerprints:
+                try:
+                    adapter = self._catalog.adapter_for(board_ref)
+                    get_fp = getattr(adapter, "get_card_fingerprint", None)
+                    if callable(get_fp):
+                        fp = await asyncio.to_thread(get_fp, selected.id)
+                        if isinstance(fp, tuple) and len(fp) == 2:
+                            self._observed_fingerprints[key] = (int(fp[0]), int(fp[1]))
+                except Exception:  # noqa: BLE001 — best-effort fingerprint capture
+                    pass
+
+    async def _ensure_loaded_locked(self) -> None:
+        """Ensure initial load, detail hydration, revision bump, and notification."""
+        if self._loaded:
             return
-        if detailed is None:
-            return
-        if self._raw_snapshot is not None:
-            self._raw_snapshot = replace_card_in_snapshot(self._raw_snapshot, detailed)
-        if self._visible_snapshot is not None:
-            self._visible_snapshot = replace_card_in_snapshot(
-                self._visible_snapshot, detailed
-            )
+        boards, loaded, note = await self._load_boards_and_snapshot_locked()
+        self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+        await self._ensure_selected_card_detail_locked()
+        self._bump_and_project_locked()
 
     def _current_board_ref(self) -> BoardRef | None:
         if self._raw_snapshot is not None and self._raw_snapshot.board_ref is not None:
@@ -690,6 +739,8 @@ class KanbanViewService:
         board_changed = bool(prev_key and new_key and prev_key != new_key)
 
         self._boards = boards
+        # Reloading a snapshot invalidates previously observed file fingerprints.
+        self._observed_fingerprints.clear()
         if snapshot.board_ref is not None:
             self._active_board_key = snapshot.board_ref.board_key
             self._active_board_ref = snapshot.board_ref
@@ -919,14 +970,21 @@ class KanbanViewService:
     def changed_event_payload(
         self, snapshot: KanbanViewSnapshot | None = None
     ) -> dict[str, Any]:
-        """Build a content-free ``kanban.changed`` payload."""
+        """Build a bounded, control-free ``kanban.changed`` payload."""
         snap = snapshot if snapshot is not None else self._project_snapshot_locked()
-        visible_card_count = sum(col.visible_count for col in snap.columns)
+        visible_card_count = min(
+            sum(col.visible_count for col in snap.columns), 1_000_000
+        )
+        clean_key = "".join(
+            ch
+            for ch in snap.active_board_key
+            if not (ord(ch) < 0x20 or ord(ch) == 0x7F or 0x80 <= ord(ch) <= 0x9F)
+        )[:1024]
         return {
             "revision": snap.revision,
-            "active_board_key": snap.active_board_key,
-            "board_count": len(snap.boards),
-            "column_count": len(snap.columns),
+            "active_board_key": clean_key,
+            "board_count": min(len(snap.boards), 128),
+            "column_count": min(len(snap.columns), 32),
             "visible_card_count": visible_card_count,
             "read_only": snap.capabilities.read_only,
         }
@@ -974,6 +1032,7 @@ class KanbanViewService:
                 reason="empty_board_key",
             )
         async with self._mutation_lock:
+            await self._ensure_loaded_locked()
             if self._catalog is None and self._snapshot_loader is None:
                 snap = self._project_snapshot_locked()
                 return KanbanCommandResult(
@@ -986,35 +1045,68 @@ class KanbanViewService:
                     snapshot=snap,
                     reason="catalog_unavailable",
                 )
+            resolved_key = cleaned
+            resolved_ref: BoardRef | None = None
             if self._catalog is not None:
-                resolved = await self._catalog.resolve_board(
+                resolved_ref = await self._catalog.resolve_board(
                     cleaned, allow_lazy_local_skip=True
                 )
-                if resolved is None:
+                if resolved_ref is None:
                     snap = self._project_snapshot_locked()
                     return KanbanCommandResult(
                         action="select_board",
                         accepted=False,
                         revision=snap.revision,
                         status="declined",
-                        message=f"Kanban board not found: {cleaned}",
+                        message="Kanban board not found.",
                         severity="warning",
                         snapshot=snap,
                         reason="board_not_found",
                     )
-                if resolved.board_key != self._active_board_key:
-                    self._filter_state = FilterState()
-                self._active_board_key = resolved.board_key
-                self._active_board_ref = resolved
+                resolved_key = resolved_ref.board_key
+            else:
+                known_keys = {b.board_key for b in self._boards}
+                if self._active_board_key:
+                    known_keys.add(self._active_board_key)
+                if cleaned not in known_keys:
+                    snap = self._project_snapshot_locked()
+                    return KanbanCommandResult(
+                        action="select_board",
+                        accepted=False,
+                        revision=snap.revision,
+                        status="declined",
+                        message="Kanban board not found.",
+                        severity="warning",
+                        snapshot=snap,
+                        reason="board_not_found",
+                    )
+
+            try:
+                boards, loaded, note = await self._load_boards_and_snapshot_locked(
+                    requested_board_key=resolved_key
+                )
+            except Exception:  # noqa: BLE001 — preserve prior board state on load failure
+                snap = self._project_snapshot_locked()
+                return KanbanCommandResult(
+                    action="select_board",
+                    accepted=False,
+                    revision=snap.revision,
+                    status="error",
+                    message="Failed to load selected Kanban board.",
+                    severity="error",
+                    snapshot=snap,
+                    reason="load_failed",
+                )
+
+            if resolved_key != self._active_board_key:
+                self._filter_state = FilterState()
+            if self._catalog is not None and resolved_ref is not None:
                 try:
                     await asyncio.to_thread(
-                        self._catalog.set_last_board_key, resolved.board_key
+                        self._catalog.set_last_board_key, resolved_ref.board_key
                     )
                 except Exception:  # noqa: BLE001 — best-effort preference save
                     pass
-            boards, loaded, note = await self._load_boards_and_snapshot_locked(
-                requested_board_key=cleaned
-            )
             self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
             await self._ensure_selected_card_detail_locked()
             snap = self._bump_and_project_locked()
@@ -1040,14 +1132,65 @@ class KanbanViewService:
         clean_col = str(column or "").strip()
         clean_card = str(card_id or "").strip()
         async with self._mutation_lock:
-            if clean_board and clean_board != self._active_board_key:
+            await self._ensure_loaded_locked()
+            resolved_key: str | None = None
+            if clean_board:
+                if self._catalog is not None:
+                    resolved = await self._catalog.resolve_board(
+                        clean_board, allow_lazy_local_skip=True
+                    )
+                    if resolved is None:
+                        snap = self._project_snapshot_locked()
+                        return KanbanCommandResult(
+                            action="apply_nav_context",
+                            accepted=False,
+                            revision=snap.revision,
+                            status="declined",
+                            message="Kanban board not found.",
+                            severity="warning",
+                            snapshot=snap,
+                            reason="board_not_found",
+                        )
+                    resolved_key = resolved.board_key
+                else:
+                    known_keys = {b.board_key for b in self._boards}
+                    if self._active_board_key:
+                        known_keys.add(self._active_board_key)
+                    if clean_board not in known_keys:
+                        snap = self._project_snapshot_locked()
+                        return KanbanCommandResult(
+                            action="apply_nav_context",
+                            accepted=False,
+                            revision=snap.revision,
+                            status="declined",
+                            message="Kanban board not found.",
+                            severity="warning",
+                            snapshot=snap,
+                            reason="board_not_found",
+                        )
+                    resolved_key = clean_board
+
+            try:
+                boards, loaded, note = await self._load_boards_and_snapshot_locked(
+                    requested_board_key=resolved_key
+                )
+            except Exception:  # noqa: BLE001
+                snap = self._project_snapshot_locked()
+                return KanbanCommandResult(
+                    action="apply_nav_context",
+                    accepted=False,
+                    revision=snap.revision,
+                    status="error",
+                    message="Failed to load Kanban board for navigation.",
+                    severity="error",
+                    snapshot=snap,
+                    reason="load_failed",
+                )
+
+            if resolved_key and resolved_key != self._active_board_key:
                 self._filter_state = FilterState()
-                self._active_board_key = clean_board
             if clean_card:
                 self._filter_state = FilterState()
-            boards, loaded, note = await self._load_boards_and_snapshot_locked(
-                requested_board_key=clean_board or None
-            )
             self._apply_loaded_snapshot_locked(
                 boards,
                 loaded,
@@ -1057,17 +1200,6 @@ class KanbanViewService:
             )
             await self._ensure_selected_card_detail_locked()
             snap = self._bump_and_project_locked()
-            if note:
-                return KanbanCommandResult(
-                    action="apply_nav_context",
-                    accepted=False,
-                    revision=snap.revision,
-                    status="declined",
-                    message=note,
-                    severity="warning",
-                    snapshot=snap,
-                    reason="board_not_found",
-                )
             return KanbanCommandResult(
                 action="apply_nav_context",
                 accepted=True,
@@ -1087,9 +1219,7 @@ class KanbanViewService:
     ) -> KanbanCommandResult:
         """Update one or more active filter criteria and recompute selection."""
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             self._filter_state = FilterState(
                 text=self._filter_state.text if text is None else text,
                 priority=(
@@ -1129,9 +1259,7 @@ class KanbanViewService:
         """Select ``card_id`` in the visible board and load full details if needed."""
         target = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             visible = self._visible_snapshot
             if visible is None or not target:
                 snap = self._project_snapshot_locked()
@@ -1190,9 +1318,7 @@ class KanbanViewService:
                 reason="invalid_direction",
             )
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             visible = self._visible_snapshot
             if visible is None or not visible.statuses:
                 snap = self._project_snapshot_locked()
@@ -1283,14 +1409,14 @@ class KanbanViewService:
                     severity="information",
                     snapshot=snap,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 — avoid leaking local paths in wire messages
                 snap = self._project_snapshot_locked()
                 return KanbanCommandResult(
                     action="bootstrap_board",
                     accepted=False,
                     revision=snap.revision,
                     status="error",
-                    message=f"Failed to create board: {exc}",
+                    message="Failed to create default Kanban board.",
                     severity="error",
                     snapshot=snap,
                     reason="mutation_failed",
@@ -1390,7 +1516,7 @@ class KanbanViewService:
                 accepted=False,
                 revision=snap.revision,
                 status="declined",
-                message=f"Board is read-only: {exc}",
+                message="Board is read-only.",
                 severity="warning",
                 snapshot=snap,
                 reason="board_read_only",
@@ -1401,7 +1527,7 @@ class KanbanViewService:
             accepted=False,
             revision=snap.revision,
             status="error",
-            message=f"Kanban change failed: {exc}",
+            message="Kanban change failed.",
             severity="error",
             snapshot=snap,
             reason="mutation_failed",
@@ -1422,9 +1548,7 @@ class KanbanViewService:
         """Create a new card on the active board."""
         clean_title = str(title or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             if not clean_title:
                 snap = self._project_snapshot_locked()
                 return KanbanCommandResult(
@@ -1498,9 +1622,7 @@ class KanbanViewService:
         """Apply partial edits to ``card_id`` on the active board."""
         target_id = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             guard = self._require_writable_board_locked("update_card")
             if isinstance(guard, KanbanCommandResult):
                 return guard
@@ -1550,14 +1672,19 @@ class KanbanViewService:
                     )
             expected_fp: tuple[int, int] | None = None
             if board_ref.source_kind == "backlog_md":
-                get_fp = getattr(adapter, "get_card_fingerprint", None)
-                if callable(get_fp):
-                    try:
-                        expected_fp = await asyncio.to_thread(get_fp, existing.id)
-                    except Exception as exc:  # noqa: BLE001
-                        return await self._handle_mutation_error_locked(
-                            "update_card", exc
-                        )
+                fp_key = (board_ref.board_key, existing.id)
+                expected_fp = self._observed_fingerprints.get(fp_key)
+                if expected_fp is None:
+                    get_fp = getattr(adapter, "get_card_fingerprint", None)
+                    if callable(get_fp):
+                        try:
+                            fp = await asyncio.to_thread(get_fp, existing.id)
+                            if isinstance(fp, tuple) and len(fp) == 2:
+                                expected_fp = (int(fp[0]), int(fp[1]))
+                        except Exception as exc:  # noqa: BLE001
+                            return await self._handle_mutation_error_locked(
+                                "update_card", exc
+                            )
             payload = CardUpdatePayload(
                 title=clean_title,
                 status=matched_status,
@@ -1594,9 +1721,7 @@ class KanbanViewService:
         """Move ``card_id`` into ``target_status``."""
         target_id = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             guard = self._require_writable_board_locked("move_card")
             if isinstance(guard, KanbanCommandResult):
                 return guard
@@ -1664,9 +1789,7 @@ class KanbanViewService:
             )
         target_id = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             guard = self._require_writable_board_locked("move_card_relative")
             if isinstance(guard, KanbanCommandResult):
                 return guard
@@ -1730,9 +1853,7 @@ class KanbanViewService:
             )
         target_id = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             guard = self._require_writable_board_locked("reorder_card")
             if isinstance(guard, KanbanCommandResult):
                 return guard
@@ -1816,9 +1937,7 @@ class KanbanViewService:
         """Toggle one checklist / AC item on ``card_id``."""
         target_id = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             guard = self._require_writable_board_locked("toggle_checklist_item")
             if isinstance(guard, KanbanCommandResult):
                 return guard
@@ -1861,9 +1980,7 @@ class KanbanViewService:
         target_id = str(card_id or "").strip()
         clean_text = str(text or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             if not clean_text:
                 snap = self._project_snapshot_locked()
                 return KanbanCommandResult(
@@ -1926,9 +2043,7 @@ class KanbanViewService:
         """Archive ``card_id`` out of the active board."""
         target_id = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             guard = self._require_writable_board_locked("archive_card")
             if isinstance(guard, KanbanCommandResult):
                 return guard
@@ -1959,9 +2074,7 @@ class KanbanViewService:
         """Permanently delete ``card_id`` when supported by board capabilities."""
         target_id = str(card_id or "").strip()
         async with self._mutation_lock:
-            if not self._loaded:
-                boards, loaded, note = await self._load_boards_and_snapshot_locked()
-                self._apply_loaded_snapshot_locked(boards, loaded, status_override=note)
+            await self._ensure_loaded_locked()
             guard = self._require_writable_board_locked("delete_card")
             if isinstance(guard, KanbanCommandResult):
                 return guard
