@@ -25,6 +25,7 @@ In a temporary chat with Capture On, a send is held on a card that offers Save &
 - [x] #2 Save & Send saves the chat and gets its reply when a command's answer stands under the held question
 - [x] #3 The question is saved once its send is accepted, and the reply is saved under the question
 - [x] #4 Save & Send saves and sends nothing while the held question is not on the branch shown, and works again once it is
+- [x] #5 Save & Send sends nothing when Continue already answered the held question
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -40,10 +41,10 @@ In a temporary chat with Capture On, a send is held on a card that offers Save &
 
 The argument is removed. TASK-55873 already leaves out every question whose send is not accepted, with the notes under it, so the argument added nothing to the save itself. `save_and_send` was its only caller.
 
-**What the old check also did.** It refused Save & Send when the question was no longer the active leaf, for example after a swipe to another branch or a `/rewind`. The request is built from the branch shown, so without that check the send would go out without its question, and a deleted question would block the chat after the save. `save_and_send` now requires the question to be on the branch shown. A note under the question does not take it off that branch.
+**What the old check also did.** It refused Save & Send when the question was no longer the active leaf, for example after a swipe to another branch or a `/rewind`. The request is built from the branch shown, so without that check the send would go out without its question, and a deleted question would block the chat after the save. The same check refused a question that Continue had already answered; without it, Save & Send accepted that question a second time. `save_and_send` now requires the question to be the last row shown, not counting notes.
 
-**Limits, as before this change.** Send without capture has no such check, and neither has Save & Send after a plain Save chat. A refused card action shows no message.
+**Limits, as before this change.** Send without capture has no such check, and neither has a card that is used after a plain Save chat (TASK-55873 lists that a continued question is then stored twice). A refused card action shows no message.
 
-**Found, not fixed here.** In the same test setup, Save & Send in a temporary chat that already has earlier turns saves the chat, and its send then stops with "Trace capture could not start" (`surface_provenance_mismatch`). It happens without a note and without this change too.
+**Tests stay on the first question.** In this test setup, with Capture On, the second message of any chat stops with "Trace capture could not start". A chat that was never temporary does the same, so it is not a fault of Save & Send.
 
 Files: `console_chat_store.py`, `console_chat_controller.py`; tests in `test_console_temporary_capture_flow.py`; two size rows.

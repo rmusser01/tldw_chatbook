@@ -304,6 +304,35 @@ async def test_save_and_send_waits_while_its_question_is_not_shown(monkeypatch):
         )
 
 
+async def test_save_and_send_refuses_a_question_that_continue_answered(monkeypatch):
+    """TASK-58463: sending it again would store it, and pay for it, twice."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-send-continued", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        await _turn_capture_off(case, session_id)
+        continued = await case.controller.continue_from_message(held.id)
+        assert continued.accepted, continued.visible_copy
+        assert await _until(
+            lambda: store.dispatch_recovery_for_session(session_id) is None, 10
+        )
+        rows = store.messages_for_session(session_id)
+        assert [row.content for row in rows] == ["Held question", _REPLY]
+
+        result = await case.controller.save_and_send(
+            store.preparation_for_session(session_id).preparation_id
+        )
+
+        assert not result.accepted
+        assert store.session_is_ephemeral(session_id)
+        assert store.messages_for_session(session_id) == rows
+        assert len(case.provider_calls) == 1
+
+
 @pytest.mark.parametrize("choice", ["save-send", "send-without", "cancel"])
 async def test_the_held_question_is_answered_after_a_plain_save(monkeypatch, choice):
     """Save chat leaves out a question held on its card; the card still works."""

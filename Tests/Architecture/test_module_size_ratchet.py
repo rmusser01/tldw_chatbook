@@ -633,9 +633,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +26, a
     # send whose temporary chat was saved meanwhile commits as a saved chat's
     # send: 28,971, exact (after Batch 4 TOCTOU guard: 28,971, exact).
-    # 2026-12-30 (TASK-58463): +1, Save & Send keeps its question on the
-    # shown path: 28,972, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28972,
+    # 2026-12-30 (TASK-58463): +7, Save & Send only sends the last question
+    # shown: 28,978, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28978,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

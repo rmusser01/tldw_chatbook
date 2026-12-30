@@ -7903,9 +7903,15 @@ class ConsoleChatController:
             or preparation.pause_kind
             is not ConsolePreparationPauseKind.TEMPORARY_CAPTURE
             or not preparation.ephemeral
-            # Off the shown path (a swipe, /rewind), the request would lack it.
-            or preparation.transient_user_message_id
-            not in self.store.active_path_message_ids(preparation.session_id)
+            # The question must be the last row shown, but for notes: elsewhere (a
+            # swipe, /rewind) the request would lack it, and a reply under it
+            # means that Continue already sent it.
+            or [preparation.transient_user_message_id]
+            != [
+                row.id
+                for row in self.store.messages_for_session(preparation.session_id)
+                if row.role is not ConsoleMessageRole.SYSTEM
+            ][-1:]
         ):
             return self._prepared_action_refusal(preparation)
         try:
