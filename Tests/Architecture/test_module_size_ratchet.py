@@ -298,7 +298,8 @@ _BUDGETS: dict[str, int] = {
     # composition stays out of app.py: dev 5,776 -> 5,694, exact measurement.
     # 2026-12-27, PR #3771 rebased onto dev e78891a8fa: dev's own growth, 5,694 -> 5,716.
     # 2026-12-29, PR #3771 rebased onto dev 0dd8cc6063: PR #4595's five lines, -> 5,721.
-    "tldw_chatbook/app.py": 5721,
+    # 2026-12-30, PR #3771 rebased onto dev 0001434604: -> 5,707, exact measurement.
+    "tldw_chatbook/app.py": 5707,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
