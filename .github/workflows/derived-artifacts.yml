@@ -3378,6 +3378,9 @@ jobs:
     # so the step cap rises 70 -> 85 and the job's 75 -> 90 (the same 5 min for
     # checkout and install). The recovery and first-binding files run in
     # backup-recovery-binding-dev.
+    # TASK-63419's two inventory files (sandboxed, 14 nodes, 4-8 min of test
+    # time in all on a busy Mac), six nodes red on dev in no lane until then,
+    # follow the unused-owners file.
     name: Backup_Recovery owner suites (push to dev)
     if: (github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.CI_TIERED_ENABLED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.nightly)
     runs-on: ubuntu-latest
@@ -3408,6 +3411,8 @@ jobs:
             Tests/Backup_Recovery/test_detached_layout.py \
             Tests/Backup_Recovery/test_inventory.py \
             Tests/Backup_Recovery/test_inventory_unused_owners.py \
+            Tests/Backup_Recovery/test_recovery_control_inventory.py \
+            Tests/Backup_Recovery/test_workflow_census.py \
             Tests/Backup_Recovery/test_visual_identity_restore.py \
             Tests/Backup_Recovery/test_capture_service.py \
             Tests/Backup_Recovery/test_config_sibling_capture.py \
