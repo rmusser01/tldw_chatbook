@@ -5,11 +5,17 @@ Run with: pytest Tests/test_smoke.py -v
 """
 
 import os
+import sqlite3
 import tempfile
+from contextlib import closing
 from unittest.mock import patch
 
 import pytest
 
+from Tests.DB.fixtures.chachanotes_old_files import CHAT as OLD_CHAT
+from Tests.DB.fixtures.chachanotes_old_files import CLIENT as OLD_CLIENT
+from Tests.DB.fixtures.chachanotes_old_files import NOTE as OLD_NOTE
+from Tests.DB.fixtures.chachanotes_old_files import OLD_FILES, copy_old_file
 from Tests.private_profile import private_profile_test
 
 # Test markers for organization
@@ -37,6 +43,160 @@ class TestDatabaseSmoke:
                 version = cursor.fetchone()[0]
                 assert version > 0
 
+            db.close()
+
+    @pytest.mark.parametrize("name", OLD_FILES)
+    def test_chat_database_from_an_earlier_version_opens(self, tmp_path, name):
+        """Files that earlier versions made keep their chats and notes, and can be backed up."""
+        from threading import Event
+
+        from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+        from tldw_chatbook.DB.recovery_core import core_adapters
+
+        path = copy_old_file(tmp_path / "chats.db", name)
+        for _start in ("first", "second"):
+            db = CharactersRAGDB(path, OLD_CLIENT)
+            try:
+                chats = db.list_all_active_conversations(limit=10)
+                messages = db.get_messages_for_conversation(OLD_CHAT)
+                note = db.get_note_by_id(OLD_NOTE)
+            finally:
+                db.close()
+            assert [chat["title"] for chat in chats] == ["holiday plan"]
+            assert [message["content"] for message in messages] == [
+                "Where is the lighthouse?",
+                "On the north shore.",
+            ]
+            assert note["content"] == "body of the old note"
+        owner = next(
+            adapter
+            for adapter in core_adapters()
+            if adapter.owner_id == "db.chachanotes.primary"
+        )
+        assert validate_candidate(owner, path, Event(), migrate=False) == ()
+
+    @pytest.mark.parametrize(
+        ("name", "table", "column", "insert"),
+        [
+            (
+                "2025-05-26-v4",
+                "messages",
+                "content",
+                "messages(id, conversation_id, sender, content, client_id) VALUES"
+                " ('a', 'kept-chat', 'user', 'gone', 'x'),"
+                " ('b', 'kept-chat', 'user', 'gone', 'x'),"
+                " ('c', 'kept-chat', 'user', 'gone', 'x')",
+            ),
+            (
+                "2025-05-26-v4",
+                "conversations",
+                "title",
+                "conversations(id, root_id, character_id, title, client_id) VALUES"
+                " ('a', 'a', 1, 'gone', 'x'), ('b', 'b', 1, NULL, 'x')",
+            ),
+            (
+                "2026-07-17-v21",
+                "notes",
+                "title",
+                "notes(id, title, content, client_id)"
+                " VALUES ('a', 'gone', 'gone', 'x')",
+            ),
+            (
+                "2025-07-16-v10",
+                "chat_dictionaries",
+                "name",
+                "chat_dictionaries(name, client_id)"
+                " VALUES ('kept', 'x'), ('gone', 'x')",
+            ),
+            (
+                # What the old trigger did when a deleted character changed again.
+                "2026-08-21-v43",
+                "character_cards",
+                "name",
+                "character_cards_fts(character_cards_fts, rowid, name, description,"
+                " personality, scenario, system_prompt) SELECT 'delete', id, name,"
+                " description, personality, scenario, system_prompt"
+                " FROM character_cards WHERE deleted = 1",
+            ),
+        ],
+        ids=["messages", "conversations", "notes", "dictionaries", "characters"],
+    )
+    def test_old_chat_database_with_a_miscounted_search_index_opens(
+        self, tmp_path, name, table, column, insert
+    ):
+        """Old triggers miscounted deleted rows; opening or a later delete then failed."""
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+        path = copy_old_file(tmp_path / "chats.db", name)
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(f"INSERT INTO {insert}")
+            for change in ("deleted = 1", "client_id = 'y'"):
+                connection.execute(
+                    f"UPDATE {table} SET {change}, version = version + 1"
+                    f" WHERE {column} = 'gone'"
+                )
+        db = CharactersRAGDB(path, OLD_CLIENT)
+        try:
+            with db.transaction() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET deleted = 1, version = version + 1,"
+                    " client_id = ? WHERE deleted = 0",
+                    (OLD_CLIENT,),
+                )
+                indexed = cursor.execute(f"SELECT count(*) FROM {table}_fts_docsize")
+                assert indexed.fetchone()[0] == 0
+        finally:
+            db.close()
+
+    def test_world_books_of_an_old_chat_database_can_be_edited(self, tmp_path):
+        """Two triggers of one early build made SQLite refuse every longer text."""
+        from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+        text = "a tall tower at the end of the long road along the coast"
+        db = CharactersRAGDB(copy_old_file(tmp_path / "chats.db", "2025-07-08-v9"), "x")
+        try:
+            stale = db.execute_query(
+                "SELECT rowid FROM world_book_entries_fts"
+                " WHERE world_book_entries_fts MATCH 'road'"
+            )
+            assert stale.fetchall() == []
+            books = WorldBookManager(db)
+            assert books.update_world_book_entry(2, content=text)
+            assert books.update_world_book(1, name=text)
+            assert books.get_world_book(1)["name"] == text
+        finally:
+            db.close()
+
+    def test_old_chat_database_with_an_unknown_table_stays_unchanged(self, tmp_path):
+        """Only layouts that a real version made are known; anything else is refused."""
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, SchemaError
+
+        path = copy_old_file(tmp_path / "chats.db", "release-0.1.8.0-v17")
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("CREATE TABLE somebody_elses(x)")
+        before = path.read_bytes()
+        with pytest.raises(SchemaError, match="unsupported installed catalog"):
+            CharactersRAGDB(path, "first start")
+        assert path.read_bytes() == before
+
+    def test_chat_database_opens_after_a_deleted_character_came_back(self, tmp_path):
+        """Restoring a character must not leave a file that the next start refuses."""
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+        path = tmp_path / "chats.db"
+        db = CharactersRAGDB(path, "first start")
+        try:
+            character = db.add_character_card({"name": "Mira"})
+            db.soft_delete_character_card(character, 1)
+            db.restore_character_card(character, 2)
+        finally:
+            db.close()
+        db = CharactersRAGDB(path, "second start")
+        try:
+            assert db.get_character_card_by_id(character)["name"] == "Mira"
+        finally:
             db.close()
 
     @private_profile_test

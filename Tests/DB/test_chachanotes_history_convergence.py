@@ -8,12 +8,17 @@ from unittest.mock import patch
 import pytest
 
 from Tests.DB.fixtures.chachanotes_histories import CHAT, NOTE, copy_history
+from Tests.DB.fixtures.chachanotes_old_files import CLIENT, copy_old_file
+from Tests.DB.fixtures.chachanotes_old_files import NOTE as OLD_NOTE
 from Tests.DB.trace_lineage_graph import Row, TraceGraph
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, SchemaError
 from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
 from tldw_chatbook.DB.recovery_core_schema import (
     CHACHANOTES_V92_ADDITIONS,
     CHACHANOTES_V101_SCHEMAS,
+    chachanotes_history,
+    with_note_graph,
+    with_old_layouts,
 )
 from tldw_chatbook.DB.Subscriptions_DB import SITE_CONFIGS_DDL
 
@@ -231,6 +236,86 @@ def test_mixed_or_unknown_history_is_refused_before_mutation(
     with pytest.raises(SchemaError, match="unsupported installed catalog"):
         CharactersRAGDB(path, "must-refuse")
     assert path.read_bytes() == original
+
+
+def test_earlier_table_layouts_are_known_only_as_a_whole():
+    """Each real layout passes at its own version; a mixture of them stays unknown."""
+    current = CHACHANOTES_V101_SCHEMAS[0]
+    layouts = with_old_layouts(current)
+    assert len({current, *layouts}) == 5
+    for schema in layouts:
+        assert chachanotes_history(101, schema) == "merged"
+        assert chachanotes_history(101, with_note_graph(schema)) == "merged"
+        assert chachanotes_history(100, schema) is None
+        assert chachanotes_history(101, schema[:-1]) is None
+
+    # Old world book entries next to today's conversations: no real date gives this.
+    mixture = tuple(
+        old if sql.startswith("CREATE TABLE world_book_entries(") else sql
+        for sql, old in zip(current, layouts[1], strict=True)
+    )
+    assert mixture != current
+    assert chachanotes_history(101, mixture) is None
+
+
+def test_shared_subscriptions_catalogs_are_known_in_earlier_layouts():
+    """A chat database that also holds the watchlists keeps its table layout too."""
+    from tldw_chatbook.DB import recovery_operations as shared
+
+    current = shared._SUBSCRIPTIONS_MERGED_V101_SCHEMAS[0]
+    for schema in with_old_layouts(current):
+        assert shared._subscriptions_chachanotes_stamps(schema) == ((101,),)
+        assert shared.subscriptions_chachanotes_history(101, schema) == "merged"
+        assert shared.subscriptions_history_versions(schema) == (2, 3)
+    clocks = shared._SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
+    clock = next(old for old, merged in clocks if merged == current)
+    for schema in with_old_layouts(clock):
+        assert shared.subscriptions_history_versions(schema) == (4,)
+
+
+@pytest.mark.parametrize(
+    ("table", "version"),
+    [
+        ("sync_conflicts", 43),
+        ("flashcard_templates", 97),
+        ("research_quick_note_owner_proofs", 97),
+    ],
+)
+def test_table_that_an_earlier_build_left_out_is_added(
+    tmp_path, monkeypatch, table, version
+):
+    """Such a file opens up to the last version at which a build can have left it."""
+    path = copy_old_file(tmp_path / "chats.db", "release-0.1.8.0-v17")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(CharactersRAGDB, "_CURRENT_SCHEMA_VERSION", version)
+        CharactersRAGDB(path, CLIENT).close()
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute(f"DROP TABLE {table}")
+    db = CharactersRAGDB(path, CLIENT)
+    try:
+        assert db.execute_query(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+        assert db.get_note_by_id(OLD_NOTE)["content"] == "body of the old note"
+    finally:
+        db.close()
+
+
+def test_native76_receipts_in_an_earlier_layout_open(tmp_path, monkeypatch):
+    """The step from 76 to 77 judges the whole catalog as well."""
+    from Tests.DB.test_chachanotes_v77_agent_chat_starts_migration import (
+        _FROZEN_NATIVE76_MIGRATION,
+    )
+
+    path = copy_old_file(tmp_path / "chats.db", "2025-05-26-v4")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(CharactersRAGDB, "_CURRENT_SCHEMA_VERSION", 76)
+        CharactersRAGDB(path, CLIENT).close()
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(_FROZEN_NATIVE76_MIGRATION)
+    db = CharactersRAGDB(path, CLIENT)
+    try:
+        assert db.get_note_by_id(OLD_NOTE)["content"] == "body of the old note"
+    finally:
+        db.close()
 
 
 @pytest.mark.parametrize("history,version", [("dev", 91), ("checkpoint", 96)])

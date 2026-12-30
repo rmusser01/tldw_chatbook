@@ -1000,6 +1000,7 @@ _SUBSCRIPTIONS_SCHEMA += ((2, tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA)),)
 
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
+    schema = without_old_layout(schema)
     schema = _SUBSCRIPTIONS_CLOCK_PREDECESSORS.get(schema, schema)
     schema = without_note_graph(schema)
     if schema in _SUBSCRIPTIONS_MERGED_V99_SCHEMAS:
@@ -1220,6 +1221,7 @@ from .recovery_core_schema import (
     CHACHANOTES_CHECKPOINT_SCHEMAS,
     with_note_graph,
     without_note_graph,
+    without_old_layout,
 )
 
 def _shared_subscription_catalogs(chat_schemas):
@@ -1286,11 +1288,12 @@ _SUBSCRIPTIONS_MERGED_V101_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V
 
 def subscriptions_history_versions(catalog: tuple[str, ...]) -> tuple[int, ...]:
     """Return allowed Subscriptions stamps for a recognized shared catalog."""
-    return (4,) if catalog in _SUBSCRIPTIONS_CLOCK_PREDECESSORS else (2, 3)
+    return (4,) if without_old_layout(catalog) in _SUBSCRIPTIONS_CLOCK_PREDECESSORS else (2, 3)
 
 
 def subscriptions_chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
     """Identify the embedded history only for an exact installed shared catalog."""
+    catalog = without_old_layout(catalog)
     catalog = _SUBSCRIPTIONS_CLOCK_PREDECESSORS.get(catalog, catalog)
     catalog = without_note_graph(catalog)
     if version == 90 and catalog in _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS:

@@ -19,10 +19,14 @@ from tldw_chatbook.Backup_Recovery.profile_paths import database_path
 
 
 @lru_cache(maxsize=1)
-def _note_graph_variants(schemas):
-    from ..DB.recovery_core_schema import with_note_graph
+def _installed_variants(schemas):
+    """Add the manual Notes graph, and the table layouts that earlier files keep."""
+    from ..DB.recovery_core_schema import with_note_graph, with_old_layouts
 
-    return tuple((version, with_note_graph(schema)) for version, schema in schemas if version >= 90)
+    graph = tuple((version, with_note_graph(schema)) for version, schema in schemas if version >= 90)
+    return graph + tuple(
+        (version, old) for version, schema in schemas + graph for old in with_old_layouts(schema)
+    )
 
 
 @dataclass(frozen=True)
@@ -608,7 +612,7 @@ class _CoreAdapter:
             schemas += tuple((99, schema) for schema in CHACHANOTES_V99_SCHEMAS)
             schemas += tuple((100, schema) for schema in CHACHANOTES_V100_SCHEMAS)
             schemas += tuple((version, schema) for schema in CHACHANOTES_V101_SCHEMAS[2:])
-            schemas += _note_graph_variants(schemas)
+            schemas += _installed_variants(schemas)
             versions += tuple(range(100, 74, -1))
             migrations = (
                 (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),

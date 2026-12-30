@@ -8091,12 +8091,17 @@ DELETE FROM keywords
             }
             if "agent_chat_start_attempt_id" in columns:
                 # Column presence selects this gate; only a complete catalog admits it.
-                from .recovery_core_schema import CHACHANOTES_V76_NATIVE_SCHEMAS
+                from .recovery_core_schema import (
+                    CHACHANOTES_V76_NATIVE_SCHEMAS,
+                    without_old_layout,
+                )
 
-                catalog = tuple(
-                    row[0]
-                    for row in cursor.execute(
-                        "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
+                catalog = without_old_layout(
+                    tuple(
+                        row[0]
+                        for row in cursor.execute(
+                            "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
+                        )
                     )
                 )
                 qualified = catalog in CHACHANOTES_V76_NATIVE_SCHEMAS
@@ -8612,6 +8617,7 @@ DELETE FROM keywords
             CHACHANOTES_CURRENT_VERSION,
             installed_history,
             migrate_installed_history,
+            repair_early_objects,
         )
 
         conn = self.get_connection()
@@ -8639,6 +8645,7 @@ DELETE FROM keywords
                 # caller-supplied data belongs in the step, not here, and should
                 # read this method's docstring first.
 
+                repair_early_objects(self, conn, current_db_version)
                 if current_db_version == target_version:
                     if 90 <= current_db_version <= CHACHANOTES_CURRENT_VERSION:
                         history = installed_history(conn, current_db_version)
@@ -10563,28 +10570,6 @@ DELETE FROM keywords
             )
             raise CharactersRAGDBError(f"Error deleting character card: {e}") from e
 
-    @staticmethod
-    def _ensure_character_cards_fts_update_trigger_handles_undelete(
-        conn: sqlite3.Connection,
-    ) -> None:
-        """Repair older DBs whose character-card FTS update trigger breaks undelete."""
-        conn.execute("DROP TRIGGER IF EXISTS character_cards_au")
-        conn.execute(
-            """
-            CREATE TRIGGER character_cards_au
-            AFTER UPDATE ON character_cards BEGIN
-              INSERT INTO character_cards_fts(character_cards_fts,rowid,
-                                              name,description,personality,scenario,system_prompt)
-              SELECT 'delete',old.id,old.name,old.description,old.personality,old.scenario,old.system_prompt
-              WHERE old.deleted = 0;
-
-              INSERT INTO character_cards_fts(rowid,name,description,personality,scenario,system_prompt)
-              SELECT new.id,new.name,new.description,new.personality,new.scenario,new.system_prompt
-              WHERE new.deleted = 0;
-            END;
-            """
-        )
-
     def restore_character_card(
         self, character_id: int, expected_version: int
     ) -> Optional[bool]:
@@ -10607,7 +10592,6 @@ DELETE FROM keywords
 
         try:
             with self.transaction() as conn:
-                self._ensure_character_cards_fts_update_trigger_handles_undelete(conn)
                 current_state = conn.execute(
                     "SELECT deleted, version FROM character_cards WHERE id = ?",
                     (character_id,),

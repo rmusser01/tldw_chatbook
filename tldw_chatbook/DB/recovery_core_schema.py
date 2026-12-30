@@ -15,6 +15,7 @@ unchanged and only the version moves.
 """
 
 from pathlib import Path
+from textwrap import indent
 
 PROMPTS_DRAFTS_TABLE_SQL = "CREATE TABLE LocalPromptDrafts (\n                        draft_id INTEGER PRIMARY KEY AUTOINCREMENT,\n                        content TEXT NOT NULL CHECK(length(trim(content)) > 0),\n                        created_at TEXT NOT NULL,\n                        updated_at TEXT NOT NULL,\n                        version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)\n                    )"
 PROMPTS_DRAFTS_INDEX_SQL = "CREATE INDEX idx_local_prompt_drafts_updated\n                    ON LocalPromptDrafts(updated_at DESC, draft_id DESC)\n                    "
@@ -2206,9 +2207,105 @@ def without_note_graph(schema: tuple[str, ...]) -> tuple[str, ...]:
     return core if len(schema) - len(core) == len(_NOTE_GRAPH_SQL) else schema
 
 
+# TASK-69217: a file created before 2026-08-20 got some columns by ALTER TABLE,
+# and SQLite writes such a column at the end of the stored text. The columns are
+# the same, so the tables stay as they are. Each whole layout that a real
+# creation date leads to is listed here and compared exactly, never a mixture.
+_WORLD_BOOK_ENTRIES_SQL = next(
+    sql for sql in CHACHANOTES_V75_SCHEMA if sql.startswith("CREATE TABLE world_book_entries(")
+)
+_WORLD_BOOK_REGEX_LAST_SQL = (
+    _WORLD_BOOK_ENTRIES_SQL.replace("  regex           BOOLEAN  DEFAULT 0,\n", "").removesuffix(")")
+    + ", regex BOOLEAN DEFAULT 0)"
+)
+_WORLD_BOOK_PRIORITY_LAST_SQL = (
+    _WORLD_BOOK_REGEX_LAST_SQL.replace("  priority        INTEGER  DEFAULT 0,\n", "")
+    .replace(", regex BOOLEAN DEFAULT 0)", ", priority INTEGER DEFAULT 0, regex BOOLEAN DEFAULT 0)")
+)
+_CONVERSATION_WORLD_BOOKS_SQL = next(
+    sql for sql in CHACHANOTES_V75_SCHEMA if sql.startswith("CREATE TABLE conversation_world_books(")
+)
+# v85 added a column to this table, so it has one text before and one after.
+_OLD_CONVERSATIONS_SQL = {
+    sql: sql.replace("DEFAULT 1,\n  console_project_context_json TEXT\n,", "DEFAULT 1\n,").replace(
+        "  ), thinking_history_policy TEXT", "  ), console_project_context_json TEXT, thinking_history_policy TEXT"
+    )
+    for schema in (CHACHANOTES_V75_SCHEMA, CHACHANOTES_V101_SCHEMAS[0])
+    for sql in schema
+    if sql.startswith("CREATE TABLE conversations(")
+}
+CHACHANOTES_OLD_LAYOUTS = (
+    _OLD_CONVERSATIONS_SQL,
+    # With world books from before 2026-07-17, and from the three days after.
+    {**_OLD_CONVERSATIONS_SQL, _WORLD_BOOK_ENTRIES_SQL: _WORLD_BOOK_PRIORITY_LAST_SQL},
+    {**_OLD_CONVERSATIONS_SQL, _WORLD_BOOK_ENTRIES_SQL: _WORLD_BOOK_REGEX_LAST_SQL},
+    # Files that the build of 2025-07-08 (v9) created or opened.
+    {
+        **_OLD_CONVERSATIONS_SQL,
+        _WORLD_BOOK_ENTRIES_SQL: _WORLD_BOOK_PRIORITY_LAST_SQL,
+        _CONVERSATION_WORLD_BOOKS_SQL: _CONVERSATION_WORLD_BOOKS_SQL.replace(
+            "conversation_id TEXT", "conversation_id INTEGER"
+        ),
+    },
+)
+_CURRENT_TABLE_SQL = {old: sql for layout in CHACHANOTES_OLD_LAYOUTS for sql, old in layout.items()}
+
+
+def _trigger(name: str) -> str:
+    return next(sql for sql in CHACHANOTES_V75_SCHEMA if sql.startswith(f"CREATE TRIGGER {name}\n"))
+
+
+# Earlier trigger texts, each with the text that replaces it. Three removed a
+# deleted row from the search index once more at every change, and SQLite then
+# stops a later step with "malformed"; the dictionary trigger miscounted words.
+# The second character text is today's with other spacing: restoring a character
+# used to install it. The last two are gone today: the build of 2025-07-08 made
+# them, and with them SQLite refuses every longer text for a world book.
+CHACHANOTES_OLD_TRIGGERS = {
+    _trigger("character_cards_au").replace(
+        "SELECT 'delete',old.id,old.name,old.description,old.personality,old.scenario,old.system_prompt\n"
+        "  WHERE old.deleted = 0;",
+        "VALUES('delete',old.id,old.name,old.description,old.personality,old.scenario,old.system_prompt);",
+    ): _trigger("character_cards_au"),
+    indent(_trigger("character_cards_au"), " " * 12).lstrip(): _trigger("character_cards_au"),
+    _trigger("conversations_au").replace(
+        "SELECT 'delete',old.rowid,old.title\n  WHERE old.deleted = 0 AND old.title IS NOT NULL;",
+        "VALUES('delete',old.rowid,old.title);",
+    ): _trigger("conversations_au"),
+    _trigger("conversations_ad").replace(
+        "SELECT 'delete',old.rowid,old.title\n  WHERE old.title IS NOT NULL;",
+        "VALUES('delete',old.rowid,old.title);",
+    ): _trigger("conversations_ad"),
+    "CREATE TRIGGER messages_au\nAFTER UPDATE ON messages BEGIN\n"
+    "  INSERT INTO messages_fts(messages_fts,rowid,content)\n  VALUES('delete',old.rowid,old.content);\n\n"
+    "  INSERT INTO messages_fts(rowid,content)\n  SELECT new.rowid,new.content\n  WHERE new.deleted = 0;\nEND"
+    : _trigger("messages_au"),
+    "CREATE TRIGGER chat_dictionaries_au\nAFTER UPDATE ON chat_dictionaries BEGIN\n"
+    "  UPDATE chat_dictionaries_fts \n"
+    "  SET name = NEW.name, description = NEW.description, content = NEW.content\n"
+    "  WHERE rowid = NEW.id;\nEND": _CHAT_DICTIONARIES_INITIAL_TRIGGER,
+    **{
+        f"CREATE TRIGGER {table}_update_timestamp\nAFTER UPDATE ON {table}\nBEGIN\n"
+        f"  UPDATE {table} SET last_modified = CURRENT_TIMESTAMP WHERE id = NEW.id;\nEND": ""
+        for table in ("world_books", "world_book_entries")
+    },
+}
+
+
+def with_old_layouts(schema: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    """Return a stored catalog once for each table layout of an earlier file."""
+    return tuple(tuple(layout.get(sql, sql) for sql in schema) for layout in CHACHANOTES_OLD_LAYOUTS)
+
+
+def without_old_layout(catalog: tuple[str, ...]) -> tuple[str, ...]:
+    """Translate one complete, exact earlier table layout for comparison with the core."""
+    current = tuple(_CURRENT_TABLE_SQL.get(sql, sql) for sql in catalog)
+    return current if catalog in with_old_layouts(current) else catalog
+
+
 def chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
     """Identify a primary database only when its stamp and all installed SQL match."""
-    catalog = without_note_graph(catalog)
+    catalog = without_old_layout(without_note_graph(catalog))
     if version == 90 and catalog in CHACHANOTES_V90_SCHEMAS:
         return "common"
     if version == 91 and catalog in CHACHANOTES_V91_SCHEMAS:

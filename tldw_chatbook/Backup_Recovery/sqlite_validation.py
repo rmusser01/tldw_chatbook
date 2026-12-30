@@ -1934,6 +1934,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         CHACHANOTES_V101_SCHEMAS,
         CORE_SCHEMAS,
         without_note_graph,
+        without_old_layout,
     )
 
     function = CANVAS_REVISION_PAYLOAD_VALIDATION_FUNCTION
@@ -1976,6 +1977,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         *fork_schemas,
         *(sql for _, sql in _SUBSCRIPTIONS_SCHEMA),
     )
+    schema = without_old_layout(schema)
     if schema not in frozen and without_note_graph(schema) not in fork_schemas:
         raise ValueError("unsupported_schema")
     if connection.execute("PRAGMA trusted_schema").fetchone() != (0,):
@@ -2397,10 +2399,11 @@ def _validate_candidate(
                         CHACHANOTES_V90_RUN_INDEXES,
                         CHACHANOTES_V91_RECREATED_TRIGGERS,
                         chachanotes_history,
+                        without_old_layout,
                     )
 
-                    actual_sql = tuple(
-                        row[3] for row in _catalog(connection) if row[3] is not None
+                    actual_sql = without_old_layout(
+                        tuple(row[3] for row in _catalog(connection) if row[3] is not None)
                     )
                     if not (
                         version == 76

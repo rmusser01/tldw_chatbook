@@ -148,7 +148,7 @@ def test_schema_policy_matches_installed_store(core_store):
     )
     assert policy.schema_sql[0] == (owner._CURRENT_SCHEMA_VERSION, actual)
     assert len(policy.schema_sql) == (
-        170
+        170 * 5  # each catalog also with the four table layouts of earlier files
         if name == "chachanotes"
         else 2
         if name == "media"
@@ -184,6 +184,7 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_MOBILE_V100_TO_V101_SQL,
             CHACHANOTES_CHECKPOINT_SCHEMAS,
             with_note_graph,
+            with_old_layouts,
             without_note_graph,
             CHACHANOTES_ARCHIVE_V84_TO_V85_SQL,
             CHACHANOTES_MIXINS_V85_TO_V86_SQL,
@@ -194,9 +195,13 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL,
         )
 
-        base = tuple((stamp, catalog) for stamp, catalog in policy.schema_sql if without_note_graph(catalog) == catalog)
+        installed = policy.schema_sql[:170]
+        assert policy.schema_sql[170:] == tuple(
+            (stamp, old) for stamp, catalog in installed for old in with_old_layouts(catalog)
+        )
+        base = tuple((stamp, catalog) for stamp, catalog in installed if without_note_graph(catalog) == catalog)
         graphs = tuple((stamp, with_note_graph(catalog)) for stamp, catalog in base if stamp >= 90)
-        assert policy.schema_sql == base + graphs
+        assert installed == base + graphs
         assert base[-66:] == tuple(
             (87, schema) for schema in CHACHANOTES_V87_SCHEMAS
         ) + tuple((88, schema) for schema in CHACHANOTES_V88_SCHEMAS) + tuple(

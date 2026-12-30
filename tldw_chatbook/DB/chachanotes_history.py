@@ -53,6 +53,85 @@ def chachanotes_merge_scripts(version: int, history: str) -> tuple[Path, ...]:
     raise ValueError("Unsupported ChaChaNotes migration history")
 
 
+# Steps that made fewer tables in the builds of some days: the version of the
+# step, the table to look for, the step's SQL, and the first version that
+# cannot lack it (v43 -> v44 changes sync_conflicts; v98 on is compared whole).
+_INCOMPLETE_STEPS = (
+    (5, "sync_conflicts", "_MIGRATE_V4_TO_V5_SQL", 44),  # 2025-06-19 to 2025-07-16
+    (16, "flashcard_templates", "_MIGRATE_V15_TO_V16_SQL", 98),  # 2026-04-26
+    (43, "research_quick_note_owner_proofs", "_MIGRATE_V42_TO_V43_CREATE_SQL", 98),  # 2026-08-21 to 2026-08-23
+)
+
+
+# The rows that today's triggers keep in each search index an old trigger could
+# miscount. Most old triggers took a deleted row out once more at every later
+# change. That lowers the row total that FTS5 stores, and below zero SQLite
+# reports "malformed". Other builds left such totals behind too. Messages, keyword
+# collections and world books are not here: step 46 fills their indexes again.
+_SEARCHED_ROWS = {
+    "conversations": "deleted = 0 AND title IS NOT NULL",
+    "character_cards": "deleted = 0",
+    "notes": "deleted = 0",
+    "world_book_entries": "true",
+    "chat_dictionaries": "deleted = 0",
+}
+
+
+def _search_total_is_wrong(conn: sqlite3.Connection, index: str) -> bool:
+    """Compare the row total stored in an FTS5 index with the rows it holds."""
+    averages = conn.execute(f"SELECT block FROM {index}_data WHERE id = 1").fetchone()  # nosec B608
+    total = 0
+    for byte in averages[0] if averages else b"":  # The first varint is the total.
+        total = total << 7 | byte & 0x7F
+        if byte < 0x80:
+            break
+    return total != conn.execute(f"SELECT count(*) FROM {index}_docsize").fetchone()[0]  # nosec B608
+
+
+def repair_early_objects(db: CharactersRAGDB, conn: sqlite3.Connection, version: int) -> None:
+    """Bring triggers and tables of early files to what today's steps would have made.
+
+    Only an exact, known old trigger is replaced or dropped, and only a table that
+    a known build left out is added, still empty. A search index that an old trigger
+    miscounted is filled again. Everything else is left for
+    ``installed_history`` to judge. Runs before the first migration step,
+    because the old triggers and totals make some of those steps fail.
+
+    Args:
+        db: The database being opened; it owns the SQL of the migration steps.
+        conn: Its connection, inside the transaction that opens the schema.
+        version: The schema version found in the file.
+    """
+    from .ChaChaNotes_DB import SchemaError
+    from .recovery_core_schema import CHACHANOTES_OLD_TRIGGERS
+    from .sql_identifier_core import split_migration_statements, strip_leading_sql_noise
+
+    objects = {row[0]: row[1] for row in conn.execute("SELECT name, sql FROM sqlite_schema")}
+    miscounted = set()
+    for old, current in CHACHANOTES_OLD_TRIGGERS.items():
+        name = old.split(maxsplit=3)[2]
+        # The message trigger stops only step 7, and step 46 replaces it.
+        if objects.get(name) == old and (name != "messages_au" or version < 7):
+            conn.execute(f"DROP TRIGGER {name}")
+            if current:
+                conn.execute(current)
+            miscounted.add(old.split(" ON ", 1)[1].split()[0])
+    for table, rows in _SEARCHED_ROWS.items():
+        index = f"{table}_fts"
+        if index in objects and (table in miscounted or _search_total_is_wrong(conn, index)):
+            columns = ",".join(row[1] for row in conn.execute(f"PRAGMA table_info({index})"))
+            conn.execute(f"INSERT INTO {index}({index}) VALUES('delete-all')")  # nosec B608
+            conn.execute(
+                f"INSERT INTO {index}(rowid,{columns}) SELECT rowid,{columns} FROM {table} WHERE {rows}"  # nosec B608
+            )
+    for first, table, script, end in _INCOMPLETE_STEPS:
+        if first <= version < end and table not in objects:
+            for statement in split_migration_statements(getattr(db, script), error_type=SchemaError):
+                sql = strip_leading_sql_noise(statement)
+                if sql.startswith(("CREATE TABLE", "CREATE INDEX", "CREATE UNIQUE INDEX")):
+                    conn.execute(sql)
+
+
 def installed_history(conn: sqlite3.Connection, version: int) -> str:
     """Require the full installed primary or shared catalog for this stamp."""
     from .ChaChaNotes_DB import SchemaError
