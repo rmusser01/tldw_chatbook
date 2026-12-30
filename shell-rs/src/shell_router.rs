@@ -361,6 +361,7 @@ impl ShellAppState {
 
     pub fn apply_console_snapshot(&mut self, snapshot: ConsoleSnapshot) {
         let was_background = self.active != NativeDestination::Console;
+        let was_discovery_request = self.console.pending_discovery_refresh;
         let is_discovery = snapshot.messages.is_empty()
             && snapshot.latest_message.is_none()
             && snapshot.chats.iter().any(|c| c.live);
@@ -386,6 +387,10 @@ impl ShellAppState {
                     self.console.selected_target = None;
                 }
             }
+        }
+        if !was_background && was_discovery_request && self.console.selected_live_target().is_some()
+        {
+            self.console.pending_snapshot_refresh = true;
         }
         self.console_needs_hydration = was_background || is_discovery;
     }

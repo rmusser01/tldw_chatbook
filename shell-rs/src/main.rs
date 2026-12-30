@@ -1433,7 +1433,10 @@ fn execute_shell_intent(
                 Ok(snap) => {
                     let new_seq = snap.sequence;
                     state.apply_console_snapshot(snap);
-                    if state.console.pending_snapshot_refresh && new_seq <= prev_seq {
+                    if state.console.pending_snapshot_refresh
+                        && snap_req.target.is_some()
+                        && new_seq <= prev_seq
+                    {
                         schedule.console = Instant::now() + RECONCILE_ERROR_BACKOFF;
                     }
                 }

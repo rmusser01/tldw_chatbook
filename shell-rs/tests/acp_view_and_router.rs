@@ -301,6 +301,9 @@ fn shell_router_switches_acp_routes_follow_in_console_and_respects_acp_available
     console_framed.extend_from_slice(&console_raw);
     let console_msg = decode_control_frame(&console_framed).expect("decode console");
     let console_snap = ConsoleSnapshot::from_control_message(&console_msg).expect("console snap");
+    let mut discovery_snap = console_snap.clone();
+    discovery_snap.messages.clear();
+    discovery_snap.latest_message = None;
     app.console.apply_snapshot(console_snap);
     app.console.pending_snapshot_refresh = false;
 
@@ -319,6 +322,11 @@ fn shell_router_switches_acp_routes_follow_in_console_and_respects_acp_available
             receipt_cursor: None,
         })
     );
+    // Applying the returned discovery snapshot must immediately schedule targeted chat hydration.
+    app.apply_console_snapshot(discovery_snap);
+    assert!(app.console.pending_snapshot_refresh);
+    assert!(!app.console.pending_discovery_refresh);
+    assert!(app.build_console_reconcile_request(50).target.is_some());
     let console_notice = app
         .console
         .notice
