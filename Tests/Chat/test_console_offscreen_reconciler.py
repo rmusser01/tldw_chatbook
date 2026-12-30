@@ -1154,3 +1154,529 @@ async def test_slice2_carbon_r1_races_isolation_generation_and_cross_thread_roll
         assert bridge_settled == ["bridge"]
     finally:
         await adapter.close()
+
+
+def test_slice3_stale_default_convergence_and_persona_invariant() -> None:
+    """Slice 3: pristine active sessions converge onto fresh config defaults off-screen while preserving personas and user work."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleMessageRole,
+        ConsoleWorkspaceContext,
+    )
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_session_settings import (
+        blank_console_session_settings,
+    )
+
+    reconciler = ConsoleOffscreenReconciler()
+    store = ConsoleChatStore()
+    cfg_v1 = {
+        "chat_defaults": {"provider": "openai", "model": "gpt-4o-mini"},
+        "openai_api": {"model": "gpt-4o-mini"},
+    }
+    cfg_v2 = {
+        "chat_defaults": {"provider": "anthropic", "model": "claude-3-7-sonnet"},
+        "anthropic_api": {"model": "claude-3-7-sonnet"},
+    }
+
+    # Creating a blank session aligns workspace_id with read_workspace_context().
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            build_default_settings=lambda: blank_console_session_settings(cfg_v1),
+            read_default_generation=lambda: 2,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-project"
+            ),
+            mark_hidden=True,
+        )
+        is True
+    )
+    active = next(s for s in store.sessions() if s.id == store.active_session_id)
+    assert active.workspace_id == "ws-project"
+    assert active.new_chat_default_generation == 2
+    assert active.settings is not None
+    assert active.settings.provider == "openai"
+    assert reconciler.consume_hidden_dirty() is True
+
+    # Identical config is a no-op; read_app_config returning None is a safe no-op.
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            read_default_generation=lambda: 2,
+            read_app_config=lambda: None,
+            mark_hidden=True,
+        )
+        is False
+    )
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            read_default_generation=lambda: 2,
+            read_app_config=lambda: cfg_v1,
+            mark_hidden=True,
+        )
+        is False
+    )
+
+    # Pristine session converges onto newly saved cfg_v2 defaults and marks hidden dirty.
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            read_default_generation=lambda: 2,
+            read_app_config=lambda: cfg_v2,
+            mark_hidden=True,
+        )
+        is True
+    )
+    assert active.settings.provider == "anthropic"
+    assert active.settings.model == "claude-3-7-sonnet"
+    assert reconciler.consume_hidden_dirty() is True
+
+    # Second pass after convergence is a no-op.
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            read_default_generation=lambda: 2,
+            read_app_config=lambda: cfg_v2,
+            mark_hidden=True,
+        )
+        is False
+    )
+
+    # Generation bump excludes sessions created under an older explicit-default generation.
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            read_default_generation=lambda: 3,
+            read_app_config=lambda: cfg_v1,
+            mark_hidden=True,
+        )
+        is False
+    )
+    assert active.settings.provider == "anthropic"
+
+    # Persona session converges provider/model while preserving persona identity fields.
+    persona_store = ConsoleChatStore()
+    p_defaults = blank_console_session_settings(cfg_v1)
+    p_settings = replace(
+        p_defaults,
+        system_prompt="You are Aria, the studio archivist.",
+        character_label="Aria",
+        persona_memory_mode="workspace",
+    )
+    p_session = persona_store.ensure_session(
+        settings=p_settings,
+        canonical_settings_baseline=p_settings,
+    )
+    p_session.assistant_kind = "persona"
+    p_session.persona_memory_mode = "workspace"
+    assert (
+        reconciler.reconcile_active_session_settings(
+            persona_store,
+            read_default_generation=lambda: 0,
+            read_app_config=lambda: cfg_v2,
+            mark_hidden=True,
+        )
+        is True
+    )
+    assert p_session.settings is not None
+    assert p_session.settings.provider == "anthropic"
+    assert p_session.settings.model == "claude-3-7-sonnet"
+    assert p_session.settings.system_prompt == "You are Aria, the studio archivist."
+    assert p_session.settings.character_label == "Aria"
+    assert p_session.settings.persona_memory_mode == "workspace"
+
+    # Session with user work never converges off-screen.
+    persona_store.append_message(
+        p_session.id, role=ConsoleMessageRole.USER, content="hello"
+    )
+    assert (
+        reconciler.reconcile_active_session_settings(
+            persona_store,
+            read_default_generation=lambda: 0,
+            read_app_config=lambda: cfg_v1,
+            mark_hidden=True,
+        )
+        is False
+    )
+    assert p_session.settings.provider == "anthropic"
+
+
+def test_slice3_provider_workspace_and_agent_runtime_core_sync() -> None:
+    """Slice 3: off-screen core sync updates workspace, provider selection, and agent_runtime gate with change detection."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleWorkspaceContext
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_session_settings import (
+        blank_console_session_settings,
+    )
+
+    reconciler = ConsoleOffscreenReconciler()
+    store = ConsoleChatStore()
+    cfg: dict[str, object] = {
+        "chat_defaults": {"provider": "openai", "model": "gpt-4o-mini"},
+        "openai_api": {"model": "gpt-4o-mini"},
+        "console": {"agent_runtime": True},
+    }
+
+    selection_updates: list[object] = []
+    runtime_updates: list[tuple[bool, object]] = []
+    bridge_a = object()
+    bridge_b = object()
+
+    class _FakeController:
+        def __init__(self) -> None:
+            self._agent_runtime_enabled = True
+            self._agent_bridge = bridge_a
+
+        def update_provider_selection(self, selection: object) -> None:
+            selection_updates.append(selection)
+            self.provider = selection.provider
+            self.model = selection.explicit_model
+            self.configured_model = selection.configured_model
+            self.base_url = selection.base_url
+            self.temperature = selection.temperature
+            self.top_p = selection.top_p
+            self.min_p = selection.min_p
+            self.top_k = selection.top_k
+            self.max_tokens = selection.max_tokens
+            self.seed = selection.seed
+            self.presence_penalty = selection.presence_penalty
+            self.frequency_penalty = selection.frequency_penalty
+            self.reasoning_effort = selection.reasoning_effort
+            self.reasoning_summary = selection.reasoning_summary
+            self.verbosity = selection.verbosity
+            self.thinking_effort = selection.thinking_effort
+            self.thinking_budget_tokens = selection.thinking_budget_tokens
+            self.streaming = selection.streaming
+            self.system_prompt = selection.system_prompt
+
+        def update_agent_runtime(self, *, enabled: bool, bridge: object) -> None:
+            runtime_updates.append((enabled, bridge))
+            self._agent_runtime_enabled = enabled
+            self._agent_bridge = bridge
+
+    ctrl = _FakeController()
+    runtime = SimpleNamespace(chat_controller=ctrl, agent_bridge=bridge_a)
+
+    # Ordered resume pending (no active session) preserves store.workspace_context instead of clobbering.
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=runtime,
+            read_app_config=lambda: cfg,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-registry"
+            ),
+            ordered_resume_pending=lambda: True,
+            mark_hidden=True,
+        )
+        is True
+    )
+    assert store.workspace_context.active_workspace_id == "global"
+    assert len(selection_updates) == 1
+    assert ctrl.provider == "openai"
+    assert runtime_updates == []  # already matched (True, bridge_a)
+
+    # Second identical pass is a complete no-op.
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=runtime,
+            read_app_config=lambda: cfg,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-registry"
+            ),
+            ordered_resume_pending=lambda: True,
+            mark_hidden=True,
+        )
+        is False
+    )
+    assert len(selection_updates) == 1
+
+    # Create a session bound to ws-session: per-session workspace wins over registry workspace.
+    defaults = blank_console_session_settings(cfg)
+    session = store.ensure_session(
+        workspace_id="ws-session",
+        settings=defaults,
+        canonical_settings_baseline=defaults,
+    )
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=runtime,
+            read_app_config=lambda: cfg,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-registry"
+            ),
+            mark_hidden=True,
+        )
+        is True
+    )
+    assert store.workspace_context.active_workspace_id == "ws-session"
+
+    # Flipping [console] agent_runtime to False and swapping bridge updates controller off-screen.
+    cfg["console"] = {"agent_runtime": False}
+    runtime.agent_bridge = bridge_b
+    reconciler.consume_hidden_dirty()
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=runtime,
+            read_app_config=lambda: cfg,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-registry"
+            ),
+            mark_hidden=True,
+        )
+        is True
+    )
+    assert runtime_updates == [(False, bridge_b)]
+    assert ctrl._agent_runtime_enabled is False
+    assert ctrl._agent_bridge is bridge_b
+    assert reconciler.dirty_while_hidden is True
+
+    # Dangling active_session_id and missing session settings are safe no-ops.
+    session.settings = None
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store, runtime=runtime, read_app_config=lambda: cfg
+        )
+        is False
+    )
+    store.active_session_id = "missing-session"
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store, runtime=runtime, read_app_config=lambda: cfg
+        )
+        is False
+    )
+
+    # reconcile_once isolates provider_runtime errors so run_settled still runs.
+    settled: list[str] = []
+    reconciler.register_run_settled_listener(lambda: settled.append("ok"))
+    busy = {"v": 1}
+    rt_err = SimpleNamespace(
+        chat_controller=SimpleNamespace(
+            run_state=SimpleNamespace(status=None),
+            in_flight_run_count=lambda: busy["v"],
+        ),
+        has_custodied_turns=lambda: False,
+        change_review_coordinator=None,
+    )
+    reconciler.seed_run_activity(rt_err)
+    busy["v"] = 0
+    res = reconciler.reconcile_once(
+        store=store,
+        registry=None,
+        runtime=rt_err,
+        read_app_config=lambda: (_ for _ in ()).throw(RuntimeError("cfg read boom")),
+        mark_hidden=True,
+    )
+    assert res.provider_runtime_synced is False
+    assert res.run_settled is True
+    assert settled == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_slice3_poll_driver_cold_config_warmup_and_backoff() -> None:
+    """Slice 3: cold config triggers one coalesced off-loop warm-up and backs off when config stays cold."""
+    guard = ConsoleShellRouteGuard(frozenset({"chat"}))
+    reconciler = ConsoleOffscreenReconciler()
+    warmup_calls = {"count": 0}
+    started = threading.Event()
+    release = threading.Event()
+    still_cold = {"v": True}
+
+    def _warm() -> None:
+        warmup_calls["count"] += 1
+        started.set()
+        release.wait(timeout=2.0)
+
+    driver = ConsoleOffscreenPollDriver(
+        route_guard=guard,
+        reconciler=reconciler,
+        read_store=lambda: None,
+        read_registry=lambda: None,
+        is_app_config_cold=lambda: still_cold["v"],
+        warm_app_config=_warm,
+        interval_seconds=0.02,
+    )
+    driver.start()
+    try:
+        # Wait for the single coalesced off-loop warm-up to start; multiple poll ticks must not launch a second one.
+        for _ in range(30):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set()
+        await asyncio.sleep(0.08)
+        assert warmup_calls["count"] == 1
+
+        # Release warm-up while config remains cold -> backoff prevents hot-looping on unparseable config.
+        release.set()
+        await asyncio.sleep(0.08)
+        assert warmup_calls["count"] == 1
+    finally:
+        await driver.aclose()
+
+
+@pytest.mark.asyncio
+async def test_slice3_app_console_shell_bridge_wires_convergence_core_sync_and_workspace_memo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Slice 3: AppConsoleShellBridge wires warm config, memoized workspace, ordered resume, convergence, and core sync."""
+    from tldw_chatbook import config as tldw_config
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+        ConsoleConversationResumeIntent,
+        HandoffChannel,
+        PendingHandoffStore,
+    )
+    from tldw_chatbook.Web_Server.external_shell_host import (
+        AppConsoleShellBridge,
+        _AppWorkspaceContextReader,
+        _read_warm_console_app_config,
+    )
+    from tldw_chatbook.Workspaces import DEFAULT_WORKSPACE_ID
+
+    # 1. _AppWorkspaceContextReader memoizes read-only get_active_workspace() by mutation_generation.
+    ws_state = {"gen": 1, "active": SimpleNamespace(workspace_id="ws-alpha"), "calls": 0}
+
+    class _FakeRegistry:
+        @property
+        def mutation_generation(self) -> int:
+            return ws_state["gen"]
+
+        def get_active_workspace(self):
+            ws_state["calls"] += 1
+            return ws_state["active"]
+
+    ws_app = SimpleNamespace(workspace_registry_service=_FakeRegistry())
+    reader = _AppWorkspaceContextReader(ws_app)
+    assert reader.read().active_workspace_id == "ws-alpha"
+    assert reader.read().active_workspace_id == "ws-alpha"
+    assert ws_state["calls"] == 1
+    ws_state["gen"] = 2
+    ws_state["active"] = None
+    assert reader.read().active_workspace_id == DEFAULT_WORKSPACE_ID
+    assert ws_state["calls"] == 2
+
+    # 2. _read_warm_console_app_config defers when disk-loaded cache is cold or locked, and reads fresh when warm.
+    disk_app = SimpleNamespace(app_config={"general": {}, "logging": {}, "api_settings": {"default_api": "openai"}})
+    monkeypatch.setattr(tldw_config, "_warm_config_cache_hit", lambda: None)
+    assert _read_warm_console_app_config(disk_app) is None
+
+    fresh_map = {"general": {}, "logging": {}, "api_settings": {"default_api": "anthropic"}}
+    monkeypatch.setattr(tldw_config, "_warm_config_cache_hit", lambda: fresh_map)
+    monkeypatch.setattr(tldw_config, "_settings_cache_hit", lambda _p: fresh_map)
+    monkeypatch.setattr(tldw_config, "load_settings", lambda: fresh_map)
+    assert _read_warm_console_app_config(disk_app) is fresh_map
+
+    # 3. End-to-end AppConsoleShellBridge off-screen driver wiring.
+    store = ConsoleChatStore()
+    pending_handoffs = PendingHandoffStore()
+    pending_handoffs.stage(
+        HandoffChannel.CONSOLE_CONVERSATION_RESUME,
+        ConsoleConversationResumeIntent(conversation_id="conv-123"),
+    )
+    bridge_obj = object()
+    ctrl_updates: list[tuple[str, object]] = []
+
+    class _FakeBridgeController:
+        def __init__(self) -> None:
+            self._agent_runtime_enabled = True
+            self._agent_bridge = bridge_obj
+
+        def update_provider_selection(self, selection: object) -> None:
+            ctrl_updates.append(("selection", selection.provider))
+            self.provider = selection.provider
+            self.model = selection.explicit_model
+            self.configured_model = selection.configured_model
+            self.base_url = selection.base_url
+            self.temperature = selection.temperature
+            self.top_p = selection.top_p
+            self.min_p = selection.min_p
+            self.top_k = selection.top_k
+            self.max_tokens = selection.max_tokens
+            self.seed = selection.seed
+            self.presence_penalty = selection.presence_penalty
+            self.frequency_penalty = selection.frequency_penalty
+            self.reasoning_effort = selection.reasoning_effort
+            self.reasoning_summary = selection.reasoning_summary
+            self.verbosity = selection.verbosity
+            self.thinking_effort = selection.thinking_effort
+            self.thinking_budget_tokens = selection.thinking_budget_tokens
+            self.streaming = selection.streaming
+            self.system_prompt = selection.system_prompt
+
+        def update_agent_runtime(self, *, enabled: bool, bridge: object) -> None:
+            ctrl_updates.append(("agent_runtime", enabled))
+            self._agent_runtime_enabled = enabled
+            self._agent_bridge = bridge
+
+    ctrl = _FakeBridgeController()
+    rt = SimpleNamespace(
+        chat_store=store,
+        chat_controller=ctrl,
+        agent_bridge=bridge_obj,
+        has_custodied_turns=lambda: False,
+        change_review_coordinator=None,
+    )
+    app_cfg: dict[str, object] = {
+        "chat_defaults": {"provider": "openai", "model": "gpt-4o-mini"},
+        "openai_api": {"model": "gpt-4o-mini"},
+        "console": {"agent_runtime": True},
+    }
+    ws_state["gen"] = 3
+    ws_state["active"] = SimpleNamespace(workspace_id="ws-beta")
+    bridge_app = SimpleNamespace(
+        app_config=app_cfg,
+        console_new_chat_default_generation=4,
+        pending_handoffs=pending_handoffs,
+        workspace_registry_service=_FakeRegistry(),
+        console_runtime=rt,
+        _console_offscreen_reconciler=ConsoleOffscreenReconciler(),
+        served_canvas_control=None,
+    )
+    fake_bridge = SimpleNamespace(
+        client=SimpleNamespace(host_identity=None),
+        start=AsyncMock(),
+        close=AsyncMock(),
+        bind_buffer_handler=MagicMock(),
+    )
+    guard = ConsoleShellRouteGuard(frozenset({"chat"}))
+    adapter = AppConsoleShellBridge(bridge_app, fake_bridge, guard, poll_interval=0.02)
+    adapter._publisher = SimpleNamespace(attach=MagicMock(), aclose=AsyncMock())
+
+    # While CONSOLE_CONVERSATION_RESUME is pending, tick_once must NOT create an orphan blank session
+    # and must keep store.workspace_context on "global".
+    adapter._offscreen_poll_driver.tick_once()
+    assert store.active_session_id is None
+    assert store.workspace_context.active_workspace_id == "global"
+
+    # Once the resume intent is cleared, tick_once creates the blank session in ws-beta with generation=4.
+    pending_handoffs.clear_pending(HandoffChannel.CONSOLE_CONVERSATION_RESUME)
+    res1 = adapter._offscreen_poll_driver.tick_once()
+    assert res1.session_settings_ensured is True
+    assert res1.provider_runtime_synced is True
+    assert store.active_session_id is not None
+    session = next(s for s in store.sessions() if s.id == store.active_session_id)
+    assert session.workspace_id == "ws-beta"
+    assert session.new_chat_default_generation == 4
+    assert store.workspace_context.active_workspace_id == "ws-beta"
+    assert ctrl.provider == "openai"
+
+    # Mutating app_config (default provider + agent_runtime=False) converges pristine session and updates controller!
+    app_cfg["chat_defaults"] = {"provider": "anthropic", "model": "claude-3-7-sonnet"}
+    app_cfg["anthropic_api"] = {"model": "claude-3-7-sonnet"}
+    app_cfg["console"] = {"agent_runtime": False}
+    res2 = adapter._offscreen_poll_driver.tick_once()
+    assert res2.session_settings_ensured is True
+    assert res2.provider_runtime_synced is True
+    assert session.settings is not None
+    assert session.settings.provider == "anthropic"
+    assert ctrl.provider == "anthropic"
+    assert ctrl._agent_runtime_enabled is False
+

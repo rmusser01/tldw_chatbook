@@ -33,8 +33,8 @@ import math
 import threading
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -73,6 +73,86 @@ DEFAULT_OFFSCREEN_RECONCILE_INTERVAL_SECONDS = 0.5
 MAX_PENDING_COMPOSER_DRAFT_CLEARS = 128
 
 _APP_RECONCILER_INIT_LOCK = threading.Lock()
+_UNSET = object()
+#: Minimum cooldown between off-loop cold config warm-up attempts after a load failure.
+_COLD_CONFIG_WARMUP_FAILURE_BACKOFF_SECONDS = 5.0
+
+
+def _controller_selection_tuple(ctrl: Any) -> tuple[Any, ...]:
+    """Snapshot the provider-selection fields compared for off-screen core sync."""
+    return (
+        getattr(ctrl, "provider", _UNSET),
+        getattr(ctrl, "model", _UNSET),
+        getattr(ctrl, "configured_model", _UNSET),
+        getattr(ctrl, "base_url", _UNSET),
+        getattr(ctrl, "temperature", _UNSET),
+        getattr(ctrl, "top_p", _UNSET),
+        getattr(ctrl, "min_p", _UNSET),
+        getattr(ctrl, "top_k", _UNSET),
+        getattr(ctrl, "max_tokens", _UNSET),
+        getattr(ctrl, "seed", _UNSET),
+        getattr(ctrl, "presence_penalty", _UNSET),
+        getattr(ctrl, "frequency_penalty", _UNSET),
+        getattr(ctrl, "reasoning_effort", _UNSET),
+        getattr(ctrl, "reasoning_summary", _UNSET),
+        getattr(ctrl, "verbosity", _UNSET),
+        getattr(ctrl, "thinking_effort", _UNSET),
+        getattr(ctrl, "thinking_budget_tokens", _UNSET),
+        getattr(ctrl, "streaming", _UNSET),
+        getattr(ctrl, "system_prompt", _UNSET),
+    )
+
+
+def _selection_target_tuple(selection: Any) -> tuple[Any, ...]:
+    """Return the comparable tuple for a ``ConsoleProviderSelection``."""
+    return (
+        selection.provider,
+        selection.explicit_model,
+        selection.configured_model,
+        selection.base_url,
+        selection.temperature,
+        selection.top_p,
+        selection.min_p,
+        selection.top_k,
+        selection.max_tokens,
+        selection.seed,
+        selection.presence_penalty,
+        selection.frequency_penalty,
+        selection.reasoning_effort,
+        selection.reasoning_summary,
+        selection.verbosity,
+        selection.thinking_effort,
+        selection.thinking_budget_tokens,
+        selection.streaming,
+        selection.system_prompt,
+    )
+
+
+def _apply_provider_selection_to_controller(ctrl: Any, selection: Any) -> None:
+    """Push ``selection`` onto ``ctrl`` via ``update_provider_selection`` or direct fields."""
+    update_selection = getattr(ctrl, "update_provider_selection", None)
+    if callable(update_selection):
+        update_selection(selection)
+        return
+    ctrl.provider = selection.provider
+    ctrl.model = selection.explicit_model
+    ctrl.configured_model = selection.configured_model
+    ctrl.base_url = selection.base_url
+    ctrl.temperature = selection.temperature
+    ctrl.top_p = selection.top_p
+    ctrl.min_p = selection.min_p
+    ctrl.top_k = selection.top_k
+    ctrl.max_tokens = selection.max_tokens
+    ctrl.seed = selection.seed
+    ctrl.presence_penalty = selection.presence_penalty
+    ctrl.frequency_penalty = selection.frequency_penalty
+    ctrl.reasoning_effort = selection.reasoning_effort
+    ctrl.reasoning_summary = selection.reasoning_summary
+    ctrl.verbosity = selection.verbosity
+    ctrl.thinking_effort = selection.thinking_effort
+    ctrl.thinking_budget_tokens = selection.thinking_budget_tokens
+    ctrl.streaming = selection.streaming
+    ctrl.system_prompt = selection.system_prompt
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +164,7 @@ class ConsoleOffscreenReconcileResult:
     acked_failure_notices: tuple[str, ...] = ()
     speech_reconciled: bool = False
     session_settings_ensured: bool = False
+    provider_runtime_synced: bool = False
     run_settled: bool = False
     core_state_reconciled: bool = False
 
@@ -94,6 +175,7 @@ class ConsoleOffscreenReconcileResult:
             or self.acked_completions
             or self.acked_failure_notices
             or self.session_settings_ensured
+            or self.provider_runtime_synced
             or self.run_settled
         )
 
@@ -592,18 +674,25 @@ class ConsoleOffscreenReconciler:
         build_default_settings: Callable[[], Any] | None = None,
         ordered_resume_pending: Callable[[], bool] | None = None,
         read_default_generation: Callable[[], int] | None = None,
+        read_app_config: Callable[[], Mapping[str, Any] | None] | None = None,
+        read_workspace_context: Callable[[], Any] | None = None,
         mark_hidden: bool = False,
     ) -> bool:
-        """Ensure the active session owns non-``None`` settings without touching Textual DOM.
+        """Ensure and converge active session settings without touching Textual DOM.
 
-        Only runs when ``build_default_settings`` is provided so minimal test doubles
-        and callers without a settings factory are untouched. Never creates a blank
-        session while ``ordered_resume_pending()`` is ``True`` (or raises), preserving
-        the startup saved-conversation resume invariant. When ``read_default_generation``
-        is supplied, newly created blank sessions record that generation and existing
-        sessions are only repaired when ``follows_saved_defaults(...)`` holds.
+        Three invariants match ``UI/Console_Modules/session.py``:
+        - Blank session creation runs only when ``build_default_settings`` is provided
+          and ``ordered_resume_pending()`` is not ``True`` (failing safe if it raises).
+        - Missing ``active_session.settings`` is repaired when ``follows_saved_defaults``
+          holds (if ``read_default_generation`` is supplied).
+        - When ``read_app_config`` is provided and ``active_session.settings`` is
+          already populated, pristine sessions following saved defaults converge onto
+          freshly saved defaults while preserving persona identity fields
+          (``system_prompt``, ``character_label``, ``persona_memory_mode``).
         """
-        if store is None or build_default_settings is None:
+        if store is None or (
+            build_default_settings is None and read_app_config is None
+        ):
             return False
         with self._reconcile_lock:
             sessions = store.sessions()
@@ -613,11 +702,6 @@ class ConsoleOffscreenReconciler:
                 (session for session in sessions if session.id == active_id),
                 None,
             )
-            if (
-                active_session is not None
-                and getattr(active_session, "settings", None) is not None
-            ):
-                return False
 
             default_generation: int | None = None
             if read_default_generation is not None:
@@ -626,7 +710,64 @@ class ConsoleOffscreenReconciler:
                     raw_gen if type(raw_gen) is int and raw_gen >= 0 else 0
                 )
 
+            if (
+                active_session is not None
+                and getattr(active_session, "settings", None) is not None
+            ):
+                if read_app_config is None:
+                    return False
+                app_config = read_app_config()
+                if not isinstance(app_config, Mapping):
+                    return False
+                from tldw_chatbook.Chat.console_chat_store import (
+                    follows_saved_defaults,
+                )
+                from tldw_chatbook.Chat.console_session_settings import (
+                    blank_console_session_settings,
+                )
+
+                effective_gen = (
+                    default_generation if default_generation is not None else 0
+                )
+                if not follows_saved_defaults(store, active_session, effective_gen):
+                    return False
+                current_settings = active_session.settings
+                if current_settings is None:
+                    return False
+                fresh_defaults = blank_console_session_settings(app_config)
+                if getattr(active_session, "assistant_kind", None) == "persona":
+                    fresh_defaults = replace(
+                        fresh_defaults,
+                        system_prompt=current_settings.system_prompt,
+                        character_label=current_settings.character_label,
+                        persona_memory_mode=getattr(
+                            active_session, "persona_memory_mode", None
+                        ),
+                    )
+                if fresh_defaults == current_settings:
+                    return False
+                replace_fn = getattr(store, "replace_session_settings", None)
+                if not callable(replace_fn):
+                    return False
+                # Re-check before replacing so a concurrent user edit is never overwritten.
+                if (
+                    getattr(active_session, "settings", None) != current_settings
+                    or not follows_saved_defaults(store, active_session, effective_gen)
+                ):
+                    return False
+                replace_fn(
+                    active_session.id,
+                    fresh_defaults,
+                    mark_user_work=False,
+                    canonical_settings_baseline=fresh_defaults,
+                )
+                if mark_hidden:
+                    self.mark_hidden_dirty()
+                return True
+
             if active_session is None:
+                if build_default_settings is None:
+                    return False
                 if active_id is not None:
                     # Dangling active_session_id: avoid raising KeyError in ensure_session.
                     return False
@@ -642,7 +783,13 @@ class ConsoleOffscreenReconciler:
                 defaults = build_default_settings()
                 if defaults is None:
                     return False
-                workspace_ctx = getattr(store, "workspace_context", None)
+                workspace_ctx = (
+                    read_workspace_context()
+                    if callable(read_workspace_context)
+                    else getattr(store, "workspace_context", None)
+                )
+                if workspace_ctx is None:
+                    workspace_ctx = getattr(store, "workspace_context", None)
                 workspace_id = getattr(workspace_ctx, "active_workspace_id", None)
                 try:
                     created = ensure_fn(
@@ -672,7 +819,17 @@ class ConsoleOffscreenReconciler:
                 replace_fn = getattr(store, "replace_session_settings", None)
                 if not callable(replace_fn):
                     return False
-                defaults = build_default_settings()
+                defaults = None
+                if build_default_settings is not None:
+                    defaults = build_default_settings()
+                elif read_app_config is not None:
+                    app_config = read_app_config()
+                    if isinstance(app_config, Mapping):
+                        from tldw_chatbook.Chat.console_session_settings import (
+                            blank_console_session_settings,
+                        )
+
+                        defaults = blank_console_session_settings(app_config)
                 if defaults is None:
                     return False
                 # Re-check before replacing so a concurrent settings write is not overwritten.
@@ -688,6 +845,182 @@ class ConsoleOffscreenReconciler:
             if mark_hidden:
                 self.mark_hidden_dirty()
             return True
+
+    def reconcile_provider_and_runtime_state(
+        self,
+        store: ConsoleChatStore | None,
+        runtime: Any = None,
+        controller: Any = None,
+        *,
+        read_app_config: Callable[[], Mapping[str, Any] | None] | None = None,
+        read_workspace_context: Callable[[], Any] | None = None,
+        read_agent_bridge: Callable[[], Any] | None = None,
+        ordered_resume_pending: Callable[[], bool] | None = None,
+        read_global_user_name: Callable[[], object] | None = None,
+        mark_hidden: bool = False,
+    ) -> bool:
+        """Push workspace/provider selection and ``[console] agent_runtime`` gate off-screen.
+
+        Uses the canonical domain builder ``build_console_provider_selection_from_settings``
+        without touching Textual DOM. Respects ``ordered_resume_pending`` (preserving
+        ``store.workspace_context`` while a saved-conversation resume owns startup) and
+        per-session workspace, endpoint-policy, and character/persona identity invariants.
+        """
+        if store is None or read_app_config is None:
+            return False
+        with self._reconcile_lock:
+            app_config = read_app_config()
+            if not isinstance(app_config, Mapping):
+                return False
+            from tldw_chatbook.Chat.console_chat_controller import (
+                build_console_provider_selection_from_settings,
+            )
+            from tldw_chatbook.Chat.console_chat_models import ConsoleWorkspaceContext
+            from tldw_chatbook.Chat.console_session_settings import (
+                blank_console_session_settings,
+            )
+
+            ctrl = (
+                controller
+                if controller is not None
+                else getattr(runtime, "chat_controller", None)
+            )
+            sessions = store.sessions()
+            active_id = getattr(store, "active_session_id", None)
+            active_session = next(
+                (session for session in sessions if session.id == active_id),
+                None,
+            )
+            if active_id is not None and active_session is None:
+                return False
+
+            if active_id is not None:
+                eff_fn = getattr(store, "effective_session_settings", None)
+                try:
+                    selection_settings = (
+                        eff_fn(active_id)
+                        if callable(eff_fn)
+                        else getattr(active_session, "settings", None)
+                    )
+                except KeyError:
+                    return False
+                if selection_settings is None:
+                    return False
+            else:
+                selection_settings = blank_console_session_settings(app_config)
+
+            workspace_context = (
+                read_workspace_context()
+                if callable(read_workspace_context)
+                else getattr(store, "workspace_context", None)
+            )
+            if workspace_context is None:
+                workspace_context = ConsoleWorkspaceContext()
+
+            if active_id is None and ordered_resume_pending is not None:
+                resume_pending = True
+                try:
+                    resume_pending = bool(ordered_resume_pending())
+                except Exception:  # noqa: BLE001 - fail safe to preserve resume scope
+                    resume_pending = True
+                if resume_pending:
+                    store_ws = getattr(store, "workspace_context", None)
+                    if store_ws is not None:
+                        workspace_context = store_ws
+
+            endpoint_policy = None
+            if active_id is not None:
+                session_ws_fn = getattr(store, "session_workspace_id", None)
+                if callable(session_ws_fn):
+                    try:
+                        session_ws_id = session_ws_fn(active_id)
+                    except KeyError:
+                        return False
+                    if (
+                        getattr(workspace_context, "active_workspace_id", None)
+                        != session_ws_id
+                    ):
+                        workspace_context = ConsoleWorkspaceContext(
+                            active_workspace_id=session_ws_id
+                        )
+                ep_fn = getattr(store, "session_ephemeral_endpoint_policy", None)
+                if callable(ep_fn):
+                    try:
+                        endpoint_policy = ep_fn(active_id)
+                    except KeyError:
+                        return False
+
+            if getattr(selection_settings, "source", "derived") == "user":
+                legacy_model = getattr(selection_settings, "model", None)
+            else:
+                chat_defaults = app_config.get("chat_defaults")
+                legacy_model = (
+                    chat_defaults.get("model")
+                    if isinstance(chat_defaults, Mapping)
+                    else None
+                )
+
+            selection = build_console_provider_selection_from_settings(
+                selection_settings,
+                app_config=app_config,
+                workspace_context=workspace_context,
+                legacy_model=legacy_model,
+                endpoint_policy=endpoint_policy,
+                identity_session=active_session,
+                global_user_name=read_global_user_name or (lambda: "User"),
+            )
+
+            changed = False
+            prev_ws = getattr(store, "workspace_context", None)
+            set_ws = getattr(store, "set_workspace_context", None)
+            if callable(set_ws) and prev_ws != selection.workspace_context:
+                set_ws(selection.workspace_context)
+                changed = True
+
+            if ctrl is not None:
+                if _controller_selection_tuple(ctrl) != _selection_target_tuple(
+                    selection
+                ):
+                    _apply_provider_selection_to_controller(ctrl, selection)
+                    changed = True
+
+                console_cfg = app_config.get("console")
+                raw_enabled = (
+                    console_cfg.get("agent_runtime", True)
+                    if isinstance(console_cfg, Mapping)
+                    else True
+                )
+                agent_enabled = (
+                    bool(raw_enabled) if isinstance(raw_enabled, (bool, int)) else True
+                )
+                if read_agent_bridge is not None:
+                    bridge = read_agent_bridge()
+                else:
+                    rt_bridge = (
+                        getattr(runtime, "agent_bridge", None)
+                        if runtime is not None
+                        else None
+                    )
+                    bridge = (
+                        rt_bridge
+                        if rt_bridge is not None
+                        else getattr(ctrl, "_agent_bridge", None)
+                    )
+
+                prev_enabled = getattr(ctrl, "_agent_runtime_enabled", _UNSET)
+                prev_bridge = getattr(ctrl, "_agent_bridge", _UNSET)
+                if prev_enabled != agent_enabled or prev_bridge is not bridge:
+                    update_agent_runtime = getattr(ctrl, "update_agent_runtime", None)
+                    if callable(update_agent_runtime):
+                        update_agent_runtime(enabled=agent_enabled, bridge=bridge)
+                    else:
+                        ctrl._agent_runtime_enabled = agent_enabled
+                        ctrl._agent_bridge = bridge
+                    changed = True
+
+            if changed and mark_hidden:
+                self.mark_hidden_dirty()
+            return changed
 
     def reconcile_run_settled(
         self,
@@ -750,6 +1083,10 @@ class ConsoleOffscreenReconciler:
         build_default_settings: Callable[[], Any] | None = None,
         ordered_resume_pending: Callable[[], bool] | None = None,
         read_default_generation: Callable[[], int] | None = None,
+        read_app_config: Callable[[], Mapping[str, Any] | None] | None = None,
+        read_workspace_context: Callable[[], Any] | None = None,
+        read_agent_bridge: Callable[[], Any] | None = None,
+        read_global_user_name: Callable[[], object] | None = None,
         filter_attachment_stash: Callable[[str, str], None] | None = None,
         clear_visible_composer: Callable[[ImageEditCompletion], bool] | None = None,
         prune_dropped_sessions: bool = True,
@@ -765,10 +1102,27 @@ class ConsoleOffscreenReconciler:
                 build_default_settings=build_default_settings,
                 ordered_resume_pending=ordered_resume_pending,
                 read_default_generation=read_default_generation,
+                read_app_config=read_app_config,
+                read_workspace_context=read_workspace_context,
+                mark_hidden=mark_hidden,
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate phase so later phases still run
+            self._log_callback_failure("session_settings", exc)
+        provider_runtime_synced = False
+        try:
+            provider_runtime_synced = self.reconcile_provider_and_runtime_state(
+                store,
+                runtime=runtime,
+                controller=controller,
+                read_app_config=read_app_config,
+                read_workspace_context=read_workspace_context,
+                read_agent_bridge=read_agent_bridge,
+                ordered_resume_pending=ordered_resume_pending,
+                read_global_user_name=read_global_user_name,
                 mark_hidden=mark_hidden,
             )
         except Exception as exc:  # noqa: BLE001 - isolate phase so H3 & run_settled still run
-            self._log_callback_failure("session_settings", exc)
+            self._log_callback_failure("provider_runtime", exc)
         h3 = ConsoleOffscreenReconcileResult()
         try:
             h3 = self.reconcile_h3_image_edit_state(
@@ -796,6 +1150,7 @@ class ConsoleOffscreenReconciler:
             acked_failure_notices=h3.acked_failure_notices,
             speech_reconciled=speech_ran,
             session_settings_ensured=settings_ensured,
+            provider_runtime_synced=provider_runtime_synced,
             run_settled=run_settled,
             core_state_reconciled=core_ran,
         )
@@ -841,6 +1196,12 @@ class ConsoleOffscreenPollDriver:
         build_default_settings: Callable[[], Any] | None = None,
         ordered_resume_pending: Callable[[], bool] | None = None,
         read_default_generation: Callable[[], int] | None = None,
+        read_app_config: Callable[[], Mapping[str, Any] | None] | None = None,
+        read_workspace_context: Callable[[], Any] | None = None,
+        read_agent_bridge: Callable[[], Any] | None = None,
+        read_global_user_name: Callable[[], object] | None = None,
+        is_app_config_cold: Callable[[], bool] | None = None,
+        warm_app_config: Callable[[], None] | None = None,
         filter_attachment_stash: Callable[[str, str], None] | None = None,
         interval_seconds: float = DEFAULT_OFFSCREEN_RECONCILE_INTERVAL_SECONDS,
     ) -> None:
@@ -859,9 +1220,17 @@ class ConsoleOffscreenPollDriver:
         self._build_default_settings = build_default_settings
         self._ordered_resume_pending = ordered_resume_pending
         self._read_default_generation = read_default_generation
+        self._read_app_config = read_app_config
+        self._read_workspace_context = read_workspace_context
+        self._read_agent_bridge = read_agent_bridge
+        self._read_global_user_name = read_global_user_name
+        self._is_app_config_cold = is_app_config_cold
+        self._warm_app_config = warm_app_config
         self._filter_attachment_stash = filter_attachment_stash
         self._interval_seconds = float(interval_seconds)
         self._task: asyncio.Task[None] | None = None
+        self._config_warmup_task: asyncio.Task[None] | None = None
+        self._config_warmup_backoff_until: float = 0.0
         self._started = False
         self._closed = False
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -926,6 +1295,61 @@ class ConsoleOffscreenPollDriver:
         self._task = None
         if task is not None and not task.done():
             task.cancel()
+        warmup = self._config_warmup_task
+        self._config_warmup_task = None
+        if warmup is not None and not warmup.done():
+            warmup.cancel()
+
+    def _maybe_schedule_config_warmup(self) -> None:
+        """Schedule at most one coalesced off-loop config warm-up when cache is cold."""
+        if (
+            self._closed
+            or self._is_app_config_cold is None
+            or self._warm_app_config is None
+        ):
+            return
+        if self._config_warmup_task is not None and not self._config_warmup_task.done():
+            return
+        loop = asyncio.get_running_loop()
+        if loop.time() < self._config_warmup_backoff_until:
+            return
+        try:
+            cold = bool(self._is_app_config_cold())
+        except Exception:  # noqa: BLE001 - keep poll loop alive
+            return
+        if not cold:
+            return
+
+        warm_fn = self._warm_app_config
+
+        async def _run_warmup() -> None:
+            try:
+                await asyncio.to_thread(warm_fn)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - back off on unreadable config
+                self._config_warmup_backoff_until = (
+                    asyncio.get_running_loop().time()
+                    + _COLD_CONFIG_WARMUP_FAILURE_BACKOFF_SECONDS
+                )
+                self._reconciler._log_callback_failure("config_warmup", exc)
+                return
+            # Back off when config remained cold after warm-up (e.g. unparseable config.toml).
+            try:
+                still_cold = bool(
+                    self._is_app_config_cold is not None and self._is_app_config_cold()
+                )
+            except Exception:  # noqa: BLE001
+                still_cold = False
+            if still_cold:
+                self._config_warmup_backoff_until = (
+                    asyncio.get_running_loop().time()
+                    + _COLD_CONFIG_WARMUP_FAILURE_BACKOFF_SECONDS
+                )
+
+        self._config_warmup_task = asyncio.create_task(
+            _run_warmup(), name="console-offscreen-config-warmup"
+        )
 
     def tick_once(self) -> ConsoleOffscreenReconcileResult:
         """Execute one off-screen reconciliation pass safely."""
@@ -939,6 +1363,10 @@ class ConsoleOffscreenPollDriver:
             build_default_settings=self._build_default_settings,
             ordered_resume_pending=self._ordered_resume_pending,
             read_default_generation=self._read_default_generation,
+            read_app_config=self._read_app_config,
+            read_workspace_context=self._read_workspace_context,
+            read_agent_bridge=self._read_agent_bridge,
+            read_global_user_name=self._read_global_user_name,
             filter_attachment_stash=self._filter_attachment_stash,
             clear_visible_composer=None,
             prune_dropped_sessions=True,
@@ -949,6 +1377,7 @@ class ConsoleOffscreenPollDriver:
         try:
             while not self._closed and self._is_chat_suppressed():
                 try:
+                    self._maybe_schedule_config_warmup()
                     self.tick_once()
                 except Exception as exc:  # noqa: BLE001 - keep background owner alive
                     logger.bind(
@@ -969,7 +1398,11 @@ class ConsoleOffscreenPollDriver:
                 remove_listener(self._on_route_guard_changed)
         task = self._task
         self._task = None
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        warmup = self._config_warmup_task
+        self._config_warmup_task = None
+        pending = [t for t in (task, warmup) if t is not None and not t.done()]
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         self._reconciler.reset_run_activity_tracking()
