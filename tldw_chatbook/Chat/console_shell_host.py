@@ -51,6 +51,7 @@ from tldw_chatbook.Logs.shell_host_bridge import (
     _CONTROL_ENV_KEYS,
     LogsShellHostBridge,
     _build_demo_logs_service,
+    suspend_textual_host_for_shell,
 )
 
 
@@ -571,7 +572,7 @@ class AppConsoleShellBridge:
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
         on_shutdown: Any = None,
-        on_handoff: Callable[[str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
+        on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         poll_interval: float = 0.5,
         scrub_environment: bool = True,
     ) -> AppConsoleShellBridge | None:
@@ -587,6 +588,8 @@ class AppConsoleShellBridge:
         )
 
         async def _console_handler(request: ControlMessage) -> ControlMessage:
+            if not request.message_type.startswith("console."):
+                raise ControlProtocolError("authority_unavailable")
             return await _handle_served_control_request(app, request)
 
         bridge = LogsShellHostBridge.from_environment(
@@ -621,6 +624,7 @@ class AppConsoleShellBridge:
 
     async def return_to_shell(
         self,
+        handoff_id: str,
         return_destination: str | None = None,
         *,
         late_keys: list[str] | None = None,
@@ -628,6 +632,7 @@ class AppConsoleShellBridge:
     ) -> None:
         """Notify the parent shell that Textual released the terminal (ADR-385 Rule 3)."""
         await self._bridge.send_handoff_returned(
+            handoff_id,
             return_destination,
             late_keys=late_keys,
             reason=reason,
@@ -705,41 +710,213 @@ def _resolve_app_logs_service(app: Any) -> Any:
     return LogsViewService()
 
 
-def _build_app_handoff_handler(
-    app: Any,
-    route_guard: ConsoleShellRouteGuard,
-) -> Callable[[str, list[str]], Awaitable[tuple[bool, str | None]]]:
-    """Build the ADR-385 Rule 3 host-side terminal handoff handler for ``TldwCli``."""
+class AppTerminalHandoffController:
+    """Coordinates real Textual suspend/resume handoff with ``tldw-shell`` (ADR-385 Rule 3).
 
-    async def _on_handoff(
+    Holds Textual inside :func:`suspend_textual_host_for_shell` whenever the
+    external Ratatui shell owns the terminal, resumes Textual + navigates via
+    ``handle_screen_navigation(NavigateToScreen(destination))`` on
+    ``shell.handoff.request``, and re-enters ``suspend_textual_host_for_shell``
+    *before* emitting ``shell.handoff.returned`` when the user navigates back
+    to a shell-owned route.
+    """
+
+    def __init__(
+        self,
+        app: Any,
+        route_guard: ConsoleShellRouteGuard,
+    ) -> None:
+        self._app = app
+        self._route_guard = route_guard
+        self._adapter: AppConsoleShellBridge | None = None
+        self._hold_task: asyncio.Task[None] | None = None
+        self._show_requested = asyncio.Event()
+        self._return_requested = asyncio.Event()
+        self._hidden_ready = asyncio.Event()
+        self._shown_ready = asyncio.Event()
+        self._active_handoff_id: str | None = None
+        self._is_shown = False
+        self._closed = False
+        self._hold_error: BaseException | None = None
+
+    @staticmethod
+    def can_support_handoff(app: Any) -> bool:
+        """Return ``True`` only when ``app`` has real suspend + navigation support."""
+        driver = getattr(app, "_driver", None)
+        if driver is not None and not getattr(driver, "can_suspend", True):
+            return False
+        if callable(getattr(app, "_enter_shell_handoff", None)):
+            return True
+        return (
+            callable(getattr(app, "suspend", None))
+            and callable(getattr(app, "batch_update", None))
+            and callable(getattr(app, "handle_screen_navigation", None))
+        )
+
+    @property
+    def is_shown(self) -> bool:
+        return self._is_shown
+
+    @property
+    def active_handoff_id(self) -> str | None:
+        return self._active_handoff_id
+
+    def attach_adapter(self, adapter: AppConsoleShellBridge) -> None:
+        self._adapter = adapter
+
+    async def start_hidden_hold(self) -> None:
+        """Enter ``suspend_textual_host_for_shell`` and wait until Textual is suspended."""
+        if self._hold_task is not None or self._closed:
+            return
+        self._hidden_ready.clear()
+        self._hold_error = None
+        self._hold_task = asyncio.create_task(
+            self._hold_loop(), name="external-shell-hidden-hold"
+        )
+        await self._hidden_ready.wait()
+        if self._hold_error is not None:
+            err = self._hold_error
+            self._hold_error = None
+            raise err
+
+    async def _hold_loop(self) -> None:
+        try:
+            while not self._closed:
+                self._show_requested.clear()
+                async with suspend_textual_host_for_shell(self._app):
+                    self._is_shown = False
+                    self._hidden_ready.set()
+                    await self._show_requested.wait()
+                    if self._closed:
+                        return
+                # Textual has resumed application mode after exiting suspend_textual_host_for_shell.
+                self._is_shown = True
+                self._return_requested.clear()
+                self._shown_ready.set()
+                await self._return_requested.wait()
+                self._shown_ready.clear()
+                self._hidden_ready.clear()
+        except asyncio.CancelledError:
+            self._is_shown = False
+            raise
+        except BaseException as exc:  # noqa: BLE001
+            self._is_shown = False
+            self._hold_error = exc
+            self._hidden_ready.set()
+            self._shown_ready.set()
+
+    async def handle_handoff(
+        self,
+        handoff_id: str,
         destination: str,
         late_keys: list[str],
     ) -> tuple[bool, str | None]:
-        driver = getattr(app, "_driver", None)
+        """Accept ``shell.handoff.request``, resume Textual, and navigate to ``destination``."""
+        driver = getattr(self._app, "_driver", None)
         if driver is not None and not getattr(driver, "can_suspend", True):
             return False, "driver_cannot_suspend"
-        if route_guard.owns_route(destination):
+        if self._route_guard.owns_route(destination):
             return False, "already_owned_by_shell"
+        if self._active_handoff_id is not None or self._is_shown:
+            return False, "handoff_already_active"
 
-        custom_hook = getattr(app, "_enter_shell_handoff", None)
+        custom_hook = getattr(self._app, "_enter_shell_handoff", None)
         if callable(custom_hook):
-            outcome = custom_hook(destination, late_keys)
+            outcome = custom_hook(handoff_id, destination, late_keys)
             if inspect.isawaitable(outcome):
                 outcome = await outcome
             if isinstance(outcome, tuple) and len(outcome) == 2:
-                return bool(outcome[0]), outcome[1]
-            return bool(outcome), None
+                accepted = bool(outcome[0])
+                reason = outcome[1] if isinstance(outcome[1], str) else None
+                if accepted:
+                    self._active_handoff_id = handoff_id
+                    self._is_shown = True
+                return accepted, reason
+            accepted = bool(outcome)
+            if accepted:
+                self._active_handoff_id = handoff_id
+                self._is_shown = True
+            return accepted, None
 
-        for nav_name in ("open_destination", "switch_to_tab"):
-            nav = getattr(app, nav_name, None)
-            if callable(nav):
-                result = nav(destination)
-                if inspect.isawaitable(result):
-                    await result
-                return True, None
-        return False, "handoff_unavailable"
+        if self._hold_task is None or self._hold_task.done():
+            return False, "handoff_unavailable"
 
-    return _on_handoff
+        nav = getattr(self._app, "handle_screen_navigation", None)
+        if not callable(nav):
+            return False, "handoff_unavailable"
+
+        from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+        self._active_handoff_id = handoff_id
+        self._shown_ready.clear()
+        self._show_requested.set()
+        await self._shown_ready.wait()
+        if self._hold_error is not None or not self._is_shown:
+            self._active_handoff_id = None
+            return False, "handoff_resume_failed"
+
+        try:
+            result = nav(NavigateToScreen(destination))
+            if inspect.isawaitable(result):
+                await result
+        except Exception:  # noqa: BLE001 -- re-suspend Textual if navigation fails
+            self._active_handoff_id = None
+            self._return_requested.set()
+            await self._hidden_ready.wait()
+            return False, "navigation_failed"
+        return True, None
+
+    async def return_to_shell(
+        self,
+        return_destination: str | None = None,
+        *,
+        late_keys: list[str] | None = None,
+        reason: str | None = None,
+    ) -> bool:
+        """Re-suspend Textual FIRST (ADR-385 Rule 3), then emit ``shell.handoff.returned``."""
+        handoff_id = self._active_handoff_id
+        if handoff_id is None or not self._is_shown:
+            return False
+        self._active_handoff_id = None
+        if self._hold_task is not None and not self._hold_task.done():
+            self._hidden_ready.clear()
+            self._return_requested.set()
+            await self._hidden_ready.wait()
+        else:
+            self._is_shown = False
+
+        if self._adapter is not None:
+            await self._adapter.return_to_shell(
+                handoff_id,
+                return_destination,
+                late_keys=late_keys,
+                reason=reason,
+            )
+        return True
+
+    async def maybe_return_for_navigation(self, screen_name: str) -> bool:
+        """Intercept Textual navigation to a shell-owned route during an active handoff."""
+        if not self._is_shown or self._active_handoff_id is None:
+            return False
+        if not self._route_guard.owns_route(screen_name):
+            return False
+        canonical = _canonicalize_route(screen_name)
+        return_dest = "console" if canonical == "chat" else canonical
+        return await self.return_to_shell(
+            return_dest, reason="user_switched_destination"
+        )
+
+    async def aclose(self) -> None:
+        self._closed = True
+        self._active_handoff_id = None
+        self._show_requested.set()
+        self._return_requested.set()
+        task = self._hold_task
+        self._hold_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self._is_shown = False
 
 
 def start_external_shell_host(
@@ -762,12 +939,6 @@ def start_external_shell_host(
     )
     from tldw_chatbook.Web_Server import served_console_app
 
-    snapshot = getattr(app, "_canvas_profile_snapshot", None)
-    if snapshot is None:
-        snapshot = load_application_profile_snapshot()
-        app._canvas_profile_snapshot = snapshot
-    snap_id = runtime_snapshot_id(snapshot)
-
     existing_guard = getattr(app, "_shell_route_guard", None)
     route_guard = (
         existing_guard
@@ -776,11 +947,31 @@ def start_external_shell_host(
     )
 
     def _on_shutdown() -> None:
-        exit_fn = getattr(app, "exit", None)
-        if callable(exit_fn):
-            exit_fn()
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                served_console_app._retire_after_control_loss(app),
+                name="external-shell-shutdown",
+            )
+        except RuntimeError:
+            exit_fn = getattr(app, "exit", None)
+            if callable(exit_fn):
+                exit_fn()
 
+    handoff_controller: AppTerminalHandoffController | None = None
+    on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None
+    if AppTerminalHandoffController.can_support_handoff(app):
+        handoff_controller = AppTerminalHandoffController(app, route_guard)
+        on_handoff = handoff_controller.handle_handoff
+
+    adapter: AppConsoleShellBridge | None = None
     try:
+        snapshot = getattr(app, "_canvas_profile_snapshot", None)
+        if snapshot is None:
+            snapshot = load_application_profile_snapshot()
+            app._canvas_profile_snapshot = snapshot
+        snap_id = runtime_snapshot_id(snapshot)
+
         adapter = AppConsoleShellBridge.from_environment(
             app,
             dict(launch_env),
@@ -789,13 +980,14 @@ def start_external_shell_host(
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,
-            on_handoff=_build_app_handoff_handler(app, route_guard),
+            on_handoff=on_handoff,
             scrub_environment=True,
         )
-    except ControlProtocolError:
+    except (ControlProtocolError, ValueError, RuntimeError, OSError):
         adapter = None
 
     if adapter is None:
+        app._external_shell_handoff = None
         app._external_shell_lifetime_task = asyncio.create_task(
             served_console_app._retire_after_control_loss(app),
             name="external-shell-unavailable",
@@ -803,6 +995,11 @@ def start_external_shell_host(
         return True
 
     app._external_shell_bridge = adapter
+    if handoff_controller is not None:
+        handoff_controller.attach_adapter(adapter)
+        app._external_shell_handoff = handoff_controller
+    else:
+        app._external_shell_handoff = None
 
     async def _run_start() -> None:
         if after_refresh:
@@ -832,6 +1029,11 @@ def start_external_shell_host(
                     raise error
         if getattr(app, "_shutting_down", False) or getattr(app, "_exit", False):
             raise asyncio.CancelledError
+        if (
+            handoff_controller is not None
+            and not callable(getattr(app, "_enter_shell_handoff", None))
+        ):
+            await handoff_controller.start_hidden_hold()
         await adapter.start()
 
     task = asyncio.create_task(_run_start(), name="start_external_shell_host")
@@ -839,10 +1041,20 @@ def start_external_shell_host(
 
     async def _watch_shell() -> None:
         await adapter.bridge.wait_until_done()
-        if not getattr(app, "_shutting_down", False) and not getattr(app, "_exit", False):
+        if (
+            getattr(app, "_external_shell_bridge", None) is adapter
+            and not getattr(app, "_shutting_down", False)
+            and not getattr(app, "_exit", False)
+        ):
             await served_console_app._retire_after_control_loss(app)
 
     def _observe(completed: asyncio.Task[None]) -> None:
+        if (
+            getattr(app, "_external_shell_bridge", None) is not adapter
+            or getattr(app, "_shutting_down", False)
+            or getattr(app, "_exit", False)
+        ):
+            return
         try:
             completed.result()
             app._external_shell_lifetime_task = asyncio.create_task(
@@ -862,7 +1074,7 @@ def start_external_shell_host(
 
 
 async def stop_external_shell_host(app: Any) -> None:
-    """Cancel external shell background tasks and close ``AppConsoleShellBridge``."""
+    """Cancel external shell background tasks, release hidden hold, and close bridge."""
     app._external_shell_launch_env = None
     lifetime = getattr(app, "_external_shell_lifetime_task", None)
     app._external_shell_lifetime_task = None
@@ -874,10 +1086,16 @@ async def stop_external_shell_host(app: Any) -> None:
     if start_task is not None and not start_task.done():
         start_task.cancel()
         await asyncio.gather(start_task, return_exceptions=True)
-    adapter = getattr(app, "_external_shell_bridge", None)
-    app._external_shell_bridge = None
-    if adapter is not None:
-        await adapter.close()
+    handoff = getattr(app, "_external_shell_handoff", None)
+    app._external_shell_handoff = None
+    try:
+        if handoff is not None:
+            await handoff.aclose()
+    finally:
+        adapter = getattr(app, "_external_shell_bridge", None)
+        app._external_shell_bridge = None
+        if adapter is not None:
+            await adapter.close()
 
 
 async def _run_standalone_console_host(
@@ -902,10 +1120,11 @@ async def _run_standalone_console_host(
             raise ControlProtocolError("authority_unavailable")
         return await host.handle_control_message(request)
 
-    on_handoff: Callable[[str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None
+    on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None
     if test_handoff_return_ms is not None and test_handoff_return_ms >= 0:
 
         async def _test_handoff(
+            handoff_id: str,
             destination: str,
             _late_keys: list[str],
         ) -> tuple[bool, str | None]:
@@ -918,6 +1137,7 @@ async def _run_standalone_console_host(
                 if active_bridge is not None:
                     with contextlib.suppress(ControlProtocolError):
                         await active_bridge.send_handoff_returned(
+                            handoff_id,
                             "logs",
                             late_keys=["4"],
                             reason="user_switched_destination",

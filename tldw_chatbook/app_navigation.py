@@ -288,15 +288,13 @@ class NavigationMixin:
         self._screen_navigation_paused = False
 
     async def handle_screen_navigation(self, message: NavigateToScreen) -> None:
-        """Handle navigation to a different screen using switch_screen for better performance.
-
-        Args:
-            message: The navigation request. It reports completion ``False`` without
-                navigating while navigation is paused or the app is shutting down;
-                otherwise it runs under the navigation admission lock.
-        """
+        """Handle screen navigation under the admission lock (or return to external shell)."""
         if getattr(self, "_screen_navigation_paused", False) or getattr(self, "_shutting_down", False):
             message.report_completion(False)
+            return
+        handoff = getattr(self, "_external_shell_handoff", None)
+        if handoff is not None and await handoff.maybe_return_for_navigation(message.screen_name):
+            message.report_completion(True)
             return
         await self._run_admitted_screen_navigation(message)
 

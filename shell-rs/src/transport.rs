@@ -417,10 +417,11 @@ pub struct ShellControlSession {
     cancelled_ids: CancelledIds,
     coalesced_logs_changed: Arc<Mutex<Option<LogsChangedEvent>>>,
     coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>>,
+    latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>>,
     closed: Arc<AtomicBool>,
     logs_notify_rx: Receiver<()>,
     console_notify_rx: Receiver<()>,
-    handoff_returned_rx: Receiver<ShellHandoffReturnedEvent>,
+    handoff_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
 
@@ -446,16 +447,18 @@ impl ShellControlSession {
             Arc::new(Mutex::new(None));
         let coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>> =
             Arc::new(Mutex::new(None));
+        let latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>> =
+            Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
         let (logs_notify_tx, logs_notify_rx) = mpsc::channel::<()>();
         let (console_notify_tx, console_notify_rx) = mpsc::channel::<()>();
-        let (handoff_returned_tx, handoff_returned_rx) =
-            mpsc::channel::<ShellHandoffReturnedEvent>();
+        let (handoff_notify_tx, handoff_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
         let cancelled_bg = Arc::clone(&cancelled_ids);
         let coalesced_bg = Arc::clone(&coalesced_logs_changed);
         let coalesced_console_bg = Arc::clone(&coalesced_console_changed);
+        let handoff_bg = Arc::clone(&latest_handoff_returned);
         let closed_bg = Arc::clone(&closed);
 
         thread::spawn(move || {
@@ -505,7 +508,13 @@ impl ShellControlSession {
                         if msg.message_type == "shell.handoff.returned" {
                             match ShellHandoffReturnedEvent::from_control_message(&msg) {
                                 Ok(evt) => {
-                                    let _ = handoff_returned_tx.send(evt);
+                                    // Bounded latest-wins slot (prevents unbounded growth if a
+                                    // host emits unsolicited/duplicate returns; handoff_id
+                                    // correlation filters stale events at the caller).
+                                    if let Ok(mut slot) = handoff_bg.lock() {
+                                        *slot = Some(evt);
+                                    }
+                                    let _ = handoff_notify_tx.send(());
                                 }
                                 Err(err) => break err,
                             }
@@ -587,6 +596,7 @@ impl ShellControlSession {
             }
             let _ = logs_notify_tx.send(());
             let _ = console_notify_tx.send(());
+            let _ = handoff_notify_tx.send(());
         });
 
         Ok(Self {
@@ -597,10 +607,11 @@ impl ShellControlSession {
             cancelled_ids,
             coalesced_logs_changed,
             coalesced_console_changed,
+            latest_handoff_returned,
             closed,
             logs_notify_rx,
             console_notify_rx,
-            handoff_returned_rx,
+            handoff_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
     }
@@ -819,9 +830,13 @@ impl ShellControlSession {
         LogsCommandResponse::from_control_message(&reply)
     }
 
-    /// Drain one queued `shell.handoff.returned` event without blocking.
+    /// Drain any queued `shell.handoff.returned` event without blocking.
     pub fn take_shell_handoff_returned(&self) -> Option<ShellHandoffReturnedEvent> {
-        self.handoff_returned_rx.try_recv().ok()
+        while self.handoff_notify_rx.try_recv().is_ok() {}
+        self.latest_handoff_returned
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 
     /// Wait up to `timeout` for a `shell.handoff.returned` event from the Textual host.
@@ -832,10 +847,19 @@ impl ShellControlSession {
         if let Some(evt) = self.take_shell_handoff_returned() {
             return Some(evt);
         }
-        if self.is_closed() {
-            return None;
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_shell_handoff_returned();
+            }
+            if self.handoff_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_shell_handoff_returned();
+            }
+            if let Some(evt) = self.take_shell_handoff_returned() {
+                return Some(evt);
+            }
         }
-        self.handoff_returned_rx.recv_timeout(timeout).ok()
     }
 
     /// Send one `shell.handoff.request` (ADR-385 Rule 3) asking the Python host
@@ -849,7 +873,17 @@ impl ShellControlSession {
         let req_id = self.next_request_id("handoff");
         let msg = request.to_control_message(req_id, Some(deadline_ms))?;
         let reply = self.send_request(msg, timeout)?;
-        ShellHandoffResponse::from_control_message(&reply)
+        let parsed = ShellHandoffResponse::from_control_message(&reply)?;
+        if parsed.handoff_id != request.handoff_id {
+            return Err(ProtocolError::new(
+                "out_of_order_reply",
+                format!(
+                    "handoff_id mismatch: expected '{}', got '{}'",
+                    request.handoff_id, parsed.handoff_id
+                ),
+            ));
+        }
+        Ok(parsed)
     }
 
     /// Send one `health.request` and return the validated `HealthResponsePayload`.
@@ -861,21 +895,7 @@ impl ShellControlSession {
         let req_id = self.next_request_id("health");
         let msg = ControlMessage::new("health.request", req_id, Some(deadline_ms), json!({}))?;
         let reply = self.send_request(msg, timeout)?;
-        if reply.message_type != "health.response" {
-            return Err(ProtocolError::new(
-                "out_of_order_reply",
-                format!("expected health.response, got {}", reply.message_type),
-            ));
-        }
-        let payload: HealthResponsePayload = serde_json::from_value(reply.payload)
-            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
-        if payload.status != "ok" {
-            return Err(ProtocolError::new(
-                "invalid_payload_field",
-                format!("unexpected health status '{}'", payload.status),
-            ));
-        }
-        Ok(payload)
+        HealthResponsePayload::from_control_message(&reply)
     }
 
     /// Send one `health.request` and verify the host returns `health.response` with `status == "ok"`.

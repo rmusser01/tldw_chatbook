@@ -15,7 +15,7 @@ import json
 import secrets
 import struct
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -219,13 +219,16 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
-    "shell.handoff.request": (frozenset({"destination"}), frozenset({"late_keys"})),
+    "shell.handoff.request": (
+        frozenset({"handoff_id", "destination"}),
+        frozenset({"late_keys"}),
+    ),
     "shell.handoff.response": (
-        frozenset({"accepted"}),
+        frozenset({"handoff_id", "accepted"}),
         frozenset({"destination", "reason"}),
     ),
     "shell.handoff.returned": (
-        frozenset({"return_destination"}),
+        frozenset({"handoff_id", "return_destination"}),
         frozenset({"late_keys", "reason"}),
     ),
     "health.request": (frozenset(), frozenset()),
@@ -248,6 +251,9 @@ _CHILD_EVENT_TYPES = frozenset(
         "shell.handoff.returned",
     }
 )
+# Non-idempotent lifecycle push events routed through a dedicated bounded queue
+# so ConsoleEventBuffer reset_required / overflow can never drop them (ADR-385 Rule 3).
+_LIFECYCLE_EVENT_TYPES = frozenset({"shell.handoff.returned"})
 # Coalescable content-free push events (ADR-385 Rule 4: overflow is not a fault;
 # a newer event supersedes any older queued copy of the same type).
 _COALESCABLE_EVENT_TYPES = frozenset({"logs.changed"})
@@ -379,6 +385,22 @@ def _validate_payload(message_type: str, payload: object) -> Mapping[str, Any]:
     if message_type.startswith("console."):
         _console_json_budget(copied)
     _validate_typed_fields(copied)
+    if message_type == "shell.handoff.response":
+        if copied["accepted"] and "destination" not in copied:
+            raise ControlProtocolError("invalid_payload_field")
+        if not copied["accepted"] and "destination" in copied:
+            raise ControlProtocolError("invalid_payload_field")
+    if message_type in {
+        "shell.handoff.response",
+        "shell.handoff.returned",
+    } and "reason" in copied:
+        reason = copied["reason"]
+        if (
+            not isinstance(reason, str)
+            or not (1 <= len(reason) <= 128)
+            or any(not (0x20 <= ord(ch) <= 0x7E) for ch in reason)
+        ):
+            raise ControlProtocolError("invalid_payload_field")
     for key in ("snapshot", "tail", "batch", "ticket", "receipt"):
         if (
             key in copied
@@ -422,6 +444,7 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "header_label",
         "reason",
         "destination",
+        "handoff_id",
     }
     nullable_string_fields = {
         "selected_canvas_id",
@@ -523,6 +546,13 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
             )
         ):
             raise ControlProtocolError("invalid_payload_field")
+        if key == "handoff_id":
+            if (
+                not isinstance(value, str)
+                or not (1 <= len(value) <= 64)
+                or any(not (0x21 <= ord(ch) <= 0x7E) for ch in value)
+            ):
+                raise ControlProtocolError("invalid_payload_field")
         if key in {"destination", "return_destination"} and value is not None:
             if (
                 not isinstance(value, str)
@@ -685,6 +715,8 @@ class _ChildState:
         default_factory=OrderedDict, repr=False
     )
     coalesced_ready: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    lifecycle_events: deque[ControlMessage] = field(default_factory=deque, repr=False)
+    lifecycle_ready: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
 
 class CanvasControlBroker:
@@ -871,6 +903,11 @@ class CanvasControlBroker:
 
         async def observe() -> ControlMessage:
             while True:
+                if state.lifecycle_events:
+                    lifecycle_msg = state.lifecycle_events.popleft()
+                    if not state.lifecycle_events:
+                        state.lifecycle_ready.clear()
+                    return lifecycle_msg
                 batch = state.host_events.read(state.event_cursor)
                 has_host_work = (
                     (batch.reset_required and batch.sequence > state.event_cursor)
@@ -907,21 +944,26 @@ class CanvasControlBroker:
                 if state.host_events.closed:
                     raise ControlProtocolError("connection_closed")
                 state.coalesced_ready.clear()
+                state.lifecycle_ready.clear()
                 host_wait = asyncio.create_task(
                     state.host_events.wait_changed(state.event_cursor)
                 )
                 coalesced_wait = asyncio.create_task(state.coalesced_ready.wait())
+                lifecycle_wait = asyncio.create_task(state.lifecycle_ready.wait())
                 try:
                     _done, pending = await asyncio.wait(
-                        {host_wait, coalesced_wait},
+                        {host_wait, coalesced_wait, lifecycle_wait},
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                 finally:
-                    for task in (host_wait, coalesced_wait):
+                    for task in (host_wait, coalesced_wait, lifecycle_wait):
                         if not task.done():
                             task.cancel()
                     await asyncio.gather(
-                        host_wait, coalesced_wait, return_exceptions=True
+                        host_wait,
+                        coalesced_wait,
+                        lifecycle_wait,
+                        return_exceptions=True,
                     )
 
         return await asyncio.wait_for(observe(), timeout)
@@ -999,6 +1041,12 @@ class CanvasControlBroker:
                 ):
                     raise ControlProtocolError("child_revoked")
                 if message.message_type in _CHILD_EVENT_TYPES:
+                    if message.message_type in _LIFECYCLE_EVENT_TYPES:
+                        while len(state.lifecycle_events) >= self._max_queued_events:
+                            state.lifecycle_events.popleft()
+                        state.lifecycle_events.append(message)
+                        state.lifecycle_ready.set()
+                        continue
                     if message.message_type in _COALESCABLE_EVENT_TYPES:
                         existing = state.coalesced_events.get(message.message_type)
                         anchor = (

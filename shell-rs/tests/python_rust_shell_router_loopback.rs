@@ -44,6 +44,27 @@ fn make_isolated_probe_dir(tag: &str) -> PathBuf {
     dir
 }
 
+fn configure_isolated_python_env(cmd: &mut Command, probe_dir: &PathBuf) {
+    for var in [
+        "TLDW_CLI_CONFIG_PATH",
+        "TLDW_CONFIG_PATH",
+        "TLDW_CONFIG_DIR",
+        "TLDW_PROFILE_DIR",
+        "TLDW_CLI_DATA_DIR",
+    ] {
+        cmd.env_remove(var);
+    }
+    for var in [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "TLDW_DATA_DIR",
+        "TLDW_CONFIG_DIR",
+    ] {
+        cmd.env(var, probe_dir);
+    }
+}
+
 struct LoopbackChildGuard {
     child: Child,
     probe_dir: PathBuf,
@@ -110,9 +131,7 @@ fn real_python_host_and_rust_shell_router_switch_live_console_and_logs() {
         cmd.env(k, v);
     }
     cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "chat,logs");
-    for var in ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TLDW_DATA_DIR"] {
-        cmd.env(var, &probe_dir);
-    }
+    configure_isolated_python_env(&mut cmd, &probe_dir);
 
     let mut child_guard = LoopbackChildGuard::new(
         cmd.spawn().expect("spawn python unified shell host"),
@@ -281,9 +300,7 @@ fn real_python_host_and_rust_shell_round_trip_two_phase_terminal_handoff() {
         cmd.env(k, v);
     }
     cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "chat,logs");
-    for var in ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TLDW_DATA_DIR"] {
-        cmd.env(var, &probe_dir);
-    }
+    configure_isolated_python_env(&mut cmd, &probe_dir);
 
     let mut child_guard = LoopbackChildGuard::new(
         cmd.spawn().expect("spawn python unified shell host"),
@@ -300,16 +317,18 @@ fn real_python_host_and_rust_shell_round_trip_two_phase_terminal_handoff() {
     assert_eq!(health.status, "ok");
     assert_eq!(health.handoff_supported, Some(true));
 
-    // 2. Shell-owned destination is declined cleanly.
+    // 2. Shell-owned destination is declined cleanly with matching handoff_id.
     let declined = session
         .request_shell_handoff(
             &ShellHandoffRequest {
+                handoff_id: "ho-loopback-1".to_string(),
                 destination: "console".to_string(),
                 late_keys: None,
             },
             Duration::from_secs(5),
         )
         .expect("declined handoff");
+    assert_eq!(declined.handoff_id, "ho-loopback-1");
     assert!(!declined.accepted);
     assert_eq!(declined.reason.as_deref(), Some("already_owned_by_shell"));
 
@@ -317,18 +336,21 @@ fn real_python_host_and_rust_shell_round_trip_two_phase_terminal_handoff() {
     let accepted = session
         .request_shell_handoff(
             &ShellHandoffRequest {
+                handoff_id: "ho-loopback-2".to_string(),
                 destination: "settings".to_string(),
                 late_keys: Some(vec!["down".to_string()]),
             },
             Duration::from_secs(5),
         )
         .expect("accepted handoff");
+    assert_eq!(accepted.handoff_id, "ho-loopback-2");
     assert!(accepted.accepted);
     assert_eq!(accepted.destination.as_deref(), Some("settings"));
 
     let returned = session
         .wait_shell_handoff_returned(Duration::from_secs(5))
         .expect("receive shell.handoff.returned");
+    assert_eq!(returned.handoff_id, "ho-loopback-2");
     assert_eq!(returned.return_destination.as_deref(), Some("logs"));
     assert_eq!(returned.late_keys.as_deref(), Some(&["4".to_string()][..]));
 

@@ -66,7 +66,7 @@ extern "C" fn handle_sigcont(_sig: libc::c_int) {
 fn install_posix_signal_handlers() {
     // SAFETY: Signal handlers only perform lock-free atomic stores (async-signal-safe).
     unsafe {
-        for sig in [libc::SIGHUP, libc::SIGTERM] {
+        for sig in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = handle_terminate_signal as *const () as usize;
             libc::sigemptyset(&mut action.sa_mask);
@@ -1495,6 +1495,7 @@ fn run_live_shell(
 
     let mut next_console_reconcile = Instant::now();
     let mut next_logs_reconcile = Instant::now();
+    let mut handoff_seq = 0u64;
     let ui_result = (|| -> Result<(), String> {
         loop {
             if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
@@ -1624,6 +1625,9 @@ fn run_live_shell(
                 };
                 match ev {
                     Event::Key(key) => {
+                        if key.kind == KeyEventKind::Release {
+                            continue;
+                        }
                         dirty = true;
                         let intent = state.handle_key_event(key, contract);
                         let mut pending_handoff: Option<(String, Vec<String>)> =
@@ -1640,6 +1644,7 @@ fn run_live_shell(
                             };
 
                         let mut handoff_hops = 0u8;
+                        let mut terminal_released = false;
                         while let Some((dest_id, forwarded_keys)) = pending_handoff.take() {
                             if !handoff_supported {
                                 let label = contract
@@ -1652,16 +1657,30 @@ fn run_live_shell(
                             }
                             handoff_hops = handoff_hops.saturating_add(1);
                             if handoff_hops > 4 {
+                                if terminal_released {
+                                    terminal =
+                                        ratatui::try_init().map_err(|err| err.to_string())?;
+                                    let _ = terminal.clear();
+                                }
                                 state.set_active_error(
                                     "Stopped repeated terminal handoff loop".to_string(),
                                 );
                                 break;
                             }
 
+                            handoff_seq = handoff_seq.saturating_add(1);
+                            let handoff_id = format!("ho-{}-{handoff_seq}", std::process::id());
+                            // Drain any stale return event from a prior cycle before initiating.
+                            let _ = session.take_shell_handoff_returned();
+
                             // ADR-385 Rule 3: release terminal completely before asking the
                             // Python host to show Textual (strictly one reader at a time).
-                            restore_terminal_safely();
+                            if !terminal_released {
+                                restore_terminal_safely();
+                                terminal_released = true;
+                            }
                             let handoff_req = ShellHandoffRequest {
+                                handoff_id: handoff_id.clone(),
                                 destination: dest_id.clone(),
                                 late_keys: if forwarded_keys.is_empty() {
                                     None
@@ -1671,8 +1690,8 @@ fn run_live_shell(
                             };
                             match session.request_shell_handoff(&handoff_req, HOST_RPC_TIMEOUT) {
                                 Ok(resp) if resp.accepted => {
-                                    // Park without reading stdin until Textual returns the
-                                    // terminal, the host closes the channel, or a signal arrives.
+                                    // Park without reading stdin until a matching handoff_id
+                                    // returns, the host closes the channel, or a signal arrives.
                                     let returned = loop {
                                         if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0
                                             || session.is_closed()
@@ -1682,16 +1701,40 @@ fn run_live_shell(
                                         if let Some(evt) = session
                                             .wait_shell_handoff_returned(Duration::from_millis(50))
                                         {
-                                            break Some(evt);
+                                            if evt.handoff_id == handoff_id {
+                                                break Some(evt);
+                                            }
                                         }
                                     };
                                     let Some(returned) = returned else {
                                         return Ok(());
                                     };
+                                    // Evaluate return intents BEFORE re-entering ratatui so an
+                                    // immediate late-key re-handoff causes zero terminal flash.
+                                    let outcome = state.apply_handoff_return(&returned, contract);
+                                    let immediate_re_handoff =
+                                        outcome.intents.iter().find_map(|i| match i {
+                                            ShellUiIntent::UnmigratedDestination(next_dest) => {
+                                                Some(next_dest.clone())
+                                            }
+                                            _ => None,
+                                        });
+                                    let immediate_quit = outcome
+                                        .intents
+                                        .iter()
+                                        .any(|i| matches!(i, ShellUiIntent::Quit));
+                                    if immediate_quit {
+                                        return Ok(());
+                                    }
+                                    if let Some(next_dest) = immediate_re_handoff {
+                                        pending_handoff =
+                                            Some((next_dest, outcome.forwarded_late_keys));
+                                        continue;
+                                    }
                                     terminal =
                                         ratatui::try_init().map_err(|err| err.to_string())?;
                                     let _ = terminal.clear();
-                                    let outcome = state.apply_handoff_return(&returned, contract);
+                                    terminal_released = false;
                                     for ret_intent in outcome.intents {
                                         match execute_shell_intent(
                                             ret_intent,
@@ -1715,6 +1758,7 @@ fn run_live_shell(
                                     terminal =
                                         ratatui::try_init().map_err(|err| err.to_string())?;
                                     let _ = terminal.clear();
+                                    terminal_released = false;
                                     let reason = resp
                                         .reason
                                         .unwrap_or_else(|| "handoff_refused".to_string());
@@ -1723,10 +1767,27 @@ fn run_live_shell(
                                     ));
                                     dirty = true;
                                 }
+                                Err(err)
+                                    if matches!(
+                                        err.code,
+                                        "request_timeout"
+                                            | "transport_io_error"
+                                            | "connection_closed"
+                                            | "out_of_order_reply"
+                                    ) =>
+                                {
+                                    // Fail closed (ADR-385 Rule 3): never reclaim stdin when
+                                    // handoff acceptance is ambiguous, preventing dual readers.
+                                    return Err(format!(
+                                        "Terminal handoff to '{dest_id}' ambiguous ({err}); shutting down fail-closed"
+                                    ));
+                                }
                                 Err(err) => {
+                                    // Explicit host control.error: host did not take terminal.
                                     terminal =
                                         ratatui::try_init().map_err(|err| err.to_string())?;
                                     let _ = terminal.clear();
+                                    terminal_released = false;
                                     state.set_active_error(format!(
                                         "Terminal handoff to '{dest_id}' failed: {err}"
                                     ));

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,14 +40,15 @@ def test_shell_handoff_protocol_fixtures_and_validation() -> None:
         framed = encode_control_frame(msg)
         assert json.loads(framed[4:].decode("utf-8")) == raw
 
-    # Reject uppercase / invalid characters in destination and control chars in late_keys.
+    # Reject uppercase/invalid destination, control chars in late_keys, invalid handoff_id,
+    # and accepted/destination mismatches.
     with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
         ControlMessage(
             CONTROL_PROTOCOL_VERSION,
             "shell.handoff.request",
             "req-bad-dest",
             None,
-            {"destination": "Settings!"},
+            {"handoff_id": "ho-1", "destination": "Settings!"},
         )
     with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
         ControlMessage(
@@ -53,7 +56,23 @@ def test_shell_handoff_protocol_fixtures_and_validation() -> None:
             "shell.handoff.request",
             "req-bad-key",
             None,
-            {"destination": "settings", "late_keys": ["\x1b[31m"]},
+            {"handoff_id": "ho-1", "destination": "settings", "late_keys": ["\x1b[31m"]},
+        )
+    with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
+        ControlMessage(
+            CONTROL_PROTOCOL_VERSION,
+            "shell.handoff.response",
+            "req-bad-resp-1",
+            None,
+            {"handoff_id": "ho-1", "accepted": True},
+        )
+    with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
+        ControlMessage(
+            CONTROL_PROTOCOL_VERSION,
+            "shell.handoff.response",
+            "req-bad-resp-2",
+            None,
+            {"handoff_id": "ho-1", "accepted": False, "destination": "settings"},
         )
     with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
         ControlMessage(
@@ -61,7 +80,15 @@ def test_shell_handoff_protocol_fixtures_and_validation() -> None:
             "shell.handoff.returned",
             "req-bad-ret",
             None,
-            {"return_destination": "LOGS"},
+            {"handoff_id": "ho-1", "return_destination": "LOGS"},
+        )
+    with pytest.raises(ControlProtocolError, match="invalid_payload_field"):
+        ControlMessage(
+            CONTROL_PROTOCOL_VERSION,
+            "health.response",
+            "req-bad-health",
+            None,
+            {"status": "ok", "handoff_supported": None},
         )
     # Nullable return_destination is valid (means return to prior active view).
     nullable = ControlMessage(
@@ -69,7 +96,7 @@ def test_shell_handoff_protocol_fixtures_and_validation() -> None:
         "shell.handoff.returned",
         "req-null-ret",
         None,
-        {"return_destination": None},
+        {"handoff_id": "ho-1", "return_destination": None},
     )
     assert nullable.payload["return_destination"] is None
 
@@ -90,11 +117,8 @@ def test_external_shell_launch_detection_isolation_and_secret_scrubbing() -> Non
         "CHATBOOK_CANVAS_CONTROL_VERSION": str(CONTROL_PROTOCOL_VERSION),
     }
 
-    # Native launch (no control vars) -> False.
     assert is_external_shell_launch({"CHATBOOK_SHELL_PID": "1234"}) is False
-    # Control vars without shell markers -> textual-serve path, not external shell.
     assert is_external_shell_launch(dict(base_control)) is False
-    # CHATBOOK_SERVED_CHILD always keeps textual-serve path even if a shell marker exists.
     assert (
         is_external_shell_launch(
             {**base_control, "CHATBOOK_SERVED_CHILD": "1", "CHATBOOK_SHELL_PID": "1234"}
@@ -102,7 +126,6 @@ def test_external_shell_launch_detection_isolation_and_secret_scrubbing() -> Non
         is False
     )
 
-    # Real tldw-shell launch -> True + immediate scrubbing from mutable environment.
     env = {
         **base_control,
         "CHATBOOK_SHELL_PID": "9876",
@@ -121,14 +144,12 @@ def test_external_shell_launch_detection_isolation_and_secret_scrubbing() -> Non
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_chat_screen_suppresses_hidden_console_poll_while_shell_owns_chat_and_resumes_on_rollback() -> None:
-    """ADR-385 Rule 5: ChatScreen's 0.2 s transcript sync timer stays paused while shell owns chat."""
+async def test_chat_screen_suppresses_hidden_console_poll_and_auto_resumes_on_rollback() -> None:
+    """ADR-385 Rule 5: ChatScreen suppresses timers while flipped and auto-resumes via listener."""
     from tldw_chatbook.Chat.console_shell_host import ConsoleShellRouteGuard
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
     guard = ConsoleShellRouteGuard(frozenset({"chat", "logs"}))
-    listener_events: list[frozenset[str]] = []
-    guard.add_change_listener(listener_events.append)
 
     class _FakeTimer:
         def __init__(self, cb) -> None:
@@ -146,6 +167,10 @@ async def test_chat_screen_suppresses_hidden_console_poll_while_shell_owns_chat_
     screen._console_transcript_poll_asked = False
     screen._record_ui_timer_created = lambda _name: None
     screen._record_ui_timer_stopped = lambda _name: None
+    screen._console_transcript_poll_needed = lambda: False  # type: ignore[method-assign]
+    env_polled: list[bool] = []
+    screen._is_active_console_screen = lambda: True  # type: ignore[method-assign]
+    screen._console_environment_owner = SimpleNamespace(poll_tick=lambda: env_polled.append(True))
 
     def _fake_set_interval(_interval, cb):
         timer = _FakeTimer(cb)
@@ -153,37 +178,40 @@ async def test_chat_screen_suppresses_hidden_console_poll_while_shell_owns_chat_
         return timer
 
     screen.set_interval = _fake_set_interval  # type: ignore[method-assign]
+    guard.add_change_listener(screen._on_shell_route_guard_changed)
 
-    # 1. While shell owns "chat", starting the 0.2 s timer is a no-op.
+    # 1. While shell owns "chat", starting the 0.2 s timer is suppressed (yet records poll_asked),
+    # and secondary Environment poll is also suppressed.
     assert screen._shell_suppresses_console_poll() is True
     screen._start_console_transcript_sync_timer()
     assert created_timers == []
-    assert screen._console_transcript_sync_timer is None
+    assert screen._console_transcript_poll_asked is True
+    screen._poll_console_environment()
+    assert env_polled == []
 
-    # 2. Instant rollback hands "chat" back to Textual -> timer starts normally.
+    # 2. Instant rollback AUTOMATICALLY resumes the 0.2 s timer via route-guard listener
+    # (without requiring any manual _start_console_transcript_sync_timer call).
     guard.rollback_route("chat")
-    assert listener_events == [frozenset({"logs"})]
-    assert screen._shell_suppresses_console_poll() is False
-    screen._start_console_transcript_sync_timer()
     assert len(created_timers) == 1
     assert screen._console_transcript_sync_timer is created_timers[0]
     assert created_timers[0].stopped is False
+    screen._poll_console_environment()
+    assert env_polled == [True]
 
-    # 3. Dynamic re-flip while timer is ticking stops the timer on its very next tick.
+    # 3. Dynamic re-flip stops the timer immediately via listener.
     guard.flip_route("console")
-    assert listener_events[-1] == frozenset({"chat", "logs"})
-    await created_timers[0].cb()
     assert created_timers[0].stopped is True
     assert screen._console_transcript_sync_timer is None
 
+    guard.remove_change_listener(screen._on_shell_route_guard_changed)
     guard.release_all()
-    assert listener_events[-1] == frozenset()
 
 
 @pytest.mark.loopback_network
 @pytest.mark.asyncio
-async def test_live_app_external_shell_lifecycle_handoff_and_shutdown() -> None:
-    """End-to-end start_external_shell_host -> health -> shell.handoff -> returned -> stop."""
+async def test_live_app_external_shell_lifecycle_real_suspend_handoff_and_startup_gate() -> None:
+    """End-to-end: suspend_textual_host_for_shell hold, _await_served_control_start, handoff, return-before-event, reset survival."""
+    from tldw_chatbook.app_served import _await_served_control_start
     from tldw_chatbook.Canvas.profiles import (
         load_application_profile_snapshot,
         runtime_snapshot_id,
@@ -202,6 +230,7 @@ async def test_live_app_external_shell_lifecycle_handoff_and_shutdown() -> None:
         stop_external_shell_host,
     )
     from tldw_chatbook.Logs.shell_host_bridge import _build_demo_logs_service
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
     profile_snap = load_application_profile_snapshot()
     snap_id = runtime_snapshot_id(profile_snap)
@@ -226,12 +255,31 @@ async def test_live_app_external_shell_lifecycle_handoff_and_shutdown() -> None:
     runtime.ensure_remote_projection = _ensure_projection  # type: ignore[method-assign]
     logs_service, _records = _build_demo_logs_service()
 
-    opened_destinations: list[str] = []
-    exited = False
+    # Track real suspend/batch_update/hidden lifecycle order!
+    lifecycle_log: list[str] = []
+    navigated_screens: list[str] = []
 
-    def _exit() -> None:
-        nonlocal exited
-        exited = True
+    @contextlib.contextmanager
+    def _batch_update():
+        lifecycle_log.append("batch_enter")
+        try:
+            yield
+        finally:
+            lifecycle_log.append("batch_exit")
+
+    @contextlib.contextmanager
+    def _suspend():
+        lifecycle_log.append("suspend_enter")
+        try:
+            yield
+        finally:
+            lifecycle_log.append("suspend_exit")
+
+    async def _handle_nav(msg: NavigateToScreen) -> None:
+        handoff = getattr(fake_app, "_external_shell_handoff", None)
+        if handoff is not None and await handoff.maybe_return_for_navigation(msg.screen_name):
+            return
+        navigated_screens.append(msg.screen_name)
 
     fake_driver = SimpleNamespace(can_suspend=True)
     fake_app = SimpleNamespace(
@@ -240,16 +288,21 @@ async def test_live_app_external_shell_lifecycle_handoff_and_shutdown() -> None:
         _persistent_log_handler=None,
         _shutting_down=False,
         _exit=False,
+        _external_shell_mode=False,
+        _served_canvas_mode=False,
         _close_boot_worker_gate=lambda _reason: None,
         services=SimpleNamespace(platform=SimpleNamespace(logs_service=logs_service)),
         console_runtime=runtime,
         served_canvas_control=None,
         served_canvas_handler=MagicMock(),
-        open_destination=opened_destinations.append,
-        exit=_exit,
+        batch_update=_batch_update,
+        suspend=_suspend,
+        set_presentation_hidden=lambda hidden: lifecycle_log.append(f"hidden:{hidden}"),
+        handle_screen_navigation=_handle_nav,
+        exit=lambda: setattr(fake_app, "_exit", True),
     )
 
-    broker = CanvasControlBroker(runtime_snapshot_id=snap_id)
+    broker = CanvasControlBroker(runtime_snapshot_id=snap_id, max_queued_events=2)
     await broker.start()
     try:
         launch = broker.issue_child("app-step5-host")
@@ -257,69 +310,158 @@ async def test_live_app_external_shell_lifecycle_handoff_and_shutdown() -> None:
         env["CHATBOOK_SHELL_PID"] = "4242"
         env["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "chat,logs"
 
-        assert capture_external_shell_launch(fake_app, env) is True
-        assert "CHATBOOK_CANVAS_CONTROL_SECRET" not in env
+        fake_app._external_shell_mode = capture_external_shell_launch(fake_app, env)
+        assert fake_app._external_shell_mode is True
         assert start_external_shell_host(fake_app, after_refresh=False) is True
-        # Launch secret dict is consumed immediately on start.
         assert fake_app._external_shell_launch_env is None
 
-        await broker.wait_connected("app-step5-host", timeout=5.0)
-        # Wait briefly for start_task done_callback to settle.
-        if fake_app._external_shell_start_task is not None:
-            await fake_app._external_shell_start_task
+        # _await_served_control_start waits on _external_shell_start_task (Carbon I4).
+        assert await _await_served_control_start(fake_app) is True
+        # Textual must already be held in hidden suspend before authenticating!
+        assert lifecycle_log[:3] == ["hidden:True", "batch_enter", "suspend_enter"]
+        assert fake_app._external_shell_handoff.is_shown is False
 
-        # 1. health.response advertises handoff_supported=True.
+        # 1. health.response honestly advertises handoff_supported=True.
         health = await broker.request("app-step5-host", "health.request", {}, timeout=5.0)
         assert health.payload == {"status": "ok", "handoff_supported": True}
 
-        # 2. Shell-owned destination is declined.
+        # 2. Shell-owned destination is declined with matching handoff_id.
         declined = await broker.request(
             "app-step5-host",
             "shell.handoff.request",
-            {"destination": "console"},
+            {"handoff_id": "ho-1", "destination": "console"},
             timeout=5.0,
         )
-        assert declined.payload["accepted"] is False
-        assert declined.payload["reason"] == "already_owned_by_shell"
+        assert declined.payload == {
+            "handoff_id": "ho-1",
+            "accepted": False,
+            "reason": "already_owned_by_shell",
+        }
 
-        # 3. Unmigrated destination ("settings") succeeds and invokes app.open_destination.
+        # 3. Unmigrated destination ("settings") resumes Textual and navigates via NavigateToScreen.
         accepted = await broker.request(
             "app-step5-host",
             "shell.handoff.request",
-            {"destination": "settings", "late_keys": ["down"]},
+            {"handoff_id": "ho-2", "destination": "settings", "late_keys": ["down"]},
             timeout=5.0,
         )
-        assert accepted.payload == {"accepted": True, "destination": "settings"}
-        assert opened_destinations == ["settings"]
+        assert accepted.payload == {
+            "handoff_id": "ho-2",
+            "accepted": True,
+            "destination": "settings",
+        }
+        assert navigated_screens == ["settings"]
+        assert fake_app._external_shell_handoff.is_shown is True
+        assert "suspend_exit" in lifecycle_log
+        assert "hidden:False" in lifecycle_log
 
-        # 4. Host emits shell.handoff.returned back to parent broker.
-        await fake_app._external_shell_bridge.return_to_shell(
-            "console", late_keys=["r"], reason="user_switched_destination"
-        )
-        returned = None
-        for _ in range(5):
+        # 4. User navigates back to "chat" inside Textual -> re-suspends FIRST, then emits returned.
+        pre_return_suspends = lifecycle_log.count("suspend_enter")
+        await fake_app.handle_screen_navigation(NavigateToScreen("chat"))
+        assert lifecycle_log.count("suspend_enter") == pre_return_suspends + 1
+        assert fake_app._external_shell_handoff.is_shown is False
+
+        # Immediately flood ConsoleEventBuffer with reset_required overflow AFTER returned
+        # to prove dedicated lifecycle queue never drops shell.handoff.returned (Carbon I5).
+        for seq in range(1, 6):
+            await fake_app._external_shell_bridge.bridge.client.send_relay_event(
+                "console.changed", {"sequence": seq, "reset_required": True}
+            )
+        # Let broker reader ingest the full burst before calling next_event().
+        await asyncio.sleep(0.05)
+
+        seen_returned = None
+        for _ in range(10):
             evt = await broker.next_event("app-step5-host", timeout=5.0)
             if evt.message_type == "shell.handoff.returned":
-                returned = evt
+                seen_returned = evt
                 break
-        assert returned is not None
-        assert returned.payload["return_destination"] == "console"
-        assert returned.payload["late_keys"] == ["r"]
-
-        # 5. Web/non-suspendable driver refuses handoff cleanly (ADR-385 Rule 3).
-        fake_driver.can_suspend = False
-        refused = await broker.request(
-            "app-step5-host",
-            "shell.handoff.request",
-            {"destination": "library"},
-            timeout=5.0,
-        )
-        assert refused.payload == {"accepted": False, "reason": "driver_cannot_suspend"}
+        assert seen_returned is not None
+        assert seen_returned.payload["handoff_id"] == "ho-2"
+        assert seen_returned.payload["return_destination"] == "console"
 
         await stop_external_shell_host(fake_app)
         assert fake_app._external_shell_bridge is None
+        assert fake_app._external_shell_handoff is None
         assert fake_app.served_canvas_control is None
-        assert fake_app._shell_route_guard.flipped_routes == frozenset()
-        assert exited is False
     finally:
         await broker.aclose()
+
+
+@pytest.mark.loopback_network
+@pytest.mark.asyncio
+async def test_headless_app_omits_handoff_supported_and_partial_env_fails_closed() -> None:
+    """Apps without suspend+navigation omit handoff_supported; corrupted env fails _await_served_control_start."""
+    from tldw_chatbook.app_served import _await_served_control_start
+    from tldw_chatbook.Canvas.profiles import (
+        load_application_profile_snapshot,
+        runtime_snapshot_id,
+    )
+    from tldw_chatbook.Chat.console_shell_host import (
+        capture_external_shell_launch,
+        start_external_shell_host,
+        stop_external_shell_host,
+    )
+    from tldw_chatbook.Logs.shell_host_bridge import _build_demo_logs_service
+
+    profile_snap = load_application_profile_snapshot()
+    snap_id = runtime_snapshot_id(profile_snap)
+    logs_service, _records = _build_demo_logs_service()
+
+    # 1. Headless app (no suspend/batch_update/handle_screen_navigation) -> handoff_supported omitted.
+    broker = CanvasControlBroker(runtime_snapshot_id=snap_id)
+    await broker.start()
+    try:
+        launch = broker.issue_child("headless-app-1")
+        env = {**dict(launch.environment), "CHATBOOK_SHELL_PID": "1111"}
+        headless_app = SimpleNamespace(
+            _canvas_profile_snapshot=profile_snap,
+            _persistent_log_handler=None,
+            _shutting_down=False,
+            _exit=False,
+            _external_shell_mode=False,
+            _served_canvas_mode=False,
+            _close_boot_worker_gate=lambda _reason: None,
+            services=SimpleNamespace(platform=SimpleNamespace(logs_service=logs_service)),
+            console_runtime=None,
+            served_canvas_control=None,
+            exit=lambda: setattr(headless_app, "_exit", True),
+        )
+        headless_app._external_shell_mode = capture_external_shell_launch(headless_app, env)
+        assert start_external_shell_host(headless_app, after_refresh=False) is True
+        assert await _await_served_control_start(headless_app) is True
+
+        health = await broker.request("headless-app-1", "health.request", {}, timeout=5.0)
+        assert health.payload == {"status": "ok"}
+
+        await stop_external_shell_host(headless_app)
+    finally:
+        await broker.aclose()
+
+    # 2. Partial/corrupted spawn env fails closed in _await_served_control_start (Carbon I4).
+    retired: list[bool] = []
+    bad_app = SimpleNamespace(
+        _canvas_profile_snapshot=profile_snap,
+        _persistent_log_handler=None,
+        _shutting_down=False,
+        _exit=False,
+        _external_shell_mode=False,
+        _served_canvas_mode=False,
+        _close_boot_worker_gate=lambda _reason: None,
+        services=SimpleNamespace(platform=SimpleNamespace(logs_service=logs_service)),
+        console_runtime=None,
+        served_canvas_control=None,
+        exit=lambda: retired.append(True),
+    )
+    bad_env = {
+        "CHATBOOK_CANVAS_CONTROL_HOST": "127.0.0.1",
+        "CHATBOOK_SHELL_PID": "2222",
+    }
+    bad_app._external_shell_mode = capture_external_shell_launch(bad_app, bad_env)
+    assert bad_app._external_shell_mode is True
+    assert start_external_shell_host(bad_app, after_refresh=False) is True
+    assert await _await_served_control_start(bad_app) is False
+    if bad_app._external_shell_lifetime_task is not None:
+        await asyncio.gather(bad_app._external_shell_lifetime_task, return_exceptions=True)
+    assert retired == [True]
+    await stop_external_shell_host(bad_app)

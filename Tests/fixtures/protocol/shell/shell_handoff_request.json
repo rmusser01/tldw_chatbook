@@ -4,6 +4,7 @@
   "request_id": "handoff-1",
   "deadline_ms": 1900000005000,
   "payload": {
+    "handoff_id": "ho-1001-1",
     "destination": "settings",
     "late_keys": ["down", "enter"]
   }

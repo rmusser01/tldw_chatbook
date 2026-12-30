@@ -4,6 +4,7 @@
   "request_id": "handoff-1",
   "deadline_ms": null,
   "payload": {
+    "handoff_id": "ho-1001-1",
     "accepted": true,
     "destination": "settings"
   }

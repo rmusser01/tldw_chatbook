@@ -339,6 +339,7 @@ impl ShellAppState {
         self.console.pending_snapshot_refresh = true;
         self.logs.pending_reconcile = true;
 
+        let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
             if let Some(native) = NativeDestination::from_destination_id(dest_id) {
                 if self.active != native {
@@ -347,6 +348,9 @@ impl ShellAppState {
                         intents.push(switch_intent);
                     }
                 }
+            } else {
+                // Unknown or non-native return_destination: do not feed late keys to the wrong view.
+                allow_late_keys = false;
             }
         }
         if intents.is_empty() {
@@ -365,23 +369,25 @@ impl ShellAppState {
             }
         }
 
-        if let Some(keys) = &event.late_keys {
-            for (idx, token) in keys.iter().enumerate() {
-                let Some(key_event) = parse_late_key(token) else {
-                    continue;
-                };
-                let intent = self.handle_key_event(key_event, contract);
-                let is_handoff = matches!(intent, ShellUiIntent::UnmigratedDestination(_));
-                let is_quit = matches!(intent, ShellUiIntent::Quit);
-                if intent != ShellUiIntent::None {
-                    intents.push(intent);
-                }
-                if is_handoff {
-                    forwarded_late_keys.extend(keys[idx + 1..].iter().cloned());
-                    break;
-                }
-                if is_quit {
-                    break;
+        if allow_late_keys {
+            if let Some(keys) = &event.late_keys {
+                for (idx, token) in keys.iter().enumerate() {
+                    let Some(key_event) = parse_late_key(token) else {
+                        continue;
+                    };
+                    let intent = self.handle_key_event(key_event, contract);
+                    let is_handoff = matches!(intent, ShellUiIntent::UnmigratedDestination(_));
+                    let is_quit = matches!(intent, ShellUiIntent::Quit);
+                    if intent != ShellUiIntent::None {
+                        intents.push(intent);
+                    }
+                    if is_handoff {
+                        forwarded_late_keys.extend(keys[idx + 1..].iter().cloned());
+                        break;
+                    }
+                    if is_quit {
+                        break;
+                    }
                 }
             }
         }
@@ -404,9 +410,18 @@ pub fn parse_late_key(token: &str) -> Option<KeyEvent> {
     }
 
     let mut modifiers = KeyModifiers::NONE;
-    let mut parts = trimmed.split('+').peekable();
-    let mut base = trimmed;
-    if trimmed.contains('+') && trimmed != "+" {
+    let base = if let Some(prefix) = trimmed.strip_suffix("++") {
+        for part in prefix.split('+') {
+            match part.trim().to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => modifiers |= KeyModifiers::CONTROL,
+                "alt" | "meta" => modifiers |= KeyModifiers::ALT,
+                "shift" => modifiers |= KeyModifiers::SHIFT,
+                _ => return None,
+            }
+        }
+        "+"
+    } else if trimmed.contains('+') && trimmed != "+" {
+        let mut parts = trimmed.split('+').peekable();
         let mut last = "";
         while let Some(part) = parts.next() {
             if parts.peek().is_some() {
@@ -420,8 +435,10 @@ pub fn parse_late_key(token: &str) -> Option<KeyEvent> {
                 last = part;
             }
         }
-        base = last;
-    }
+        last
+    } else {
+        trimmed
+    };
 
     let lower = base.to_ascii_lowercase();
     let code = match lower.as_str() {

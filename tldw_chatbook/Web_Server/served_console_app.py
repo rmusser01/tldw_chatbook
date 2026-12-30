@@ -341,6 +341,44 @@ async def _handle_served_control_request(self: host.Any, request: host.Any) -> h
     return await self.served_canvas_handler.handle(request)
 
 
+async def _await_served_control_start(self: host.Any) -> bool:
+    """Authenticate the owned served or external-shell transport before cold UI work."""
+    import asyncio
+
+    if getattr(self, "_shutting_down", False) or getattr(self, "_exit", False):
+        return False
+    if getattr(self, "_external_shell_mode", False):
+        ext_task = getattr(self, "_external_shell_start_task", None)
+        adapter = getattr(self, "_external_shell_bridge", None)
+        if ext_task is None or adapter is None:
+            return False
+        (outcome,) = await asyncio.gather(
+            asyncio.shield(ext_task), return_exceptions=True
+        )
+        return (
+            not isinstance(outcome, BaseException)
+            and getattr(self, "_external_shell_start_task", None) is ext_task
+            and getattr(self, "_external_shell_bridge", None) is adapter
+            and not self._shutting_down
+            and not self._exit
+        )
+    client = getattr(self, "served_canvas_control", None)
+    task = getattr(self, "_served_canvas_control_start_task", None)
+    if client is None:
+        return task is None and not getattr(self, "_served_canvas_mode", False)
+    if task is None:
+        return False
+    (outcome,) = await asyncio.gather(asyncio.shield(task), return_exceptions=True)
+    if isinstance(outcome, BaseException):
+        return False
+    return (
+        self._served_canvas_control_start_task is task
+        and self.served_canvas_control is client
+        and not self._shutting_down
+        and not self._exit
+    )
+
+
 async def _stop_served_canvas_control(
     self: host.Any, *, app_globals: dict[str, host.Any]
 ) -> None:
