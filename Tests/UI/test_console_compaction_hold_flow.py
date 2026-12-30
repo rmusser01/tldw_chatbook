@@ -351,6 +351,7 @@ async def test_an_ask_hold_shows_the_card_and_each_action_completes(
                 last = controller.store.messages_for_session(session.id)[-1]
                 assert last.role is ConsoleMessageRole.ASSISTANT
                 assert last.status != "failed"
+            assert runtime._turn_recoveries == {}  # TASK-67411: its card settled it
             assert "waiting for dispatch" not in _frame(host)
     finally:
         if console is not None:

@@ -6866,6 +6866,9 @@ class ConsoleSessionController:
 
         controller = self._ensure_console_chat_controller()
         held = controller.trace_call_recovery_preparation()
+        if held is None or held.preparation_id != preparation_id:
+            # TASK-67411: the tab changed before the press got here.
+            held = controller.store.preparation_by_id(preparation_id)
         # TASK-33621.20: does the unsent-turn shelf list this pause too?
         releasable = shelf_releasable(held, preparation_id)
         # TASK-33621.18: a capture pause's unsent turn is kept, held off the

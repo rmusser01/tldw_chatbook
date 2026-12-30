@@ -1,8 +1,9 @@
 ---
 id: TASK-37810
 title: 'Console: Cancel on a context-compaction hold drops the send''s staged attachments'
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-10-29 17:30'
 labels:
   - console
@@ -27,8 +28,16 @@ TASK-33621.18 found the same shape on the Temporary-chat capture pause and fixed
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Cancel on a context-compaction hold puts the held send's text and its staged attachments back in the composer
-- [ ] #2 While the hold card is on screen, the unsent-turn shelf still does not offer the held send
-- [ ] #3 Compact and send, and Send without compacting, leave no unsent turn behind once the send is accepted
-- [ ] #4 A mounted test stages an image, crosses the threshold, cancels the hold, and fails before the fix
+- [x] #1 Cancel on a context-compaction hold puts the held send's text and its staged attachments back in the composer
+- [x] #2 While the hold card is on screen, the unsent-turn shelf still does not offer the held send
+- [x] #3 Compact and send, and Send without compacting, leave no unsent turn behind once the send is accepted
+- [x] #4 A mounted test stages an image, crosses the threshold, cancels the hold, and fails before the fix
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Reuse the capture pause's path, together with TASK-67411.
+
+## Implementation Notes
+
+Done with TASK-67411, which keeps the held send's unsent turn for every way its card can end; see its notes. The mounted test is `test_cancel_on_the_hold_card_gives_back_the_message_and_its_image` in `Tests/UI/test_console_compaction_hold_refused_resume.py`. It fails without the change.
