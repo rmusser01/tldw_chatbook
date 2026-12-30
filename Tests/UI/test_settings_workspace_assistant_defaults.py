@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from textual.widgets import Button, OptionList, Static
+from textual.widgets import Button, Collapsible, OptionList, Static
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_settings_configuration_hub import (
@@ -37,7 +37,10 @@ from tldw_chatbook.UI.Screens.settings_screen import (
 from tldw_chatbook.Widgets.Settings_Widgets.tool_pack_import_review import (
     ToolProfileFirstBindReviewModal,
 )
-from tldw_chatbook.Workspaces.assistant_defaults import compose_posture_preview
+from tldw_chatbook.Workspaces.assistant_defaults import (
+    compose_posture_preview,
+    summarize_posture_preview,
+)
 from tldw_chatbook.Workspaces.models import WorkspaceAssistantDefaults
 
 
@@ -276,6 +279,37 @@ def test_posture_preview_empty_tool_names_degrades() -> None:
     ]
 
 
+def test_posture_summary_groups_tools_by_state_in_plain_words() -> None:
+    """TASK-47895: about 30 raw rows became one line per state."""
+    lines = [
+        "read_file: ask — permissions",
+        "write_file: ask — permissions",
+        "search_notes: ask — permissions",
+        "list_directory: ask — permissions",
+        "get_current_datetime: available — permissions",
+        "fetch_url: capped (2) — persona policy",
+        "web_crawl: denied — persona policy",
+    ]
+    assert summarize_posture_preview(lines) == [
+        "Can use without asking (1, permissions): get current datetime",
+        "Asks you first (4, permissions): read file, write file, search notes "
+        "and 1 more",
+        "Limited per turn (1, persona policy): fetch url",
+        "Off (1, persona policy): web crawl",
+    ]
+
+
+def test_posture_summary_names_the_layer_only_when_one_decides() -> None:
+    lines = ["a_tool: ask — permissions", "b_tool: ask — persona policy"]
+    assert summarize_posture_preview(lines) == ["Asks you first (2): a tool, b tool"]
+
+
+def test_posture_summary_passes_the_degrade_line_through() -> None:
+    assert summarize_posture_preview(["Tool catalog unavailable"]) == [
+        "Tool catalog unavailable"
+    ]
+
+
 # ---------------------------------------------------------------------------
 # UI section
 # ---------------------------------------------------------------------------
@@ -329,6 +363,10 @@ async def test_section_renders_effective_status_and_pickers(request) -> None:
         preview = screen.query_one("#settings-workspace-posture-preview", Static)
         # No persona policy rules and an empty store: global default is ask.
         assert "search_notes: ask — permissions" in str(preview.renderable)
+        # TASK-47895: the plain summary shows; the raw ids sit behind a fold.
+        summary = screen.query_one("#settings-workspace-posture-summary", Static)
+        assert str(summary.renderable) == "Asks you first (1, permissions): search notes"
+        assert screen.query_one("#settings-workspace-posture-ids", Collapsible).collapsed
 
 
 @pytest.mark.asyncio

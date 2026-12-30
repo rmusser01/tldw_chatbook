@@ -22,8 +22,8 @@ This module is the ONE place that says what the light surface is:
 * ``summarize_tool_surface`` -- what setup's Tools step and Summary say.
 
 Turning a tool on never needs the full surface: a built-in whose own gate the
-user switched on (setup's Tools step, MCP ▸ Servers ▸ built-in row ▸ Tool
-gates) is offered in plain chat too, and so are Library tools once a session
+user switched on (setup's Tools step, Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates)
+is offered in plain chat too, and so are Library tools once a session
 allows assistant Library access, tools from MCP servers the user added, and a
 raw shell the user armed.
 """
@@ -97,8 +97,10 @@ FULL_AGENT_TOOLS_BLURB = (
 )
 FULL_AGENT_TOOLS_DESCRIPTION = (
     "Lets the Console assistant use sub-agents, skills, web search and fetch, "
-    "Watchlists, workspace tools, character cards, Canvas, chat forks and "
-    "chatbook's own MCP tools. Off by default: plain chat keeps date and time, "
+    "Watchlists, workspace tools (fs_read, fs_write and the other fs_* tools, "
+    "which work in bound Workspace folders; the Write file switch alone gives "
+    "plain chat one simpler file writer), character cards, Canvas, chat forks "
+    "and chatbook's own MCP tools. Off by default: plain chat keeps date and time, "
     "calculator and ask-you-a-question, plus any tool you switch on one by "
     "one. Applies on the next send."
 )

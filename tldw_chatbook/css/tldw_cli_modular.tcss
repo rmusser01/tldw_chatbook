@@ -1423,6 +1423,22 @@ ToggleButton:blur:hover > .toggle--label {
     text-style: bold underline;
 }
 
+Checkbox > .toggle--button {
+    color: $panel;
+}
+
+Checkbox.-on > .toggle--button {
+    color: $text-success;
+}
+
+#personas-export-include-tts:disabled > .toggle--button {
+    color: $surface;
+}
+
+#personas-export-include-tts.-on:disabled > .toggle--button {
+    color: $text-success;
+}
+
 Switch:focus {
     border: solid $ds-focus-accent;
     background: $ds-focus-bg;

@@ -3599,6 +3599,7 @@ class SettingsScreen(BaseAppScreen):
     ]
 
     audio_cpp_result_cleanup_fenced = reactive(False)
+    _esc_released_id = ""  # TASK-47891: id of the field Esc let go of
 
     BINDINGS = [
         # TASK-33001.4 (also task-32943): F6 is app-global (ADR-299 rule 1)
@@ -5677,13 +5678,13 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.APPEARANCE,
                 "Appearance",
-                "Theme, density, and visual defaults shared with the app shell.",
+                "Density, motion, and layout defaults; the theme is picked in Theme.",
                 "Guided",
             ),
             SettingsCategorySummary(
                 SettingsCategoryId.THEME,
                 "Theme",
-                "Pick, try, or clone a theme with live preview; Clone/New open the editor.",
+                "Pick, try, clone, or edit a theme with live preview; layout is in Appearance.",
                 "Custom",
             ),
             SettingsCategorySummary(
@@ -5714,7 +5715,8 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.PRIVACY_SECURITY,
                 "Privacy & Security",
-                "Raw CLI host-access gate, secrets, redaction, and local privacy boundaries.",
+                "Secrets, encryption, redaction, raw CLI host access: what may leave this "
+                "machine; where data lives is the rest of Data & Privacy.",
                 "Guided",
             ),
             SettingsCategorySummary(
@@ -12353,13 +12355,11 @@ class SettingsScreen(BaseAppScreen):
         active_workspace = self._active_workspace_record()
         sync_scope = self._active_sync_scope(active_workspace)
         server_profile_id = sync_scope["server_profile_id"]
-        if not server_profile_id:
+        if not server_profile_id:  # TASK-47896: on the Local source, a state
+            local = getattr(self._runtime_source_state(), "active_source", "") == "local"
             return (
-                ("Manual sync status", "blocked"),
-                (
-                    "Manual sync preview",
-                    "Manual Sync requires an active server profile.",
-                ),
+                ("Manual sync status", "local only" if local else "blocked"),
+                ("Manual sync preview", "Switch Source / Server connects a server." if local else "Manual Sync requires an active server profile."),
                 ("Pending outgoing", "none"),
             )
         issue = self._manual_sync_setup_issue
@@ -18692,6 +18692,8 @@ class SettingsScreen(BaseAppScreen):
         return _INSPECTOR_GUIDANCE_FALLBACK
 
     DOMAIN_DEFAULTS_GROUP_TITLE = "Domain Defaults"
+    #: TASK-47897: a group's purpose, added to its rows' tooltips (Tab shows them) unless a row's text already names the group.
+    GROUP_PURPOSES = {"Data & Privacy": "Data & Privacy: where your data lives and what may reach it; secrets and redaction are Privacy & Security."}
 
     def _domain_group_is_expanded(self) -> bool:
         """Domain Defaults rail group visibility.
@@ -18765,7 +18767,7 @@ class SettingsScreen(BaseAppScreen):
                     self._category_button_label(summary, is_active=is_active),
                     id=f"settings-category-{summary.category.value}",
                     classes="settings-category-button",
-                    tooltip=summary.description,
+                    tooltip=" ".join(filter(None, (summary.description, None if group_title in summary.description else self.GROUP_PURPOSES.get(group_title)))),
                 )
                 if is_active:
                     button.add_class("settings-active-section")
@@ -18795,8 +18797,9 @@ class SettingsScreen(BaseAppScreen):
             # task-1369 (review): readable first paint, never
             # "loading; pending outgoing: unknown".
             return "Loading sync status..."
-        pending = rows.get("Pending outgoing", "unknown")
-        return f"{status}; pending outgoing: {pending}"
+        if status == "local only":  # TASK-47896: neutral, with the next step
+            return "off (local only) · to sync: Advanced / Diagnostics ▸ Switch Source / Server"
+        return f"{status}; pending outgoing: {rows.get('Pending outgoing', 'unknown')}"
 
     def _manual_sync_action(self) -> tuple[str, bool]:
         rows = dict(self.manual_sync_rows)
@@ -22233,18 +22236,15 @@ class SettingsScreen(BaseAppScreen):
                 preview_payload = loaded
         # Lazy import (boot budget, ADR-097): settings-interaction only.
         from ...Workspaces.assistant_defaults import compose_posture_preview
+        from ..Settings_Modules.workspace_posture import posture_preview_widgets
 
-        yield Static(
-            "\n".join(
-                compose_posture_preview(
-                    preview_rules,
-                    preview_payload,
-                    str(highlight_profile or "default"),
-                    builtin_hub_tool_names(self.app_instance),
-                )
-            ),
-            id="settings-workspace-posture-preview",
-            classes="settings-detail-row",
+        yield from posture_preview_widgets(  # TASK-47895: summary, ids folded
+            compose_posture_preview(
+                preview_rules,
+                preview_payload,
+                str(highlight_profile or "default"),
+                builtin_hub_tool_names(self.app_instance),
+            )
         )
 
     @staticmethod
@@ -34764,18 +34764,13 @@ class SettingsScreen(BaseAppScreen):
 
     def on_key(self, event: Key) -> None:
         focused = self._focused_widget()
-        is_slash = (
-            event.key in {"/", "slash"} or getattr(event, "character", None) == "/"
-        )
-        if is_slash and self._category_search_has_focus():
-            # task-1584: "/" on the already-focused filter re-arms it
-            # (select-all so typing replaces) instead of inserting a
-            # literal slash into the query.
-            self._focus_category_search()
-            event.stop()
-            event.prevent_default()
-            return
-        if is_slash and not isinstance(focused, (Input, TextArea)):
+        is_slash = event.key in {"/", "slash"} or event.character == "/"
+        if is_slash and (
+            self._category_search_has_focus()
+            or not isinstance(focused, (Input, TextArea))
+        ):
+            # task-1584: "/" on the focused filter re-arms it (select-all), not
+            # a literal slash; a field being edited keeps its "/" (TASK-47891).
             self._focus_category_search()
             event.stop()
             event.prevent_default()
@@ -34787,6 +34782,7 @@ class SettingsScreen(BaseAppScreen):
         ):
             # task-1560: Esc releases field focus, so the footer's "Esc, s save
             # category" chain holds for EVERY text field, not just the filter.
+            self._esc_released_id = focused.id or ""  # TASK-47891: Tab returns
             self.set_focus(None)  # no DescendantFocus follows, so reset here
             self._update_focus_help(None)  # its focus-help line (task-2835)
             self._active_settings_field_id = None  # TASK-33007.11: nor its guide
@@ -34818,12 +34814,16 @@ class SettingsScreen(BaseAppScreen):
             event.prevent_default()
             return
         if event.key == "tab":
-            if focused is None or getattr(focused, "has_class", lambda *_: False)(
-                "nav-button"
-            ):
+            back_id, self._esc_released_id = self._esc_released_id, ""  # TASK-47891
+            back = [w for w in self.focus_chain if w.id == back_id] if focused is None and back_id else []
+            if back:  # back into the field Esc released, once
+                self.set_focus(back[0])
+            elif focused is None or focused.has_class("nav-button"):
                 self._focus_category(SettingsCategoryId.OVERVIEW.value)
-                event.stop()
-                event.prevent_default()
+            else:
+                return
+            event.stop()
+            event.prevent_default()
             return
         if event.key in {"down", "j"} and (
             self._focused_category_value() is not None

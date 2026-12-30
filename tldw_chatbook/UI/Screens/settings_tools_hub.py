@@ -342,12 +342,11 @@ class ToolsHubPanel(Vertical):
         self.workbench: MCPWorkbench | None = None
 
     def compose(self) -> ComposeResult:
-        # TASK-35155: the purpose line answers the three questions users
-        # actually bring here (what can my agents use, what asks first,
-        # what did they do) instead of restating the protocol's name.
+        # TASK-47894: the one change a builder must make here, and where.
+        # The mode chips' tooltips say what each mode is for (TASK-35155).
         yield Static(
-            "What your agents can use, what asks first, and what they "
-            "did — most people never need to change anything here.",
+            "To build in a folder, turn on Full agent tools in Servers ▸ Tool gates, "
+            "then bind it in Settings ▸ Workspaces.",
             id="tools-hub-purpose",
             classes="destination-purpose",
         )

@@ -76,6 +76,47 @@ def resolve_effective_assistant_default(
 PREVIEW_SERVER_KEY = "builtin:tldw_chatbook"
 
 
+#: TASK-47895: plain words for each preview state, in the order shown.
+_POSTURE_STATE_WORDS = (
+    ("available", "Can use without asking"),
+    ("ask", "Asks you first"),
+    ("capped", "Limited per turn"),
+    ("denied", "Off"),
+)
+
+
+def summarize_posture_preview(lines: Sequence[str], shown: int = 3) -> list[str]:
+    """Group ``compose_posture_preview`` rows by state, in plain words.
+
+    Args:
+        lines: Rows shaped ``"<name>: <state> — <deciding layer>"``.
+        shown: How many tool names a group lists before "and N more".
+
+    Returns:
+        One line per state present, naming the deciding layer when one layer
+        decides the whole group; a degrade row (no ``": "``) passes through.
+    """
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for line in lines:
+        name, sep, rest = line.partition(": ")
+        if not sep:
+            return list(lines)
+        state, _, layer = rest.partition(" — ")
+        entry = (name.replace("_", " "), layer)
+        groups.setdefault(state.split(" ", 1)[0], []).append(entry)
+    summary = []
+    for state, words in _POSTURE_STATE_WORDS:
+        entries = groups.get(state, [])
+        if not entries:
+            continue
+        layers = {layer for _, layer in entries}
+        count = f"{len(entries)}, {layers.pop()}" if len(layers) == 1 else len(entries)
+        names = ", ".join(name for name, _ in entries[:shown])
+        more = f" and {len(entries) - shown} more" if len(entries) > shown else ""
+        summary.append(f"{words} ({count}): {names}{more}")
+    return summary
+
+
 def compose_posture_preview(
     persona_rules: Iterable[Mapping] | None,
     store_payload: Mapping | None,

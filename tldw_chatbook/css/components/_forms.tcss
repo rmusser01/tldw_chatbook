@@ -273,6 +273,32 @@ ToggleButton:blur:hover > .toggle--label {
     text-style: bold underline;
 }
 
+/* TASK-47898: a stock Checkbox draws the same X on and off and tells them
+ * apart by colour alone; Textual's off colour ($panel-darken-2 on $panel)
+ * still showed a dark X, so an unchecked box read as ticked (lessons-live-
+ * verification, TASK-34100.2.6). Off paints the X in the box's own fill (a
+ * blank box), on keeps the success tone; app CSS outranks DEFAULT_CSS, so
+ * the on rule is restated. Glyph-based subclasses (StateCheckbox, ...) and
+ * id-scoped overrides are unaffected. */
+Checkbox > .toggle--button {
+    color: $panel;
+}
+
+Checkbox.-on > .toggle--button {
+    color: $text-success;
+}
+
+/* The one box whose fill is not $panel: Personas' TTS export box is $surface
+ * while disabled (F-041, widget defaults). Unsaved edits disable it but keep
+ * its tick, so the on colour is restated for it. */
+#personas-export-include-tts:disabled > .toggle--button {
+    color: $surface;
+}
+
+#personas-export-include-tts.-on:disabled > .toggle--button {
+    color: $text-success;
+}
+
 Switch:focus {
     border: solid $ds-focus-accent;
     background: $ds-focus-bg;
