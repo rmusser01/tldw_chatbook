@@ -1159,14 +1159,19 @@ async def _run_custodied_turn(
         not bool(getattr(result, "accepted", False))
         and not record.inputs.durable_accepted
         and raise_on_refusal
-        # TASK-34350: a send held at the compaction threshold is waiting
-        # on the user's answer in its own card, not refused; recording it
-        # as a turn recovery too showed one send on two surfaces.
-        and not (
+    ):
+        if (
             held_preparation_id is not None
             and controller.context_compaction_hold(held_preparation_id) is not None
-        )
-    ):
+        ):
+            # TASK-34350: a send held at the compaction threshold waits on its own
+            # card; it was not refused. TASK-67411: its turn is kept off the shelf
+            # until the card settles it, for its text and attachments. No reason:
+            # the hold's copy names choices the shelf cannot offer.
+            self._record_turn_recovery(
+                record, preparation_id=held_preparation_id, card_held=True
+            )
+            return result
         from .console_unsent_turn import card_holds_refusal
 
         raise native_host._ConsoleTurnRefusedError(
