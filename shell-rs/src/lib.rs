@@ -5,6 +5,7 @@
 //! tokens are loaded from the generated `shell_contract.json` (Rule 7), and
 //! wire messages ride the single `Canvas/control_protocol.py` framing (Rule 4).
 
+pub mod acp_protocol;
 pub mod chrome;
 pub mod console_protocol;
 pub mod console_view;
