@@ -13,6 +13,13 @@ that used to ride that poll stay alive without Textual:
   ``ConsoleChatStore``.
 - Running registered speech-context staleness checks so stale TTS playback
   stops promptly even while Textual is hidden.
+- Detecting active-to-idle Console run-settled edges while hidden so registered
+  non-DOM listeners (e.g., persisted-rows cache invalidation) fire immediately
+  and rollback triggers idle heap re-freeze catch-up.
+- Ensuring an active session and its ``ConsoleSessionSettings`` exist when a
+  ``build_default_settings`` factory is supplied (skipping creation whenever an
+  ordered saved-conversation resume is pending).
+- Running registered non-DOM core-state refresh callbacks safely off-screen.
 
 Strictly Textual-free and ``UI.*``-free so both ``ChatScreen`` (when visible)
 and ``AppConsoleShellBridge`` (when hidden) share one single source of truth.
@@ -32,7 +39,10 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_models import (
+    FEEDBACK_ACTIVE_RUN_STATUSES,
+    ConsoleMessageRole,
+)
 from tldw_chatbook.Chat.console_image_edit_operations import (
     ImageEditCompletion,
     ImageEditFailureNotice,
@@ -73,6 +83,9 @@ class ConsoleOffscreenReconcileResult:
     acked_completions: tuple[tuple[str, str], ...] = ()
     acked_failure_notices: tuple[str, ...] = ()
     speech_reconciled: bool = False
+    session_settings_ensured: bool = False
+    run_settled: bool = False
+    core_state_reconciled: bool = False
 
     @property
     def any_work(self) -> bool:
@@ -80,7 +93,57 @@ class ConsoleOffscreenReconcileResult:
             self.dropped_sessions
             or self.acked_completions
             or self.acked_failure_notices
+            or self.session_settings_ensured
+            or self.run_settled
         )
+
+
+def console_runtime_has_active_run(
+    runtime: Any = None,
+    controller: Any = None,
+) -> bool:
+    """Return ``True`` when the Console runtime/controller has any live run work.
+
+    Mirrors ``ChatScreen._console_transcript_poll_needed`` without touching
+    Textual widgets or ``Screen.workers`` so off-screen polling can accurately
+    detect active-to-idle ``run_settled`` transitions while hidden.
+    """
+    ctrl = (
+        controller
+        if controller is not None
+        else getattr(runtime, "chat_controller", None)
+    )
+    if ctrl is not None:
+        run_state = getattr(ctrl, "run_state", None)
+        if getattr(run_state, "status", None) in FEEDBACK_ACTIVE_RUN_STATUSES:
+            return True
+        in_flight = getattr(ctrl, "in_flight_run_count", None)
+        if callable(in_flight):
+            try:
+                if int(in_flight()) > 0:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        wake = getattr(ctrl, "fleet_wake", None)
+        delivering_read = getattr(wake, "delivering_conversation_ids", None)
+        if callable(delivering_read) and bool(delivering_read()):
+            return True
+    if runtime is not None:
+        has_custodied = getattr(runtime, "has_custodied_turns", None)
+        if callable(has_custodied) and bool(has_custodied()):
+            return True
+        review_coordinator = getattr(runtime, "change_review_coordinator", None)
+        if review_coordinator is not None:
+            pub_signal = getattr(review_coordinator, "publication_signal", None)
+            snapshot_fn = getattr(pub_signal, "snapshot", None)
+            if callable(snapshot_fn):
+                snap = snapshot_fn()
+                try:
+                    if int(getattr(snap, "pending", 0)) > 0:
+                        return True
+                except (TypeError, ValueError):
+                    pass
+    return False
 
 
 def filter_h3_attachment_from_app_stash(
@@ -120,9 +183,15 @@ class ConsoleOffscreenReconciler:
         self._known_session_ids: set[str] | None = None
         self._known_store_ref: weakref.ReferenceType[Any] | None = None
         self._known_store_id: int | None = None
+        self._known_run_owner_ref: weakref.ReferenceType[Any] | None = None
+        self._known_run_owner_id: int | None = None
+        self._was_run_active: bool | None = None
         self._dirty_while_hidden: bool = False
+        self._run_settled_while_hidden: bool = False
         self._pending_composer_draft_clears: OrderedDict[str, str] = OrderedDict()
         self._speech_reconcilers: list[Callable[[], None]] = []
+        self._run_settled_listeners: list[Callable[[], None]] = []
+        self._core_state_reconcilers: list[Callable[[], None]] = []
 
     def register_speech_reconciler(self, callback: Callable[[], None]) -> None:
         """Register a speech-context staleness callback (e.g., from a live ChatScreen)."""
@@ -137,6 +206,72 @@ class ConsoleOffscreenReconciler:
         with self._lock:
             with contextlib.suppress(ValueError):
                 self._speech_reconcilers.remove(callback)
+
+    def register_run_settled_listener(self, callback: Callable[[], None]) -> None:
+        """Register a non-DOM listener invoked when live Console runs settle off-screen."""
+        if not callable(callback):
+            return
+        with self._lock:
+            if callback not in self._run_settled_listeners:
+                self._run_settled_listeners.append(callback)
+
+    def unregister_run_settled_listener(self, callback: Callable[[], None]) -> None:
+        """Unregister a previously registered run-settled listener."""
+        with self._lock:
+            with contextlib.suppress(ValueError):
+                self._run_settled_listeners.remove(callback)
+
+    def register_core_state_reconciler(self, callback: Callable[[], None]) -> None:
+        """Register a non-DOM core provider/workspace state refresh callback."""
+        if not callable(callback):
+            return
+        with self._lock:
+            if callback not in self._core_state_reconcilers:
+                self._core_state_reconcilers.append(callback)
+
+    def unregister_core_state_reconciler(self, callback: Callable[[], None]) -> None:
+        """Unregister a previously registered core-state refresh callback."""
+        with self._lock:
+            with contextlib.suppress(ValueError):
+                self._core_state_reconcilers.remove(callback)
+
+    @property
+    def run_settled_while_hidden(self) -> bool:
+        with self._lock:
+            return self._run_settled_while_hidden
+
+    def consume_run_settled_while_hidden(self) -> bool:
+        """Atomically read and clear whether a run settled while Textual was paused."""
+        with self._lock:
+            settled = self._run_settled_while_hidden
+            self._run_settled_while_hidden = False
+            return settled
+
+    def reset_run_activity_tracking(self) -> None:
+        """Clear run-activity edge state (used on rollback so Textual-owned transitions never false-fire)."""
+        with self._lock:
+            self._known_run_owner_ref = None
+            self._known_run_owner_id = None
+            self._was_run_active = None
+
+    def seed_run_activity(
+        self, runtime: Any = None, controller: Any = None
+    ) -> bool:
+        """Capture baseline active-run state at the moment ``chat`` becomes shell-owned."""
+        owner = runtime if runtime is not None else controller
+        if owner is None:
+            self.reset_run_activity_tracking()
+            return False
+        is_active = console_runtime_has_active_run(runtime, controller)
+        with self._lock:
+            try:
+                self._known_run_owner_ref = weakref.ref(owner)
+                self._known_run_owner_id = None
+            except TypeError:
+                self._known_run_owner_ref = None
+                self._known_run_owner_id = id(owner)
+            self._was_run_active = is_active
+        return is_active
 
     @property
     def dirty_while_hidden(self) -> bool:
@@ -397,10 +532,12 @@ class ConsoleOffscreenReconciler:
                 self.mark_hidden_dirty()
             return result
 
-    def reconcile_speech_contexts(self) -> bool:
-        """Invoke all registered speech-context staleness reconcilers safely."""
-        with self._lock:
-            callbacks = tuple(self._speech_reconcilers)
+    def _invoke_callbacks(
+        self,
+        callbacks: tuple[Callable[[], None], ...],
+        *,
+        phase: str,
+    ) -> bool:
         if not callbacks:
             return False
         ran = False
@@ -411,22 +548,161 @@ class ConsoleOffscreenReconciler:
             except Exception as exc:  # noqa: BLE001 - off-screen guard must stay alive
                 logger.bind(
                     component="console_offscreen_reconciler",
+                    phase=phase,
                     error_type=type(exc).__name__,
-                ).debug("Off-screen Console speech reconciliation failed")
+                ).debug("Off-screen Console reconciliation callback failed")
         return ran
+
+    def reconcile_speech_contexts(self) -> bool:
+        """Invoke all registered speech-context staleness reconcilers safely."""
+        with self._lock:
+            callbacks = tuple(self._speech_reconcilers)
+        return self._invoke_callbacks(callbacks, phase="speech")
+
+    def reconcile_core_state(self) -> bool:
+        """Invoke all registered non-DOM core-state refresh reconcilers safely."""
+        with self._lock:
+            callbacks = tuple(self._core_state_reconcilers)
+        return self._invoke_callbacks(callbacks, phase="core_state")
+
+    def reconcile_active_session_settings(
+        self,
+        store: ConsoleChatStore | None,
+        *,
+        build_default_settings: Callable[[], Any] | None = None,
+        ordered_resume_pending: Callable[[], bool] | None = None,
+        mark_hidden: bool = False,
+    ) -> bool:
+        """Ensure the active session owns non-``None`` settings without touching Textual DOM.
+
+        Only runs when ``build_default_settings`` is provided so minimal test doubles
+        and callers without a settings factory are untouched. Never creates a blank
+        session while ``ordered_resume_pending()`` is ``True`` (or raises), preserving
+        the startup saved-conversation resume invariant.
+        """
+        if store is None or build_default_settings is None:
+            return False
+        with self._reconcile_lock:
+            sessions = store.sessions()
+            active_id = getattr(store, "active_session_id", None)
+            active_session = next(
+                (session for session in sessions if session.id == active_id),
+                None,
+            )
+            if (
+                active_session is not None
+                and getattr(active_session, "settings", None) is not None
+            ):
+                return False
+
+            if active_session is None:
+                if active_id is not None:
+                    # Dangling active_session_id: avoid raising KeyError in ensure_session.
+                    return False
+                if ordered_resume_pending is not None:
+                    try:
+                        if bool(ordered_resume_pending()):
+                            return False
+                    except Exception:  # noqa: BLE001 - fail safe to avoid orphan bootstrap tab
+                        return False
+                ensure_fn = getattr(store, "ensure_session", None)
+                if not callable(ensure_fn):
+                    return False
+                defaults = build_default_settings()
+                if defaults is None:
+                    return False
+                workspace_ctx = getattr(store, "workspace_context", None)
+                workspace_id = getattr(workspace_ctx, "active_workspace_id", None)
+                ensure_fn(
+                    workspace_id=workspace_id,
+                    settings=defaults,
+                    canonical_settings_baseline=defaults,
+                )
+            else:
+                replace_fn = getattr(store, "replace_session_settings", None)
+                if not callable(replace_fn):
+                    return False
+                defaults = build_default_settings()
+                if defaults is None:
+                    return False
+                replace_fn(
+                    active_session.id,
+                    defaults,
+                    mark_user_work=False,
+                    canonical_settings_baseline=defaults,
+                )
+
+            if mark_hidden:
+                self.mark_hidden_dirty()
+            return True
+
+    def reconcile_run_settled(
+        self,
+        runtime: Any = None,
+        controller: Any = None,
+        *,
+        mark_hidden: bool = False,
+    ) -> bool:
+        """Detect an active-to-idle Console run transition and notify registered listeners."""
+        owner = runtime if runtime is not None else controller
+        if owner is None:
+            return False
+        with self._reconcile_lock:
+            is_active = console_runtime_has_active_run(runtime, controller)
+            listeners: tuple[Callable[[], None], ...] = ()
+            settled = False
+            with self._lock:
+                same_owner = False
+                if self._known_run_owner_ref is not None:
+                    same_owner = self._known_run_owner_ref() is owner
+                elif self._known_run_owner_id is not None:
+                    same_owner = self._known_run_owner_id == id(owner)
+
+                if not same_owner or self._was_run_active is None:
+                    try:
+                        self._known_run_owner_ref = weakref.ref(owner)
+                        self._known_run_owner_id = None
+                    except TypeError:
+                        self._known_run_owner_ref = None
+                        self._known_run_owner_id = id(owner)
+                    self._was_run_active = is_active
+                    return False
+
+                settled = bool(self._was_run_active and not is_active)
+                self._was_run_active = is_active
+                if settled:
+                    if mark_hidden:
+                        self._run_settled_while_hidden = True
+                        self._dirty_while_hidden = True
+                    listeners = tuple(self._run_settled_listeners)
+
+            if settled:
+                self._invoke_callbacks(listeners, phase="run_settled")
+            return settled
 
     def reconcile_once(
         self,
         *,
         store: ConsoleChatStore | None,
         registry: ImageEditOperationRegistry | None,
+        runtime: Any = None,
+        controller: Any = None,
+        build_default_settings: Callable[[], Any] | None = None,
+        ordered_resume_pending: Callable[[], bool] | None = None,
         filter_attachment_stash: Callable[[str, str], None] | None = None,
         clear_visible_composer: Callable[[ImageEditCompletion], bool] | None = None,
         prune_dropped_sessions: bool = True,
         mark_hidden: bool = False,
     ) -> ConsoleOffscreenReconcileResult:
-        """Run one complete non-drawing reconciliation pass (speech + H3 image-edit state)."""
+        """Run one complete non-drawing reconciliation pass."""
         speech_ran = self.reconcile_speech_contexts()
+        core_ran = self.reconcile_core_state()
+        settings_ensured = self.reconcile_active_session_settings(
+            store,
+            build_default_settings=build_default_settings,
+            ordered_resume_pending=ordered_resume_pending,
+            mark_hidden=mark_hidden,
+        )
         h3 = self.reconcile_h3_image_edit_state(
             store,
             registry,
@@ -435,11 +711,19 @@ class ConsoleOffscreenReconciler:
             prune_dropped_sessions=prune_dropped_sessions,
             mark_hidden=mark_hidden,
         )
+        run_settled = self.reconcile_run_settled(
+            runtime=runtime,
+            controller=controller,
+            mark_hidden=mark_hidden,
+        )
         return ConsoleOffscreenReconcileResult(
             dropped_sessions=h3.dropped_sessions,
             acked_completions=h3.acked_completions,
             acked_failure_notices=h3.acked_failure_notices,
             speech_reconciled=speech_ran,
+            session_settings_ensured=settings_ensured,
+            run_settled=run_settled,
+            core_state_reconciled=core_ran,
         )
 
 
@@ -479,6 +763,9 @@ class ConsoleOffscreenPollDriver:
         reconciler: ConsoleOffscreenReconciler,
         read_store: Callable[[], ConsoleChatStore | None],
         read_registry: Callable[[], ImageEditOperationRegistry | None],
+        read_runtime: Callable[[], Any] | None = None,
+        build_default_settings: Callable[[], Any] | None = None,
+        ordered_resume_pending: Callable[[], bool] | None = None,
         filter_attachment_stash: Callable[[str, str], None] | None = None,
         interval_seconds: float = DEFAULT_OFFSCREEN_RECONCILE_INTERVAL_SECONDS,
     ) -> None:
@@ -493,6 +780,9 @@ class ConsoleOffscreenPollDriver:
         self._reconciler = reconciler
         self._read_store = read_store
         self._read_registry = read_registry
+        self._read_runtime = read_runtime
+        self._build_default_settings = build_default_settings
+        self._ordered_resume_pending = ordered_resume_pending
         self._filter_attachment_stash = filter_attachment_stash
         self._interval_seconds = float(interval_seconds)
         self._task: asyncio.Task[None] | None = None
@@ -543,11 +833,15 @@ class ConsoleOffscreenPollDriver:
             return
         if self._is_chat_suppressed():
             if self._task is None or self._task.done():
+                if self._read_runtime is not None:
+                    with contextlib.suppress(Exception):
+                        self._reconciler.seed_run_activity(self._read_runtime())
                 self._task = asyncio.create_task(
                     self._poll_loop(), name="console-offscreen-reconciler"
                 )
         else:
             self._cancel_task()
+            self._reconciler.reset_run_activity_tracking()
 
     def _cancel_task(self) -> None:
         task = self._task
@@ -559,9 +853,13 @@ class ConsoleOffscreenPollDriver:
         """Execute one off-screen reconciliation pass safely."""
         store = self._read_store()
         registry = self._read_registry()
+        runtime = self._read_runtime() if self._read_runtime is not None else None
         return self._reconciler.reconcile_once(
             store=store,
             registry=registry,
+            runtime=runtime,
+            build_default_settings=self._build_default_settings,
+            ordered_resume_pending=self._ordered_resume_pending,
             filter_attachment_stash=self._filter_attachment_stash,
             clear_visible_composer=None,
             prune_dropped_sessions=True,
@@ -595,3 +893,4 @@ class ConsoleOffscreenPollDriver:
         if task is not None and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        self._reconciler.reset_run_activity_tracking()

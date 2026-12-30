@@ -520,6 +520,128 @@ def request_console_heap_refreeze(screen: Any, reason: str) -> None:
     heap_refreezer().request(reason, screen, _console_heap_busy)
 
 
+def _screen_is_torn_down(screen: Any) -> bool:
+    """Return ``True`` when ``screen`` or its app Console runtime is shutting down."""
+    app = getattr(screen, "app_instance", None)
+    runtime_shutdown = getattr(app, "_console_runtime_shutdown_task", None)
+    return bool(
+        getattr(screen, "_closing", False)
+        or getattr(screen, "_closed", False)
+        or isinstance(runtime_shutdown, asyncio.Task)
+    )
+
+
+def shell_suppresses_console_poll(screen: Any) -> bool:
+    """ADR-385 Rule 5: pause hidden Textual Console poll while Ratatui owns ``chat``."""
+    guard = getattr(screen.app_instance, "_shell_route_guard", None)
+    suppress = getattr(guard, "should_suppress_textual_screen_poll", None)
+    return bool(callable(suppress) and suppress("chat"))
+
+
+def attach_console_offscreen_callbacks(screen: Any) -> None:
+    """Register non-DOM Console callbacks with the app's off-screen reconciler (ADR-385 Rule 5)."""
+    image_ctrl = getattr(screen, "_image", None)
+    if image_ctrl is None:
+        return
+    reconciler = image_ctrl._offscreen_reconciler()
+    msg_ctrl = getattr(screen, "_message", None)
+    if msg_ctrl is not None:
+        reconciler.register_speech_reconciler(msg_ctrl.reconcile_console_speech_context)
+    workspace_ctrl = getattr(screen, "_workspace", None)
+    if workspace_ctrl is not None:
+        reconciler.register_run_settled_listener(
+            workspace_ctrl._invalidate_console_persisted_rows_cache
+        )
+
+
+def detach_console_offscreen_callbacks(screen: Any) -> None:
+    """Unregister non-DOM Console callbacks from the app's off-screen reconciler."""
+    image_ctrl = getattr(screen, "_image", None)
+    if image_ctrl is None:
+        return
+    reconciler = image_ctrl._offscreen_reconciler()
+    msg_ctrl = getattr(screen, "_message", None)
+    if msg_ctrl is not None:
+        reconciler.unregister_speech_reconciler(msg_ctrl.reconcile_console_speech_context)
+    workspace_ctrl = getattr(screen, "_workspace", None)
+    if workspace_ctrl is not None:
+        reconciler.unregister_run_settled_listener(
+            workspace_ctrl._invalidate_console_persisted_rows_cache
+        )
+
+
+def attach_console_shell_route_guard(screen: Any) -> None:
+    """Subscribe ``screen`` to ``_shell_route_guard`` and register off-screen callbacks."""
+    guard = getattr(screen.app_instance, "_shell_route_guard", None)
+    add_listener = getattr(guard, "add_change_listener", None)
+    if callable(add_listener):
+        add_listener(screen._on_shell_route_guard_changed)
+    screen._console_chat_route_was_suppressed = screen._shell_suppresses_console_poll()
+    attach_console_offscreen_callbacks(screen)
+
+
+def detach_console_shell_route_guard(screen: Any) -> None:
+    """Unsubscribe ``screen`` from ``_shell_route_guard`` and unregister off-screen callbacks."""
+    guard = getattr(screen.app_instance, "_shell_route_guard", None)
+    remove_listener = getattr(guard, "remove_change_listener", None)
+    if callable(remove_listener):
+        remove_listener(screen._on_shell_route_guard_changed)
+    detach_console_offscreen_callbacks(screen)
+
+
+def apply_console_offscreen_run_settled_catchup(screen: Any) -> bool:
+    """Request idle heap re-freeze on rollback when a run settled while Textual was paused."""
+    image_ctrl = getattr(screen, "_image", None)
+    if image_ctrl is None:
+        return False
+    if image_ctrl._offscreen_reconciler().consume_run_settled_while_hidden():
+        request_console_heap_refreeze(screen, "run_settled")
+        return True
+    return False
+
+
+def on_shell_route_guard_changed(screen: Any, _flipped: frozenset[str]) -> None:
+    """Pause or immediately auto-resume the 0.2 s Console sync poll on route flip/rollback."""
+    if _screen_is_torn_down(screen):
+        return
+    if screen._shell_suppresses_console_poll():
+        screen._console_chat_route_was_suppressed = True
+        screen._stop_console_transcript_sync_timer()
+        return
+    was_suppressed = getattr(screen, "_console_chat_route_was_suppressed", None)
+    screen._console_chat_route_was_suppressed = False
+    if was_suppressed is False:
+        # Unrelated route change (e.g., logs flipped/rolled back) while Textual
+        # already owns chat: avoid spurious cache invalidations or timer restarts.
+        return
+    hidden_dirty = False
+    composer_cleared = False
+    image_ctrl = getattr(screen, "_image", None)
+    if image_ctrl is not None:
+        hidden_dirty = image_ctrl._offscreen_reconciler().consume_hidden_dirty()
+        composer_cleared = image_ctrl._apply_deferred_h3_composer_draft_clears(
+            screen._console_chat_store
+        )
+        if apply_console_offscreen_run_settled_catchup(screen):
+            hidden_dirty = True
+    msg_ctrl = getattr(screen, "_message", None)
+    if msg_ctrl is not None:
+        msg_ctrl.reconcile_console_speech_context()
+    workspace_ctrl = getattr(screen, "_workspace", None)
+    if workspace_ctrl is not None:
+        workspace_ctrl._invalidate_console_persisted_rows_cache()
+    if (
+        hidden_dirty
+        or composer_cleared
+        or screen._console_transcript_poll_asked
+        or screen._console_transcript_poll_needed()
+    ):
+        screen._start_console_transcript_sync_timer()
+    fleet_ctrl = getattr(screen, "_fleet", None)
+    if fleet_ctrl is not None:
+        fleet_ctrl._maybe_start_console_fleet_survivor_tick()
+
+
 def consume_console_mount_visit(screen: Any) -> bool:
     """Consume the mount's one-shot resume token; a real return asks for a re-freeze.
 

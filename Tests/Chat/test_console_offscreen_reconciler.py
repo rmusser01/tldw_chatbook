@@ -655,3 +655,261 @@ async def test_multisession_rollback_unrelated_route_noop_torndown_and_hidden_sp
     test_screen._on_shell_route_guard_changed(guard.flipped_routes)
     test_screen._start_console_transcript_sync_timer.assert_not_called()
     test_screen._fleet._maybe_start_console_fleet_survivor_tick.assert_not_called()
+
+
+def test_slice2_run_settled_edge_detection_seeding_and_rollback_heap_refreeze(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Slice 2: hidden active->idle run-settled fires listeners, survives rollback reset, and triggers refreeze."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+    from tldw_chatbook.Chat.console_offscreen_reconciler import (
+        console_runtime_has_active_run,
+    )
+    from tldw_chatbook.UI.Console_Modules import transcript as transcript_mod
+    from tldw_chatbook.UI.Console_Modules.image import ConsoleImageController
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    state = {
+        "status": ConsoleRunStatus.IDLE,
+        "in_flight": 0,
+        "custodied": False,
+        "delivering": set(),
+        "review_pending": 0,
+    }
+    controller = SimpleNamespace(
+        run_state=SimpleNamespace(status=ConsoleRunStatus.IDLE),
+        in_flight_run_count=lambda: state["in_flight"],
+        fleet_wake=SimpleNamespace(delivering_conversation_ids=lambda: state["delivering"]),
+    )
+    runtime = SimpleNamespace(
+        chat_controller=controller,
+        has_custodied_turns=lambda: state["custodied"],
+        change_review_coordinator=SimpleNamespace(
+            publication_signal=SimpleNamespace(
+                snapshot=lambda: SimpleNamespace(pending=state["review_pending"])
+            )
+        ),
+    )
+
+    assert console_runtime_has_active_run(runtime) is False
+    controller.run_state.status = ConsoleRunStatus.STREAMING
+    assert console_runtime_has_active_run(runtime) is True
+    controller.run_state.status = ConsoleRunStatus.IDLE
+    state["in_flight"] = 1
+    assert console_runtime_has_active_run(runtime) is True
+    state["in_flight"] = 0
+    state["custodied"] = True
+    assert console_runtime_has_active_run(runtime) is True
+    state["custodied"] = False
+    state["delivering"] = {"conv-1"}
+    assert console_runtime_has_active_run(runtime) is True
+    state["delivering"] = set()
+    state["review_pending"] = 2
+    assert console_runtime_has_active_run(runtime) is True
+    state["review_pending"] = 0
+    assert console_runtime_has_active_run(runtime) is False
+
+    reconciler = ConsoleOffscreenReconciler()
+    settled_events: list[str] = []
+    reconciler.register_run_settled_listener(
+        lambda: (_ for _ in ()).throw(RuntimeError("listener boom"))
+    )
+    reconciler.register_run_settled_listener(lambda: settled_events.append("settled"))
+
+    # First observation of idle runtime must NOT false-fire run_settled.
+    assert reconciler.reconcile_run_settled(runtime, mark_hidden=True) is False
+    assert settled_events == []
+    assert reconciler.run_settled_while_hidden is False
+
+    # Active -> idle fires registered listeners with exception isolation & marks hidden dirty.
+    state["in_flight"] = 1
+    assert reconciler.reconcile_run_settled(runtime, mark_hidden=True) is False
+    state["in_flight"] = 0
+    assert reconciler.reconcile_run_settled(runtime, mark_hidden=True) is True
+    assert settled_events == ["settled"]
+    assert reconciler.run_settled_while_hidden is True
+    assert reconciler.dirty_while_hidden is True
+
+    # Resetting tracking across rollback prevents stale active bit from false-firing later.
+    state["in_flight"] = 1
+    reconciler.seed_run_activity(runtime)
+    reconciler.reset_run_activity_tracking()
+    state["in_flight"] = 0
+    assert reconciler.reconcile_run_settled(runtime, mark_hidden=True) is False
+    assert settled_events == ["settled"]
+
+    # Rollback catch-up triggers request_console_heap_refreeze(screen, "run_settled").
+    refreeze_calls: list[tuple[object, str]] = []
+    monkeypatch.setattr(
+        transcript_mod,
+        "request_console_heap_refreeze",
+        lambda scr, reason: refreeze_calls.append((scr, reason)),
+    )
+    guard = ConsoleShellRouteGuard(frozenset({"chat"}))
+    app = SimpleNamespace(_shell_route_guard=guard, _console_offscreen_reconciler=reconciler)
+
+    class _TestScreen(ChatScreen):
+        @property
+        def app_instance(self):
+            return app
+
+        @property
+        def _console_chat_store(self):
+            return None
+
+    screen = _TestScreen.__new__(_TestScreen)
+    screen._console_chat_route_was_suppressed = True
+    screen._console_transcript_poll_asked = False
+    screen._console_transcript_poll_needed = MagicMock(return_value=False)
+    screen._stop_console_transcript_sync_timer = MagicMock()
+    screen._start_console_transcript_sync_timer = MagicMock()
+    screen._message = MagicMock()
+    screen._workspace = MagicMock()
+    screen._fleet = MagicMock()
+    img_ctrl = ConsoleImageController.__new__(ConsoleImageController)
+    img_ctrl.app_instance = app
+    img_ctrl._screen = screen
+    img_ctrl._apply_deferred_h3_composer_draft_clears = MagicMock(return_value=False)
+    screen._image = img_ctrl
+
+    transcript_mod.attach_console_offscreen_callbacks(screen)
+    # Trigger another settled edge while hidden to prove workspace invalidation fires live.
+    state["in_flight"] = 1
+    reconciler.seed_run_activity(runtime)
+    state["in_flight"] = 0
+    assert reconciler.reconcile_run_settled(runtime, mark_hidden=True) is True
+    screen._workspace._invalidate_console_persisted_rows_cache.assert_called_once()
+
+    guard.rollback_route("chat")
+    screen._on_shell_route_guard_changed(guard.flipped_routes)
+    assert refreeze_calls == [(screen, "run_settled")]
+    assert reconciler.run_settled_while_hidden is False
+
+    transcript_mod.detach_console_offscreen_callbacks(screen)
+    state["in_flight"] = 1
+    reconciler.seed_run_activity(runtime)
+    state["in_flight"] = 0
+    screen._workspace._invalidate_console_persisted_rows_cache.reset_mock()
+    reconciler.reconcile_run_settled(runtime, mark_hidden=True)
+    screen._workspace._invalidate_console_persisted_rows_cache.assert_not_called()
+
+
+def test_slice2_session_settings_ensure_and_core_state_reconciler() -> None:
+    """Slice 2: ensures blank session / missing settings respecting ordered resume, and runs core-state hooks."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_session_settings import (
+        blank_console_session_settings,
+    )
+
+    reconciler = ConsoleOffscreenReconciler()
+    core_calls: list[str] = []
+    reconciler.register_core_state_reconciler(
+        lambda: (_ for _ in ()).throw(RuntimeError("core hiccup"))
+    )
+    reconciler.register_core_state_reconciler(lambda: core_calls.append("ok"))
+
+    store = ConsoleChatStore()
+    defaults = blank_console_session_settings({})
+
+    # Ordered resume pending (or raising) skips blank session creation.
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            build_default_settings=lambda: defaults,
+            ordered_resume_pending=lambda: True,
+            mark_hidden=True,
+        )
+        is False
+    )
+    assert store.active_session_id is None
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            build_default_settings=lambda: defaults,
+            ordered_resume_pending=lambda: (_ for _ in ()).throw(RuntimeError("bad")),
+            mark_hidden=True,
+        )
+        is False
+    )
+    assert store.active_session_id is None
+
+    # Without pending ordered resume, reconcile_once creates an active session with defaults + runs core-state.
+    res = reconciler.reconcile_once(
+        store=store,
+        registry=None,
+        build_default_settings=lambda: defaults,
+        ordered_resume_pending=lambda: False,
+        mark_hidden=True,
+    )
+    assert res.session_settings_ensured is True
+    assert res.core_state_reconciled is True
+    assert res.any_work is True
+    assert core_calls == ["ok"]
+    assert store.active_session_id is not None
+    active = next(
+        (s for s in store.sessions() if s.id == store.active_session_id), None
+    )
+    assert active is not None and active.settings is not None
+
+    # Second pass is a no-op for settings (already populated).
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            build_default_settings=lambda: defaults,
+            mark_hidden=True,
+        )
+        is False
+    )
+
+    # Active session with settings=None gets repaired via replace_session_settings.
+    active.settings = None
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            build_default_settings=lambda: defaults,
+            mark_hidden=True,
+        )
+        is True
+    )
+    assert active.settings is not None
+
+
+@pytest.mark.asyncio
+async def test_slice2_poll_driver_seeds_active_run_on_flip_and_fires_settled() -> None:
+    """Slice 2: a run already active before chat flips to Ratatui triggers run_settled when it finishes off-screen."""
+    guard = ConsoleShellRouteGuard()
+    reconciler = ConsoleOffscreenReconciler()
+    settled: list[str] = []
+    reconciler.register_run_settled_listener(lambda: settled.append("done"))
+
+    busy = {"count": 1}
+    runtime = SimpleNamespace(
+        chat_controller=SimpleNamespace(
+            run_state=SimpleNamespace(status=None),
+            in_flight_run_count=lambda: busy["count"],
+        ),
+        has_custodied_turns=lambda: False,
+        change_review_coordinator=None,
+    )
+
+    driver = ConsoleOffscreenPollDriver(
+        route_guard=guard,
+        reconciler=reconciler,
+        read_store=lambda: None,
+        read_registry=lambda: None,
+        read_runtime=lambda: runtime,
+        interval_seconds=0.02,
+    )
+    driver.start()
+    try:
+        # Flip chat while run is already active -> driver seeds active=True synchronously.
+        guard.flip_route("chat")
+        busy["count"] = 0
+        for _ in range(30):
+            if settled:
+                break
+            await asyncio.sleep(0.02)
+        assert settled == ["done"]
+        assert reconciler.run_settled_while_hidden is True
+    finally:
+        await driver.aclose()

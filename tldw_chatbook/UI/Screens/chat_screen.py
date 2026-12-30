@@ -177,10 +177,14 @@ from ..Console_Modules.retrieval import (
 )
 from ..Console_Modules.transcript import (
     _ConsoleTranscriptReadingState,
+    attach_console_shell_route_guard as _attach_console_shell_route_guard,
     consume_console_mount_visit,
+    detach_console_shell_route_guard as _detach_console_shell_route_guard,
     note_console_conversation_painted,
+    on_shell_route_guard_changed as _on_shell_route_guard_changed_fn,
     request_console_heap_refreeze,
     request_transcript_sync as _request_transcript_sync,
+    shell_suppresses_console_poll as _shell_suppresses_console_poll_fn,
     sync_console_transcript,
 )
 from ..Console_Modules import console_spend_projection as spend
@@ -15627,17 +15631,7 @@ class ChatScreen(BaseAppScreen):
             0.25, self._poll_console_credential_readiness
         )
         self._record_ui_timer_created("console-credential-poll")
-        guard = getattr(self.app_instance, "_shell_route_guard", None)
-        add_listener = getattr(guard, "add_change_listener", None)
-        if callable(add_listener):
-            add_listener(self._on_shell_route_guard_changed)
-        self._console_chat_route_was_suppressed = self._shell_suppresses_console_poll()
-        image_ctrl = getattr(self, "_image", None)
-        msg_ctrl = getattr(self, "_message", None)
-        if image_ctrl is not None and msg_ctrl is not None:
-            image_ctrl._offscreen_reconciler().register_speech_reconciler(
-                msg_ctrl.reconcile_console_speech_context
-            )
+        _attach_console_shell_route_guard(self)
         # task-15475: claim this visit's refreshes; the ScreenResume Textual
         # posts for this very mount consumes the token and skips its own copy.
         self._console_mount_visit_refreshed = True
@@ -15852,16 +15846,7 @@ class ChatScreen(BaseAppScreen):
 
     async def on_unmount(self) -> None:
         """Release Console-native resources owned by this screen."""
-        guard = getattr(self.app_instance, "_shell_route_guard", None)
-        remove_listener = getattr(guard, "remove_change_listener", None)
-        if callable(remove_listener):
-            remove_listener(self._on_shell_route_guard_changed)
-        image_ctrl = getattr(self, "_image", None)
-        msg_ctrl = getattr(self, "_message", None)
-        if image_ctrl is not None and msg_ctrl is not None:
-            image_ctrl._offscreen_reconciler().unregister_speech_reconciler(
-                msg_ctrl.reconcile_console_speech_context
-            )
+        _detach_console_shell_route_guard(self)
         workflow_ui = self.__dict__.pop("_workflow_ui", None)
         if workflow_ui is not None:
             await workflow_ui.detach()
@@ -18147,51 +18132,8 @@ class ChatScreen(BaseAppScreen):
         )
 
     request_transcript_sync = _request_transcript_sync
-
-    def _shell_suppresses_console_poll(self) -> bool:
-        """ADR-385 Rule 5: pause hidden Textual Console poll while Ratatui owns ``chat``."""
-        guard = getattr(self.app_instance, "_shell_route_guard", None)
-        suppress = getattr(guard, "should_suppress_textual_screen_poll", None)
-        return bool(callable(suppress) and suppress("chat"))
-
-    def _on_shell_route_guard_changed(self, _flipped: frozenset[str]) -> None:
-        """Pause or immediately auto-resume the 0.2 s Console sync poll on route flip/rollback."""
-        if _console_screen_is_torn_down(self):
-            return
-        if self._shell_suppresses_console_poll():
-            self._console_chat_route_was_suppressed = True
-            self._stop_console_transcript_sync_timer()
-            return
-        was_suppressed = getattr(self, "_console_chat_route_was_suppressed", None)
-        self._console_chat_route_was_suppressed = False
-        if was_suppressed is False:
-            # Unrelated route change (e.g., logs flipped/rolled back) while Textual
-            # already owns chat: avoid spurious cache invalidations or timer restarts.
-            return
-        hidden_dirty = False
-        composer_cleared = False
-        image_ctrl = getattr(self, "_image", None)
-        if image_ctrl is not None:
-            hidden_dirty = image_ctrl._offscreen_reconciler().consume_hidden_dirty()
-            composer_cleared = image_ctrl._apply_deferred_h3_composer_draft_clears(
-                self._console_chat_store
-            )
-        msg_ctrl = getattr(self, "_message", None)
-        if msg_ctrl is not None:
-            msg_ctrl.reconcile_console_speech_context()
-        workspace_ctrl = getattr(self, "_workspace", None)
-        if workspace_ctrl is not None:
-            workspace_ctrl._invalidate_console_persisted_rows_cache()
-        if (
-            hidden_dirty
-            or composer_cleared
-            or self._console_transcript_poll_asked
-            or self._console_transcript_poll_needed()
-        ):
-            self._start_console_transcript_sync_timer()
-        fleet_ctrl = getattr(self, "_fleet", None)
-        if fleet_ctrl is not None:
-            fleet_ctrl._maybe_start_console_fleet_survivor_tick()
+    _shell_suppresses_console_poll = _shell_suppresses_console_poll_fn
+    _on_shell_route_guard_changed = _on_shell_route_guard_changed_fn
 
     def _start_console_transcript_sync_timer(self) -> None:
         self._console_transcript_poll_asked = True
