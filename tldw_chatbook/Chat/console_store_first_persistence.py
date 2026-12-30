@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from . import console_chat_store as native_host
 
 
@@ -397,30 +395,3 @@ async def save_edits_staged_before_identity(store, session_id: str, commit) -> N
         await save_settings()
         raise
     await save_settings()
-
-
-def temporary_save_running(store, session_id: str) -> bool:
-    """Whether a save of this temporary chat took its snapshot and has not ended."""
-    return session_id in store._ephemeral_promotion_reservations
-
-
-async def wait_for_temporary_save(store, session_id: str) -> None:
-    """Hold a turn that is about to start until a save of its temporary chat ends.
-
-    The save writes on its own thread, from the rows it read before the write. A
-    turn that starts meanwhile belongs to a temporary chat, which stores nothing:
-    its question and reply would be in neither the save nor the saved chat. Once
-    the save is over the turn runs in a saved chat, or still in a temporary one
-    if the save failed.
-
-    Call it as the last await before the turn adds its first row.
-
-    Args:
-        store: The Console chat store.
-        session_id: The turn's session.
-    """
-    # ponytail: a save that takes its snapshot between this check and the turn's
-    # first row (no await in between) still misses the turn; closing that needs
-    # one lock around both.
-    while temporary_save_running(store, session_id):
-        await asyncio.sleep(0.02)
