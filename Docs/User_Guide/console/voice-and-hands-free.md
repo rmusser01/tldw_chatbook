@@ -185,7 +185,8 @@ Which Parakeet model reads your language depends on
 | Another language v3 supports (`de`, `es`, `fr`, `it`, `pl`, `pt`, `ru`, `uk` and others) | v3 |
 | `auto`, or any other language | None — dictation stays on faster-whisper |
 
-A regional spelling (`en-US` or `en_US`) counts as its language.
+A regional spelling (`en-US`, `en_US`, `en_US.UTF-8`) or an English name
+(`German`) counts as its language.
 
 The model must also be installed at `[transcription] default_precision`
 (`int8` unless you changed it): with only an F32 model, set
@@ -197,6 +198,12 @@ detector comes with it. A model folder of your own counts too, as long as all
 its files are there and the detector is installed. To keep faster-whisper
 anyway, choose **Faster Whisper** under **Provider**, or "Already available —
 faster-whisper" in the setup wizard.
+
+The Speech Recognition view has its own **Language**, saved as
+`[dictation] language`, for dictating there; Console dictation keeps to
+`[transcription] default_language`. With **Provider** on Auto, or on a cloud
+engine while the local-only switch is on, the view runs the engine the rules
+above give for its own language, skipping the first.
 
 `[dictation] model` picks the model for that engine. A Whisper model name
 there keeps dictation on faster-whisper, unless `[dictation] provider` names

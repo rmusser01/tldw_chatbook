@@ -364,7 +364,18 @@ def test_idle_dictation_dispatches_immediately_and_delivers_ordered_text(
 
 @pytest.mark.parametrize(
     ("configured", "sent"),
-    [("en_US", "en-us"), (" de_DE ", "de-de"), ("pt-BR", "pt-br"), ("auto", "auto")],
+    [
+        ("en_US", "en-us"),
+        (" de_DE ", "de-de"),
+        ("pt-BR", "pt-br"),
+        ("auto", "auto"),
+        ("en_US.UTF-8", "en-us"),
+        ("de_DE@euro", "de-de"),
+        ("fr_FR.utf8", "fr-fr"),
+        ("en-", "en"),
+        ("pt__BR", "pt-br"),
+        ("English", "en"),
+    ],
 )
 def test_a_locale_spelling_is_sent_as_the_tag_every_request_needs(
     coordinator_module: Any, configured: str, sent: str

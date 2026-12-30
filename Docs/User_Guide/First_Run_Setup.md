@@ -520,7 +520,11 @@ reads "Already your default: …" (or, when Console dictation is set to another
 installed engine, says so and offers **Use … for Console dictation**). Picking
 **On this computer — Parakeet** in the list yourself, for instance after going
 back from another engine, makes an installed Parakeet model, or a model folder
-you set up before, your default when you continue. A configured transcribe.cpp
+you set up before, your default when you continue, as long as Console dictation
+could load it now. A model that is active but cannot be loaded says so and
+offers **Activate** again. Your saved language is kept; if the step has no
+model for it (`auto`, Chinese), nothing changes until you press **Use … as my
+default** or pick a language. A configured transcribe.cpp
 GGUF says so, and picking a different model or precision warns that installing
 or activating it will replace your default. On a first run the step names the dictation engine
 your new config.toml already uses (picked for this computer: parakeet-mlx or

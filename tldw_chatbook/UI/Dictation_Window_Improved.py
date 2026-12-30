@@ -9,6 +9,7 @@ from datetime import datetime
 import asyncio
 import threading
 import time
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, ScrollableContainer, Container
 from textual.widgets import (
@@ -50,6 +51,21 @@ DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS = 0.6
 
 #: A setting whose value in the config file is not known; it differs from any value.
 _UNKNOWN = object()
+
+
+#: The languages the view offers.
+LANGUAGE_OPTIONS = (
+    ("English", "en"),
+    ("Spanish", "es"),
+    ("French", "fr"),
+    ("German", "de"),
+    ("Italian", "it"),
+    ("Portuguese", "pt"),
+    ("Russian", "ru"),
+    ("Chinese", "zh"),
+    ("Japanese", "ja"),
+    ("Korean", "ko"),
+)
 
 
 def dictation_export_directory() -> Path:
@@ -237,8 +253,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         self._settings_persist_worker = None
         # The snapshot the running save is writing; empty when none is.
         self._settings_in_flight: Dict[str, Any] = {}
-        # The provider `dictation_service` was built for.
-        self._service_provider: str | None = None
+        # The provider, model and language `dictation_service` was built for.
+        self._service_engine: tuple[str, str | None, str] | None = None
         # Textual posts `Changed` when a Switch or Input is created with a
         # value, and every one of those handlers persists settings -- so
         # merely opening this view wrote a [dictation] section, privacy
@@ -338,20 +354,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                             # Language selection
                             yield Label("Language:")
                             yield Select(
-                                options=[
-                                    ("English", "en"),
-                                    ("Spanish", "es"),
-                                    ("French", "fr"),
-                                    ("German", "de"),
-                                    ("Italian", "it"),
-                                    ("Portuguese", "pt"),
-                                    ("Russian", "ru"),
-                                    ("Chinese", "zh"),
-                                    ("Japanese", "ja"),
-                                    ("Korean", "ko"),
-                                ],
-                                value=self.settings.get("language")
-                                or "en",  # Ensure never None
+                                options=self._get_language_options(),
+                                value=self._shown_language(),
                                 id="language-select",
                             )
 
@@ -462,15 +466,41 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         offered = {value for _label, value in self._get_provider_options()}
         return saved if saved in offered else "auto"
 
+    def _shown_language(self) -> str:
+        """The value the language selector shows for the saved setting.
+
+        `dictation.language` is free text in config.toml: `en_US` shows as
+        English, and a value the list lacks (`pl`, `auto`) as itself. `Select`
+        raises on a value it does not offer (TASK-45163). Display only, as in
+        `_shown_provider`.
+        """
+        from tldw_chatbook.STT.contracts import language_code  # noqa: PLC0415
+
+        saved = str(self.settings.get("language") or "en")
+        code = language_code(saved)
+        return code if any(code == value for _, value in LANGUAGE_OPTIONS) else saved
+
+    def _get_language_options(self) -> List[tuple]:
+        """The offered languages, and the saved one when it is not among them."""
+        options: List[tuple] = list(LANGUAGE_OPTIONS)
+        shown = self._shown_language()
+        if all(shown != value for _, value in options):
+            options.append((Text(shown), shown))  # Text: a str is read as markup
+        return options
+
     def on_select_changed(self, event: Select.Changed) -> None:
-        """Save a newly picked provider; Console dictation reads it too."""
-        if event.select.id != "provider-select":
+        """Save a newly picked provider (Console dictation reads it) or language."""
+        if event.select.id == "provider-select":
+            key, shown = "provider", self._shown_provider()
+        elif event.select.id == "language-select":
+            key, shown = "language", self._shown_language()
+        else:
             return
         # Blank is `set_options` clearing the list, and the shown value is the
-        # selector being filled in: neither is the user choosing an engine.
-        if event.value is Select.NULL or event.value == self._shown_provider():
+        # selector being filled in: neither is the user choosing something.
+        if event.value is Select.NULL or event.value == shown:
             return
-        self.settings["provider"] = event.value
+        self.settings[key] = event.value
         self._persist_settings()
 
     def _build_dictation_service(self, **kwargs: Any) -> Any:
@@ -484,35 +514,57 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             return app._create_console_dictation_service(**kwargs)
         return LazyLiveDictationService(**kwargs)
 
-    def _initialize_service(self) -> bool:
-        """Initialize dictation service lazily, again after a provider change."""
-        # TASK-22504 follow-up (PR #3089): see `_load_settings`.
+    def _engine_to_run(self) -> tuple[str, str | None, str]:
+        """The provider, model and language the next capture should use.
+
+        Auto is what Console dictation would choose, and so is an engine that
+        privacy mode refuses. The service's own fallback for those is the
+        first installed engine: Parakeet ONNX, without the app's executor and
+        maybe without a model, so every segment failed (TASK-45163).
+        """
+        # Deferred, TASK-22504 follow-up (PR #3089): see `_load_settings`.
+        from tldw_chatbook.Chat.console_voice_input import (  # noqa: PLC0415
+            parakeet_model_override,
+            resolve_automatic,
+        )
         from tldw_chatbook.Utils.local_stt_providers import (  # noqa: PLC0415
             model_fits_provider,
+            provider_is_local,
         )
 
-        provider = self.settings.get("provider", "auto")
-        if self.dictation_service is not None and self._service_provider in (
-            None,
-            provider,
-        ):
+        provider = self.settings.get("provider") or "auto"
+        language = str(self.settings.get("language") or "en")
+        if not provider_is_local(provider):
+            # The service reads the file too, which may be newer than the view.
+            local_only = self._privacy_to_apply().get(
+                "local_only", get_cli_setting("dictation.privacy.local_only", True)
+            )
+            if provider == "auto" or local_only:
+                effective = resolve_automatic(language)
+                if effective is not None:
+                    return effective.provider, effective.model, language
+        model = self.settings.get("model")
+        if model and not model_fits_provider(provider, model):
+            model = None
+        if provider == "parakeet-onnx" and not model:
+            model = parakeet_model_override(language)
+        return provider, model, language
+
+    def _initialize_service(self) -> bool:
+        """Build the service on first use, and again when its engine changes."""
+        if self.dictation_service is not None and self._service_engine is None:
             return True
 
         try:
+            engine = self._engine_to_run()
+            if self.dictation_service is not None and engine == self._service_engine:
+                return True
+
             # Show initialization status
             self._show_status("Initializing dictation service...", "info")
 
             # Create service with current settings
-            model = self.settings.get("model")
-            if model and not model_fits_provider(provider, model):
-                model = None
-            language = self.settings.get("language", "en")
-            if provider == "parakeet-onnx" and not model:
-                from tldw_chatbook.Chat.console_voice_input import (  # noqa: PLC0415
-                    parakeet_model_override,
-                )
-
-                model = parakeet_model_override(language)
+            provider, model, language = engine
             self.dictation_service = self._build_dictation_service(
                 transcription_provider=provider,
                 transcription_model=model,
@@ -528,7 +580,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             buffer_ms = self.settings.get("buffer_duration_ms", 500)
             self.dictation_service.set_buffer_duration(buffer_ms)
 
-            self._service_provider = provider
+            self._service_engine = engine
             self.is_initialized = True
             self._show_status("Dictation service ready", "success")
             return True
@@ -929,11 +981,10 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
     def _on_troubleshooting_complete(self, result: bool):
         """Handle troubleshooting dialog completion."""
         if result:
-            # Reload settings in case device preference changed
-            self.settings = self._load_settings()
-            self._saved_settings = self._flat_settings()
-
-            # Reset service to pick up new settings
+            # The dialog saves only the device, which is none of this view's
+            # settings. Reading them again here changed what runs behind the
+            # controls on screen, and lost an edit not saved yet (TASK-45163).
+            # Reset service to pick up the new device
             if self.dictation_service:
                 if self.is_dictating:
                     self._stop_dictation()

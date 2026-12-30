@@ -29,6 +29,8 @@ def test_default_english_uses_faster_whisper_while_promotion_gate_is_closed() ->
         ("auto", None, "faster-whisper", None),
         ("ja", None, "faster-whisper", None),
         ("en", "en", "faster-whisper", None),
+        ("en_US", None, "parakeet-onnx", PARAKEET_V2_MODEL),
+        ("de_DE.UTF-8", None, "parakeet-onnx", PARAKEET_V3_MODEL),
     ],
 )
 def test_enabled_default_routes_by_language_and_task(

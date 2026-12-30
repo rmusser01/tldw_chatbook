@@ -271,19 +271,65 @@ def _require_finite_nonnegative(
         raise ValueError(f"{field_name} must be finite and nonnegative")
 
 
+#: Languages a config file may name in words instead of by code.
+_LANGUAGE_NAMES = MappingProxyType(
+    {
+        "english": "en",
+        "spanish": "es",
+        "french": "fr",
+        "german": "de",
+        "italian": "it",
+        "portuguese": "pt",
+        "russian": "ru",
+        "chinese": "zh",
+        "japanese": "ja",
+        "korean": "ko",
+    }
+)
+
+
 def canonical_language_tag(language: str) -> str:
     """Spell a configured language the way this module's requests need it.
 
     ``default_language`` is free text in config.toml, and the common locale
-    spelling (``en_US``) failed every request (TASK-45163).
+    spellings (``en_US``, ``en_US.UTF-8``) failed every request (TASK-45163).
 
     Args:
         language: The configured value, such as ``en``, ``en_US`` or ``auto``.
 
     Returns:
-        The value in lower case with hyphens; it is not checked further.
+        The value in lower case with single hyphens and without a locale's
+        encoding or modifier; it is not checked further.
     """
-    return language.strip().lower().replace("_", "-")
+    tag = re.split(r"[.@]", language.strip().lower(), maxsplit=1)[0]
+    tag = "-".join(part for part in re.split(r"[-_]", tag) if part)
+    return _LANGUAGE_NAMES.get(tag, tag)
+
+
+def language_code(language: str | None) -> str:
+    """The bare language of a configured value, without its region.
+
+    Args:
+        language: The configured value, such as ``de_DE.UTF-8`` or ``auto``.
+
+    Returns:
+        ``de`` for that, ``auto`` for ``auto``, and ``""`` for nothing.
+    """
+    return canonical_language_tag(language or "").split("-", 1)[0]
+
+
+def whisper_language(language: str | None) -> str | None:
+    """The language to hand a Whisper model, which takes bare codes only.
+
+    Args:
+        language: The configured value, such as ``en-US`` or ``auto``.
+
+    Returns:
+        The code, or ``None`` to have Whisper detect the language (``auto``
+        and no value). Norwegian Bokmål goes by Whisper's own ``no``.
+    """
+    code = language_code(language)
+    return None if code in ("", "auto") else {"nb": "no"}.get(code, code)
 
 
 def _require_language(
@@ -976,4 +1022,6 @@ __all__ = [
     "TranscriptionTimings",
     "TranscriptionWarningCode",
     "canonical_language_tag",
+    "language_code",
+    "whisper_language",
 ]

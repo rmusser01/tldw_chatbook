@@ -74,7 +74,7 @@ def restarted_settings(monkeypatch, tmp_path) -> dict:
     gguf = tmp_path / "whisper-de.gguf"
     gguf.write_bytes(b"GGUF")
     config_path = tmp_path / "config.toml"
-    config_path.write_text(_SAVED.format(gguf=gguf), encoding="utf-8")
+    config_path.write_text(_SAVED.format(gguf=gguf.as_posix()), encoding="utf-8")
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     fresh = install_config_source(monkeypatch)
     return fresh.load_settings(force_reload=True)
@@ -236,7 +236,7 @@ def test_parakeet_to_parakeet_switch_offers_use_as_default_when_artifact_already
 ) -> None:
     step = _step(_wizard(SimpleNamespace, restarted_settings), runtime=True)
     step._selected_language = "fr"
-    step._installed_active = lambda: True  # type: ignore[method-assign]
+    step._source_ready = True
 
     assert step._use_as_default_offer() is True
     assert step._prefill_status_text() == (

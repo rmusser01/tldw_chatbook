@@ -41,6 +41,10 @@ A user (2026-12-04) could not dictate in the Console: it reported a model downlo
 - [x] #16 With dictation.provider or default_provider naming Parakeet, dictation loads an installed model whatever the language, and never asks for one that is missing while another is there
 - [x] #17 The Speech Recognition view writes only the settings changed in it, and shows an engine saved over it (the setup wizard)
 - [x] #18 Parakeet dictation works with a regional spelling of its language in config.toml (`en_US` as well as `en-US`)
+- [x] #19 The setup wizard makes an installed Parakeet the default only when Console could load it, keeps the saved language unless the user picks another or presses the default button, and its Summary counts a model folder as installed
+- [x] #20 The Speech Recognition view on Auto, or on a cloud engine in local-only mode, runs the engine Console's rules give for the view's language, on the app's shared executor when that is Parakeet
+- [x] #21 The Speech Recognition view opens with any saved dictation.language without changing it, and uses and saves the language the user picks
+- [x] #22 `auto`, a regional spelling, a locale encoding and an English language name work with faster-whisper, Canary, Parakeet and batch routing alike
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -102,6 +106,20 @@ Third review, 2026-12-29 (five bugs in the fixes above; AC 14 and 17 had been ti
 - Evidence: the new tests were red on the previous commit, and ten parts of the fixes were then undone one at a time, each caught. The first case was also replayed in the real wizard with a real config file.
 - Test changes to existing files: the wizard step helpers no longer count their injected engine as a pick, two tests stub the installed engines, one rebuilds the step after changing whether the runtime is installed, and one counts only the check made on Next.
 - Checks: `Tests/Architecture`, the 85 test files that touch this code, and the ruff, mypy and markup gates were run. Of the related files, 52 non-UI ones gave 2,674 passed and 15 failed; 32 UI and performance ones gave 802 passed and 50 failed; the dictation engine file gave 15 passed. No failure is specific to this change: they also fail on the previous or the base commit, fail at random on both (a model lease timeout, a voice clone test), or pass when the file or test is run alone. UI and profile-bound files ran with the `bootstrap_profile` marker added from outside. Preflight: only "Canvas Mermaid generated assets" fails (needs Python 3.12.11).
+
+Fourth review, 2026-12-29 (eight bugs; AC 14 and 18 had been ticked but were not fully met, AC 19 to 22 added):
+- Wizard: "active" stood in for "loads". A Parakeet whose preferred folder was gone, or whose voice detection was missing, could replace a working engine. The step and its Summary now ask Console's own check, and an active model that cannot load offers Activate again.
+- Wizard: the step opened on English, so picking Parakeet turned a saved `fr`, `de_DE` or `auto` into the English-only model. It starts from the saved language. For one it has no row for, only the default button or a language pick replaces it.
+- Wizard: a folder saved in the step counts at once after Back.
+- Speech Recognition view: Auto, and a cloud engine under local-only, used the first installed engine, which could be Parakeet without the app's executor. They use Console's rules now (`resolve_automatic()`), and the service is rebuilt whenever provider, model or language changes.
+- Speech Recognition view: an unlisted `dictation.language` crashed it; closing the troubleshooting dialog reloaded settings behind the switches and lost an unsaved edit. The language selector had no handler at all, so a pick was never used or saved (found while fixing, not in the review).
+- Languages: one clean-up in `STT/contracts.py` (`canonical_language_tag`, `language_code`, `whisper_language`) for faster-whisper, Canary, Parakeet and batch routing. `auto` and `en_US` had failed every faster-whisper dictation segment; `de_DE` was read as English by Canary.
+- Trade-off: with the Parakeet runtime installed, Start in the Speech Recognition view checks the sources on the UI loop, 80 to 140 ms here on a busy machine.
+- Evidence: 21 parts of the fixes were undone one at a time, and each turned a test red.
+- Test changes to existing files: the wizard helpers stub Console's check instead of the active-folder lookup, two Summary tests patch the store itself, one saved-config fixture writes a path TOML can read on Windows, and `test_burst_of_edits_collapses_into_one_batched_write` waits for the write to end, not for it to start (its `KeyError: 'punctuation'` was that race).
+- The wide run caught three mistakes in this round before the commit: a "no engine installed" message that broke 21 dictation view tests (taken out again), a wizard test fixture that patched a moved name, and a Summary test that expected the old call.
+- Checks: 226 related test files and all of `Tests/Architecture` were run, and every file with failures was compared with `f9e50fd151`. No failure is traced to this change: each also fails there, fails at random on both, or passes when run alone or in a smaller group. The faster-whisper unit tests divide by zero at random here (Windows clock); with a steady clock all 42 pass on both. `Tests/Backup_Recovery/test_first_run_restore.py` and `Tests/integration/test_pocket_tts_character_roleplay.py` stop in their setup here, on `f9e50fd151` too. UI and profile-bound files ran with the `bootstrap_profile` marker added from outside. The ruff, mypy and markup gates pass. Preflight: only "Canvas Mermaid generated assets" fails (needs Python 3.12.11).
+- Diagnostic inventory: `first_run_speech_step.py` 16 -> 15; the removed error line's check now lives in `parakeet_source_ready()`, which logs its own warning.
 
 Verification (branch `claude/console-dictation-prefers-parakeet` on dev `c760598803`, Windows, 2026-12-04):
 - New tests: 44 pass. Behavioural negative control: `test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet` goes through the real probe with only config stubbed. It fails on unchanged `resolve()` (`'faster-whisper' == 'parakeet-onnx'`) and passes with the change.

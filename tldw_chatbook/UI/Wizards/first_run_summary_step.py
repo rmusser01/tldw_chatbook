@@ -32,11 +32,8 @@ from textual.widgets import (
 )
 from textual.worker import Worker, WorkerState
 
-from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
-    active_managed_parakeet_dir,
-)
-from tldw_chatbook.Model_Artifacts.store import managed_model_artifact_root
 from tldw_chatbook.UI.Wizards import first_run_model_skip as model_skip
+from tldw_chatbook.UI.Wizards import first_run_speech_engine as speech_engine
 from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.UI.Wizards.first_run_setup_widgets import (
@@ -258,38 +255,21 @@ class SummaryStep(SetupStep):
         speech_installed_check = self._speech_installed
         if speech_installed_check is None:
             prefill = speech_state.read_speech_prefill(config)
-            selection = speech_state.recommended_speech_selection()
+            # The saved model itself: v3 may be saved with a language the
+            # Speech step has no row for, such as "auto".
+            recommended = speech_state.recommended_speech_selection()
+            model_id, precision = recommended.model_id, recommended.precision
             if (
-                prefill.provider_id
-                == speech_state.routing_policy().parakeet_provider_id
+                prefill.provider_id == recommended.provider_id
+                and prefill.model_id in SpeechSetupStep._curated_model_ids()
             ):
-                resolved = speech_state.resolve_speech_selection(
-                    selected_language=prefill.language,
-                    selected_precision=prefill.precision or "int8",
-                    curated_selections=SpeechSetupStep._curated_selections(),
-                )
-                if resolved is not None and resolved.model_id == prefill.model_id:
-                    selection = resolved
+                model_id = prefill.model_id
+                precision = prefill.precision or precision
 
             def speech_installed_check() -> bool:
-                # Minor 12: a Quick-track user (who never saw the Speech
-                # step) reaching Summary must not cause the managed
-                # artifact store's directories to be created on disk --
-                # constructing a real ModelArtifactService (what
-                # active_managed_parakeet_dir() does internally) mkdirs
-                # unconditionally. A read-only existence check first means
-                # "nothing was ever installed by anyone" costs zero
-                # filesystem writes; only go on to the real check once
-                # something has legitimately created the root already.
-                if not managed_model_artifact_root().exists():
-                    return False
-                return (
-                    active_managed_parakeet_dir(
-                        selection.model_id,
-                        selection.precision,
-                    )
-                    is not None
-                )
+                # Any source Console would load, a model folder included; it
+                # creates nothing on disk for a Quick-track user (Minor 12).
+                return speech_engine.parakeet_source_ready(model_id, precision)
 
         speech_runtime_check = self._speech_runtime_installed
         if speech_runtime_check is None:

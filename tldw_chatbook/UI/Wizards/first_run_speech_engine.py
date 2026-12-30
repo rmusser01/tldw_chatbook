@@ -500,15 +500,28 @@ def outranking_engine(wizard: Any, provider_id: str) -> str:
 
 
 def parakeet_source_ready(model_id: str, precision: str) -> bool:
-    """Whether any saved source of this model could load (disk I/O; never raises)."""
+    """Whether Console could load this model now, from the source it would use.
+
+    Console's own check (disk I/O; never raises). An active managed install is
+    not enough: a saved folder is preferred over it even when it is gone, and
+    the voice-detection model must be there too (TASK-45163).
+
+    While nothing was ever installed the managed store is not asked, because
+    opening it creates its folders (review Minor 12); only the first
+    installer's bundle can load without it.
+    """
+    from tldw_chatbook.Model_Artifacts.store import managed_model_artifact_root
     from tldw_chatbook.STT.parakeet_sources import (
         ParakeetSourceKey,
         parakeet_source_available,
     )
 
     try:
+        key = ParakeetSourceKey.from_values(model_id, precision)
+        if managed_model_artifact_root().exists():
+            return parakeet_source_available(key)
         return parakeet_source_available(
-            ParakeetSourceKey.from_values(model_id, precision)
+            key, active_managed=lambda *_args: None, vad_ready=lambda: False
         )
     except Exception as error:  # noqa: BLE001 - a probe fault means "not ready"
         logger.warning(

@@ -292,6 +292,8 @@ def _installed_models(monkeypatch, *models: str) -> None:
     [
         ("en", (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL), "parakeet-onnx", None),
         ("EN-us", (PARAKEET_V2_MODEL,), "parakeet-onnx", None),
+        ("en_US.UTF-8", (PARAKEET_V2_MODEL,), "parakeet-onnx", None),
+        ("German", (PARAKEET_V3_MODEL,), "parakeet-onnx", PARAKEET_V3_MODEL),
         # v3 reads English too: it alone must not mean a Whisper download.
         ("en", (PARAKEET_V3_MODEL,), "parakeet-onnx", PARAKEET_V3_MODEL),
         # v2 writes English whatever is spoken, so it never serves these.

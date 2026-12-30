@@ -16,7 +16,6 @@ from __future__ import annotations
 import importlib
 import importlib.util  # noqa: F401 - patched seam; see comment above
 import math
-import re
 import string
 import sys  # noqa: F401 - patched seam; see comment above
 import threading
@@ -471,9 +470,10 @@ def _parakeet_models_for(language: str) -> tuple[str, ...]:
         PARAKEET_V2_MODEL,
         PARAKEET_V3_MODEL,
     )
+    from ..STT.contracts import language_code
     from ..STT.routing import VALIDATED_V3_LANGUAGES
 
-    code = re.split(r"[-_]", language.strip().lower(), maxsplit=1)[0]
+    code = language_code(language)
     if code == "en":
         return (PARAKEET_V2_MODEL, PARAKEET_V3_MODEL)
     if code in VALIDATED_V3_LANGUAGES:
@@ -633,12 +633,32 @@ def resolve() -> EffectiveConfig | None:
     return _resolve(dictation_choices=True)
 
 
-def _resolve(*, dictation_choices: bool) -> EffectiveConfig | None:
-    """Shared body of `resolve()` and `resolve_configured()`.
+def resolve_automatic(language: str) -> EffectiveConfig | None:
+    """What `resolve()` chooses for a caller whose own engine choice is Auto.
+
+    The Speech Recognition view has its own language, and its pick may not be
+    saved yet, so `dictation.provider` is not read.
+
+    Args:
+        language: The caller's language, instead of
+            `transcription.default_language`.
+
+    Returns:
+        The settings to run with, or None when no local provider is installed.
+    """
+    return _resolve(dictation_choices=True, own_language=language)
+
+
+def _resolve(
+    *, dictation_choices: bool, own_language: str | None = None
+) -> EffectiveConfig | None:
+    """Shared body of `resolve()`, `resolve_configured()` and `resolve_automatic()`.
 
     Args:
         dictation_choices: Whether `dictation.provider` and the installed
             Parakeet preference take part.
+        own_language: The language of a caller that decides it, and the
+            engine, itself: then `dictation.provider` does not take part.
 
     Returns:
         The settings to run with, or None when no local provider is installed.
@@ -657,7 +677,7 @@ def _resolve(*, dictation_choices: bool) -> EffectiveConfig | None:
     ) or get_cli_setting("STT_settings", "default_stt_provider", "")
     configured = str(configured or "")
     dictation_model = _dictation_model_override()
-    language = str(
+    language = own_language or str(
         get_cli_setting("transcription", "default_language", DEFAULT_LANGUAGE)
         or DEFAULT_LANGUAGE
     )
@@ -671,7 +691,8 @@ def _resolve(*, dictation_choices: bool) -> EffectiveConfig | None:
     parakeet_model: str | None = None
     explicit_provider = None
     if dictation_choices:
-        explicit_provider = _dictation_provider_override(installed)
+        if own_language is None:
+            explicit_provider = _dictation_provider_override(installed)
         if explicit_provider is None:
             parakeet_model = _parakeet_replacing_default(
                 configured, installed, dictation_model, language

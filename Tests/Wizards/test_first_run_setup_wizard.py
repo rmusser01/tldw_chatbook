@@ -10467,14 +10467,13 @@ async def test_summary_default_speech_check_skips_service_construction_when_stor
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    import tldw_chatbook.UI.Wizards.first_run_summary_step as summary_step_module
+    from tldw_chatbook.Local_Ingestion import parakeet_v2_artifact
+    from tldw_chatbook.Model_Artifacts import store
 
     absent_root = tmp_path / "never-created"
-    monkeypatch.setattr(
-        summary_step_module, "managed_model_artifact_root", lambda: absent_root
-    )
+    monkeypatch.setattr(store, "managed_model_artifact_root", lambda: absent_root)
     probe = MagicMock()
-    monkeypatch.setattr(summary_step_module, "active_managed_parakeet_dir", probe)
+    monkeypatch.setattr(parakeet_v2_artifact, "parakeet_v2_managed_service", probe)
 
     wizard = SimpleNamespace(
         app_instance=MagicMock(app_config={}),
@@ -10511,15 +10510,14 @@ async def test_summary_default_speech_check_still_checks_when_store_root_exists(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    import tldw_chatbook.UI.Wizards.first_run_summary_step as summary_step_module
+    from tldw_chatbook.Model_Artifacts import store
+    from tldw_chatbook.STT import parakeet_sources
 
     existing_root = tmp_path / "already-there"
     existing_root.mkdir()
-    monkeypatch.setattr(
-        summary_step_module, "managed_model_artifact_root", lambda: existing_root
-    )
-    probe = MagicMock(return_value=None)
-    monkeypatch.setattr(summary_step_module, "active_managed_parakeet_dir", probe)
+    monkeypatch.setattr(store, "managed_model_artifact_root", lambda: existing_root)
+    probe = MagicMock(return_value=False)
+    monkeypatch.setattr(parakeet_sources, "parakeet_source_available", probe)
 
     wizard = SimpleNamespace(
         app_instance=MagicMock(app_config={}),
@@ -10543,7 +10541,7 @@ async def test_summary_default_speech_check_still_checks_when_store_root_exists(
     # Show event plus the explicit call above); the point being pinned is
     # "the real check still runs at all", not an exact call count.
     assert probe.call_count >= 1
-    probe.assert_called_with("nemo-parakeet-tdt-0.6b-v2", "int8")
+    probe.assert_called_with(parakeet_sources.ParakeetSourceKey.V2_INT8)
 
 
 @pytest.mark.asyncio

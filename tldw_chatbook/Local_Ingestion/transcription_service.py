@@ -41,7 +41,7 @@ except ImportError:
 # Local imports
 from ..config import get_cli_setting
 from ..STT.legacy_bridge import LegacyTranscriptionBridge
-from ..STT.contracts import BufferAudioSource
+from ..STT.contracts import BufferAudioSource, language_code, whisper_language
 from ..STT.dispatch_coordinator import (
     DictationCaptureHandle,
     LocalSTTDispatchCoordinator,
@@ -1563,7 +1563,7 @@ class _LegacyTranscriptionBackend:
         logger.debug(f"Using cached Whisper model for {cache_key}")
 
         # Use source_lang if provided, otherwise fall back to language
-        transcribe_language = source_lang or language
+        transcribe_language = whisper_language(source_lang or language)
 
         # faster-whisper can translate to English while auto-detecting the source.
         task = (
@@ -1579,7 +1579,7 @@ class _LegacyTranscriptionBackend:
             "beam_size": 5,
             "best_of": 5,
             "vad_filter": vad_filter,
-            "language": transcribe_language if transcribe_language != "auto" else None,
+            "language": transcribe_language,
             "task": task,
         }
 
@@ -1784,11 +1784,7 @@ class _LegacyTranscriptionBackend:
             # Add translation info if applicable
             if task == "translate":
                 result["task"] = "translation"
-                result["source_language"] = (
-                    info.language
-                    if transcribe_language in (None, "auto")
-                    else transcribe_language
-                )
+                result["source_language"] = transcribe_language or info.language
                 result["target_language"] = "en"
                 result["translation"] = result["text"]
 
@@ -2197,6 +2193,8 @@ class _LegacyTranscriptionBackend:
                 ) from e
 
         try:
+            source_lang = language_code(source_lang) or "en"
+            target_lang = language_code(target_lang)
             # Determine task type based on target language
             taskname = (
                 "s2t_translation"
@@ -2205,21 +2203,9 @@ class _LegacyTranscriptionBackend:
             )
             logger.info(f"Canary task type: {taskname}")
 
-            # Map language codes to Canary format
-            lang_map = {
-                "en": "en",
-                "de": "de",
-                "es": "es",
-                "fr": "fr",
-                "english": "en",
-                "german": "de",
-                "spanish": "es",
-                "french": "fr",
-            }
-
-            source_lang = lang_map.get((source_lang or "en").lower(), "en")
-            if target_lang:
-                target_lang = lang_map.get(target_lang.lower(), target_lang)
+            # The languages Canary reads
+            if source_lang not in ("en", "de", "es", "fr"):
+                source_lang = "en"
 
             # For ASR, source and target should be the same
             if taskname == "asr":
@@ -3818,7 +3804,7 @@ class _LegacyTranscriptionBackend:
         try:
             segments_generator, info = whisper_model.transcribe(
                 audio_array,
-                language=language,
+                language=whisper_language(language),
                 task=kwargs.get("task", "transcribe"),
                 beam_size=kwargs.get("beam_size", 5),
                 best_of=kwargs.get("best_of", 5),

@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from tldw_chatbook.STT.contracts import language_code
 from tldw_chatbook.STT.routing import (
     RoutingPolicy,
     build_builtin_registry,
@@ -367,7 +368,8 @@ def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
 
     Returns:
         The persisted provider/model/language/precision, or a blank prefill when the
-        section is absent or malformed.
+        section is absent or malformed. The language is its bare code: a config
+        file may spell German ``de_DE``, which this step's list does not.
     """
     section = app_config.get(TRANSCRIPTION_SECTION)
     if not isinstance(section, Mapping):
@@ -375,8 +377,44 @@ def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
     return SpeechPrefill(
         provider_id=str(section.get("default_provider") or ""),
         model_id=str(section.get("default_model") or ""),
-        language=str(section.get("default_language") or ""),
+        language=language_code(str(section.get("default_language") or "")),
         precision=str(section.get("default_precision") or ""),
+    )
+
+
+def starting_selection(
+    prefill: SpeechPrefill, curated_selections: frozenset[tuple[str, str]]
+) -> SpeechSelection:
+    """The pick the step opens on: the saved language, and the saved model.
+
+    The language is read whatever the saved engine is: opening on English
+    turned a French faster-whisper setup into the English-only model
+    (TASK-45163).
+
+    Args:
+        prefill: The saved transcription defaults.
+        curated_selections: Exact model/precision pairs with curated roots.
+
+    Returns:
+        The pick; the recommended one for a language Parakeet has no model for.
+    """
+    recommended = recommended_speech_selection()
+    language = prefill.language or recommended.language
+    if prefill.provider_id == recommended.provider_id and prefill.precision:
+        saved = resolve_speech_selection(
+            selected_language=language,
+            selected_precision=prefill.precision,
+            curated_selections=curated_selections,
+        )
+        if saved is not None and saved.model_id == prefill.model_id:
+            return saved
+    return (
+        resolve_speech_selection(
+            selected_language=language,
+            selected_precision=recommended.precision,
+            curated_selections=curated_selections,
+        )
+        or recommended
     )
 
 
@@ -629,6 +667,7 @@ __all__ = [
     "build_speech_transcription_commit",
     "read_speech_prefill",
     "speech_config_patch",
+    "starting_selection",
     "should_persist_speech_config",
     "speech_install_status",
     "speech_not_installed_status",

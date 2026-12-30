@@ -38,7 +38,6 @@ from textual.worker import (
 
 from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
     PARAKEET_PRECISIONS,
-    active_managed_parakeet_dir,
     parakeet_descriptor,
     parakeet_v2_managed_service,
     parakeet_reference,
@@ -113,9 +112,8 @@ class SpeechSetupStep(SetupStep):
     but disabled so no unusable download can start.
 
     Persistence gate (AC#5 / review Important 3): commit() re-verifies --
-    off the event loop -- that the exact selected artifact is active,
-    AND requires that the user actually engaged this step THIS run
-    (installed or activated it here) before writing anything to
+    off the event loop -- that Console could load the exact selection, AND
+    requires that the user engaged this step THIS run before writing to
     [transcription]. An artifact that merely happens to be active from an
     earlier session (e.g. installed via the Library screen) is not enough
     on its own -- a re-run that just presses Next through this step leaves
@@ -150,9 +148,6 @@ class SpeechSetupStep(SetupStep):
 
             runtime_installed = parakeet_onnx_deps_installed
         self._runtime_installed = runtime_installed
-        recommended = speech_state.recommended_speech_selection()
-        self._selected_language = recommended.language
-        self._selected_precision = recommended.precision
         self._service: Any = None
         self._loading = False
         self._loaded = False
@@ -181,21 +176,17 @@ class SpeechSetupStep(SetupStep):
         # made THROUGH THIS STEP during this run -- see commit()'s use via
         # first_run_speech_step_state.should_persist_speech_config.
         self._acted_this_run = False
-        self._source_ready = False  # set on load, only while outranked
+        self._source_ready = False  # set on load: Console could load this model
+        self._language_picked = False
         app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
         # TASK-34100.10 AC#11: load_settings() drops [transcription] (a known
         # drop), so after a restart only the file's own table holds it.
         transcription = wizard_state_sections(self.wizard)
-        prefill = self._prefill()
-        if prefill.provider_id == speech_state.routing_policy().parakeet_provider_id:
-            selected = speech_state.resolve_speech_selection(
-                selected_language=prefill.language,
-                selected_precision=prefill.precision or "int8",
-                curated_selections=self._curated_selections(),
-            )
-            if selected is not None and selected.model_id == prefill.model_id:
-                self._selected_language = selected.language
-                self._selected_precision = selected.precision
+        start = speech_state.starting_selection(
+            self._prefill(), self._curated_selections()
+        )
+        self._selected_language = start.language
+        self._selected_precision = start.precision
         direct_config = (
             transcription.get("transcribe_cpp", {})
             if isinstance(transcription, Mapping)
@@ -274,6 +265,7 @@ class SpeechSetupStep(SetupStep):
         if self._lifecycle_pending or not language:
             return
         if language != self._selected_language:
+            self._language_picked = True
             self._set_exact_selection(language, self._selected_precision)
 
     @on(RadioSet.Changed, "#setup-speech-engine")
@@ -403,10 +395,6 @@ class SpeechSetupStep(SetupStep):
             {speech_state.TRANSCRIPTION_SECTION: wizard_state_sections(self.wizard)}
         )
 
-    def _installed_active(self) -> bool:
-        item = self._installed_item
-        return bool(item is not None and item.active)
-
     def _prefill_status_text(self) -> str:
         """AC#5's "re-run prefills" clause: show what is already persisted.
 
@@ -433,13 +421,23 @@ class SpeechSetupStep(SetupStep):
         return engines.outranking_engine(self.wizard, selection.provider_id) if saved else ""
 
     def _can_load(self) -> bool:
-        """Installed and active, or some other saved source of the model is ready."""
-        return self._installed_active() or self._source_ready
+        """Whether Console could load the model shown, as of the last load."""
+        return self._runtime_installed() and self._source_ready
+
+    def _picked(self, language: str) -> bool:
+        """Whether picking Parakeet is an opt-in to ``language`` as well.
+
+        Not when it would replace a saved language this step has no row for
+        (``auto``, ``zh``) by the one it opens on: that takes the button.
+        """
+        keeps = self._prefill().language in ("", language)
+        moved = self._language_picked or language != self._selected_language
+        return self._engine_chosen and (keeps or moved)
 
     def _acted(self) -> bool:
-        """Opted in this run; picking Parakeet is enough once it can be used."""
-        picked = self._engine_chosen and self._runtime_installed() and self._can_load()
-        return self._acted_this_run or picked
+        """Opted in this run to a model that can be used: Next will save it."""
+        opted_in = self._acted_this_run or self._picked(self._selected_language)
+        return self._can_load() and opted_in
 
     def _use_as_default_offer(self) -> bool:
         """Review NEW-2: offer the affordance the prefill sentence promises --
@@ -447,7 +445,7 @@ class SpeechSetupStep(SetupStep):
         persisted (or outranked by [dictation] provider, TASK-45163), and the
         user has not opted in this run (commit() then persists on Next anyway).
         """
-        if self._acted() or not self._runtime_installed():
+        if self._acted():
             return False
         differs = not self._prefill().is_exactly(self._selection())
         return self._can_load() and (differs or bool(self._outranked_by()))
@@ -513,12 +511,20 @@ class SpeechSetupStep(SetupStep):
                     pending=self._lifecycle_pending,
                 ),
             )
+        # Active, but the source Console would use is another one that is gone,
+        # or a part is missing: activating again makes this install the source.
+        stuck = item.active and not self._source_ready
         status = (
-            "Installed and active." if item.active else "Installed, not yet active."
+            "Installed, but it cannot be loaded now — activate it again, or "
+            "delete it below and install again."
+            if stuck
+            else "Installed and active."
+            if item.active
+            else "Installed, not yet active."
         )
         return status, ModelActivationControls(
             self._reference,
-            active=item.active,
+            active=item.active and not stuck,
             ready=item.ready,
             pending=self._lifecycle_pending,
         )
@@ -1089,7 +1095,7 @@ class SpeechSetupStep(SetupStep):
                 ),
                 None,
             )
-            ready = self._runtime_installed() and bool(self._check_active(self._selection()))
+            ready = self._check_active(self._selection())
         except Exception:
             logger.opt(exception=True).error(
                 "Speech setup step could not read installed models"
@@ -1498,7 +1504,7 @@ class SpeechSetupStep(SetupStep):
           possibly-stale ``self._installed_item``);
         * the user engaged this step THIS wizard run -- installed,
           activated, used "use as default" (``self._acted_this_run``), or
-          picked Parakeet in the engine list (``self._engine_chosen``) --
+          picked Parakeet in the engine list (``self._picked``) --
           see ``first_run_speech_step_state.should_persist_speech_config``.
 
         That last condition is Important 3's core no-clobber guarantee: a
@@ -1552,13 +1558,13 @@ class SpeechSetupStep(SetupStep):
         )
         if selection is None:
             return True, ""
-        active_dir = await asyncio.get_running_loop().run_in_executor(
+        loadable = await asyncio.get_running_loop().run_in_executor(
             None, self._check_active, selection
         )
         if not speech_state.should_persist_speech_config(
             # Not _acted(): the load it reads may still be running.
-            active=active_dir is not None,
-            acted_this_run=self._acted_this_run or self._engine_chosen,
+            active=loadable,
+            acted_this_run=self._acted_this_run or self._picked(selection.language),
         ):
             # Skip-safe: nothing verified active, OR the user never engaged
             # this step this run -- either way, leave [transcription] byte-
@@ -1695,6 +1701,7 @@ class SpeechSetupStep(SetupStep):
             if self._external_selection_token == token:
                 self._external_selection_token = None
             self._pending_external_selection = None
+            self._source_ready = True  # Console would use the folder just saved
             if cancelled:
                 raise asyncio.CancelledError
             self._external_status = (
@@ -1709,14 +1716,7 @@ class SpeechSetupStep(SetupStep):
             if self.is_attached:
                 self.refresh(recompose=True)
 
-    def _check_active(self, selection: speech_state.SpeechSelection) -> Any:
-        source = (selection.model_id, selection.precision)
-        try:
-            active = active_managed_parakeet_dir(*source, service=self._service_for_worker())
-            # The loader takes any saved source of the model, a folder included.
-            if active is None and engines.parakeet_source_ready(*source):
-                return source
-            return active
-        except Exception:
-            logger.opt(exception=True).error("Speech setup active-check failed")
-            return None
+    @staticmethod
+    def _check_active(selection: speech_state.SpeechSelection) -> bool:
+        """Whether Console could load this model now, whichever source it uses."""
+        return engines.parakeet_source_ready(selection.model_id, selection.precision)

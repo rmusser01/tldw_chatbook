@@ -4586,8 +4586,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 16,
-      "diagnostic_digest": "939f7b413a4466e3ac6d",
+      "call_count": 15,
+      "diagnostic_digest": "ea0cd19a31574aace769",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Wizards/first_run_speech_step.py",
       "reason": "remaining Chatbook production diagnostic owner"

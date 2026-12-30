@@ -1047,12 +1047,17 @@ def _outranked_step(
     *,
     active=False,
     folder=False,
+    loads=None,
     runtime=True,
     dictation="faster-whisper",
+    **saved,
 ):
-    """A re-run: Parakeet v2 is the default, but dictation names faster-whisper."""
+    """A re-run: Parakeet v2 is the default, but dictation names faster-whisper.
+
+    ``loads`` is Console's own check for a model it can load: an answer, or a
+    function of the model id; by default whether there is any source at all.
+    """
     from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V2_MODEL
-    from tldw_chatbook.UI.Wizards import first_run_speech_step as step_module
     from tldw_chatbook.Utils import local_stt_providers
 
     monkeypatch.setattr(
@@ -1060,13 +1065,14 @@ def _outranked_step(
         "installed_local_providers",
         lambda: ("parakeet-onnx", "faster-whisper"),
     )
+    if loads is None:
+        loads = active or folder
     monkeypatch.setattr(
-        step_module,
-        "active_managed_parakeet_dir",
-        lambda *_args, **_kwargs: Path("/managed") if active else None,
+        engines,
+        "parakeet_source_ready",
+        lambda model, _precision: loads(model) if callable(loads) else loads,
     )
-    monkeypatch.setattr(engines, "parakeet_source_ready", lambda *_args: folder)
-    return _step(
+    wizard, step = _step(
         facts=engines.EngineFacts(installed_engine="faster-whisper", parakeet_mib=633),
         runtime=runtime,
         app_config={
@@ -1075,10 +1081,22 @@ def _outranked_step(
                 "default_model": PARAKEET_V2_MODEL,
                 "default_language": "en",
                 "default_precision": "int8",
+                **saved,
             },
             "dictation": {"provider": dictation} if dictation else {},
         },
     )
+    if active:
+        installed = SimpleNamespace(
+            descriptor=SimpleNamespace(reference=step._reference),
+            active=True,
+            ready=True,
+            error=None,
+        )
+        step._service_factory = lambda: SimpleNamespace(
+            list_installed=lambda: [installed]
+        )
+    return wizard, step
 
 
 def _status(step) -> str:
@@ -1271,7 +1289,9 @@ def test_parakeet_source_ready_never_raises(monkeypatch) -> None:
 
     asked = []
     monkeypatch.setattr(
-        parakeet_sources, "parakeet_source_available", lambda key: asked.append(key) or True
+        parakeet_sources,
+        "parakeet_source_available",
+        lambda key, **_kwargs: asked.append(key) or True,
     )
     key = parakeet_sources.ParakeetSourceKey.V3_INT8
     assert engines.parakeet_source_ready(key.model_id, key.precision)
@@ -1726,3 +1746,187 @@ async def test_the_language_select_survives_being_pruned_mid_mount() -> None:
         select._pruning = True
         current._pruning = True
         select._on_mount(events.Mount())
+
+
+# -- fourth review of TASK-45163 -------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opted_in", ["picked", "acted"])
+async def test_an_active_model_console_cannot_load_is_not_promised_or_saved(
+    monkeypatch, opted_in
+) -> None:
+    """Active, but its preferred folder is gone or the voice detection is."""
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        active=True,
+        loads=False,
+        default_provider="faster-whisper",
+        default_model="base",
+    )
+    _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        if opted_in == "acted":  # its activation could not save the preference
+            step._acted_this_run, step._engine_chosen = True, False
+            step.refresh(recompose=True)
+            await pilot.pause(0.1)
+        assert "will become your default" not in _status(step)
+        assert "cannot be loaded now" in str(
+            step.query_one("#setup-speech-status", Static).render()
+        )
+        activate = [b for b in step.query(Button) if str(b.label) == "Activate"]
+        assert [b.disabled for b in activate] == [False], "the way out"
+        assert (await step.commit())[0]
+    wizard.commit_config.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["fr", "fr_FR.UTF-8"])
+@pytest.mark.parametrize("v3", [True, False])
+async def test_picking_parakeet_keeps_the_saved_language(
+    monkeypatch, language, v3
+) -> None:
+    """It opened on English, so French became the English-only model."""
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V3_MODEL
+
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=lambda model: v3 or model != PARAKEET_V3_MODEL,
+        default_provider="faster-whisper",
+        default_model="small",
+        default_language=language,
+    )
+    config = _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        assert (await step.commit())[0]
+    if v3:
+        assert config["transcription"]["default_model"] == PARAKEET_V3_MODEL
+        assert config["transcription"]["default_language"] == "fr"
+    else:
+        wizard.commit_config.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_locale_spelling_is_the_same_saved_default(monkeypatch) -> None:
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V3_MODEL
+
+    _wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=True,
+        default_model=PARAKEET_V3_MODEL,
+        default_language="de_DE",
+        default_precision="f32",
+    )
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert _status(step) == "Already your default: Parakeet v3 (German, F32)."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["next", "button", "language"])
+@pytest.mark.parametrize("saved", ["auto", "zh"])
+async def test_a_language_the_step_has_no_row_for_is_replaced_only_on_purpose(
+    monkeypatch, saved, how
+) -> None:
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=True,
+        default_provider="faster-whisper",
+        default_model="small",
+        default_language=saved,
+    )
+    config = _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        assert "Use Parakeet v2 (English, INT8) as my default" in _status(step)
+        button = step.query_one("#setup-speech-use-as-default", Button)
+        assert button.display
+        if how == "button":
+            button.press()
+        elif how == "language":
+            step.query_one("#setup-speech-language", Select).value = "de"
+        for _ in range(200):
+            await pilot.pause(0.02)
+            if how == "next" or (step._acted() and not step._loading):
+                break
+        assert (await step.commit())[0]
+    language = config["transcription"]["default_language"]
+    assert language == {"next": saved, "button": "en", "language": "de"}[how]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_saved_here_counts_after_back(monkeypatch) -> None:
+    """The line still answered for the time before the folder was saved."""
+    from tldw_chatbook.STT.parakeet_sources import ParakeetSourceKey
+
+    folder: list[bool] = []
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=lambda _model: bool(folder),
+        default_provider="faster-whisper",
+        default_model="base",
+    )
+    _saving(wizard)
+    save = wizard.commit_config.side_effect
+
+    async def commit(mutation, *, after_write=None) -> bool:
+        if after_write is not None:
+            folder.append(True)
+        return await save(mutation)
+
+    wizard.commit_config = AsyncMock(side_effect=commit)
+    source_service = wizard.app_instance._ensure_parakeet_source_service.return_value
+    source_service.prepare_config_commit.return_value = SimpleNamespace(
+        section_values={"transcription": {"parakeet_external_sources": {}}}
+    )
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        step._pending_external_selection = SimpleNamespace(
+            key=ParakeetSourceKey.V2_INT8
+        )
+        assert (await step.commit())[0]
+
+        await _loaded(pilot, step)  # Back
+        await _pick(pilot, step, "installed")
+        assert (await step.commit())[0]
+        await _loaded(pilot, step)  # Back
+        await _pick(pilot, step, "parakeet")
+        assert "will become your default" in _status(step)
+
+
+@pytest.mark.parametrize("store", [True, False])
+def test_the_source_check_creates_no_model_store(monkeypatch, tmp_path, store) -> None:
+    """Asking the managed store makes its folders (review Minor 12)."""
+    from tldw_chatbook.Model_Artifacts import store as store_module
+    from tldw_chatbook.STT import parakeet_sources
+
+    root = tmp_path / "models"
+    if store:
+        root.mkdir()
+    monkeypatch.setattr(store_module, "managed_model_artifact_root", lambda: root)
+    asked: list[dict] = []
+    monkeypatch.setattr(
+        parakeet_sources,
+        "parakeet_source_available",
+        lambda _key, **kwargs: asked.append(kwargs) or True,
+    )
+    key = parakeet_sources.ParakeetSourceKey.V2_INT8
+    assert engines.parakeet_source_ready(key.model_id, key.precision)
+    if store:
+        assert asked == [{}]
+    else:
+        assert asked[0]["active_managed"](key.model_id, key.precision) is None
+        assert asked[0]["vad_ready"]() is False
+    assert root.exists() is store

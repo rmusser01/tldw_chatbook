@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from tldw_chatbook.STT.contracts import language_code
 from tldw_chatbook.STT.routing import VALIDATED_V3_LANGUAGES
 
 
@@ -175,13 +176,15 @@ def _normalize_provider(provider: object | None) -> str:
 
 
 def _normalize_source_language(language: object | None) -> str:
-    """Normalize a source language, defaulting omitted values to English."""
+    """The bare code of a source language, English when omitted.
+
+    No local engine takes a region: ``en_US`` is routed and sent as ``en``.
+    """
     if language is None:
         return "en"
     if not isinstance(language, str):
         raise BatchSTTRoutingError("Batch STT language must be a string.")
-    normalized = language.strip().lower()
-    return normalized or "en"
+    return language_code(language) or "en"
 
 
 def _normalize_target_language(language: object | None) -> str | None:

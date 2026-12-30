@@ -21,13 +21,24 @@ from textual.widgets import Button, Select, Switch
 
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.Chat import console_voice_input
-from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V3_MODEL
+from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
+    PARAKEET_V2_MODEL,
+    PARAKEET_V3_MODEL,
+)
 from tldw_chatbook.UI import Dictation_Window_Improved as dictation_module
 from tldw_chatbook.UI.Dictation_Window_Improved import ImprovedDictationWindow
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 from tldw_chatbook.config import get_cli_setting, save_settings_to_cli_config
 
 pytestmark = pytest.mark.bootstrap_profile
+
+
+@pytest.fixture(autouse=True)
+def _one_engine(monkeypatch):
+    """What Auto finds: not whatever this machine has installed."""
+    monkeypatch.setattr(
+        console_voice_input, "installed_local_providers", lambda: ("faster-whisper",)
+    )
 
 
 class _Host(App[None]):
@@ -341,3 +352,138 @@ async def test_parakeet_gets_the_apps_executor_and_a_change_rebuilds(saved, monk
         assert asked == ["en"]
         assert window.dictation_service is from_app[0]
         window.dictation_service = None
+
+
+@pytest.fixture
+def built(saved, monkeypatch):
+    """Services the view builds: on the app's executor, or on its own."""
+
+    class _Service:
+        def __init__(self, **kwargs) -> None:
+            self.kwargs = kwargs
+
+        def update_privacy_settings(self, _settings) -> None: ...
+
+        def set_buffer_duration(self, _ms) -> None: ...
+
+    services = SimpleNamespace(app=[], own=[], installed=("parakeet-onnx", "faster-whisper"))
+    monkeypatch.setattr(
+        dictation_module,
+        "LazyLiveDictationService",
+        lambda **kwargs: services.own.append(kwargs) or _Service(**kwargs),
+    )
+    services.from_app = lambda **kwargs: (
+        services.app.append(kwargs) or _Service(**kwargs)
+    )
+    monkeypatch.setattr(
+        console_voice_input, "installed_local_providers", lambda: services.installed
+    )
+    # Console's own reads, from the same settings.
+    monkeypatch.setattr(
+        console_voice_input,
+        "get_cli_setting",
+        lambda section, key, default=None: saved.get(f"{section}.{key}", default),
+    )
+    saved["transcription.default_provider"] = "faster-whisper"
+    return services
+
+
+@pytest.mark.parametrize(
+    ("models", "language", "provider", "model"),
+    [
+        ((), "en", "faster-whisper", "base"),
+        ((PARAKEET_V2_MODEL,), "en", "parakeet-onnx", None),
+        ((PARAKEET_V3_MODEL,), "en", "parakeet-onnx", PARAKEET_V3_MODEL),
+        ((PARAKEET_V2_MODEL,), "fr", "faster-whisper", "base"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("pick", "local_only"), [("auto", True), ("auto", False), ("openai-whisper", True)]
+)
+async def test_auto_is_the_engine_console_would_use(
+    saved, built, monkeypatch, models, language, provider, model, pick, local_only
+):
+    """It was the first installed one: Parakeet with no executor, or no model."""
+    monkeypatch.setattr(
+        console_voice_input,
+        "_parakeet_source_ready",
+        lambda asked: (asked or PARAKEET_V2_MODEL) in models,
+    )
+    saved["dictation.provider"] = pick
+    saved["dictation.language"] = language
+    saved["dictation.privacy.local_only"] = local_only
+    async with _Host().run_test() as pilot:
+        pilot.app._create_console_dictation_service = built.from_app
+        window, _select = await _ready(pilot)
+        assert window._initialize_service(), window.initialization_error
+        window.dictation_service = None
+    [service] = built.app + built.own
+    assert (service["transcription_provider"], service["transcription_model"]) == (
+        provider,
+        model,
+    )
+    assert bool(built.app) is (provider == "parakeet-onnx")
+    assert service["language"] == language
+
+
+async def test_privacy_mode_turned_on_later_replaces_a_cloud_engine(saved, built):
+    saved["dictation.provider"] = "openai-whisper"
+    saved["dictation.privacy.local_only"] = False
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        assert window._initialize_service()
+        assert window._initialize_service()
+        window.query_one("#local-only-switch", Switch).toggle()
+        await _until(pilot, lambda: window.settings["privacy"]["local_only"])
+        assert window._initialize_service()
+        window.dictation_service = None
+    assert [service["transcription_provider"] for service in built.own] == [
+        "openai-whisper",
+        "faster-whisper",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("language", "shown"),
+    [("en_US", "en"), ("pl", "pl"), ("auto", "auto"), ("[/]", "[/]")],
+)
+async def test_any_saved_language_opens_the_view_and_is_kept(saved, language, shown):
+    saved["dictation.language"] = language
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        select = window.query_one("#language-select", Select)
+        assert select.value == shown
+        select.expanded = True  # draws every option, "[/]" too
+        await pilot.pause()
+        select.expanded = False
+        window.query_one("#punctuation-switch", Switch).toggle()
+        await _until(pilot, lambda: window.settings["punctuation"] is False)
+        assert window._engine_to_run()[2] == language
+    assert saved["writes"] == [{"dictation": {"punctuation": False}}]
+
+
+async def test_a_picked_language_is_used_and_saved(saved, built):
+    """The selector did nothing at all."""
+    saved["dictation.provider"] = "faster-whisper"
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        assert window._initialize_service()
+        window.query_one("#language-select", Select).value = "de"
+        await _until(pilot, lambda: window.settings["language"] == "de")
+        assert window._initialize_service()
+        window.dictation_service = None
+    assert [service["language"] for service in built.own] == ["en", "de"]
+    assert saved["writes"] == [{"dictation": {"language": "de"}}]
+
+
+async def test_a_new_device_leaves_the_controls_and_unsaved_edits_alone(saved):
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        window.query_one("#punctuation-switch", Switch).toggle()
+        await _until(pilot, lambda: window.settings["punctuation"] is False)
+        # The file was changed elsewhere; the switch still shows it as on.
+        saved["dictation.privacy.local_only"] = False
+        window._on_troubleshooting_complete(True)
+        assert window.query_one("#local-only-switch", Switch).value is True
+        assert window._privacy_to_apply()["local_only"] is True
+    assert saved["writes"] == [{"dictation": {"punctuation": False}}]
