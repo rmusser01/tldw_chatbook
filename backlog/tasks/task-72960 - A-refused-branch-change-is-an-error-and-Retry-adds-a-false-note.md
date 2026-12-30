@@ -1,7 +1,7 @@
 ---
 id: TASK-72960
 title: A refused branch change is an error and Retry adds a false note
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: '2026-12-30 17:25'
@@ -22,10 +22,10 @@ Separately, Retry on a send's card adds the note "A run is already running in th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `<` / `>` during a running reply in a saved chat shows a short warning and keeps the branch, whichever window writes the reply
-- [ ] #2 `/rewind` and Undo last rewind do the same, and keep the draft and the earlier undo position
-- [ ] #3 A refused `<` / `>` leaves a turn that is live in this window alone: no recovery card appears for it, and a card's Retry goes on
-- [ ] #4 Retry on a send's card adds no "already running" note
+- [x] #1 `<` / `>` during a running reply in a saved chat shows a short warning and keeps the branch, whichever window writes the reply
+- [x] #2 `/rewind` and Undo last rewind do the same, and keep the draft and the earlier undo position
+- [x] #3 A refused `<` / `>` leaves a turn that is live in this window alone: no recovery card appears for it, and a card's Retry goes on
+- [x] #4 Retry on a send's card adds no "already running" note
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,3 +49,5 @@ A refused branch change now shows a warning and keeps the branch, the draft and 
 **Limits.** Temporary chats, and replies the app starts itself (agent wake, goals), have no dispatch checkpoint, so the branch can still be changed while they run, as before. A refused restore to the first prompt still bumps the chat's payload revision and context epoch in `set_active_path_before`, as before; `/rewind` is refused earlier while a prompt queue, the reader of that epoch, controls the chat.
 
 **Files:** `message.py`, `chat_screen.py`, `console_dispatch_repository.py`, `console_chat_store.py`, `console_chat_controller.py`, `branching-and-rewind.md`. Tests: `test_console_refused_branch_change.py` (mounted), `test_console_refused_branch_keeps_live_owner.py`, `test_console_retry_adds_no_run_note.py`.
+
+**Checked** on 2026-12-30 against `dev` 51fe8fd9b4 (macOS, scratch profile). The new tests failed on the unfixed code first: four of the five mounted cases with the `RuntimeError`, the first-prompt case with the false "Rewound for this session". On the branch the new tests, the neighbouring rewind, sibling, resend, two-window, regenerate and checkpoint suites, the size ratchets and the 15 targets that `tier_policy.select_changes()` picks pass. Six neighbouring tests fail the same way on plain `dev`: `test_repair_rereads_owner_after_read_pass`, `test_late_canvas_compile_refusal_cannot_replace_stale_draft` (3 cases), `test_console_run_and_sync_workers_use_disjoint_groups` and `test_console_rewind_restore_edit_summarize_resume_leak_rule`. The two sibling-nav files need the `bootstrap_profile` marker to run on their own; they were run with it added from outside.
