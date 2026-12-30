@@ -34,6 +34,22 @@ class _LogsHarness(ConsolidatedCSSApp):
         yield LogsWindow()
 
 
+@pytest.fixture(autouse=True)
+def _bind_test_config_source(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    """Bind tldw_chatbook.config to this test's per-test TLDW_CONFIG_PATH."""
+    from Tests.Backup_Recovery.config_test_support import install_config_source
+    from Tests.private_profile import is_private_profile_child
+
+    if getattr(request.function, "_private_profile_test", False) and not (
+        is_private_profile_child(request)
+    ):
+        return
+    install_config_source(monkeypatch)
+
+
 def _saved_logs_section() -> dict:
     config_path = _get_effective_config_path()
     if not config_path.exists():
