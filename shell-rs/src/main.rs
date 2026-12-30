@@ -106,28 +106,30 @@ fn install_posix_signal_handlers() {
 #[cfg(not(unix))]
 fn install_posix_signal_handlers() {}
 
-/// Enable enhanced keyboard reporting + click-only SGR mouse reporting after `ratatui::try_init()`.
+/// Enable Kitty keyboard protocol + click-only SGR mouse reporting after `ratatui::try_init()`.
 ///
-/// - Kitty keyboard protocol (`\x1b[>1u`, `DISAMBIGUATE_ESCAPE_CODES`, matching Textual) +
-///   xterm `modifyOtherKeys` mode 2 (`\x1b[>4;2m`) so `Ctrl+1`..`Ctrl+0` shortcuts decode
-///   unambiguously in modern terminals.
+/// - Kitty keyboard protocol (`\x1b[>1u`, `DISAMBIGUATE_ESCAPE_CODES`, matching Textual)
+///   so modern terminals encode `Ctrl+1`..`Ctrl+0` as `CSI <code>;<mod>u` (which crossterm
+///   0.29 parses via `parse_csi_u_encoded_key_code`). Do NOT send xterm `modifyOtherKeys`
+///   (`\x1b[>4;2m`), because crossterm 0.29's `parse_csi_special_key_code` does not parse
+///   `CSI 27;<mod>;<code>~` and silently drops modified keys including `Ctrl+Q`.
 /// - Click-only SGR mouse reporting (`\x1b[?1000h\x1b[?1006h`) — deliberately omitting
 ///   `?1002h`/`?1003h` (any-event mouse-move tracking) so cursor motion never floods stdin
-///   or lags tab switching while still allowing left-clicking any tab in the top nav bar.
+///   while still allowing left-clicking any tab in the top nav bar.
 fn enable_shell_terminal_modes() {
     let mut stdout = io::stdout();
     let _ = ratatui::crossterm::execute!(
         stdout,
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES),
     );
-    let _ = stdout.write_all(b"\x1b[>4;2m\x1b[?1000h\x1b[?1006h");
+    let _ = stdout.write_all(b"\x1b[?1000h\x1b[?1006h");
     let _ = stdout.flush();
 }
 
-/// Tear down enhanced keyboard reporting and click-only mouse reporting before leaving alt screen.
+/// Tear down Kitty keyboard reporting and click-only mouse reporting before leaving alt screen.
 fn disable_shell_terminal_modes() {
     let mut stdout = io::stdout();
-    let _ = stdout.write_all(b"\x1b[?1006l\x1b[?1000l\x1b[>4;0m");
+    let _ = stdout.write_all(b"\x1b[?1006l\x1b[?1000l");
     let _ = ratatui::crossterm::execute!(stdout, PopKeyboardEnhancementFlags);
     let _ = stdout.flush();
 }
