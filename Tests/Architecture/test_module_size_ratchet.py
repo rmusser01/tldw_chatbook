@@ -633,7 +633,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +26, a
     # send whose temporary chat was saved meanwhile commits as a saved chat's
     # send: 28,971, exact (after Batch 4 TOCTOU guard: 28,971, exact).
-    "tldw_chatbook/Chat/console_chat_controller.py": 28971,
+    # 2026-12-29, TASK-58637 (owner rule: raise by the change's own lines): +11, a
+    # send waits for a running save of its temporary chat: 28,982, exact.
+    # 2026-12-29, TASK-64713 (owner rule: raise by the change's own lines): +6, Save &
+    # Send names the running reply or voice chat that refused its save: 28,988, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28988,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -764,7 +768,11 @@ _BUDGETS: dict[str, int] = {
     # console_native_commit: 22,401, exact.
     # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +45, a
     # question whose send is still checked is left out of a save; 22,439 measured.
-    "tldw_chatbook/Chat/console_chat_store.py": 22439,
+    # 2026-12-29, TASK-58637: a send waits for the save, so the save no longer
+    # looks for a question accepted meanwhile: 22,428, exact.
+    # 2026-12-29, TASK-64713 (owner rule: raise by the change's own lines): +8, a
+    # save is refused while a reply or a voice chat runs: 22,436, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22436,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2179,7 +2187,9 @@ _BUDGETS: dict[str, int] = {
     # merge-base file was 6,974, and both sides used the 6 lines the 6,980 row had over it).
     # 2026-12-28, TASK-51217 +4 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): pressing a tab whose chat is gone no longer ends the screen.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7073,
+    # 2026-12-29, TASK-64713 (same owner rule): +18, a save lets a finished turn close
+    # and says why it was refused: 7,091, exact.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7091,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

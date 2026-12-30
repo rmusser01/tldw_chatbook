@@ -55,6 +55,11 @@ See ``Docs/superpowers/specs/2026-07-31-temporary-conversations-design.md``
 
 from __future__ import annotations
 
+import asyncio
+from functools import wraps
+
+from .console_chat_models import FEEDBACK_ACTIVE_RUN_STATUSES
+
 #: Composer-menu action id for promoting a temporary chat.
 ACTION_SAVE_CHAT = "save-chat"
 
@@ -250,3 +255,145 @@ def tool_blocked_reason(
         return blocked_reason(tool_name, ephemeral=True)
     phrase = _UNAUDITED_SOURCE_PHRASES.get(source or "", _UNKNOWN_SOURCE_PHRASE)
     return EPHEMERAL_UNAUDITED_TOOL_REASON.format(name=tool_name, source=phrase)
+
+
+class TemporarySaveRefused(RuntimeError):
+    """A temporary chat cannot be saved right now; the text says what to do first."""
+
+
+# Why a temporary chat cannot be saved now; the store holds (session id, reason), and
+# for a running turn a third item that is its own, because a stopped one can end late.
+_TURN_STARTING, _TURN_RUNNING, _VOICE_LIVE = "starting", "running", "voice"
+
+
+def _save_hold_reasons(store, session_id: str) -> set[str]:
+    # One copy: a turn takes its running hold before it drops the starting one.
+    holds = tuple(store._temporary_save_holds)
+    return {reason for held_id, reason, *_ in holds if held_id == session_id}
+
+
+async def wait_for_closing_turn(store, session_id: str, controller) -> bool:
+    """Give a turn whose reply is shown as over the time to close, up to 5 s.
+
+    A run is marked complete a moment before its turn lets go of its provider.
+    A save pressed right then must not be told to wait for the reply.
+
+    Args:
+        store: The Console chat store.
+        session_id: The temporary chat's session.
+        controller: The Console chat controller, or None before the first turn.
+
+    Returns:
+        False if the chat was closed meanwhile, so there is nothing to save.
+    """
+    for _ in range(250):
+        if (
+            controller is None
+            or _TURN_RUNNING not in _save_hold_reasons(store, session_id)
+            or controller.run_state_for(session_id).status
+            in FEEDBACK_ACTIVE_RUN_STATUSES
+        ):
+            return True
+        await asyncio.sleep(0.02)
+        if session_id not in store._sessions:
+            return False
+    return True
+
+
+def refuse_save_over_running_work(store, session_id: str) -> None:
+    """Refuse to save a temporary chat whose rows are still changing.
+
+    A save writes the rows as they are now. The end of a reply that is still
+    running would reach neither the save nor the saved chat, so the chat would
+    come back with a cut-off reply shown as complete (TASK-64713). Call it after
+    the save is reserved: a turn that starts later waits for the reservation.
+
+    Args:
+        store: The Console chat store.
+        session_id: The temporary chat's session.
+
+    Raises:
+        TemporarySaveRefused: If a turn or a voice chat is running in it.
+    """
+    reasons = _save_hold_reasons(store, session_id)
+    if _VOICE_LIVE in reasons:
+        raise TemporarySaveRefused("End the voice chat before saving.")
+    if reasons:
+        raise TemporarySaveRefused(
+            "Wait for the reply to finish, or stop it, before saving."
+        )
+
+
+def holds_temporary_save(stream):
+    """Refuse saves of a temporary chat while ``stream`` answers in it.
+
+    Args:
+        stream: The one coroutine function every reply runs through.
+
+    Returns:
+        ``stream``, holding off saves until its caller has dealt with its end.
+    """
+
+    @wraps(stream)
+    async def held(self, *, assistant_message_id: str, **kwargs):
+        holds = self.store._temporary_save_holds
+        # None once the chat is closed; ``stream`` answers that itself.
+        session_id = self.store._message_session_index.get(assistant_message_id)
+        hold = (session_id, _TURN_RUNNING, object())
+        holds.add(hold)
+        try:
+            return await stream(
+                self, assistant_message_id=assistant_message_id, **kwargs
+            )
+        finally:
+            # After the caller's next await: it may still move or mark rows.
+            asyncio.get_running_loop().call_soon(holds.discard, hold)
+
+    return held
+
+
+def hold_save_for_voice(store, session_id: str, *, live: bool) -> None:
+    """Refuse saves of a chat while its voice chat is live, or allow them again.
+
+    A voice row is added empty and filled in by later provider events, on
+    callbacks that cannot wait for a save.
+
+    Args:
+        store: The Console chat store.
+        session_id: The voice chat's session.
+        live: Whether the voice chat starts (True) or has ended (False).
+    """
+    holds = store._temporary_save_holds
+    (holds.add if live else holds.discard)((session_id, _VOICE_LIVE))
+
+
+def temporary_save_running(store, session_id: str) -> bool:
+    """Whether a save of this temporary chat took its snapshot and has not ended."""
+    return session_id in store._ephemeral_promotion_reservations
+
+
+async def wait_for_temporary_save(store, session_id: str) -> None:
+    """Hold a turn that is about to start until a save of its temporary chat ends.
+
+    The save writes on its own thread, from the rows it read before the write. A
+    turn that starts meanwhile belongs to a temporary chat, which stores nothing:
+    its question and reply would be in neither the save nor the saved chat. Once
+    the save is over the turn runs in a saved chat, or still in a temporary one
+    if the save failed.
+
+    Call it as the last await before the turn adds its first row: a save that starts
+    before the caller's next await is refused (``refuse_save_over_running_work``).
+
+    Args:
+        store: The Console chat store.
+        session_id: The turn's session.
+    """
+    hold = (session_id, _TURN_STARTING)
+    # Hold first, then look: a save reserves first, then looks for the hold.
+    store._temporary_save_holds.add(hold)
+    while temporary_save_running(store, session_id):
+        store._temporary_save_holds.discard(hold)
+        await asyncio.sleep(0.02)
+        store._temporary_save_holds.add(hold)
+    # Runs at the caller's next await, when its reply runs (``holds_temporary_save``).
+    asyncio.get_running_loop().call_soon(store._temporary_save_holds.discard, hold)

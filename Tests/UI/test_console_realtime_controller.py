@@ -56,6 +56,8 @@ class _Store:
         self.active_session_id = "console-1"
         self.events: list[tuple[Any, ...]] = []
         self.rows: dict[str, SimpleNamespace] = {}
+        self._ephemeral_promotion_reservations: dict[str, Any] = {}
+        self._temporary_save_holds: set[tuple[str, str]] = set()
 
     def messages_for_session(self, session_id: str) -> list[Any]:
         self.events.append(("messages", session_id))

@@ -13,6 +13,7 @@ from uuid import uuid4
 from tldw_chatbook.Agents.agent_models import WorkOrigin
 from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 
+from . import console_ephemeral
 from .console_action_capture import _fail_unsent, saved_rows
 from .console_chat_models import ConsoleRunState, ConsoleRunStatus
 from .console_chat_store import (
@@ -735,6 +736,7 @@ async def retry_message_body(
         return _fail_unsent(self, session_id, message_id, RETRY_NOT_SAVED_COPY)
 
 
+@console_ephemeral.holds_temporary_save
 async def stream_assistant_response(
     self: ConsoleChatController,
     *,

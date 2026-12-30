@@ -4861,7 +4861,7 @@ class ConsoleSessionController:
         and both stay non-blocking: ``promote_ephemeral_session`` runs one
         DB transaction over every tree node including attachment BLOBs,
         which can visibly freeze the TUI for a temporary chat with several
-        pasted images. ``group="console-promote"`` is its own family,
+        pasted images. ``group="console-promote-*"`` is its own family,
         distinct from ``console-sync``/``console-run-*``/``console-
         impersonate`` -- see ``Tests/UI/test_chat_screen_worker_groups.py``
         for why an ungrouped (or wrongly-grouped) exclusive worker is not a
@@ -4871,10 +4871,12 @@ class ConsoleSessionController:
         lands) into one save rather than two overlapping transactions on
         the same session.
         """
+        # Per chat: a save that still waits is not cancelled by another chat's.
+        chat_id = self._ensure_console_chat_store().active_session_id
         self.run_worker(
             self._promote_console_temporary_session(),
             exclusive=True,
-            group="console-promote",
+            group=f"console-promote-{chat_id}",
         )
 
     async def _promote_console_temporary_session(self) -> None:
@@ -4889,6 +4891,15 @@ class ConsoleSessionController:
         session_id = getattr(store, "active_session_id", None)
         if not session_id:
             return
+        from ...Chat.console_ephemeral import (
+            TemporarySaveRefused,
+            wait_for_closing_turn,
+        )
+
+        if not await wait_for_closing_turn(
+            store, session_id, self._current_chat_controller_accessor()
+        ):
+            return
         try:
             from ...DB.base_db import run_owned_db_call
 
@@ -4899,6 +4910,13 @@ class ConsoleSessionController:
                 store.promote_ephemeral_session,
                 session_id,
             )
+        except TemporarySaveRefused as refused:
+            self.app_instance.notify(
+                f"{refused} The chat is still temporary.",
+                severity="warning",
+                markup=False,
+            )
+            return
         except Exception:
             logger.opt(exception=True).warning("Saving the temporary chat failed")
             self.app_instance.notify(

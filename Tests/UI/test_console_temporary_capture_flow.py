@@ -50,6 +50,7 @@ from tldw_chatbook.Chat import Chat_Functions
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
 from tldw_chatbook.Chat.console_message_actions import left_out_notice
 from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
+from tldw_chatbook.Chat.console_ephemeral import hold_save_for_voice
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
@@ -217,6 +218,15 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         save = case.console.query_one("#console-trace-save-send", Button)
         assert await _until(lambda: save.display and not save.disabled, 10)
         assert case.provider_calls == []
+        # TASK-64713: a save that has to wait says what for, and keeps the send.
+        hold_save_for_voice(case.store, session_id, live=True)
+        held = case.store.preparation_for_session(session_id)
+        result = await case.controller.save_and_send(held.preparation_id)
+        assert not result.accepted
+        assert result.visible_copy == (
+            "End the voice chat before saving. Nothing was sent."
+        )
+        hold_save_for_voice(case.store, session_id, live=False)
 
         save.press()
 
@@ -542,6 +552,7 @@ async def test_a_chat_with_a_reply_under_its_held_question_can_be_saved(
             lambda: store.dispatch_recovery_for_session(session_id) is None, 10
         )
 
+        await asyncio.sleep(0)  # a save is refused until the turn is over
         assert store.promote_ephemeral_session(session_id)
 
         rows = store.messages_for_session(session_id)
@@ -585,6 +596,75 @@ async def test_a_chat_with_a_reply_under_its_held_question_can_be_saved(
         sent = await case.controller.send_without_capture(preparation.preparation_id)
         assert sent.accepted, sent.visible_copy
         assert sent.terminal_status is ConsoleRunStatus.COMPLETED, sent
+
+
+@pytest.mark.parametrize("draft", ["New question", "$unknown-skill hello"])
+async def test_a_draft_sent_while_the_chat_is_being_saved(monkeypatch, draft):
+    """TASK-58637: it waits for the save, is stored, and leaves the composer.
+
+    A draft that starts with ``$`` is sent without a turn preparation.
+    """
+    async with _received_console_case(
+        monkeypatch, f"send-in-save-{len(draft)}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _send_draft(case, "First question")
+        assert await _until(lambda: _replied(case, session_id), 60)
+        assert await _until(
+            lambda: (
+                store.dispatch_recovery_for_session(session_id) is None
+                and case.controller.run_state_for(session_id).status
+                is ConsoleRunStatus.COMPLETED
+            ),
+            15,
+        )
+        # Capture Off: see test_a_chat_saved_while_a_new_send_is_checked_gets_its_reply.
+        await _turn_capture_off(case, session_id)
+        writing, go_on = threading.Event(), threading.Event()
+        write = store.persistence.promote_console_conversation_bundle
+
+        def slow_write(**kwargs):
+            writing.set()
+            assert go_on.wait(60)
+            return write(**kwargs)
+
+        monkeypatch.setattr(
+            store.persistence, "promote_console_conversation_bundle", slow_write
+        )
+        saving = asyncio.create_task(
+            case.console._session._promote_console_temporary_session()
+        )
+        try:
+            assert await _until(writing.is_set, 20)
+            await _send_draft(case, draft)
+            assert await _until(
+                lambda: store.messages_for_session(session_id)[-1].content == draft, 30
+            )
+            await _until(lambda: len(store.messages_for_session(session_id)) == 4, 3)
+        finally:
+            go_on.set()
+        await asyncio.wait_for(saving, 20)
+
+        assert await _until(
+            lambda: (
+                [row.content for row in store.messages_for_session(session_id)]
+                == ["First question", _REPLY, draft, _REPLY]
+                and case.controller.run_state_for(session_id).status
+                is ConsoleRunStatus.COMPLETED
+            ),
+            30,
+        ), (
+            case.controller.run_state_for(session_id),
+            store.messages_for_session(session_id),
+        )
+        rows = store.messages_for_session(session_id)
+        assert all(row.persisted_message_id for row in rows)
+        assert [row.parent_message_id for row in rows[1:]] == [
+            row.persisted_message_id for row in rows[:-1]
+        ]
+        assert await _until(
+            lambda: case.console._console_composer_or_none().draft_text() == "", 5
+        )
 
 
 def _unsent_turns(runtime, session_id: str) -> list:

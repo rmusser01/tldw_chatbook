@@ -43,6 +43,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Persona_Buddy.controller import PersonaBuddyController
 from tldw_chatbook.UI.Console_Modules import hands_free as hands_free_module
 from tldw_chatbook.UI.Console_Modules import realtime as realtime_module
@@ -918,6 +919,56 @@ async def test_turn_commit_creates_the_user_row_before_the_reply_row(monkeypatch
             ConsoleMessageRole.USER,
             ConsoleMessageRole.ASSISTANT,
         ]
+
+
+@pytest.mark.asyncio
+async def test_a_temporary_chat_is_saved_only_after_its_voice_chat(
+    monkeypatch, tmp_path, request
+):
+    """TASK-64713: a row spoken while the save was writing was lost."""
+    _patch_realtime_config(monkeypatch)
+    app = _build_test_app()
+    db = CharactersRAGDB(str(tmp_path / "chachanotes.sqlite"), "test_client")
+    request.addfinalizer(db.close)
+    app.chachanotes_db = db
+    rig = _install_realtime_fakes(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(140, 42)) as pilot:
+        console = await _mounted_console(host, pilot)
+        store = console._ensure_console_chat_store()
+        temporary = store.create_session(title="Temporary", ephemeral=True)
+        store.switch_session(temporary.id)
+        # The next connect waits for a save that is already writing.
+        reservation = store._reserve_ephemeral_promotion(temporary)
+        console._hands_free.action_toggle_console_hands_free()
+        await pilot.pause(0.2)
+        assert not rig.sessions
+        store._release_ephemeral_promotion(reservation)
+        await _wait_for(lambda: rig.sessions and rig.session.connected, pilot)
+        rig.session.fire_ready()
+        rig.session.fire_turn_committed()
+        rig.session.fire_input_transcript("what is the weather")
+        await _wait_for(
+            lambda: (
+                [row.content for row in _messages(console)] == ["what is the weather"]
+            ),
+            pilot,
+        )
+
+        notifications = _capture_notifications(console)
+        await console._session._promote_console_temporary_session()
+        assert notifications[-1][0] == (
+            "End the voice chat before saving. The chat is still temporary."
+        )
+        assert store.session_is_ephemeral(temporary.id)
+
+        console._hands_free.action_toggle_console_hands_free()
+        await _wait_for(lambda: console._console_realtime is None, pilot)
+        await console._session._promote_console_temporary_session()
+        assert not store.session_is_ephemeral(temporary.id), notifications[-1]
+        rows = db.get_messages_for_conversation(temporary.persisted_conversation_id)
+        assert [row["content"] for row in rows] == ["what is the weather"]
 
 
 @pytest.mark.asyncio

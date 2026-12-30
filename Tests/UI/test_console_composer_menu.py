@@ -1189,6 +1189,7 @@ def _bare_promote_screen(store):
     session.app_instance = screen.app_instance
     session._chat_store_accessor = lambda: store
     session._current_chat_store_accessor = lambda: store
+    session._current_chat_controller_accessor = lambda: None
     session._sync_temporary_chip_fn = lambda: chip_calls.append(
         session._console_active_session_is_ephemeral()
     )
@@ -1495,6 +1496,7 @@ def test_dispatch_promote_console_temporary_session_uses_its_own_worker_group():
     session = ConsoleSessionController.__new__(ConsoleSessionController)
     session._screen = screen
     session._promote_console_temporary_session = lambda: object()
+    session._chat_store_accessor = lambda: SimpleNamespace(active_session_id="chat-a")
     screen._session = session
 
     screen._session._dispatch_promote_console_temporary_session()
@@ -1502,7 +1504,7 @@ def test_dispatch_promote_console_temporary_session_uses_its_own_worker_group():
     assert len(calls) == 1
     _coroutine, kwargs = calls[0]
     assert kwargs.get("exclusive") is True
-    assert kwargs.get("group") == "console-promote"
+    assert kwargs.get("group") == "console-promote-chat-a"
     assert kwargs["group"] not in {"console-sync", "console-run", "console-impersonate"}
 
 

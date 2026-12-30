@@ -4,6 +4,8 @@ A mix-in attempt names its question and its reply. A deleted one is not saved,
 so its attempt cannot be saved either; before, it made every save fail.
 """
 
+import asyncio
+
 import pytest
 
 from Tests.Chat.test_console_turn_resend import (
@@ -132,6 +134,7 @@ async def test_a_regenerated_reply_names_the_reply_it_replaced_only_if_that_is_s
     assert _path(console)[1].id != original.id
     if delete_original:
         console.store.delete_message(original.id)
+        await asyncio.sleep(0)  # a save is refused until the turn is over
         _save(console, ["first", REPLY])
         return
     # The replaced reply stays on its own branch while a later turn goes.
@@ -155,6 +158,7 @@ async def test_a_temporary_chat_is_saved_after_a_stopped_turn_was_resent(
     result = await resend_turn(console.controller, _path(console)[0].id)
     assert result.accepted, result.visible_copy
 
+    await asyncio.sleep(0)  # a save is refused until the turn is over
     _save(console, ["hello there", REPLY])
 
 
