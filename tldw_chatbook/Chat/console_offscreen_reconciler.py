@@ -1,0 +1,514 @@
+"""App-free off-screen reconciler for Console poll side effects (ADR-385 Rule 5).
+
+When ``ConsoleShellRouteGuard.should_suppress_textual_screen_poll("chat")``
+pauses Textual ``ChatScreen``'s 0.2 s sync timer while the external Ratatui
+shell owns ``chat``, every non-drawing side effect that used to ride that poll
+must stay alive without Textual:
+
+- Pruning dropped Console sessions from ``ImageEditOperationRegistry``.
+- Hydrating durable H3 image-edit completions into ``ConsoleChatStore``,
+  consuming their staged attachments, clearing matching session drafts, and
+  filtering the app remount stash.
+- Hydrating durable privacy-safe H3 failure-guidance system messages into
+  ``ConsoleChatStore``.
+- Running registered speech-context staleness checks so stale TTS playback
+  stops promptly even while Textual is hidden.
+
+Strictly Textual-free and ``UI.*``-free so both ``ChatScreen`` (when visible)
+and ``AppConsoleShellBridge`` (when hidden) share one single source of truth.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import math
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from loguru import logger
+
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_image_edit_operations import (
+    ImageEditCompletion,
+    ImageEditFailureNotice,
+    ImageEditOperationRegistry,
+)
+from tldw_chatbook.Chat.console_runtime import attachment_stash
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+#: Canonical privacy-safe H3 failure guidance copy shared by off-screen and UI hydration.
+H3_FAILURE_GUIDANCE_COPY: frozenset[str] = frozenset(
+    {
+        "ComfyUI image edits require one valid in-memory PNG, JPEG, or WebP image.",
+        "The source image could not be uploaded. Please try again.",
+        "The image-edit operation did not complete. Please try again.",
+        "The edited image could not be saved locally. The source remains staged.",
+    }
+)
+
+#: Attribute name storing the app-lifetime shared reconciler instance.
+CONSOLE_OFFSCREEN_RECONCILER_ATTR = "_console_offscreen_reconciler"
+
+#: Default off-screen reconciliation interval while Ratatui owns ``chat``.
+DEFAULT_OFFSCREEN_RECONCILE_INTERVAL_SECONDS = 0.5
+
+#: Upper bound on deferred visible-composer draft-clear records kept while hidden.
+MAX_PENDING_COMPOSER_DRAFT_CLEARS = 128
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleOffscreenReconcileResult:
+    """Summary of one off-screen or in-screen Console reconciliation pass."""
+
+    dropped_sessions: tuple[str, ...] = ()
+    acked_completions: tuple[tuple[str, str], ...] = ()
+    acked_failure_notices: tuple[str, ...] = ()
+    speech_reconciled: bool = False
+
+    @property
+    def any_work(self) -> bool:
+        return bool(
+            self.dropped_sessions
+            or self.acked_completions
+            or self.acked_failure_notices
+        )
+
+
+def filter_h3_attachment_from_app_stash(
+    app: Any, session_id: str, attachment_id: str
+) -> None:
+    """Drop only the initiating H3 source attachment from the app's remount stash."""
+    if app is None:
+        return
+    stash = attachment_stash(app)
+    if not isinstance(stash, dict):
+        return
+    pendings = stash.get(session_id)
+    if not isinstance(pendings, (list, tuple)):
+        return
+    filtered = tuple(
+        pending
+        for pending in pendings
+        if getattr(pending, "attachment_id", None) != attachment_id
+    )
+    if filtered:
+        stash[session_id] = filtered
+    else:
+        stash.pop(session_id, None)
+
+
+class ConsoleOffscreenReconciler:
+    """Single shared owner for non-drawing Console poll side effects."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._known_session_ids: set[str] | None = None
+        self._dirty_while_hidden: bool = False
+        self._pending_composer_draft_clears: dict[str, str] = {}
+        self._speech_reconcilers: list[Callable[[], None]] = []
+
+    def register_speech_reconciler(self, callback: Callable[[], None]) -> None:
+        """Register a speech-context staleness callback (e.g., from a live ChatScreen)."""
+        if not callable(callback):
+            return
+        with self._lock:
+            if callback not in self._speech_reconcilers:
+                self._speech_reconcilers.append(callback)
+
+    def unregister_speech_reconciler(self, callback: Callable[[], None]) -> None:
+        """Unregister a previously registered speech-context callback."""
+        with self._lock:
+            with contextlib.suppress(ValueError):
+                self._speech_reconcilers.remove(callback)
+
+    @property
+    def dirty_while_hidden(self) -> bool:
+        with self._lock:
+            return self._dirty_while_hidden
+
+    def consume_hidden_dirty(self) -> bool:
+        """Atomically read and clear whether off-screen work ran while Textual was paused."""
+        with self._lock:
+            was_dirty = self._dirty_while_hidden
+            self._dirty_while_hidden = False
+            return was_dirty
+
+    def consume_pending_composer_draft_clears(self) -> dict[str, str]:
+        """Return and clear ``{session_id: captured_draft}`` pairs completed while hidden."""
+        with self._lock:
+            if not self._pending_composer_draft_clears:
+                return {}
+            out = dict(self._pending_composer_draft_clears)
+            self._pending_composer_draft_clears.clear()
+            return out
+
+    def cleanup_h3_completion_in_store(
+        self,
+        store: ConsoleChatStore,
+        completion: ImageEditCompletion,
+        *,
+        filter_attachment_stash: Callable[[str, str], None] | None = None,
+        clear_visible_composer: Callable[[ImageEditCompletion], bool] | None = None,
+        log: Any = None,
+    ) -> bool:
+        """Hydrate durable H3 generation success into ``store`` and clean up staged inputs."""
+        session = next(
+            (
+                candidate
+                for candidate in store.sessions()
+                if candidate.id == completion.session_id
+            ),
+            None,
+        )
+        if session is None:
+            return False
+        try:
+            message = store.merge_persisted_generation_message(
+                completion.session_id, completion.message_id
+            )
+        except Exception:  # noqa: BLE001 - keep cleanup pending for later retry
+            return False
+        if message is None:
+            return False
+
+        try:
+            store.consume_pending_attachment(
+                completion.session_id, completion.attachment_id
+            )
+            remaining = store.pending_attachments(completion.session_id)
+            if any(
+                pending.attachment_id == completion.attachment_id
+                for pending in remaining
+            ):
+                return False
+            if store.session_draft(completion.session_id) == completion.captured_draft:
+                store.set_session_draft(completion.session_id, "")
+        except Exception as exc:  # noqa: BLE001 - committed success is retained
+            active_logger = logger if log is None else log
+            active_logger.bind(
+                component="image_edit",
+                phase="persistence",
+                error_type=type(exc).__name__,
+            ).error("Console image edit cleanup failed")
+            return False
+
+        if filter_attachment_stash is not None:
+            filter_attachment_stash(completion.session_id, completion.attachment_id)
+
+        if clear_visible_composer is not None:
+            try:
+                if not clear_visible_composer(completion):
+                    return False
+            except Exception:  # noqa: BLE001 - retain completion for a later screen
+                return False
+        return True
+
+    def merge_h3_failure_notice_in_store(
+        self,
+        store: ConsoleChatStore,
+        notice: ImageEditFailureNotice,
+    ) -> bool:
+        """Idempotently hydrate one exact privacy-safe durable H3 failure system row."""
+        session = next(
+            (
+                candidate
+                for candidate in store.sessions()
+                if candidate.id == notice.session_id
+            ),
+            None,
+        )
+        if session is None:
+            return False
+        try:
+            existing = next(
+                (
+                    message
+                    for message in store.messages_for_session(notice.session_id)
+                    if message.persisted_message_id == notice.message_id
+                ),
+                None,
+            )
+        except KeyError:
+            return False
+        if existing is not None:
+            return (
+                existing.role is ConsoleMessageRole.SYSTEM
+                and existing.content in H3_FAILURE_GUIDANCE_COPY
+            )
+        try:
+            recovered = store.merge_persisted_system_message(
+                notice.session_id,
+                notice.message_id,
+                allowed_content=H3_FAILURE_GUIDANCE_COPY,
+            )
+        except Exception:  # noqa: BLE001 - retain notice for a later retry
+            return False
+        return recovered is not None
+
+    def reconcile_h3_image_edit_state(
+        self,
+        store: ConsoleChatStore | None,
+        registry: ImageEditOperationRegistry | None,
+        *,
+        filter_attachment_stash: Callable[[str, str], None] | None = None,
+        clear_visible_composer: Callable[[ImageEditCompletion], bool] | None = None,
+        prune_dropped_sessions: bool = True,
+        mark_hidden: bool = False,
+        log: Any = None,
+    ) -> ConsoleOffscreenReconcileResult:
+        """Prune dropped sessions and hydrate durable H3 completions & failure notices."""
+        if store is None or registry is None:
+            return ConsoleOffscreenReconcileResult()
+        with self._lock:
+            live_session_ids = {session.id for session in store.sessions()}
+            dropped: list[str] = []
+            if prune_dropped_sessions:
+                if self._known_session_ids is not None:
+                    for missing_session_id in sorted(
+                        self._known_session_ids - live_session_ids
+                    ):
+                        registry.drop_session(missing_session_id)
+                        self._pending_composer_draft_clears.pop(missing_session_id, None)
+                        dropped.append(missing_session_id)
+                self._known_session_ids = live_session_ids
+
+            acked_completions: list[tuple[str, str]] = []
+            for completion in registry.completions():
+                if completion.session_id not in live_session_ids:
+                    continue
+                if self.cleanup_h3_completion_in_store(
+                    store,
+                    completion,
+                    filter_attachment_stash=filter_attachment_stash,
+                    clear_visible_composer=clear_visible_composer,
+                    log=log,
+                ):
+                    registry.ack_completion(
+                        completion.session_id, completion.generation
+                    )
+                    acked_completions.append(
+                        (completion.session_id, completion.captured_draft)
+                    )
+                    if clear_visible_composer is None and completion.captured_draft:
+                        if (
+                            len(self._pending_composer_draft_clears)
+                            >= MAX_PENDING_COMPOSER_DRAFT_CLEARS
+                            and completion.session_id
+                            not in self._pending_composer_draft_clears
+                        ):
+                            oldest = next(iter(self._pending_composer_draft_clears))
+                            self._pending_composer_draft_clears.pop(oldest, None)
+                        self._pending_composer_draft_clears[completion.session_id] = (
+                            completion.captured_draft
+                        )
+
+            acked_failures: list[str] = []
+            for notice in registry.failure_notices():
+                if notice.session_id not in live_session_ids:
+                    continue
+                if self.merge_h3_failure_notice_in_store(store, notice):
+                    registry.ack_failure_notice(notice.session_id, notice.generation)
+                    acked_failures.append(notice.session_id)
+
+            result = ConsoleOffscreenReconcileResult(
+                dropped_sessions=tuple(dropped),
+                acked_completions=tuple(acked_completions),
+                acked_failure_notices=tuple(acked_failures),
+            )
+            if mark_hidden and result.any_work:
+                self._dirty_while_hidden = True
+            return result
+
+    def reconcile_speech_contexts(self) -> bool:
+        """Invoke all registered speech-context staleness reconcilers safely."""
+        with self._lock:
+            callbacks = tuple(self._speech_reconcilers)
+        if not callbacks:
+            return False
+        ran = False
+        for callback in callbacks:
+            try:
+                callback()
+                ran = True
+            except Exception as exc:  # noqa: BLE001 - off-screen guard must stay alive
+                logger.bind(
+                    component="console_offscreen_reconciler",
+                    error_type=type(exc).__name__,
+                ).debug("Off-screen Console speech reconciliation failed")
+        return ran
+
+    def reconcile_once(
+        self,
+        *,
+        store: ConsoleChatStore | None,
+        registry: ImageEditOperationRegistry | None,
+        filter_attachment_stash: Callable[[str, str], None] | None = None,
+        clear_visible_composer: Callable[[ImageEditCompletion], bool] | None = None,
+        prune_dropped_sessions: bool = True,
+        mark_hidden: bool = False,
+    ) -> ConsoleOffscreenReconcileResult:
+        """Run one complete non-drawing reconciliation pass (speech + H3 image-edit state)."""
+        speech_ran = self.reconcile_speech_contexts()
+        h3 = self.reconcile_h3_image_edit_state(
+            store,
+            registry,
+            filter_attachment_stash=filter_attachment_stash,
+            clear_visible_composer=clear_visible_composer,
+            prune_dropped_sessions=prune_dropped_sessions,
+            mark_hidden=mark_hidden,
+        )
+        return ConsoleOffscreenReconcileResult(
+            dropped_sessions=h3.dropped_sessions,
+            acked_completions=h3.acked_completions,
+            acked_failure_notices=h3.acked_failure_notices,
+            speech_reconciled=speech_ran,
+        )
+
+
+def console_offscreen_reconciler_for_app(app: Any) -> ConsoleOffscreenReconciler:
+    """Return the app-lifetime shared :class:`ConsoleOffscreenReconciler` (lazy create)."""
+    existing = getattr(app, CONSOLE_OFFSCREEN_RECONCILER_ATTR, None)
+    if isinstance(existing, ConsoleOffscreenReconciler):
+        return existing
+    reconciler = ConsoleOffscreenReconciler()
+    if app is not None:
+        with contextlib.suppress(AttributeError, TypeError):
+            setattr(app, CONSOLE_OFFSCREEN_RECONCILER_ATTR, reconciler)
+    return reconciler
+
+
+class ConsoleOffscreenPollDriver:
+    """Background asyncio driver running ``ConsoleOffscreenReconciler`` while ``chat`` is hidden.
+
+    Subscribes to ``ConsoleShellRouteGuard`` so the task exists ONLY while
+    ``should_suppress_textual_screen_poll("chat")`` is ``True`` — zero idle CPU
+    while Textual owns ``chat``, and zero lost non-drawing side effects while
+    Ratatui owns ``chat``.
+    """
+
+    def __init__(
+        self,
+        *,
+        route_guard: Any,
+        reconciler: ConsoleOffscreenReconciler,
+        read_store: Callable[[], ConsoleChatStore | None],
+        read_registry: Callable[[], ImageEditOperationRegistry | None],
+        filter_attachment_stash: Callable[[str, str], None] | None = None,
+        interval_seconds: float = DEFAULT_OFFSCREEN_RECONCILE_INTERVAL_SECONDS,
+    ) -> None:
+        if (
+            isinstance(interval_seconds, bool)
+            or not isinstance(interval_seconds, (int, float))
+            or not math.isfinite(interval_seconds)
+            or interval_seconds <= 0
+        ):
+            raise ValueError("interval_seconds must be a positive finite number")
+        self._route_guard = route_guard
+        self._reconciler = reconciler
+        self._read_store = read_store
+        self._read_registry = read_registry
+        self._filter_attachment_stash = filter_attachment_stash
+        self._interval_seconds = float(interval_seconds)
+        self._task: asyncio.Task[None] | None = None
+        self._started = False
+        self._closed = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    @property
+    def is_polling(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def _is_chat_suppressed(self) -> bool:
+        suppress = getattr(
+            self._route_guard, "should_suppress_textual_screen_poll", None
+        )
+        return bool(callable(suppress) and suppress("chat"))
+
+    def start(self) -> None:
+        """Attach to the route guard and begin polling immediately if ``chat`` is suppressed."""
+        if self._closed or self._started:
+            return
+        self._loop = asyncio.get_running_loop()
+        self._started = True
+        add_listener = getattr(self._route_guard, "add_change_listener", None)
+        if callable(add_listener):
+            add_listener(self._on_route_guard_changed)
+        self._sync_task_state()
+
+    def _on_route_guard_changed(self, _flipped: frozenset[str]) -> None:
+        if self._closed or not self._started:
+            return
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            self._sync_task_state()
+        else:
+            loop.call_soon_threadsafe(self._sync_task_state)
+
+    def _sync_task_state(self) -> None:
+        if self._closed or not self._started:
+            return
+        if self._is_chat_suppressed():
+            if self._task is None or self._task.done():
+                self._task = asyncio.create_task(
+                    self._poll_loop(), name="console-offscreen-reconciler"
+                )
+        else:
+            self._cancel_task()
+
+    def _cancel_task(self) -> None:
+        task = self._task
+        self._task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def tick_once(self) -> ConsoleOffscreenReconcileResult:
+        """Execute one off-screen reconciliation pass safely."""
+        store = self._read_store()
+        registry = self._read_registry()
+        return self._reconciler.reconcile_once(
+            store=store,
+            registry=registry,
+            filter_attachment_stash=self._filter_attachment_stash,
+            clear_visible_composer=None,
+            prune_dropped_sessions=True,
+            mark_hidden=True,
+        )
+
+    async def _poll_loop(self) -> None:
+        try:
+            while not self._closed and self._is_chat_suppressed():
+                try:
+                    self.tick_once()
+                except Exception as exc:  # noqa: BLE001 - keep background owner alive
+                    logger.bind(
+                        component="console_offscreen_reconciler",
+                        error_type=type(exc).__name__,
+                    ).warning("Off-screen Console reconciliation tick failed")
+                await asyncio.sleep(self._interval_seconds)
+        except asyncio.CancelledError:
+            raise
+
+    async def aclose(self) -> None:
+        """Unsubscribe from the route guard and stop any running background task."""
+        self._closed = True
+        self._started = False
+        remove_listener = getattr(self._route_guard, "remove_change_listener", None)
+        if callable(remove_listener):
+            with contextlib.suppress(Exception):
+                remove_listener(self._on_route_guard_changed)
+        task = self._task
+        self._task = None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

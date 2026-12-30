@@ -743,6 +743,13 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
+      "call_count": 3,
+      "diagnostic_digest": "63e44491397d5b19555f",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_offscreen_reconciler.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
       "call_count": 1,
       "diagnostic_digest": "42162039b14f4cd9bbe8",
       "owner": "TASK-492",
@@ -3438,8 +3445,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 7,
-      "diagnostic_digest": "584a5fb5870965dc45e6",
+      "call_count": 6,
+      "diagnostic_digest": "7c29e51d1a5d11d0bb70",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/image.py",
       "reason": "remaining Chatbook production diagnostic owner"

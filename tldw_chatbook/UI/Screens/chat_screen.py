@@ -15631,6 +15631,12 @@ class ChatScreen(BaseAppScreen):
         add_listener = getattr(guard, "add_change_listener", None)
         if callable(add_listener):
             add_listener(self._on_shell_route_guard_changed)
+        image_ctrl = getattr(self, "_image", None)
+        msg_ctrl = getattr(self, "_message", None)
+        if image_ctrl is not None and msg_ctrl is not None:
+            image_ctrl._offscreen_reconciler().register_speech_reconciler(
+                msg_ctrl.reconcile_console_speech_context
+            )
         # task-15475: claim this visit's refreshes; the ScreenResume Textual
         # posts for this very mount consumes the token and skips its own copy.
         self._console_mount_visit_refreshed = True
@@ -15849,6 +15855,12 @@ class ChatScreen(BaseAppScreen):
         remove_listener = getattr(guard, "remove_change_listener", None)
         if callable(remove_listener):
             remove_listener(self._on_shell_route_guard_changed)
+        image_ctrl = getattr(self, "_image", None)
+        msg_ctrl = getattr(self, "_message", None)
+        if image_ctrl is not None and msg_ctrl is not None:
+            image_ctrl._offscreen_reconciler().unregister_speech_reconciler(
+                msg_ctrl.reconcile_console_speech_context
+            )
         workflow_ui = self.__dict__.pop("_workflow_ui", None)
         if workflow_ui is not None:
             await workflow_ui.detach()
@@ -17776,14 +17788,9 @@ class ChatScreen(BaseAppScreen):
             store = self._console_chat_store
             self._message.reconcile_console_speech_context()
             if store is not None:
-                live_session_ids = {session.id for session in store.sessions()}
-                registry = self._image._h3_image_edit_registry()
-                prior_session_ids = getattr(self, "_console_h3_known_session_ids", None)
-                if prior_session_ids is not None:
-                    for missing_session_id in prior_session_ids - live_session_ids:
-                        registry.drop_session(missing_session_id)
-                self._console_h3_known_session_ids = live_session_ids
-                self._image._reconcile_h3_image_edit_completions(store)
+                self._image._reconcile_h3_image_edit_completions(
+                    store, prune_dropped_sessions=True
+                )
             if not poll_is_current():
                 return False
             if poll_record is not None:
@@ -18151,8 +18158,30 @@ class ChatScreen(BaseAppScreen):
         if self._shell_suppresses_console_poll():
             self._stop_console_transcript_sync_timer()
             return
-        if self._console_transcript_poll_asked or self._console_transcript_poll_needed():
+        hidden_dirty = False
+        composer_cleared = False
+        image_ctrl = getattr(self, "_image", None)
+        if image_ctrl is not None:
+            hidden_dirty = image_ctrl._offscreen_reconciler().consume_hidden_dirty()
+            composer_cleared = image_ctrl._apply_deferred_h3_composer_draft_clears(
+                self._console_chat_store
+            )
+        msg_ctrl = getattr(self, "_message", None)
+        if msg_ctrl is not None:
+            msg_ctrl.reconcile_console_speech_context()
+        workspace_ctrl = getattr(self, "_workspace", None)
+        if workspace_ctrl is not None:
+            workspace_ctrl._invalidate_console_persisted_rows_cache()
+        if (
+            hidden_dirty
+            or composer_cleared
+            or self._console_transcript_poll_asked
+            or self._console_transcript_poll_needed()
+        ):
             self._start_console_transcript_sync_timer()
+        fleet_ctrl = getattr(self, "_fleet", None)
+        if fleet_ctrl is not None:
+            fleet_ctrl._maybe_start_console_fleet_survivor_tick()
 
     def _start_console_transcript_sync_timer(self) -> None:
         self._console_transcript_poll_asked = True
