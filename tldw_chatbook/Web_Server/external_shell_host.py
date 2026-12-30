@@ -22,6 +22,8 @@ from tldw_chatbook.Chat.console_shell_host import (
     ConsoleShellRouteGuard,
     _canonicalize_route,
 )
+from tldw_chatbook.Home.home_view_service import HomeViewService
+from tldw_chatbook.Home.protocol import HomeProtocolHandler
 from tldw_chatbook.Logs.shell_host_bridge import (
     LogsShellHostBridge,
     suspend_textual_host_for_shell,
@@ -46,6 +48,7 @@ class AppConsoleShellBridge:
         bridge: LogsShellHostBridge,
         route_guard: ConsoleShellRouteGuard,
         *,
+        home_protocol: HomeProtocolHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -57,6 +60,7 @@ class AppConsoleShellBridge:
         self._app = app
         self._bridge = bridge
         self._route_guard = route_guard
+        self._home_protocol = home_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -73,6 +77,7 @@ class AppConsoleShellBridge:
         *,
         logs_service: Any,
         runtime_snapshot_id: str,
+        home_service: HomeViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -93,6 +98,17 @@ class AppConsoleShellBridge:
                 raise ControlProtocolError("authority_unavailable")
             return await served_console_app._handle_served_control_request(app, request)
 
+        home_protocol = (
+            HomeProtocolHandler(home_service) if home_service is not None else None
+        )
+        home_handler = (
+            home_protocol.handle_message_async if home_protocol is not None else None
+        )
+        if home_service is None:
+            # Never claim shell ownership of "home" unless a real HomeViewService is wired
+            # so Textual HomeScreen stays authoritative and handoff to "home" succeeds.
+            resolved_guard.rollback_route("home")
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -100,6 +116,7 @@ class AppConsoleShellBridge:
             on_report_bug=on_report_bug,
             on_shutdown=on_shutdown,
             console_handler=_console_handler,
+            home_handler=home_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -111,6 +128,7 @@ class AppConsoleShellBridge:
             app,
             bridge,
             resolved_guard,
+            home_protocol=home_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -118,6 +136,10 @@ class AppConsoleShellBridge:
     @property
     def bridge(self) -> LogsShellHostBridge:
         return self._bridge
+
+    @property
+    def home_protocol(self) -> HomeProtocolHandler | None:
+        return self._home_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -209,6 +231,20 @@ def _resolve_app_logs_service(app: Any) -> Any:
     if isinstance(candidate, LogsViewService):
         return candidate
     return LogsViewService()
+
+
+def _resolve_app_home_service(app: Any) -> HomeViewService | None:
+    """Resolve an app-owned ``HomeViewService`` when registered, else ``None``."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "home_service", None) if services is not None else None,
+        getattr(platform, "home_service", None) if platform is not None else None,
+        getattr(app, "home_view_service", None),
+    ):
+        if isinstance(candidate, HomeViewService):
+            return candidate
+    return None
 
 
 class AppTerminalHandoffController:
@@ -500,6 +536,7 @@ def start_external_shell_host(
             dict(launch_env),
             logs_service=_resolve_app_logs_service(app),
             runtime_snapshot_id=snap_id,
+            home_service=_resolve_app_home_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,

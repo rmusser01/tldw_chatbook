@@ -10,6 +10,7 @@ pub mod console_protocol;
 pub mod console_view;
 pub mod contract;
 pub mod home_protocol;
+pub mod home_view;
 pub mod logs_view;
 pub mod protocol;
 pub mod shell_router;

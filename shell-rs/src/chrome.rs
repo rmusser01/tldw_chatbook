@@ -168,6 +168,10 @@ pub fn render_shell_nav_bar(
 }
 
 /// Render the shared single-row footer bar combining destination hints + global quit.
+///
+/// Reserves terminal display width for the global quit hint first and packs
+/// destination hints left-to-right so `ctrl+q quit` never clips on narrow
+/// terminals (80 cols or narrower).
 pub fn render_shell_footer(
     hints: &[(&str, &str)],
     contract: &ShellContract,
@@ -185,36 +189,52 @@ pub fn render_shell_footer(
         .find(|b| b.action == "quit")
         .map_or("ctrl+q", |b| b.key.as_str());
 
-    let mut spans: Vec<Span<'_>> = Vec::with_capacity(hints.len() * 3 + 5);
-    spans.push(Span::raw(" "));
-    for (idx, (key, label)) in hints.iter().enumerate() {
-        if idx > 0 {
-            spans.push(Span::raw("   "));
-        }
-        spans.push(Span::styled(
-            (*key).to_string(),
-            Style::default()
-                .fg(palette.footer_key)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            format!(" {label}"),
-            Style::default().fg(palette.text_muted),
-        ));
-    }
-    if !hints.is_empty() {
-        spans.push(Span::raw("   "));
-    }
-    spans.push(Span::styled(
+    let total_width = area.width as usize;
+    let quit_key_span = Span::styled(
         quit_key.to_string(),
         Style::default()
             .fg(palette.footer_key)
             .add_modifier(Modifier::BOLD),
-    ));
-    spans.push(Span::styled(
-        " quit",
-        Style::default().fg(palette.text_muted),
-    ));
+    );
+    let quit_label_span = Span::styled(" quit", Style::default().fg(palette.text_muted));
+    let quit_width = quit_key_span.width() + quit_label_span.width();
+
+    let sep = "  ";
+    let sep_width = sep.len();
+    let mut spans: Vec<Span<'_>> = Vec::with_capacity(hints.len() * 3 + 5);
+    spans.push(Span::raw(" "));
+    let mut used_width = 1usize;
+    let mut emitted_hints = 0usize;
+
+    for (key, label) in hints {
+        let key_span = Span::styled(
+            (*key).to_string(),
+            Style::default()
+                .fg(palette.footer_key)
+                .add_modifier(Modifier::BOLD),
+        );
+        let label_span = Span::styled(format!(" {label}"), Style::default().fg(palette.text_muted));
+        let item_width = key_span.width() + label_span.width();
+        let leading_sep = if emitted_hints > 0 { sep_width } else { 0 };
+        let trailing_quit = sep_width + quit_width;
+        if used_width + leading_sep + item_width + trailing_quit > total_width {
+            break;
+        }
+        if leading_sep > 0 {
+            spans.push(Span::raw(sep));
+            used_width += leading_sep;
+        }
+        spans.push(key_span);
+        spans.push(label_span);
+        used_width += item_width;
+        emitted_hints += 1;
+    }
+
+    if emitted_hints > 0 {
+        spans.push(Span::raw(sep));
+    }
+    spans.push(quit_key_span);
+    spans.push(quit_label_span);
 
     let widget = Paragraph::new(Line::from(spans)).style(
         Style::default()

@@ -23,16 +23,17 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Mutable
 from typing import Any
 
 from tldw_chatbook.Canvas.control_protocol import (
-    CONTROL_PROTOCOL_VERSION,
-    CanvasControlClient,
-    ControlMessage,
-    ControlProtocolError,
     _ENV_CHILD_ID,
     _ENV_HOST,
     _ENV_PORT,
     _ENV_SECRET,
     _ENV_VERSION,
+    CONTROL_PROTOCOL_VERSION,
+    CanvasControlClient,
+    ControlMessage,
+    ControlProtocolError,
 )
+from tldw_chatbook.Home.protocol import HomeChangedEvent
 from tldw_chatbook.Logs.protocol import LogsChangedEvent, LogsProtocolHandler
 from tldw_chatbook.Utils.logs_service import LogsViewService
 
@@ -57,12 +58,14 @@ class LogsShellHostBridge:
         on_report_bug: Callable[[], bool] | None = None,
         on_shutdown: Callable[[], None] | None = None,
         console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        home_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
     ) -> None:
         self._service = logs_service
         self._handler = LogsProtocolHandler(logs_service, on_report_bug=on_report_bug)
         self._on_shutdown = on_shutdown
         self._console_handler = console_handler
+        self._home_handler = home_handler
         self._on_handoff = on_handoff
         self._client = CanvasControlClient(
             environment,
@@ -75,6 +78,9 @@ class LogsShellHostBridge:
         self._flush_task: asyncio.Task[None] | None = None
         self._pending_console_changed: tuple[int, bool] | None = None
         self._console_flush_task: asyncio.Task[None] | None = None
+        self._pending_home_changed: HomeChangedEvent | None = None
+        self._last_sent_home_revision: int | None = None
+        self._home_flush_task: asyncio.Task[None] | None = None
         self._bound_buffer_handler: Any | None = None
 
     @classmethod
@@ -87,6 +93,7 @@ class LogsShellHostBridge:
         on_report_bug: Callable[[], bool] | None = None,
         on_shutdown: Callable[[], None] | None = None,
         console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        home_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
@@ -113,6 +120,7 @@ class LogsShellHostBridge:
             on_report_bug=on_report_bug,
             on_shutdown=on_shutdown,
             console_handler=console_handler,
+            home_handler=home_handler,
             on_handoff=on_handoff,
         )
 
@@ -185,7 +193,7 @@ class LogsShellHostBridge:
         self._loop = None
         tasks = [
             task
-            for task in (self._flush_task, self._console_flush_task)
+            for task in (self._flush_task, self._console_flush_task, self._home_flush_task)
             if task is not None and not task.done()
         ]
         for task in tasks:
@@ -196,6 +204,9 @@ class LogsShellHostBridge:
         self._pending_changed = None
         self._console_flush_task = None
         self._pending_console_changed = None
+        self._home_flush_task = None
+        self._pending_home_changed = None
+        self._last_sent_home_revision = None
         await self._client.aclose()
 
     def publish_record(
@@ -318,6 +329,60 @@ class LogsShellHostBridge:
             except ControlProtocolError:
                 return
 
+    def publish_home_changed(self, event: HomeChangedEvent) -> None:
+        """Schedule a coalesced ``home.changed`` push (latest-wins by revision).
+
+        Safe to call from any thread once :meth:`start` has captured the running loop.
+        """
+        if not isinstance(event, HomeChangedEvent):
+            raise TypeError("event must be a HomeChangedEvent")
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not loop:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._schedule_coalesced_home_push, event)
+            return
+        self._schedule_coalesced_home_push(event)
+
+    def _schedule_coalesced_home_push(self, event: HomeChangedEvent) -> None:
+        if self._loop is None or self._loop.is_closed():
+            return
+        if (
+            self._last_sent_home_revision is not None
+            and event.revision < self._last_sent_home_revision
+        ):
+            return
+        if (
+            self._pending_home_changed is not None
+            and event.revision < self._pending_home_changed.revision
+        ):
+            return
+        self._pending_home_changed = event
+        if self._home_flush_task is None or self._home_flush_task.done():
+            self._home_flush_task = asyncio.create_task(
+                self._flush_pending_home_changed()
+            )
+
+    async def _flush_pending_home_changed(self) -> None:
+        while self._pending_home_changed is not None:
+            event = self._pending_home_changed
+            self._pending_home_changed = None
+            if (
+                self._last_sent_home_revision is not None
+                and event.revision < self._last_sent_home_revision
+            ):
+                continue
+            self._last_sent_home_revision = event.revision
+            try:
+                await self._client.send_home_changed_event(event.to_payload())
+            except ControlProtocolError:
+                return
+
     async def send_handoff_returned(
         self,
         handoff_id: str,
@@ -430,6 +495,10 @@ class LogsShellHostBridge:
             if self._console_handler is None:
                 raise ControlProtocolError("authority_unavailable")
             return await self._console_handler(message)
+        if message.message_type.startswith("home."):
+            if self._home_handler is None:
+                raise ControlProtocolError("authority_unavailable")
+            return await self._home_handler(message)
         return await self._handler.handle_message_async(message)
 
 

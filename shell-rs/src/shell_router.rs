@@ -18,7 +18,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     Frame,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::console_protocol::{
     ConsoleChangedEvent, ConsoleReceipt, ConsoleReplyTail, ConsoleReplyTailRequest,
@@ -26,17 +26,23 @@ use crate::console_protocol::{
 };
 use crate::console_view::{render_console_view_with_attention, ConsoleUiIntent, ConsoleViewState};
 use crate::contract::{ResolvedPalette, ShellContract};
+use crate::home_protocol::{
+    HomeChangedEvent, HomeCommandRequest, HomeCommandResponse, HomeNavigationPayload,
+    HomeSnapshotResponse,
+};
+use crate::home_view::{render_home_view_with_attention, HomeUiIntent, HomeViewState};
 use crate::logs_view::{
     render_logs_view_with_attention, LogsUiIntent, LogsViewState, TransientNotice,
 };
 use crate::protocol::{
-    LogsChangedEvent, LogsCommandRequest, LogsCommandResponse, LogsSnapshotResponse,
-    ShellHandoffReturnedEvent,
+    validate_handoff_destination, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse,
+    LogsSnapshotResponse, ShellHandoffReturnedEvent,
 };
 
 /// Destinations currently native to the Ratatui shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeDestination {
+    Home,
     Console,
     Logs,
 }
@@ -44,6 +50,7 @@ pub enum NativeDestination {
 impl NativeDestination {
     pub fn destination_id(self) -> &'static str {
         match self {
+            Self::Home => "home",
             Self::Console => "console",
             Self::Logs => "logs",
         }
@@ -51,6 +58,7 @@ impl NativeDestination {
 
     pub fn from_destination_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
+            "home" => Some(Self::Home),
             "console" | "chat" | "coding" => Some(Self::Console),
             "logs" => Some(Self::Logs),
             _ => None,
@@ -62,6 +70,10 @@ impl NativeDestination {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellUiIntent {
     None,
+    HomeSnapshot {
+        refresh: bool,
+    },
+    HomeCommand(HomeCommandRequest),
     ConsoleSnapshot(ConsoleSnapshotRequest),
     ConsoleReplyTail(ConsoleReplyTailRequest),
     ConsoleCommand {
@@ -78,12 +90,23 @@ pub enum ShellUiIntent {
     Quit,
 }
 
-/// Multi-destination Ratatui shell state spanning Console + Logs over one host session.
+/// Multi-destination Ratatui shell state spanning Home + Console + Logs over one host session.
 #[derive(Debug, Clone)]
 pub struct ShellAppState {
     pub active: NativeDestination,
+    pub home: HomeViewState,
     pub console: ConsoleViewState,
     pub logs: LogsViewState,
+    /// Whether the connected host serves `home.*` natively. When `false` (for example
+    /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
+    /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
+    pub home_available: bool,
+    /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
+    /// (preserves deep-link `screen_context` for callers/handoff inspection).
+    pub last_navigation_context: Option<HomeNavigationPayload>,
+    /// Optional conversation id requested by Home `resume_local_conversation_id` when
+    /// Console has not hydrated its catalog yet.
+    pub pending_console_resume_conversation_id: Option<String>,
     /// Set when a background discovery refresh updated Console while viewing another
     /// destination so returning to Console immediately re-hydrates the selected chat.
     pub console_needs_hydration: bool,
@@ -99,8 +122,12 @@ impl ShellAppState {
     pub fn new(start: NativeDestination) -> Self {
         Self {
             active: start,
+            home: HomeViewState::new(),
             console: ConsoleViewState::new(),
             logs: LogsViewState::new(),
+            home_available: true,
+            last_navigation_context: None,
+            pending_console_resume_conversation_id: None,
             console_needs_hydration: false,
         }
     }
@@ -108,12 +135,14 @@ impl ShellAppState {
     /// Global attention badge visible in the shared top nav bar across all views.
     ///
     /// Pending Console approvals (ADR-385 Rule 3 / ADR-236) take precedence over
-    /// Logs error counts so an approval raised while viewing Logs is never hidden.
-    /// Logs error counts stay current via `LogsViewState::latest_error_count`
-    /// updated directly from `logs.changed` pushes (zero extra RPCs).
+    /// Home approval counts and Logs error counts so an approval raised while
+    /// viewing any destination is never hidden.
     pub fn global_attention_badge(&self) -> Option<String> {
         if let Some(badge) = &self.console.attention_badge {
             return Some(badge.clone());
+        }
+        if self.home.latest_pending_approvals > 0 {
+            return Some(format!("{} attn", self.home.latest_pending_approvals));
         }
         if self.logs.latest_error_count > 0 {
             return Some(format!("{} err", self.logs.latest_error_count));
@@ -121,13 +150,17 @@ impl ShellAppState {
         None
     }
 
-    /// Expire transient notices on both views and return `true` if either cleared.
+    /// Expire transient notices on all views and return `true` if any cleared.
     pub fn expire_notices_if_needed(&mut self, now: Instant) -> bool {
+        let had_home = self.home.notice.is_some();
         let had_console = self.console.notice.is_some();
         let had_logs = self.logs.notice.is_some();
+        self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
-        (had_console && self.console.notice.is_none()) || (had_logs && self.logs.notice.is_none())
+        (had_home && self.home.notice.is_none())
+            || (had_console && self.console.notice.is_none())
+            || (had_logs && self.logs.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -150,9 +183,96 @@ impl ShellAppState {
         changed
     }
 
-    /// Record a `logs.changed` push event even when Console is active.
+    /// Record a `logs.changed` push event even when another destination is active.
     pub fn note_logs_changed(&mut self, event: &LogsChangedEvent) -> bool {
         self.logs.note_changed_event(event)
+    }
+
+    /// Record a `home.changed` push event even when another destination is active.
+    pub fn note_home_changed(&mut self, event: &HomeChangedEvent) -> bool {
+        self.home.note_changed_event(event)
+    }
+
+    pub fn apply_home_snapshot(&mut self, snapshot: HomeSnapshotResponse) {
+        self.home.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_home_snapshot_with_refresh(
+        &mut self,
+        snapshot: HomeSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.home.apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    /// Apply a `home.command.response` and route any returned `HomeNavigationPayload`
+    /// natively (for migrated destinations, honoring `resume_local_conversation_id` on
+    /// Console) or via validated `UnmigratedDestination` handoff.
+    pub fn apply_home_command_response(
+        &mut self,
+        response: HomeCommandResponse,
+        contract: &ShellContract,
+    ) -> ShellUiIntent {
+        let _ = self.home.apply_command_response(response);
+        if let Some(nav) = self.home.take_pending_navigation() {
+            let target_route = nav.target_route.clone();
+            let resume_conv_id = nav
+                .screen_context
+                .get("resume_local_conversation_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            self.last_navigation_context = Some(nav);
+
+            if matches!(
+                NativeDestination::from_destination_id(&target_route),
+                Some(NativeDestination::Console)
+            ) {
+                if let Some(conv_id) = resume_conv_id {
+                    return self.route_console_with_resume_conversation(conv_id);
+                }
+            }
+            return self.route_destination_id(&target_route, contract);
+        }
+        ShellUiIntent::None
+    }
+
+    fn route_console_with_resume_conversation(&mut self, conv_id: String) -> ShellUiIntent {
+        self.active = NativeDestination::Console;
+        self.console.pending_discovery_refresh = false;
+        self.console.active_reply_tail = None;
+        self.console.pending_reply_tail = false;
+        if let Some(idx) = self
+            .console
+            .discovered_chats
+            .iter()
+            .position(|c| c.conversation_id.as_deref() == Some(conv_id.as_str()))
+        {
+            self.console.selected_chat_index = idx;
+            let is_live = self.console.discovered_chats[idx].live;
+            if is_live {
+                self.console.selected_target = self.console.selected_live_target();
+                self.pending_console_resume_conversation_id = None;
+                self.console.pending_snapshot_refresh = true;
+                return ShellUiIntent::ConsoleSnapshot(self.console.build_snapshot_request(50));
+            }
+        }
+        if let Some(snap) = &self.console.snapshot {
+            self.console.selected_target = None;
+            self.pending_console_resume_conversation_id = None;
+            return ShellUiIntent::ConsoleCommand {
+                action: "open".to_string(),
+                target: json!({
+                    "server_epoch": snap.server_epoch,
+                    "console_id": snap.console_id,
+                }),
+                payload: json!({ "conversation_id": conv_id }),
+            };
+        }
+        self.console.selected_target = None;
+        self.pending_console_resume_conversation_id = Some(conv_id);
+        ShellUiIntent::ConsoleSnapshot(self.console.build_snapshot_request(50))
     }
 
     pub fn apply_console_snapshot(&mut self, snapshot: ConsoleSnapshot) {
@@ -161,6 +281,28 @@ impl ShellAppState {
             && snapshot.latest_message.is_none()
             && snapshot.chats.iter().any(|c| c.live);
         self.console.apply_snapshot(snapshot);
+        let applied_target = self.console.selected_target.clone();
+        if let Some(conv_id) = self.pending_console_resume_conversation_id.take() {
+            self.console.active_reply_tail = None;
+            self.console.pending_reply_tail = false;
+            if let Some(idx) = self
+                .console
+                .discovered_chats
+                .iter()
+                .position(|c| c.conversation_id.as_deref() == Some(conv_id.as_str()))
+            {
+                self.console.selected_chat_index = idx;
+                if self.console.discovered_chats[idx].live {
+                    let target = self.console.selected_live_target();
+                    self.console.selected_target = target.clone();
+                    if is_discovery || applied_target != target {
+                        self.console.pending_snapshot_refresh = true;
+                    }
+                } else {
+                    self.console.selected_target = None;
+                }
+            }
+        }
         self.console_needs_hydration = was_background || is_discovery;
     }
 
@@ -188,6 +330,15 @@ impl ShellAppState {
         }
         self.active = dest;
         match dest {
+            NativeDestination::Home => {
+                if self.home.snapshot.is_none() || self.home.needs_host_refresh {
+                    ShellUiIntent::HomeSnapshot { refresh: true }
+                } else if self.home.pending_reconcile {
+                    ShellUiIntent::HomeSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
             NativeDestination::Console => {
                 // When returning from Logs, hydrate the selected live chat (not discovery-only)
                 // unless no live chat is selected yet.
@@ -243,15 +394,23 @@ impl ShellAppState {
         self.active == NativeDestination::Logs && self.logs.pending_reconcile
     }
 
+    /// Whether Home has immediate reconcile work runnable now.
+    pub fn has_runnable_home_work(&self) -> bool {
+        self.active == NativeDestination::Home && self.home.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
-        self.has_runnable_console_work() || self.has_runnable_logs_work()
+        self.has_runnable_home_work()
+            || self.has_runnable_console_work()
+            || self.has_runnable_logs_work()
     }
 
     /// Set a transient error notice on the currently active destination.
     pub fn set_active_error(&mut self, msg: impl Into<String>) {
         let notice = TransientNotice::error(msg);
         match self.active {
+            NativeDestination::Home => self.home.notice = Some(notice),
             NativeDestination::Console => self.console.notice = Some(notice),
             NativeDestination::Logs => self.logs.notice = Some(notice),
         }
@@ -261,6 +420,7 @@ impl ShellAppState {
     pub fn set_active_info(&mut self, msg: impl Into<String>) {
         let notice = TransientNotice::info(msg);
         match self.active {
+            NativeDestination::Home => self.home.notice = Some(notice),
             NativeDestination::Console => self.console.notice = Some(notice),
             NativeDestination::Logs => self.logs.notice = Some(notice),
         }
@@ -269,6 +429,17 @@ impl ShellAppState {
     /// Dispatch a keyboard event to the active destination and handle native switching.
     pub fn handle_key_event(&mut self, key: KeyEvent, contract: &ShellContract) -> ShellUiIntent {
         match self.active {
+            NativeDestination::Home => match self.home.handle_key_event(key, contract) {
+                HomeUiIntent::None => ShellUiIntent::None,
+                HomeUiIntent::Quit => ShellUiIntent::Quit,
+                HomeUiIntent::RequestSnapshot { refresh } => {
+                    ShellUiIntent::HomeSnapshot { refresh }
+                }
+                HomeUiIntent::SendCommand(cmd) => ShellUiIntent::HomeCommand(cmd),
+                HomeUiIntent::SwitchDestination(dest_id) => {
+                    self.route_destination_id(&dest_id, contract)
+                }
+            },
             NativeDestination::Console => match self.console.handle_key_event(key, contract) {
                 ConsoleUiIntent::None => ShellUiIntent::None,
                 ConsoleUiIntent::Quit => ShellUiIntent::Quit,
@@ -300,16 +471,31 @@ impl ShellAppState {
     }
 
     fn route_destination_id(&mut self, dest_id: &str, contract: &ShellContract) -> ShellUiIntent {
-        if let Some(native) = NativeDestination::from_destination_id(dest_id) {
-            return self.switch_to(native);
+        let normalized = dest_id.trim().to_ascii_lowercase();
+        if let Some(native) = NativeDestination::from_destination_id(&normalized) {
+            if native != NativeDestination::Home || self.home_available {
+                return self.switch_to(native);
+            }
         }
+        if validate_handoff_destination(&normalized).is_err() {
+            self.set_active_error(format!(
+                "Invalid navigation destination '{}'",
+                crate::logs_view::sanitize_display_line(dest_id)
+            ));
+            return ShellUiIntent::None;
+        }
+        let resolved_dest = contract
+            .routes
+            .route_aliases
+            .get(&normalized)
+            .map_or(normalized.as_str(), |alias| alias.destination_id.as_str());
         let label = contract
-            .destination(dest_id)
-            .map_or(dest_id, |d| d.label.as_str());
+            .destination(resolved_dest)
+            .map_or(normalized.as_str(), |d| d.label.as_str());
         self.set_active_info(format!(
             "'{label}' stays on Textual host (terminal handoff required)"
         ));
-        ShellUiIntent::UnmigratedDestination(dest_id.to_string())
+        ShellUiIntent::UnmigratedDestination(normalized)
     }
 }
 
@@ -334,15 +520,19 @@ impl ShellAppState {
     ) -> HandoffReturnOutcome {
         let mut intents = Vec::new();
         let mut forwarded_late_keys = Vec::new();
-        // Returning from Textual may have modified config, logs, or chats; mark both
-        // views stale so the active view refreshes cleanly.
+        // Returning from Textual may have modified config, logs, chats, or work items;
+        // mark all native views stale so the active view refreshes cleanly.
+        self.home.pending_reconcile = true;
+        self.home.needs_host_refresh = true;
         self.console.pending_snapshot_refresh = true;
         self.logs.pending_reconcile = true;
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
             if let Some(native) = NativeDestination::from_destination_id(dest_id) {
-                if self.active != native {
+                if native == NativeDestination::Home && !self.home_available {
+                    allow_late_keys = false;
+                } else if self.active != native {
                     let switch_intent = self.switch_to(native);
                     if switch_intent != ShellUiIntent::None {
                         intents.push(switch_intent);
@@ -355,6 +545,9 @@ impl ShellAppState {
         }
         if intents.is_empty() {
             match self.active {
+                NativeDestination::Home => {
+                    intents.push(ShellUiIntent::HomeSnapshot { refresh: true });
+                }
                 NativeDestination::Console => {
                     self.console.pending_discovery_refresh = false;
                     intents.push(ShellUiIntent::ConsoleSnapshot(
@@ -490,6 +683,15 @@ pub fn render_shell_app(
 ) {
     let global_badge = state.global_attention_badge();
     match state.active {
+        NativeDestination::Home => {
+            render_home_view_with_attention(
+                &mut state.home,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
         NativeDestination::Console => {
             render_console_view_with_attention(
                 &mut state.console,

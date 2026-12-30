@@ -390,3 +390,198 @@ fn real_python_host_and_rust_shell_round_trip_two_phase_terminal_handoff() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_home_console_and_logs() {
+    let python = match env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "f".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-home-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("home-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-home-after-ms",
+            "120",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "home,chat,logs");
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn python unified shell host"),
+        probe_dir,
+    );
+    let session = broker
+        .accept_authenticated(Duration::from_secs(15))
+        .expect("Python host authenticates");
+    session
+        .send_health_check(Duration::from_secs(5))
+        .expect("health ok");
+
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let palette = contract.resolved_palette().expect("resolved palette");
+    let mut app = ShellAppState::new(NativeDestination::Home);
+
+    // 1. Hydrate Home over the live Python bridge.
+    let home_snap = session
+        .request_home_snapshot(true, Duration::from_secs(5))
+        .expect("initial home snapshot");
+    assert_eq!(home_snap.selected_row_id, "run-approval-1");
+    app.apply_home_snapshot(home_snap);
+
+    // 2. Press 'j' -> select_row("run-active-2") round-trip against Python HomeProtocolHandler.
+    let sel_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::HomeCommand(sel_cmd) = sel_intent else {
+        panic!("expected HomeCommand(select_row), got {sel_intent:?}");
+    };
+    let sel_resp = session
+        .send_home_command(&sel_cmd, Duration::from_secs(5))
+        .expect("select_row response");
+    assert!(sel_resp.accepted);
+    assert_eq!(
+        app.apply_home_command_response(sel_resp, &contract),
+        ShellUiIntent::None
+    );
+    assert_eq!(
+        app.home.snapshot.as_ref().unwrap().selected_row_id,
+        "run-active-2"
+    );
+
+    // 3. Press '4' -> toggle_rail_section("details") opens System Details.
+    let tog_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::HomeCommand(tog_cmd) = tog_intent else {
+        panic!("expected HomeCommand(toggle_rail_section), got {tog_intent:?}");
+    };
+    let tog_resp = session
+        .send_home_command(&tog_cmd, Duration::from_secs(5))
+        .expect("toggle_rail_section response");
+    assert!(tog_resp.accepted);
+    assert_eq!(tog_resp.persisted, Some(true));
+    let _ = app.apply_home_command_response(tog_resp, &contract);
+    assert!(
+        app.home
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .rail_preferences
+            .details_open
+    );
+
+    // 4. Wait for live `home.changed` push emitted by `--emit-home-after-ms 120`.
+    let push_evt = session
+        .wait_home_changed(Duration::from_secs(5))
+        .expect("receive live home.changed push event");
+    assert!(
+        push_evt.pending_approvals >= 2,
+        "expected updated pending_approvals in home.changed push, got {push_evt:?}"
+    );
+    let _ = app.note_home_changed(&push_evt);
+    if app.home.pending_reconcile {
+        let refreshed = session
+            .request_home_snapshot(false, Duration::from_secs(5))
+            .expect("refresh home snapshot after push");
+        app.apply_home_snapshot(refreshed);
+    }
+    assert!(app.home.snapshot.as_ref().is_some_and(|s| s
+        .rail_sections
+        .iter()
+        .flat_map(|sec| sec.rows.iter())
+        .any(|row| row.title.contains("Approve live shell deploy"))));
+    assert!(app.home.latest_pending_approvals >= 2);
+
+    // Render Home through unified router and assert the live pushed approval is drawn.
+    let backend = TestBackend::new(110, 28);
+    let mut terminal = Terminal::new(backend).expect("test terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render home view");
+    let rendered_home: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered_home.contains("Approve live shell deploy"),
+        "expected pushed Home row in rendered buffer:\n{rendered_home}"
+    );
+
+    // 5. Press 'p' -> activate_primary returns navigation target "chat" -> switches to Console!
+    let prim_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::HomeCommand(prim_cmd) = prim_intent else {
+        panic!("expected HomeCommand(activate_primary), got {prim_intent:?}");
+    };
+    let prim_resp = session
+        .send_home_command(&prim_cmd, Duration::from_secs(5))
+        .expect("activate_primary response");
+    assert!(prim_resp.accepted);
+    let follow_up = app.apply_home_command_response(prim_resp, &contract);
+    assert_eq!(app.active, NativeDestination::Console);
+    assert!(matches!(follow_up, ShellUiIntent::ConsoleSnapshot(_)));
+
+    // 6. Switch Console -> Logs (F3) -> Home (Ctrl+1) cleanly.
+    let _ = app.handle_key_event(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE), &contract);
+    assert_eq!(app.active, NativeDestination::Logs);
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('1'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Home);
+
+    // 7. Clean shutdown.
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}
