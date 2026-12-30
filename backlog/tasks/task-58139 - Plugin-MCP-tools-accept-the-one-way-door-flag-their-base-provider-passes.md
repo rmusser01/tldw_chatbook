@@ -1,13 +1,14 @@
 ---
 id: TASK-58139
 title: Plugin MCP tools accept the one-way-door flag their base provider passes
-status: In Progress
+status: Done
 created_date: 2026-12-29 18:03
 labels:
 - agents
 - plugins
 - bug
 priority: high
+updated_date: 2026-12-30 01:30
 ---
 
 ## Description
@@ -18,10 +19,10 @@ Since the one-way-door permission floor landed (commit 8ee7139df8, 2026-12-14), 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A reviewed call to a plugin-owned MCP tool runs (or is refused) through the normal verdict path instead of raising TypeError
-- [ ] #2 The one-way-door flag reaches the base provider's verdict handling for plugin-owned tools
-- [ ] #3 The plugin override's _apply_verdict parameters match MCPToolProvider._apply_verdict, checked by a test
-- [ ] #4 The 22 owned-hook acceptance tests that fail on dev pass
+- [x] #1 A reviewed call to a plugin-owned MCP tool runs (or is refused) through the normal verdict path instead of raising TypeError
+- [x] #2 The one-way-door flag reaches the base provider's verdict handling for plugin-owned tools
+- [x] #3 The plugin override's _apply_verdict parameters match MCPToolProvider._apply_verdict, checked by a test
+- [x] #4 The 22 owned-hook acceptance tests that fail on dev pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -35,9 +36,20 @@ Since the one-way-door permission floor landed (commit 8ee7139df8, 2026-12-14), 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+`PluginMCPProvider._apply_verdict` (`tldw_chatbook/Plugins/mcp_provider.py`) now takes `one_way_door` and passes it to `MCPToolProvider._apply_verdict`. The hunk is the same as the one in open PR #4328 (commit 275c524d2d), so the file merges cleanly whichever PR lands second.
 
+New test `test_plugin_provider_passes_the_one_way_door_flag_to_its_base` in `Tests/Plugins/test_owned_mcp_tools.py`:
+- checks that the override takes the same parameters as the base method (names, kinds and defaults), so the next keyword added to the base fails in this fast test instead of the 24-minute plugin workflow;
+- checks that the flag reaches the base.
+Before the fix, the same call raised the TypeError seen in CI.
+
+**Verification (2026-12-29, head 025be134ff on dev 0af25831b4), each run alone:**
+- New test: 1 passed.
+- `Tests/Plugins/test_owned_hook_acceptance.py`: 69 passed. This includes the 22 that fail on dev in the Managed plugin qualification workflow.
+- Light-tier selection from `tier_policy.select_changes`: 12 of 13 targets pass.
+- The 13th, `Tests/Chat/test_native_v2_mcp_events.py::test_actual_child_receiver_refreshes_original_passive_mcp_grant[unrelated]`, fails at line 1597 (`assert 'done' == 'error'`). It fails the same way with dev's copy of `mcp_provider.py`, and that test does not use the plugin provider, so it is red on dev.
+- ruff F, `Tests/lint/ruff_gate.py`, `scripts/check_markup_interpolation.py` and `./scripts/preflight.sh` all pass.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
-
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
