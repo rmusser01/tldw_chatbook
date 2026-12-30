@@ -33,6 +33,8 @@ async def test_retry_after_a_failed_save_adds_only_the_question_and_its_reply(
         patch.setattr(store, "commit_durable_turn", locked)
         assert not (await controller.submit_draft("three")).accepted
     held = store.preparation_for_session(console.session_id)
+    # Otherwise the double-send guard has nothing to refuse, and to note.
+    assert not controller.run_state_for(console.session_id).is_send_allowed
 
     result = await controller.retry_library_preparation(held.preparation_id)
 

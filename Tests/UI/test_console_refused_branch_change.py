@@ -45,7 +45,10 @@ from tldw_chatbook.Widgets.Console.console_rewind_modal import ConsoleRewindChoi
 # a per-test profile sandbox, as in the native chat flow suite.
 pytestmark = pytest.mark.bootstrap_profile
 
-RUNNING = "This chat is still working. Stop it or wait for it before changing branch."
+RUNNING = (
+    "This chat is still working, here or in another window. "
+    "Stop it or wait for it before changing branch."
+)
 
 
 class _Gateway(_ReadyResolutionGateway, HangingGateway):

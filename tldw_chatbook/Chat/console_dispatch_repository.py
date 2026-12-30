@@ -2760,6 +2760,9 @@ def pending_dispatch_branch_refusal(
 #: The store's refusal to move the cursor off a dispatch checkpoint's reply.
 CURSOR_REFUSAL = "Conversation cursor change was refused."
 
+#: The reply that caused a refusal settled before its owner was read again.
+DISPATCH_REFUSAL_OVER_COPY = "The pending response has just ended. Try again."
+
 
 def branch_move_refused(move: Callable[..., Any], *args: Any) -> bool:
     """Run one branch change; True when a dispatch checkpoint's guard refused it.
@@ -2799,7 +2802,8 @@ def pending_dispatch_refusal_copy(
         owner.in_flight or (owner.runtime_active and not owner.recovery_needed)
     )
     if conversation_id is not None and not live:
-        store._hydrate_dispatch_recovery(session_id, conversation_id)
+        if store._hydrate_dispatch_recovery(session_id, conversation_id) is None:
+            return DISPATCH_REFUSAL_OVER_COPY
     if dispatch_held_elsewhere(store, session_id):
         return CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
     return f"Finish or discard the pending response before {before}."

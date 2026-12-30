@@ -3454,12 +3454,15 @@ class ConsoleMessageController:
                 controller, session_id, before="changing branch"
             )
         else:  # a turn being saved may have no owner to look at yet
-            copy = "This chat is still working. Stop it or wait for it before changing branch."
+            copy = (
+                "This chat is still working, here or in another window. "
+                "Stop it or wait for it before changing branch."
+            )
         self.app_instance.notify(copy, severity="warning", markup=False)
         self.run_worker(  # shows the other window's card
             self._sync_native_console_chat_ui(),
             exclusive=True,
-            group="console-branch-refused-sync",
+            group="console-sync",
         )
 
     def undo_last_rewind(self) -> bool:

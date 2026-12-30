@@ -111,10 +111,10 @@ answer to the same prompt:
   variants; at either end the button refuses with
   "No response variant in that direction."
 - In a saved chat, **<** and **>** keep the current branch while the reply to a
-  message you sent is running, and say "This chat is still working. Stop it or
-  wait for it before changing branch." If another window is writing the reply,
-  they say so and its card appears. A response left pending on its card must be
-  finished or discarded first.
+  message you sent is running, and say "This chat is still working, here or in
+  another window. Stop it or wait for it before changing branch." If the reply
+  is being written in another window, they say so and its card appears. A
+  response left pending on its card must be finished or discarded first.
 - Swiping shows **that branch's continuation**, not just a different
   paragraph: if you kept chatting after variant 1, swiping back to it brings
   its follow-up turns with it, and you land at that branch's latest turn —

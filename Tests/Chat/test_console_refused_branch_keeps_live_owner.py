@@ -26,6 +26,7 @@ from Tests.Chat.test_console_pending_reply_checkpoint import (
     window,
 )
 from Tests.Chat.test_console_turn_resend import REPLY
+from tldw_chatbook.Chat.console_dispatch_repository import DISPATCH_REFUSAL_OVER_COPY
 from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -96,7 +97,7 @@ async def test_a_refused_move_does_not_end_a_card_retry(tmp_path, databases) -> 
     assert checkpoints(db) == []
 
 
-async def test_a_refused_move_puts_no_second_card_on_a_paused_turn(
+async def test_the_warning_puts_no_second_card_on_a_paused_turn(
     tmp_path, monkeypatch
 ) -> None:
     from Tests.Chat.test_console_first_send_atomicity import _controller
@@ -121,3 +122,18 @@ async def test_a_refused_move_puts_no_second_card_on_a_paused_turn(
     assert screen.notices == [PENDING]
     assert store.dispatch_recovery_for_presentation("session-1") is None
     controller.cancel_library_preparation(paused.preparation_id)
+
+
+async def test_the_warning_names_no_pending_response_once_it_has_ended(
+    tmp_path,
+    databases,  # noqa: F811
+) -> None:
+    """The other window's reply can settle between the refusal and the re-read."""
+    console = window(tmp_path, databases)
+    await first_turn(console)
+    assert checkpoints(databases[-1]) == []
+
+    screen = _screen(console.controller)
+    screen._warn_branch_move_refused(console.session_id)
+
+    assert screen.notices == [DISPATCH_REFUSAL_OVER_COPY]
