@@ -1,0 +1,13 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "has_session_payload": true,
+    "process_status": "running",
+    "revision": 2,
+    "runtime_configured": true,
+    "session_id": "acp-session-001"
+  },
+  "request_id": "acp-evt-1",
+  "type": "acp.changed",
+  "version": 3
+}

@@ -1,0 +1,10 @@
+{
+  "deadline_ms": 1900000005000,
+  "payload": {
+    "action": "launch",
+    "title": "ACP Coding Agent"
+  },
+  "request_id": "acp-cmd-1",
+  "type": "acp.command.request",
+  "version": 3
+}

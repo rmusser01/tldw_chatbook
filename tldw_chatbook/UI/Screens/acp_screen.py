@@ -8,6 +8,11 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Rule, Static
 
+from ...ACP_Interop.acp_view_service import (
+    ACPCommandResult,
+    ACPViewService,
+    format_acp_display_status,
+)
 from ...ACP_Interop.runtime_process import ACPRuntimeProcessResult
 from ...ACP_Interop.runtime_session import (
     ACPRuntimeSessionState,
@@ -63,6 +68,53 @@ class ACPScreen(BaseAppScreen):
 
     def __init__(self, app_instance, **kwargs):
         super().__init__(app_instance, "acp", **kwargs)
+        self._view_service: ACPViewService | None = None
+
+    def _acp_view_service(self) -> ACPViewService:
+        """Return the screen's app-free ACPViewService backed by narrow callbacks."""
+        if self._view_service is None:
+            app_ref = self.app_instance
+
+            def _read_session() -> Any:
+                provider = getattr(app_ref, "get_acp_runtime_session_state", None)
+                if callable(provider):
+                    return provider()
+                return None
+
+            def _read_explicit() -> Any:
+                return getattr(app_ref, "acp_runtime_session_state", None)
+
+            def _write_state(state: ACPRuntimeSessionState) -> None:
+                app_ref.acp_runtime_session_state = state
+
+            def _read_proc() -> Any:
+                manager = getattr(app_ref, "acp_runtime_process_manager", None)
+                snap_fn = getattr(manager, "snapshot", None)
+                return snap_fn() if callable(snap_fn) else None
+
+            def _start_session(*, title: str = "ACP agent session") -> Any:
+                manager = getattr(app_ref, "acp_runtime_process_manager", None)
+                launcher = getattr(manager, "start_session", None)
+                if not callable(launcher):
+                    raise RuntimeError("ACP runtime launch is unavailable.")
+                return launcher(title=title)
+
+            def _stop_runtime() -> Any:
+                manager = getattr(app_ref, "acp_runtime_process_manager", None)
+                stopper = getattr(manager, "stop", None)
+                if not callable(stopper):
+                    raise RuntimeError("ACP runtime stop is unavailable.")
+                return stopper()
+
+            self._view_service = ACPViewService(
+                read_session_state=_read_session,
+                read_explicit_session_state=_read_explicit,
+                write_session_state=_write_state,
+                read_process_snapshot=_read_proc,
+                start_runtime_session=_start_session,
+                stop_runtime=_stop_runtime,
+            )
+        return self._view_service
 
     def on_mount(self) -> None:
         """Consume an owned current-session target after the real pane mounts."""
@@ -98,8 +150,7 @@ class ACPScreen(BaseAppScreen):
 
     @staticmethod
     def _display_status(value: str) -> str:
-        status = (value or "unknown").replace("_", " ").strip()
-        return status[:1].upper() + status[1:] if status else "Unknown"
+        return format_acp_display_status(value)
 
     @staticmethod
     def _column_divider(identifier: str) -> Rule:
@@ -108,82 +159,30 @@ class ACPScreen(BaseAppScreen):
         return divider
 
     def _runtime_session_state(self) -> ACPRuntimeSessionState:
-        provider = getattr(self.app_instance, "get_acp_runtime_session_state", None)
-        if callable(provider):
-            raw_state = provider()
-        else:
-            raw_state = getattr(self.app_instance, "acp_runtime_session_state", None)
-            if raw_state is None:
-                manager = getattr(
-                    self.app_instance, "acp_runtime_process_manager", None
-                )
-                snapshot = getattr(manager, "snapshot", None)
-                raw_state = snapshot() if callable(snapshot) else None
-        return ACPRuntimeSessionState.from_any(raw_state)
+        return self._acp_view_service().resolve_session_state()
 
     def _runtime_process_snapshot(self) -> dict:
-        explicit_state = ACPRuntimeSessionState.from_any(
-            getattr(self.app_instance, "acp_runtime_session_state", None)
-        )
-        manager = getattr(self.app_instance, "acp_runtime_process_manager", None)
-        snapshot = getattr(manager, "snapshot", None)
-        if callable(snapshot):
-            raw_snapshot = snapshot()
-            if isinstance(raw_snapshot, dict):
-                manager_status = str(raw_snapshot.get("status") or "not_configured")
-                if (
-                    explicit_state.runtime_configured
-                    and manager_status == "not_configured"
-                ):
-                    return {
-                        "status": "running"
-                        if explicit_state.has_console_session_payload
-                        else "configured",
-                        "launch_available": False,
-                        "stop_available": False,
-                        "recovery": "ACP runtime session state is available.",
-                        "command_display": explicit_state.runtime_display_name,
-                    }
-                return dict(raw_snapshot)
-        state = (
-            explicit_state
-            if explicit_state.runtime_configured
-            else self._runtime_session_state()
-        )
+        proc = self._acp_view_service().resolve_process_snapshot()
         return {
-            "status": "running"
-            if state.has_console_session_payload
-            else "configured"
-            if state.runtime_configured
-            else "not_configured",
-            "launch_available": False,
-            "stop_available": False,
-            "recovery": "ACP runtime process manager is unavailable.",
-            "command_display": "not configured",
+            "status": proc.status,
+            "launch_available": proc.launch_available,
+            "stop_available": proc.stop_available,
+            "recovery": proc.recovery,
+            "command_display": proc.command_display,
         }
 
     def compose_content(self) -> ComposeResult:
-        process_snapshot = self._runtime_process_snapshot()
-        state = self._runtime_session_state()
-        runtime_configured = state.runtime_configured
-        console_launch = state.to_console_live_work_launch()
-        has_session_payload = console_launch is not None
-        process_status = str(process_snapshot.get("status") or "not_configured")
-        launch_available = bool(process_snapshot.get("launch_available"))
-        stop_available = bool(process_snapshot.get("stop_available"))
-        process_recovery = str(process_snapshot.get("recovery") or "")
-        runtime_display_name = escape_markup(state.runtime_display_name)
-        session_display_name = escape_markup(state.session_display_name)
-        display_process_status = self._display_status(process_status)
-        console_status = "Console-ready" if has_session_payload else "Console blocked"
-        state_summary = f"State: {display_process_status} · {console_status}"
-        title_state = (
-            "Runtime ready"
-            if runtime_configured and process_status != "running"
-            else "Runtime running"
-            if process_status == "running"
-            else "Runtime needed"
-        )
+        snap = self._acp_view_service().snapshot()
+        runtime_configured = snap.runtime_configured
+        has_session_payload = snap.has_session_payload
+        process_status = snap.process_status
+        launch_available = snap.launch_available
+        stop_available = snap.stop_available
+        process_recovery = snap.process_recovery
+        runtime_display_name = escape_markup(snap.runtime_display_name)
+        session_display_name = escape_markup(snap.session_display_name)
+        state_summary = escape_markup(snap.state_summary)
+        title_state = snap.title_state
         runtime_line = (
             f"  Runtime configured: {runtime_display_name}"
             if runtime_configured
@@ -198,39 +197,24 @@ class ACPScreen(BaseAppScreen):
             session_display_name if has_session_payload else runtime_display_name
         )
         list_row_badges = (
-            f"({escape_markup(str(state.session_status or process_status))}) (console-ready)"
+            f"({escape_markup(str(snap.session_status or process_status))}) (console-ready)"
             if has_session_payload
             else f"({escape_markup(process_status)}) (console-blocked)"
             if runtime_configured
             else "(blocked) (setup-needed)"
         )
-        session_detail_title = (
-            "Active Session"
-            if has_session_payload
-            else "Runtime Ready"
-            if runtime_configured
-            else "Runtime Setup"
-        )
-        payload = state.session_payload
-        process_id = payload.get("pid")
-        started_at = payload.get("started_at")
+        session_detail_title = snap.session_detail_title
+        process_id = snap.process_id
+        started_at = snap.started_at
         console_recovery = (
             ACP_SESSION_FOLLOW_UNAVAILABLE
             if runtime_configured
             else ACP_CONSOLE_FOLLOW_UNAVAILABLE
         )
-        follow_label = (
-            "Follow ACP Session in Console"
-            if has_session_payload
-            else "Console follow unavailable"
-        )
-        follow_disabled_reason = (
-            "Console follow ready: session payload available"
-            if has_session_payload
-            else "Console follow disabled: no ACP session payload"
-            if runtime_configured
-            else "Console follow disabled: no session"
-        )
+        follow_label = snap.follow_label
+        follow_disabled_reason = snap.follow_disabled_reason
+        version = escape_markup(snap.runtime_version)
+        session_id_escaped = escape_markup(snap.session_id)
 
         with Vertical(id="acp-shell"):
             yield Static(
@@ -318,7 +302,7 @@ class ACPScreen(BaseAppScreen):
                                     id="acp-started-at",
                                 )
                             yield Static(
-                                f"Handoff ID: {escape_markup(state.session_id)}",
+                                f"Handoff ID: {session_id_escaped}",
                                 id="acp-console-target",
                             )
                         else:
@@ -351,7 +335,6 @@ class ACPScreen(BaseAppScreen):
                         "Compatibility / Actions",
                         classes="destination-section acp-column-title",
                     )
-                    version = state.runtime_version or "n/a"
                     yield Static(
                         "Compatibility",
                         id="acp-compatibility-group-title",
@@ -372,7 +355,7 @@ class ACPScreen(BaseAppScreen):
                         if launch_available
                         else "Launch disabled: runtime missing"
                         if not runtime_configured
-                        else f"Launch disabled: {process_recovery}"
+                        else f"Launch disabled: {escape_markup(process_recovery)}"
                     )
                     yield Static(
                         "Actions",
@@ -459,12 +442,12 @@ class ACPScreen(BaseAppScreen):
                 severity="warning",
             )
             return
-        result = launcher(title=title)
-        self.app.call_from_thread(
-            self._apply_acp_runtime_result,
-            result,
-            "ACP runtime started. Console follow is ready.",
-        )
+        result = self._acp_view_service().restart(title=title)
+        self.app.call_from_thread(self._apply_acp_command_result, result)
+
+    def _apply_acp_command_result(self, result: ACPCommandResult) -> None:
+        self.notify(result.message, severity=result.severity)
+        self.refresh(recompose=True)
 
     def _apply_acp_runtime_result(
         self,
@@ -500,13 +483,14 @@ class ACPScreen(BaseAppScreen):
                 severity="warning",
             )
             return
-        result = stopper()
-        self.app.call_from_thread(self._apply_acp_runtime_result, result, None)
+        result = self._acp_view_service().stop()
+        self.app.call_from_thread(self._apply_acp_command_result, result)
 
     @on(Button.Pressed, "#acp-follow-in-console")
     def follow_acp_session_in_console(self, event: Button.Pressed) -> None:
         event.stop()
-        launch = self._runtime_session_state().to_console_live_work_launch()
+        snap = self._acp_view_service().snapshot()
+        launch = snap.pending_launch
         if launch is None:
             self.notify(
                 ACP_SESSION_FOLLOW_UNAVAILABLE.disabled_tooltip,

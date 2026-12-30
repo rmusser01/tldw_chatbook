@@ -69,6 +69,8 @@ _REQUEST_REPLY = {
     "logs.command.request": "logs.command.response",
     "home.snapshot.request": "home.snapshot.response",
     "home.command.request": "home.command.response",
+    "acp.snapshot.request": "acp.snapshot.response",
+    "acp.command.request": "acp.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -258,6 +260,62 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "acp.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "acp.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "runtime_configured",
+                "has_session_payload",
+                "process_status",
+                "display_process_status",
+                "title_state",
+                "state_summary",
+                "runtime_id",
+                "runtime_display_name",
+                "runtime_version",
+                "session_id",
+                "session_display_name",
+                "session_status",
+                "process_id",
+                "started_at",
+                "command_display",
+                "launch_available",
+                "stop_available",
+                "process_recovery",
+                "follow_label",
+                "follow_disabled_reason",
+                "launch_reason",
+                "list_row_label",
+                "list_row_badges",
+                "session_detail_title",
+                "runtime_line",
+                "session_line",
+            }
+        ),
+        frozenset(),
+    ),
+    "acp.command.request": (
+        frozenset({"action"}),
+        frozenset({"title"}),
+    ),
+    "acp.command.response": (
+        frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
+        frozenset({"snapshot", "follow_intent", "reason"}),
+    ),
+    "acp.changed": (
+        frozenset(
+            {
+                "revision",
+                "process_status",
+                "runtime_configured",
+                "has_session_payload",
+                "session_id",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -288,6 +346,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "relay.run.status",
         "logs.changed",
         "home.changed",
+        "acp.changed",
         "shell.handoff.returned",
     }
 )
@@ -296,7 +355,7 @@ _CHILD_EVENT_TYPES = frozenset(
 _LIFECYCLE_EVENT_TYPES = frozenset({"shell.handoff.returned"})
 # Coalescable content-free push events (ADR-385 Rule 4: overflow is not a fault;
 # a newer event supersedes any older queued copy of the same type).
-_COALESCABLE_EVENT_TYPES = frozenset({"logs.changed", "home.changed"})
+_COALESCABLE_EVENT_TYPES = frozenset({"logs.changed", "home.changed", "acp.changed"})
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
 # (ADR-236). `canvas.events` stays on `send_event`, which derives its request
 # id from the payload's own `event_id`.
@@ -490,12 +549,34 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "row_id",
         "section_id",
         "control_id",
+        "process_status",
+        "display_process_status",
+        "title_state",
+        "state_summary",
+        "runtime_id",
+        "runtime_display_name",
+        "runtime_version",
+        "session_display_name",
+        "session_status",
+        "command_display",
+        "process_recovery",
+        "follow_label",
+        "follow_disabled_reason",
+        "launch_reason",
+        "list_row_label",
+        "list_row_badges",
+        "session_detail_title",
+        "runtime_line",
+        "session_line",
+        "message",
+        "severity",
     }
     nullable_string_fields = {
         "selected_canvas_id",
         "selected_revision_id",
         "after_event_id",
         "return_destination",
+        "started_at",
     }
     mapping_fields = {
         "render_metadata",
@@ -510,6 +591,7 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "rail_preferences",
         "canvas",
         "navigation",
+        "follow_intent",
     }
     bool_fields = {
         "following",
@@ -525,6 +607,10 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "handoff_supported",
         "refresh",
         "open",
+        "runtime_configured",
+        "has_session_payload",
+        "launch_available",
+        "stop_available",
     }
     non_negative_int_fields = {
         "source_bytes",
@@ -573,6 +659,17 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
             raise ControlProtocolError("invalid_payload_field")
         if key in non_negative_int_fields and (
             not isinstance(value, int) or isinstance(value, bool) or value < 0
+        ):
+            raise ControlProtocolError("invalid_payload_field")
+        if (
+            key == "process_id"
+            and value is not None
+            and (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or value < 0
+                or value > 0xFFFFFFFF
+            )
         ):
             raise ControlProtocolError("invalid_payload_field")
         if key == "active_message_ids" and (

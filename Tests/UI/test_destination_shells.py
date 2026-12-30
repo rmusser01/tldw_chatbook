@@ -2087,6 +2087,7 @@ async def test_library_search_action_switches_to_search_mode_without_route_hando
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_acp_missing_runtime_explains_acp_owned_setup_recovery():
     app = _build_test_app()
     host = DestinationHarness(app, "acp")
@@ -2146,6 +2147,7 @@ def test_acp_runtime_session_state_preserves_numeric_zero_fields():
     assert state.session_status == "0"
 
 
+@pytest.mark.bootstrap_profile
 def test_app_acp_runtime_session_state_helper_normalizes_manager_snapshot():
     app = _build_test_app()
     app.acp_runtime_session_state = None
@@ -2167,6 +2169,7 @@ def test_app_acp_runtime_session_state_helper_normalizes_manager_snapshot():
     assert state.session_payload == {"pid": 1234}
 
 
+@pytest.mark.bootstrap_profile
 def test_acp_runtime_button_handlers_schedule_workers_without_blocking_manager():
     app = _build_test_app()
     app.acp_runtime_process_manager = Mock()
@@ -2186,6 +2189,7 @@ def test_acp_runtime_button_handlers_schedule_workers_without_blocking_manager()
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_acp_configured_runtime_without_session_disables_console_follow():
     app = _build_test_app()
     app.acp_runtime_session_state = {
@@ -2216,6 +2220,7 @@ async def test_acp_configured_runtime_without_session_disables_console_follow():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_acp_configured_runtime_process_enables_launch_and_creates_session_payload():
     app = _build_test_app()
     app.acp_runtime_process_manager = Mock()
@@ -2258,6 +2263,7 @@ async def test_acp_configured_runtime_process_enables_launch_and_creates_session
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_acp_failed_runtime_process_surfaces_recovery_and_restart_action():
     app = _build_test_app()
     app.acp_runtime_process_manager = Mock()
@@ -2283,6 +2289,7 @@ async def test_acp_failed_runtime_process_surfaces_recovery_and_restart_action()
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_acp_runtime_and_session_labels_are_markup_escaped():
     app = _build_test_app()
     app.acp_runtime_session_state = {
@@ -2327,6 +2334,7 @@ async def test_acp_runtime_and_session_labels_are_markup_escaped():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_acp_session_payload_enables_console_follow_live_work_handoff():
     app = _build_test_app()
     app.acp_runtime_session_state = {
@@ -2371,6 +2379,7 @@ async def test_acp_session_payload_enables_console_follow_live_work_handoff():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_acp_running_runtime_presents_actionable_hierarchy_without_dead_actions():
     app = _build_test_app()
     app.acp_runtime_session_state = {
@@ -2431,6 +2440,7 @@ async def test_acp_running_runtime_presents_actionable_hierarchy_without_dead_ac
 
 @pytest.mark.parametrize("route", SCREEN_BY_ROUTE)
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_destination_action_buttons_explain_their_outcome(route):
     if route == "personas":
         pytest.skip(
@@ -2630,6 +2640,7 @@ async def test_workflows_empty_state_offers_real_authoring_with_disabled_run():
     ],
 )
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_protocol_and_settings_wrappers_have_distinct_boundaries(
     route, expected_text
 ):
