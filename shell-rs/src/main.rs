@@ -26,6 +26,8 @@ use tldw_shell::console_view::{render_console_view, ConsoleUiIntent, ConsoleView
 use tldw_shell::contract::ShellContract;
 use tldw_shell::home_protocol::HomeSnapshotResponse;
 use tldw_shell::home_view::{render_home_view, HomeUiIntent, HomeViewState};
+use tldw_shell::kanban_protocol::KanbanSnapshotResponse;
+use tldw_shell::kanban_view::{render_kanban_view, KanbanUiIntent, KanbanViewState};
 use tldw_shell::logs_view::{
     encode_osc52_clipboard, matches_binding_key, render_logs_view, LogsUiIntent, LogsViewState,
     TransientNotice,
@@ -48,6 +50,8 @@ const DEMO_ACP_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/acp/acp_snapshot_response.json");
 const DEMO_PLUGINS_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/plugins/plugins_snapshot_response.json");
+const DEMO_KANBAN_SNAPSHOT_JSON: &str =
+    include_str!("../../Tests/fixtures/protocol/kanban/kanban_snapshot_response.json");
 
 struct TerminalGuard;
 
@@ -1335,6 +1339,93 @@ fn run_demo_plugins(contract: &ShellContract) -> Result<i32, String> {
     Ok(0)
 }
 
+fn run_demo_kanban(contract: &ShellContract) -> Result<i32, String> {
+    let palette = contract.resolved_palette()?;
+    let msg: ControlMessage = serde_json::from_str(DEMO_KANBAN_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo kanban fixture: {err}"))?;
+    let snapshot = KanbanSnapshotResponse::from_control_message(&msg)
+        .map_err(|err| format!("invalid demo kanban snapshot: {err}"))?;
+
+    let mut state = KanbanViewState::new();
+    state.apply_snapshot(snapshot);
+    state.notice = Some(TransientNotice::sticky(
+        "Demo Kanban mode (offline fixture; no host attached)",
+        false,
+    ));
+
+    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let _guard = TerminalGuard;
+    let mut dirty = true;
+    loop {
+        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            let _ = terminal.clear();
+            dirty = true;
+        }
+        let had_notice = state.notice.is_some();
+        state.expire_notice_if_needed(Instant::now());
+        if had_notice && state.notice.is_none() {
+            dirty = true;
+        }
+        if dirty {
+            terminal
+                .draw(|frame| render_kanban_view(&mut state, contract, &palette, frame))
+                .map_err(|e| e.to_string())?;
+            dirty = false;
+        }
+        let poll_ready = match event::poll(Duration::from_millis(50)) {
+            Ok(ready) => ready,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        if poll_ready {
+            let ev = match event::read() {
+                Ok(ev) => ev,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            match ev {
+                Event::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    dirty = true;
+                    match state.handle_key_event(key, contract) {
+                        KanbanUiIntent::Quit => break,
+                        KanbanUiIntent::SendCommand(cmd) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: command '{}' requires live host",
+                                cmd.action
+                            )));
+                        }
+                        KanbanUiIntent::RequestSnapshot { .. } => {
+                            state.notice = Some(TransientNotice::info(
+                                "Demo mode: refresh requires live host",
+                            ));
+                        }
+                        KanbanUiIntent::SwitchDestination(dest) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: use --demo-shell to switch to '{dest}'"
+                            )));
+                        }
+                        KanbanUiIntent::None => {}
+                    }
+                }
+                Event::Resize(_, _) => dirty = true,
+                _ => {}
+            }
+        }
+    }
+    drop(_guard);
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
+    Ok(0)
+}
+
 fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<i32, String> {
     let palette = contract.resolved_palette()?;
     let logs_msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
@@ -1357,6 +1448,10 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
         .map_err(|err| format!("failed to parse demo plugins fixture: {err}"))?;
     let plugins_snap = PluginsSnapshotResponse::from_control_message(&plugins_msg)
         .map_err(|err| format!("invalid demo plugins snapshot: {err}"))?;
+    let kanban_msg: ControlMessage = serde_json::from_str(DEMO_KANBAN_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo kanban fixture: {err}"))?;
+    let kanban_snap = KanbanSnapshotResponse::from_control_message(&kanban_msg)
+        .map_err(|err| format!("invalid demo kanban snapshot: {err}"))?;
 
     let mut state = ShellAppState::new(start);
     state.apply_home_snapshot(home_snap);
@@ -1364,8 +1459,9 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
     state.apply_console_snapshot(console_snap);
     state.apply_acp_snapshot(acp_snap);
     state.apply_plugins_snapshot(plugins_snap);
+    state.apply_kanban_snapshot(kanban_snap);
     state.set_active_info(
-        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / F8 Plugins / Ctrl+0 ACP; offline)",
+        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / F8 Plugins / F9 Kanban / Ctrl+0 ACP; offline)",
     );
 
     let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
@@ -1445,9 +1541,19 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                         ShellUiIntent::PluginsSnapshot { refresh: true } => {
                             state.set_active_info("Demo mode: Plugins refresh requires live host");
                         }
+                        ShellUiIntent::KanbanCommand(cmd) => {
+                            state.set_active_info(format!(
+                                "Demo mode: Kanban command '{}' requires live host",
+                                cmd.action
+                            ));
+                        }
+                        ShellUiIntent::KanbanSnapshot { refresh: true } => {
+                            state.set_active_info("Demo mode: Kanban refresh requires live host");
+                        }
                         ShellUiIntent::HomeSnapshot { refresh: false }
                         | ShellUiIntent::AcpSnapshot { refresh: false }
                         | ShellUiIntent::PluginsSnapshot { refresh: false }
+                        | ShellUiIntent::KanbanSnapshot { refresh: false }
                         | ShellUiIntent::ConsoleSnapshot(_)
                         | ShellUiIntent::ConsoleReplyTail(_)
                         | ShellUiIntent::LogsSnapshot { .. }
@@ -1480,6 +1586,7 @@ struct ReconcileSchedule {
     logs: Instant,
     acp: Instant,
     plugins: Instant,
+    kanban: Instant,
 }
 
 impl ReconcileSchedule {
@@ -1491,6 +1598,7 @@ impl ReconcileSchedule {
             logs: now,
             acp: now,
             plugins: now,
+            kanban: now,
         }
     }
 }
@@ -1676,6 +1784,27 @@ fn execute_shell_intent(
                 )),
             }
         }
+        ShellUiIntent::KanbanSnapshot { refresh } => {
+            match session.request_kanban_snapshot(refresh, HOST_RPC_TIMEOUT) {
+                Ok(snap) => {
+                    state.apply_kanban_snapshot_with_refresh(snap, refresh);
+                    if state.kanban.pending_reconcile {
+                        schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Kanban snapshot failed: {err}"));
+                }
+            }
+        }
+        ShellUiIntent::KanbanCommand(cmd_req) => {
+            match session.send_kanban_command(&cmd_req, HOST_RPC_TIMEOUT) {
+                Ok(resp) => state.apply_kanban_command_response(resp),
+                Err(err) => state
+                    .set_active_error(format!("Kanban command '{}' failed: {err}", cmd_req.action)),
+            }
+        }
         ShellUiIntent::None => {}
     }
     ShellLoopAction::Continue
@@ -1715,7 +1844,7 @@ fn run_live_shell(
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
         cmd.env(
             "CHATBOOK_SHELL_FLIPPED_ROUTES",
-            "home,acp,plugins,chat,logs",
+            "home,acp,plugins,kanban,chat,logs",
         );
         cmd.spawn()
     };
@@ -1914,6 +2043,13 @@ fn run_live_shell(
             Ok(())
         };
 
+    let hydrate_kanban =
+        |state: &mut ShellAppState| -> Result<(), tldw_shell::protocol::ProtocolError> {
+            let snap = session.request_kanban_snapshot(true, HOST_RPC_TIMEOUT)?;
+            state.apply_kanban_snapshot_with_refresh(snap, true);
+            Ok(())
+        };
+
     let probe_optional_acp = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_acp(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -1926,6 +2062,14 @@ fn run_live_shell(
         if let Err(err) = hydrate_plugins(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
                 state.plugins_available = false;
+            }
+        }
+    };
+
+    let probe_optional_kanban = |state: &mut ShellAppState| {
+        if let Err(err) = hydrate_kanban(state) {
+            if err.code == "host_control_error" && err.detail == "authority_unavailable" {
+                state.kanban_available = false;
             }
         }
     };
@@ -1947,6 +2091,7 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1957,6 +2102,7 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1967,6 +2113,7 @@ fn run_live_shell(
                 probe_optional_home(&mut state);
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1978,6 +2125,7 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_home(&mut state);
                 probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
             }
             res.err()
         }
@@ -1989,6 +2137,19 @@ fn run_live_shell(
                 let _ = hydrate_logs(&mut state);
                 probe_optional_home(&mut state);
                 probe_optional_acp(&mut state);
+                probe_optional_kanban(&mut state);
+            }
+            res.err()
+        }
+        NativeDestination::Kanban => {
+            let res = hydrate_kanban(&mut state)
+                .map_err(|err| format!("initial kanban snapshot failed: {err}"));
+            if res.is_ok() {
+                let _ = hydrate_console(&mut state, false);
+                let _ = hydrate_logs(&mut state);
+                probe_optional_home(&mut state);
+                probe_optional_acp(&mut state);
+                probe_optional_plugins(&mut state);
             }
             res.err()
         }
@@ -2047,6 +2208,11 @@ fn run_live_shell(
             }
             if let Some(evt) = session.take_plugins_changed() {
                 if state.note_plugins_changed(&evt) && state.active == NativeDestination::Plugins {
+                    dirty = true;
+                }
+            }
+            if let Some(evt) = session.take_kanban_changed() {
+                if state.note_kanban_changed(&evt) && state.active == NativeDestination::Kanban {
                     dirty = true;
                 }
             }
@@ -2175,6 +2341,26 @@ fn run_live_shell(
                 }
             }
 
+            if state.has_runnable_kanban_work() && now >= schedule.kanban {
+                let do_refresh = state.kanban.needs_host_refresh;
+                match session.request_kanban_snapshot(do_refresh, HOST_RPC_TIMEOUT) {
+                    Ok(snap) => {
+                        state.apply_kanban_snapshot_with_refresh(snap, do_refresh);
+                        if state.kanban.pending_reconcile {
+                            schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        }
+                        dirty = true;
+                    }
+                    Err(err) => {
+                        schedule.kanban = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        state.kanban.notice = Some(TransientNotice::error(format!(
+                            "Failed to refresh Kanban: {err}"
+                        )));
+                        dirty = true;
+                    }
+                }
+            }
+
             if session.is_closed() {
                 break;
             }
@@ -2201,11 +2387,13 @@ fn run_live_shell(
             let runnable_acp = state.has_runnable_acp_work() && now_after >= schedule.acp;
             let runnable_plugins =
                 state.has_runnable_plugins_work() && now_after >= schedule.plugins;
+            let runnable_kanban = state.has_runnable_kanban_work() && now_after >= schedule.kanban;
             let poll_budget = if runnable_home
                 || runnable_console
                 || runnable_logs
                 || runnable_acp
                 || runnable_plugins
+                || runnable_kanban
             {
                 Duration::ZERO
             } else {
@@ -2349,6 +2537,7 @@ fn run_live_shell(
                                                     | ShellUiIntent::LogsSnapshot { .. }
                                                     | ShellUiIntent::AcpSnapshot { .. }
                                                     | ShellUiIntent::PluginsSnapshot { .. }
+                                                    | ShellUiIntent::KanbanSnapshot { .. }
                                             ) {
                                                 continue;
                                             }
@@ -2463,12 +2652,12 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         }
         if arg == "--start" {
             let val = args.get(idx + 1).ok_or_else(|| {
-                "missing value after --start (expected home|console|chat|logs|acp|plugins)"
+                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban)"
                     .to_string()
             })?;
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban)"
                 )
             })?;
             idx += 2;
@@ -2477,7 +2666,7 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         if let Some(val) = arg.strip_prefix("--start=") {
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban)"
                 )
             })?;
             idx += 1;
@@ -2508,12 +2697,13 @@ fn main() {
         eprintln!("  tldw-shell --demo-home");
         eprintln!("  tldw-shell --demo-acp");
         eprintln!("  tldw-shell --demo-plugins");
+        eprintln!("  tldw-shell --demo-kanban");
         eprintln!("  tldw-shell --demo-console");
-        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins]");
+        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban]");
         eprintln!("  tldw-shell --live-logs -- <host-command> [args...]");
         eprintln!("  tldw-shell --live-console -- <host-command> [args...]");
         eprintln!(
-            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins] -- <host-command> [args...]"
+            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban] -- <host-command> [args...]"
         );
         std::process::exit(0);
     }
@@ -2550,6 +2740,16 @@ fn main() {
 
     if args[0] == "--demo-plugins" && args.len() == 1 {
         match run_demo_plugins(&contract) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tldw-shell: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args[0] == "--demo-kanban" && args.len() == 1 {
+        match run_demo_kanban(&contract) {
             Ok(code) => std::process::exit(code),
             Err(err) => {
                 eprintln!("tldw-shell: {err}");
@@ -2637,7 +2837,7 @@ fn main() {
     }
 
     eprintln!(
-        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
+        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
     );
     std::process::exit(1);
 }

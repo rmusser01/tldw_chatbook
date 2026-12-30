@@ -18,9 +18,11 @@ import hashlib
 import os
 import sqlite3
 import sys
+import tempfile
 import threading
 from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -64,6 +66,12 @@ from tldw_chatbook.Home.dashboard_state import (
 )
 from tldw_chatbook.Home.home_view_service import HomeViewService
 from tldw_chatbook.Home.protocol import HomeProtocolHandler
+from tldw_chatbook.Kanban_Interop.kanban_view_service import KanbanViewService
+from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+from tldw_chatbook.Kanban_Interop.protocol import (
+    KanbanChangedEvent,
+    KanbanProtocolHostHandler,
+)
 from tldw_chatbook.Logs.shell_host_bridge import (
     _CONTROL_ENV_KEYS,
     LogsShellHostBridge,
@@ -387,7 +395,7 @@ class DemoConsoleHost:
 
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
-    {"home", "chat", "logs", "acp", "plugins"}
+    {"home", "chat", "logs", "acp", "plugins", "kanban"}
 )
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
 _SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
@@ -458,7 +466,7 @@ class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
     Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``,
-    ``plugins``) are currently owned by the parent ``tldw-shell`` process. When
+    ``plugins``, ``kanban``) are currently owned by the parent ``tldw-shell`` process. When
     a route is flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay
@@ -837,6 +845,48 @@ def _build_demo_plugins_service(
     return service, handler, state_box
 
 
+async def _build_demo_kanban_service(
+    *, seed_demo: bool
+) -> tuple[
+    KanbanViewService,
+    KanbanProtocolHostHandler,
+    tempfile.TemporaryDirectory[str],
+]:
+    """Build an ephemeral profile-free KanbanViewService in a private tempdir."""
+    tmpdir = tempfile.TemporaryDirectory(prefix="tldw-kanban-demo-")
+    try:
+        db_path = Path(tmpdir.name) / "kanban_demo.sqlite"
+        store = LocalKanbanService(db_path=db_path)
+        service = KanbanViewService.from_local_service(store)
+        if seed_demo:
+            await service.bootstrap_board()
+            await service.create_card(
+                title="Wire Ratatui Kanban board",
+                status="Doing",
+                description="Keyboard-first columns and inspector.\nVerify checklist toggle.",
+                priority="high",
+                labels=("ratatui", "architecture"),
+            )
+            first_snap = await service.snapshot()
+            if first_snap.selected_card_id:
+                await service.add_checklist_item(
+                    first_snap.selected_card_id, "Verify live loopback"
+                )
+            await service.create_card(
+                title="Review F9 shortcut handoff",
+                status="To Do",
+                priority="medium",
+                labels=("ux",),
+            )
+            if first_snap.selected_card_id:
+                await service.select_card(first_snap.selected_card_id)
+        handler = KanbanProtocolHostHandler(service)
+        return service, handler, tmpdir
+    except BaseException:
+        tmpdir.cleanup()
+        raise
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
@@ -845,6 +895,7 @@ async def _run_standalone_console_host(
     emit_home_after_ms: int | None = None,
     emit_acp_after_ms: int | None = None,
     emit_plugins_after_ms: int | None = None,
+    emit_kanban_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
@@ -857,6 +908,27 @@ async def _run_standalone_console_host(
     plugins_service, plugins_protocol, plugins_state_box = _build_demo_plugins_service(
         seed_demo=seed_demo
     )
+    kanban_lock = asyncio.Lock()
+    kanban_state: dict[str, Any] = {}
+
+    async def _ensure_kanban_ready() -> tuple[KanbanViewService, KanbanProtocolHostHandler]:
+        existing = kanban_state.get("pair")
+        if existing is not None:
+            return existing
+        async with kanban_lock:
+            existing = kanban_state.get("pair")
+            if existing is not None:
+                return existing
+            svc, proto, tmpdir = await _build_demo_kanban_service(seed_demo=seed_demo)
+            pair = (svc, proto)
+            kanban_state["pair"] = pair
+            kanban_state["tmpdir"] = tmpdir
+            return pair
+
+    async def _kanban_handler(request: ControlMessage) -> ControlMessage:
+        _svc, proto = await _ensure_kanban_ready()
+        return await proto.handle_message(request)
+
     snapshot_id = hashlib.sha256(
         f"console-shell-host-{os.getpid()}".encode("utf-8")
     ).hexdigest()
@@ -908,6 +980,7 @@ async def _run_standalone_console_host(
         home_handler=home_protocol.handle_message_async,
         acp_handler=acp_protocol.handle_message_async,
         plugins_handler=plugins_protocol.handle_message_async,
+        kanban_handler=_kanban_handler,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -918,9 +991,9 @@ async def _run_standalone_console_host(
         return 2
     bridge_holder["bridge"] = bridge
 
-    await bridge.start()
     host: DemoConsoleHost | None = None
     try:
+        await bridge.start()
         raw_identity = bridge.client.host_identity
         if raw_identity is None:
             return 1
@@ -1060,6 +1133,37 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_plugins_later()))
 
+        if emit_kanban_after_ms is not None and emit_kanban_after_ms >= 0:
+
+            async def _emit_kanban_later() -> None:
+                await asyncio.sleep(emit_kanban_after_ms / 1000.0)
+                kanban_service, kanban_protocol = await _ensure_kanban_ready()
+                snap = await kanban_service.snapshot()
+                if not snap.has_board:
+                    await kanban_service.bootstrap_board()
+                created = await kanban_service.create_card(
+                    title="Live pushed Kanban task",
+                    status="To Do",
+                    priority="high",
+                    labels=("live",),
+                )
+                if created.snapshot is not None:
+                    evt_payload = kanban_protocol.changed_event_from_snapshot(
+                        created.snapshot
+                    )
+                    bridge.publish_kanban_changed(
+                        KanbanChangedEvent(
+                            revision=evt_payload["revision"],
+                            active_board_key=evt_payload["active_board_key"],
+                            board_count=evt_payload["board_count"],
+                            column_count=evt_payload["column_count"],
+                            visible_card_count=evt_payload["visible_card_count"],
+                            read_only=evt_payload["read_only"],
+                        )
+                    )
+
+            emitter_tasks.append(asyncio.create_task(_emit_kanban_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -1070,6 +1174,10 @@ async def _run_standalone_console_host(
         if host is not None:
             await host.aclose()
         await bridge.close()
+        kanban_tmpdir = kanban_state.get("tmpdir")
+        if kanban_tmpdir is not None:
+            with contextlib.suppress(Exception):
+                kanban_tmpdir.cleanup()
     return 0
 
 
@@ -1114,6 +1222,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: append a live installed plugin and emit plugins.changed after N ms.",
     )
     parser.add_argument(
+        "--emit-kanban-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: create a live Kanban card and emit kanban.changed after N ms.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -1129,6 +1243,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_home_after_ms=args.emit_home_after_ms,
                 emit_acp_after_ms=args.emit_acp_after_ms,
                 emit_plugins_after_ms=args.emit_plugins_after_ms,
+                emit_kanban_after_ms=args.emit_kanban_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )

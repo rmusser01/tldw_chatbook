@@ -35,6 +35,7 @@ from tldw_chatbook.Canvas.control_protocol import (
     ControlProtocolError,
 )
 from tldw_chatbook.Home.protocol import HomeChangedEvent
+from tldw_chatbook.Kanban_Interop.protocol import KanbanChangedEvent
 from tldw_chatbook.Logs.protocol import LogsChangedEvent, LogsProtocolHandler
 from tldw_chatbook.Plugins.protocol import PluginsChangedEvent
 from tldw_chatbook.Utils.logs_service import LogsViewService
@@ -63,6 +64,7 @@ class LogsShellHostBridge:
         home_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         acp_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         plugins_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        kanban_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
     ) -> None:
         self._service = logs_service
@@ -72,6 +74,7 @@ class LogsShellHostBridge:
         self._home_handler = home_handler
         self._acp_handler = acp_handler
         self._plugins_handler = plugins_handler
+        self._kanban_handler = kanban_handler
         self._on_handoff = on_handoff
         self._client = CanvasControlClient(
             environment,
@@ -93,6 +96,9 @@ class LogsShellHostBridge:
         self._pending_plugins_changed: PluginsChangedEvent | None = None
         self._last_sent_plugins_revision: int | None = None
         self._plugins_flush_task: asyncio.Task[None] | None = None
+        self._pending_kanban_changed: KanbanChangedEvent | None = None
+        self._last_sent_kanban_revision: int | None = None
+        self._kanban_flush_task: asyncio.Task[None] | None = None
         self._bound_buffer_handler: Any | None = None
 
     @classmethod
@@ -108,6 +114,7 @@ class LogsShellHostBridge:
         home_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         acp_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         plugins_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        kanban_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
@@ -137,6 +144,7 @@ class LogsShellHostBridge:
             home_handler=home_handler,
             acp_handler=acp_handler,
             plugins_handler=plugins_handler,
+            kanban_handler=kanban_handler,
             on_handoff=on_handoff,
         )
 
@@ -215,6 +223,7 @@ class LogsShellHostBridge:
                 self._home_flush_task,
                 self._acp_flush_task,
                 self._plugins_flush_task,
+                self._kanban_flush_task,
             )
             if task is not None and not task.done()
         ]
@@ -235,6 +244,9 @@ class LogsShellHostBridge:
         self._plugins_flush_task = None
         self._pending_plugins_changed = None
         self._last_sent_plugins_revision = None
+        self._kanban_flush_task = None
+        self._pending_kanban_changed = None
+        self._last_sent_kanban_revision = None
         await self._client.aclose()
 
     def publish_record(
@@ -521,6 +533,62 @@ class LogsShellHostBridge:
             except ControlProtocolError:
                 return
 
+    def publish_kanban_changed(self, event: KanbanChangedEvent) -> None:
+        """Schedule a coalesced ``kanban.changed`` push (latest-wins by revision).
+
+        Safe to call from any thread once :meth:`start` has captured the running loop.
+        """
+        if not isinstance(event, KanbanChangedEvent):
+            raise TypeError("event must be a KanbanChangedEvent")
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not loop:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(
+                    self._schedule_coalesced_kanban_push, event
+                )
+            return
+        self._schedule_coalesced_kanban_push(event)
+
+    def _schedule_coalesced_kanban_push(self, event: KanbanChangedEvent) -> None:
+        if self._loop is None or self._loop.is_closed():
+            return
+        if (
+            self._last_sent_kanban_revision is not None
+            and event.revision < self._last_sent_kanban_revision
+        ):
+            return
+        if (
+            self._pending_kanban_changed is not None
+            and event.revision < self._pending_kanban_changed.revision
+        ):
+            return
+        self._pending_kanban_changed = event
+        if self._kanban_flush_task is None or self._kanban_flush_task.done():
+            self._kanban_flush_task = asyncio.create_task(
+                self._flush_pending_kanban_changed()
+            )
+
+    async def _flush_pending_kanban_changed(self) -> None:
+        while self._pending_kanban_changed is not None:
+            event = self._pending_kanban_changed
+            self._pending_kanban_changed = None
+            if (
+                self._last_sent_kanban_revision is not None
+                and event.revision < self._last_sent_kanban_revision
+            ):
+                continue
+            self._last_sent_kanban_revision = event.revision
+            try:
+                await self._client.send_kanban_changed_event(event.to_payload())
+            except ControlProtocolError:
+                return
+
     async def send_handoff_returned(
         self,
         handoff_id: str,
@@ -645,6 +713,10 @@ class LogsShellHostBridge:
             if self._plugins_handler is None:
                 raise ControlProtocolError("authority_unavailable")
             return await self._plugins_handler(message)
+        if message.message_type.startswith("kanban."):
+            if self._kanban_handler is None:
+                raise ControlProtocolError("authority_unavailable")
+            return await self._kanban_handler(message)
         return await self._handler.handle_message_async(message)
 
 

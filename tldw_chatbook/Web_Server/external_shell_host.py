@@ -26,6 +26,8 @@ from tldw_chatbook.Chat.console_shell_host import (
 )
 from tldw_chatbook.Home.home_view_service import HomeViewService
 from tldw_chatbook.Home.protocol import HomeProtocolHandler
+from tldw_chatbook.Kanban_Interop.kanban_view_service import KanbanViewService
+from tldw_chatbook.Kanban_Interop.protocol import KanbanProtocolHostHandler
 from tldw_chatbook.Logs.shell_host_bridge import (
     LogsShellHostBridge,
     suspend_textual_host_for_shell,
@@ -55,6 +57,7 @@ class AppConsoleShellBridge:
         home_protocol: HomeProtocolHandler | None = None,
         acp_protocol: ACPProtocolHandler | None = None,
         plugins_protocol: PluginsProtocolHandler | None = None,
+        kanban_protocol: KanbanProtocolHostHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -69,6 +72,7 @@ class AppConsoleShellBridge:
         self._home_protocol = home_protocol
         self._acp_protocol = acp_protocol
         self._plugins_protocol = plugins_protocol
+        self._kanban_protocol = kanban_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -88,6 +92,7 @@ class AppConsoleShellBridge:
         home_service: HomeViewService | None = None,
         acp_service: ACPViewService | None = None,
         plugins_service: PluginsViewService | None = None,
+        kanban_service: KanbanViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -133,6 +138,15 @@ class AppConsoleShellBridge:
             else None
         )
 
+        kanban_protocol = (
+            KanbanProtocolHostHandler(kanban_service)
+            if kanban_service is not None
+            else None
+        )
+        kanban_handler = (
+            kanban_protocol.handle_message if kanban_protocol is not None else None
+        )
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -143,6 +157,7 @@ class AppConsoleShellBridge:
             home_handler=home_handler,
             acp_handler=acp_handler,
             plugins_handler=plugins_handler,
+            kanban_handler=kanban_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -160,6 +175,10 @@ class AppConsoleShellBridge:
             # Never claim shell ownership of "plugins" unless a real PluginsViewService is wired
             # so Textual PluginsScreen stays authoritative and handoff to "plugins" succeeds.
             resolved_guard.rollback_route("plugins")
+        if kanban_service is None:
+            # Never claim shell ownership of "kanban" unless a real KanbanViewService is wired
+            # so Textual KanbanBoardScreen stays authoritative and handoff to "kanban" succeeds.
+            resolved_guard.rollback_route("kanban")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -169,6 +188,7 @@ class AppConsoleShellBridge:
             home_protocol=home_protocol,
             acp_protocol=acp_protocol,
             plugins_protocol=plugins_protocol,
+            kanban_protocol=kanban_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -188,6 +208,10 @@ class AppConsoleShellBridge:
     @property
     def plugins_protocol(self) -> PluginsProtocolHandler | None:
         return self._plugins_protocol
+
+    @property
+    def kanban_protocol(self) -> KanbanProtocolHostHandler | None:
+        return self._kanban_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -319,6 +343,20 @@ def _resolve_app_plugins_service(app: Any) -> PluginsViewService | None:
         getattr(app, "plugins_view_service", None),
     ):
         if isinstance(candidate, PluginsViewService):
+            return candidate
+    return None
+
+
+def _resolve_app_kanban_service(app: Any) -> KanbanViewService | None:
+    """Resolve an app-owned ``KanbanViewService`` without eagerly opening Kanban SQLite."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "kanban_service", None) if services is not None else None,
+        getattr(platform, "kanban_service", None) if platform is not None else None,
+        getattr(app, "kanban_view_service", None),
+    ):
+        if isinstance(candidate, KanbanViewService):
             return candidate
     return None
 
@@ -615,6 +653,7 @@ def start_external_shell_host(
             home_service=_resolve_app_home_service(app),
             acp_service=_resolve_app_acp_service(app),
             plugins_service=_resolve_app_plugins_service(app),
+            kanban_service=_resolve_app_kanban_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,
