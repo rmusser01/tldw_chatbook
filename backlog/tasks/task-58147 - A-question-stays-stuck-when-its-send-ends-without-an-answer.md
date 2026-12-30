@@ -49,6 +49,7 @@ Which of the suspected exits were real, each checked on the code before this cha
 - `_continue_prepared_submission`: real when the send is refused before it starts. It now goes back to its card. A second press on the card is refused.
 - "Prepared turn changed before provider dispatch": not a stuck question. It was only reached by cancelling the preparation, which already cleans up.
 - Found in review: abandoning a Buddy or phone reply could replace the text the user has in the composer. `_abandon_preparation` now leaves the composer alone for such a reply, for every caller. A resumed send whose provider check fails inside the send is given back too; before, its row was marked as failed and a Retry would have left it out of the request.
+- Found by CI: settling could also cancel a newer attempt that had taken over the same send. It now leaves any attempt but its own alone (`test_console_unreserved_commit_failure.py`).
 - Found on the way: a question whose own save fails stayed stuck too. `persist_message_if_needed` now keeps the "waiting" mark when the write fails.
 
 Known limits, not changed here:
