@@ -19,6 +19,7 @@ import os
 import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -45,6 +46,13 @@ from tldw_chatbook.DB.console_command_receipts import (
     COMMAND_RECEIPT_MIGRATION,
     ConsoleCommandReceiptRepository,
 )
+from tldw_chatbook.Home.dashboard_state import (
+    HOME_RESUME_KIND_CONVERSATION,
+    HomeActiveWorkItem,
+    HomeDashboardInput,
+)
+from tldw_chatbook.Home.home_view_service import HomeViewService
+from tldw_chatbook.Home.protocol import HomeProtocolHandler
 from tldw_chatbook.Logs.shell_host_bridge import (
     _CONTROL_ENV_KEYS,
     LogsShellHostBridge,
@@ -365,7 +373,7 @@ class DemoConsoleHost:
         self._db.close()
 
 
-_SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"chat", "logs"})
+_SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"home", "chat", "logs"})
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
 _SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
     "CHATBOOK_SHELL_PID",
@@ -520,14 +528,75 @@ class ConsoleShellRouteGuard:
             self._notify_listeners()
 
 
+def _build_demo_home_service(
+    *, seed_demo: bool
+) -> tuple[HomeViewService, HomeProtocolHandler, list[HomeDashboardInput]]:
+    """Build an in-memory profile-free HomeViewService for standalone loopback runs."""
+    fixed_now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+    if seed_demo:
+        initial = HomeDashboardInput(
+            runtime_source="local",
+            model_ready=True,
+            console_ready=True,
+            acp_ready=True,
+            pending_approval_count=1,
+            active_run_count=2,
+            running_run_count=1,
+            conversation_count=3,
+            note_count=5,
+            media_count=2,
+            resume_kind=HOME_RESUME_KIND_CONVERSATION,
+            resume_id="conv-42",
+            resume_title="Architecture planning",
+            resume_updated_at="2026-12-29T11:50:00+00:00",
+            active_work_items=(
+                HomeActiveWorkItem(
+                    item_id="run-approval-1",
+                    title="Approve repo patch",
+                    status="approval_required",
+                    source="Console",
+                    detail_route="chat",
+                    updated_at="2026-12-29T11:58:00+00:00",
+                ),
+                HomeActiveWorkItem(
+                    item_id="run-active-2",
+                    title="Index documentation",
+                    status="running",
+                    source="Library",
+                    detail_route="library",
+                    updated_at="2026-12-29T11:55:00+00:00",
+                ),
+            ),
+        )
+    else:
+        initial = HomeDashboardInput(runtime_source="local", model_ready=True, console_ready=True)
+    holder: list[HomeDashboardInput] = [initial]
+    persisted_prefs: dict[str, bool] = {}
+
+    def _save_pref(section_id: str, is_open: bool) -> None:
+        persisted_prefs[section_id] = bool(is_open)
+
+    service = HomeViewService(
+        read_dashboard_input=lambda: holder[0],
+        save_rail_preference=_save_pref,
+        now_fn=lambda: fixed_now,
+    )
+    handler = HomeProtocolHandler(service)
+    return service, handler, holder
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
     emit_after_ms: int | None,
     emit_log_after_ms: int | None = None,
+    emit_home_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
+    home_service, home_protocol, home_input_holder = _build_demo_home_service(
+        seed_demo=seed_demo
+    )
     snapshot_id = hashlib.sha256(
         f"console-shell-host-{os.getpid()}".encode("utf-8")
     ).hexdigest()
@@ -550,7 +619,7 @@ async def _run_standalone_console_host(
             destination: str,
             _late_keys: list[str],
         ) -> tuple[bool, str | None]:
-            if destination in {"console", "chat", "logs"}:
+            if destination in {"home", "console", "chat", "logs"}:
                 return False, "already_owned_by_shell"
 
             async def _return_later() -> None:
@@ -576,6 +645,7 @@ async def _run_standalone_console_host(
         logs_service=logs_service,
         runtime_snapshot_id=snapshot_id,
         console_handler=_console_handler,
+        home_handler=home_protocol.handle_message_async,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -647,6 +717,43 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_log_later()))
 
+        if emit_home_after_ms is not None and emit_home_after_ms >= 0:
+
+            async def _emit_home_later() -> None:
+                await asyncio.sleep(emit_home_after_ms / 1000.0)
+                cur = home_input_holder[0]
+                extra_item = HomeActiveWorkItem(
+                    item_id="run-approval-live-3",
+                    title="Approve live shell deploy",
+                    status="approval_required",
+                    source="Console",
+                    detail_route="chat",
+                    updated_at="2026-12-29T11:59:30+00:00",
+                )
+                home_input_holder[0] = HomeDashboardInput(
+                    runtime_source=cur.runtime_source,
+                    model_ready=cur.model_ready,
+                    console_ready=cur.console_ready,
+                    acp_ready=cur.acp_ready,
+                    pending_approval_count=cur.pending_approval_count + 1,
+                    active_run_count=cur.active_run_count + 1,
+                    running_run_count=cur.running_run_count,
+                    conversation_count=cur.conversation_count,
+                    note_count=cur.note_count,
+                    media_count=cur.media_count,
+                    resume_kind=cur.resume_kind,
+                    resume_id=cur.resume_id,
+                    resume_title=cur.resume_title,
+                    resume_updated_at=cur.resume_updated_at,
+                    active_work_items=(extra_item, *cur.active_work_items),
+                )
+                refreshed = home_service.refresh()
+                bridge.publish_home_changed(
+                    home_protocol.changed_event_from_snapshot(refreshed)
+                )
+
+            emitter_tasks.append(asyncio.create_task(_emit_home_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -683,6 +790,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: emit a live ERROR log record after N milliseconds.",
     )
     parser.add_argument(
+        "--emit-home-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: emit a live home.changed approval item after N milliseconds.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -695,6 +808,7 @@ def main(argv: list[str] | None = None) -> int:
                 seed_demo=bool(args.seed_demo),
                 emit_after_ms=args.emit_after_ms,
                 emit_log_after_ms=args.emit_log_after_ms,
+                emit_home_after_ms=args.emit_home_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )

@@ -33,6 +33,10 @@ use crate::console_protocol::{
     ConsoleReceipt, ConsoleReceiptRequest, ConsoleReplyTail, ConsoleReplyTailRequest,
     ConsoleSnapshot, ConsoleSnapshotRequest, ConsoleTicket, ConsoleTicketRequest,
 };
+use crate::home_protocol::{
+    HomeChangedEvent, HomeCommandRequest, HomeCommandResponse, HomeSnapshotRequest,
+    HomeSnapshotResponse,
+};
 use crate::protocol::{
     read_control_frame, read_control_frame_with_deadline, validate_identifier,
     validate_runtime_snapshot_id, validate_secret, write_control_frame, AuthRequestPayload,
@@ -417,10 +421,12 @@ pub struct ShellControlSession {
     cancelled_ids: CancelledIds,
     coalesced_logs_changed: Arc<Mutex<Option<LogsChangedEvent>>>,
     coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>>,
+    coalesced_home_changed: Arc<Mutex<Option<HomeChangedEvent>>>,
     latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>>,
     closed: Arc<AtomicBool>,
     logs_notify_rx: Receiver<()>,
     console_notify_rx: Receiver<()>,
+    home_notify_rx: Receiver<()>,
     handoff_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
@@ -447,17 +453,21 @@ impl ShellControlSession {
             Arc::new(Mutex::new(None));
         let coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>> =
             Arc::new(Mutex::new(None));
+        let coalesced_home_changed: Arc<Mutex<Option<HomeChangedEvent>>> =
+            Arc::new(Mutex::new(None));
         let latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>> =
             Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
         let (logs_notify_tx, logs_notify_rx) = mpsc::channel::<()>();
         let (console_notify_tx, console_notify_rx) = mpsc::channel::<()>();
+        let (home_notify_tx, home_notify_rx) = mpsc::channel::<()>();
         let (handoff_notify_tx, handoff_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
         let cancelled_bg = Arc::clone(&cancelled_ids);
         let coalesced_bg = Arc::clone(&coalesced_logs_changed);
         let coalesced_console_bg = Arc::clone(&coalesced_console_changed);
+        let coalesced_home_bg = Arc::clone(&coalesced_home_changed);
         let handoff_bg = Arc::clone(&latest_handoff_returned);
         let closed_bg = Arc::clone(&closed);
 
@@ -505,6 +515,23 @@ impl ShellControlSession {
                             }
                             continue;
                         }
+                        if msg.message_type == "home.changed" {
+                            match HomeChangedEvent::from_control_message(&msg) {
+                                Ok(evt) => {
+                                    if let Ok(mut slot) = coalesced_home_bg.lock() {
+                                        // Latest-wins coalescing preserving highest revision (ADR-385 Rule 4).
+                                        let merged = match slot.take() {
+                                            Some(prev) if prev.revision > evt.revision => prev,
+                                            _ => evt,
+                                        };
+                                        *slot = Some(merged);
+                                    }
+                                    let _ = home_notify_tx.send(());
+                                }
+                                Err(err) => break err,
+                            }
+                            continue;
+                        }
                         if msg.message_type == "shell.handoff.returned" {
                             match ShellHandoffReturnedEvent::from_control_message(&msg) {
                                 Ok(evt) => {
@@ -523,7 +550,6 @@ impl ShellControlSession {
                         if matches!(
                             msg.message_type.as_str(),
                             "canvas.events"
-                                | "home.changed"
                                 | "relay.approval.raised"
                                 | "relay.approval.cleared"
                                 | "relay.run.status"
@@ -597,6 +623,7 @@ impl ShellControlSession {
             }
             let _ = logs_notify_tx.send(());
             let _ = console_notify_tx.send(());
+            let _ = home_notify_tx.send(());
             let _ = handoff_notify_tx.send(());
         });
 
@@ -608,10 +635,12 @@ impl ShellControlSession {
             cancelled_ids,
             coalesced_logs_changed,
             coalesced_console_changed,
+            coalesced_home_changed,
             latest_handoff_returned,
             closed,
             logs_notify_rx,
             console_notify_rx,
+            home_notify_rx,
             handoff_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
@@ -829,6 +858,64 @@ impl ShellControlSession {
         let msg = command.to_control_message(req_id, Some(deadline_ms))?;
         let reply = self.send_request(msg, timeout)?;
         LogsCommandResponse::from_control_message(&reply)
+    }
+
+    /// Take the latest coalesced `home.changed` event, if any arrived since last check.
+    pub fn take_home_changed(&self) -> Option<HomeChangedEvent> {
+        while self.home_notify_rx.try_recv().is_ok() {}
+        self.coalesced_home_changed
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Wait up to `timeout` for a coalesced `home.changed` event.
+    pub fn wait_home_changed(&self, timeout: Duration) -> Option<HomeChangedEvent> {
+        if let Some(evt) = self.take_home_changed() {
+            return Some(evt);
+        }
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_home_changed();
+            }
+            if self.home_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_home_changed();
+            }
+            if let Some(evt) = self.take_home_changed() {
+                return Some(evt);
+            }
+        }
+    }
+
+    /// Send one `home.snapshot.request` and return the validated `HomeSnapshotResponse`.
+    pub fn request_home_snapshot(
+        &self,
+        refresh: bool,
+        timeout: Duration,
+    ) -> Result<HomeSnapshotResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req = HomeSnapshotRequest {
+            refresh: if refresh { Some(true) } else { None },
+        };
+        let req_id = self.next_request_id("home-snap");
+        let msg = req.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        HomeSnapshotResponse::from_control_message(&reply)
+    }
+
+    /// Send one `home.command.request` and return the validated `HomeCommandResponse`.
+    pub fn send_home_command(
+        &self,
+        command: &HomeCommandRequest,
+        timeout: Duration,
+    ) -> Result<HomeCommandResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("home-cmd");
+        let msg = command.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        HomeCommandResponse::from_control_message(&reply)
     }
 
     /// Drain any queued `shell.handoff.returned` event without blocking.

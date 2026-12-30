@@ -22,6 +22,8 @@ use tldw_shell::console_protocol::{
 };
 use tldw_shell::console_view::{render_console_view, ConsoleUiIntent, ConsoleViewState};
 use tldw_shell::contract::ShellContract;
+use tldw_shell::home_protocol::HomeSnapshotResponse;
+use tldw_shell::home_view::{render_home_view, HomeUiIntent, HomeViewState};
 use tldw_shell::logs_view::{
     encode_osc52_clipboard, matches_binding_key, render_logs_view, LogsUiIntent, LogsViewState,
     TransientNotice,
@@ -34,6 +36,8 @@ const DEMO_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/logs/logs_snapshot_response_populated.json");
 const DEMO_CONSOLE_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/console/console_snapshot_response.json");
+const DEMO_HOME_SNAPSHOT_JSON: &str =
+    include_str!("../../Tests/fixtures/protocol/home/home_snapshot_response.json");
 
 struct TerminalGuard;
 
@@ -1058,6 +1062,87 @@ fn run_live_console(contract: &ShellContract, host_cmd: &[String]) -> Result<i32
     Ok(exit_code)
 }
 
+fn run_demo_home(contract: &ShellContract) -> Result<i32, String> {
+    let palette = contract.resolved_palette()?;
+    let msg: ControlMessage = serde_json::from_str(DEMO_HOME_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo home fixture: {err}"))?;
+    let snapshot = HomeSnapshotResponse::from_control_message(&msg)
+        .map_err(|err| format!("invalid demo home snapshot: {err}"))?;
+
+    let mut state = HomeViewState::new();
+    state.apply_snapshot(snapshot);
+    state.notice = Some(TransientNotice::sticky(
+        "Demo Home (offline fixture; no host attached)",
+        false,
+    ));
+
+    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let _guard = TerminalGuard;
+    let mut dirty = true;
+    loop {
+        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            let _ = terminal.clear();
+            dirty = true;
+        }
+        let had_notice = state.notice.is_some();
+        state.expire_notice_if_needed(Instant::now());
+        if had_notice && state.notice.is_none() {
+            dirty = true;
+        }
+
+        if dirty {
+            terminal
+                .draw(|frame| render_home_view(&mut state, contract, &palette, frame))
+                .map_err(|e| e.to_string())?;
+            dirty = false;
+        }
+
+        let poll_ready = match event::poll(Duration::from_millis(50)) {
+            Ok(ready) => ready,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        if poll_ready {
+            let ev = match event::read() {
+                Ok(ev) => ev,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            match ev {
+                Event::Key(key) => {
+                    dirty = true;
+                    match state.handle_key_event(key, contract) {
+                        HomeUiIntent::Quit => break,
+                        HomeUiIntent::SendCommand(cmd) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: command '{}' requires live host",
+                                cmd.action
+                            )));
+                        }
+                        HomeUiIntent::SwitchDestination(dest) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: use --demo-shell to switch to '{dest}'"
+                            )));
+                        }
+                        HomeUiIntent::RequestSnapshot { .. } | HomeUiIntent::None => {}
+                    }
+                }
+                Event::Resize(_, _) => dirty = true,
+                _ => {}
+            }
+        }
+    }
+    drop(_guard);
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
+    Ok(0)
+}
+
 fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<i32, String> {
     let palette = contract.resolved_palette()?;
     let logs_msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
@@ -1068,11 +1153,16 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
         .map_err(|err| format!("failed to parse demo console fixture: {err}"))?;
     let console_snap = ConsoleSnapshot::from_control_message(&console_msg)
         .map_err(|err| format!("invalid demo console snapshot: {err}"))?;
+    let home_msg: ControlMessage = serde_json::from_str(DEMO_HOME_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo home fixture: {err}"))?;
+    let home_snap = HomeSnapshotResponse::from_control_message(&home_msg)
+        .map_err(|err| format!("invalid demo home snapshot: {err}"))?;
 
     let mut state = ShellAppState::new(start);
+    state.apply_home_snapshot(home_snap);
     state.apply_logs_snapshot(logs_snap);
     state.apply_console_snapshot(console_snap);
-    state.set_active_info("Demo Shell (Ctrl+2 Console / F3 Logs; offline fixtures)");
+    state.set_active_info("Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs; offline fixtures)");
 
     let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
     let _guard = TerminalGuard;
@@ -1110,6 +1200,12 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                     dirty = true;
                     match state.handle_key_event(key, contract) {
                         ShellUiIntent::Quit => break,
+                        ShellUiIntent::HomeCommand(cmd) => {
+                            state.set_active_info(format!(
+                                "Demo mode: Home command '{}' requires live host",
+                                cmd.action
+                            ));
+                        }
                         ShellUiIntent::ConsoleCommand { action, .. } => {
                             state.set_active_info(format!(
                                 "Demo mode: Console command '{action}' requires live host"
@@ -1121,7 +1217,8 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                                 cmd.action
                             ));
                         }
-                        ShellUiIntent::ConsoleSnapshot(_)
+                        ShellUiIntent::HomeSnapshot { .. }
+                        | ShellUiIntent::ConsoleSnapshot(_)
                         | ShellUiIntent::ConsoleReplyTail(_)
                         | ShellUiIntent::LogsSnapshot { .. }
                         | ShellUiIntent::UnmigratedDestination(_)
@@ -1150,7 +1247,9 @@ enum ShellLoopAction {
 fn execute_shell_intent(
     intent: ShellUiIntent,
     state: &mut ShellAppState,
+    contract: &ShellContract,
     session: &tldw_shell::transport::ShellControlSession,
+    next_home_reconcile: &mut Instant,
     next_console_reconcile: &mut Instant,
     next_logs_reconcile: &mut Instant,
 ) -> ShellLoopAction {
@@ -1158,6 +1257,44 @@ fn execute_shell_intent(
         ShellUiIntent::Quit => return ShellLoopAction::Quit,
         ShellUiIntent::UnmigratedDestination(dest_id) => {
             return ShellLoopAction::Handoff(dest_id);
+        }
+        ShellUiIntent::HomeSnapshot { refresh } => {
+            let prev_rev = state.home.snapshot.as_ref().map_or(0, |s| s.revision);
+            match session.request_home_snapshot(refresh, HOST_RPC_TIMEOUT) {
+                Ok(snap) => {
+                    let new_rev = snap.revision;
+                    state.apply_home_snapshot(snap);
+                    if state.home.pending_reconcile && new_rev <= prev_rev {
+                        *next_home_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    *next_home_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Home snapshot failed: {err}"));
+                }
+            }
+        }
+        ShellUiIntent::HomeCommand(cmd_req) => {
+            match session.send_home_command(&cmd_req, HOST_RPC_TIMEOUT) {
+                Ok(resp) => {
+                    let follow_up = state.apply_home_command_response(resp, contract);
+                    if follow_up != ShellUiIntent::None
+                        && !matches!(follow_up, ShellUiIntent::HomeCommand(_))
+                    {
+                        return execute_shell_intent(
+                            follow_up,
+                            state,
+                            contract,
+                            session,
+                            next_home_reconcile,
+                            next_console_reconcile,
+                            next_logs_reconcile,
+                        );
+                    }
+                }
+                Err(err) => state
+                    .set_active_error(format!("Home command '{}' failed: {err}", cmd_req.action)),
+            }
         }
         ShellUiIntent::ConsoleSnapshot(snap_req) => {
             let prev_seq = state.console.snapshot.as_ref().map_or(0, |s| s.sequence);
@@ -1283,7 +1420,7 @@ fn run_live_shell(
         }
         cmd.env("CHATBOOK_SHELL_PID", std::process::id().to_string());
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
-        cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "chat,logs");
+        cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "home,chat,logs");
         cmd.spawn()
     };
 
@@ -1460,10 +1597,27 @@ fn run_live_shell(
         Ok(())
     };
 
+    let hydrate_home = |state: &mut ShellAppState| -> Result<(), String> {
+        let snap = session
+            .request_home_snapshot(true, HOST_RPC_TIMEOUT)
+            .map_err(|err| format!("initial home snapshot failed: {err}"))?;
+        state.apply_home_snapshot(snap);
+        Ok(())
+    };
+
     let primary_err = match start {
+        NativeDestination::Home => {
+            let res = hydrate_home(&mut state);
+            if res.is_ok() {
+                let _ = hydrate_console(&mut state, false);
+                let _ = hydrate_logs(&mut state);
+            }
+            res.err()
+        }
         NativeDestination::Console => {
             let res = hydrate_console(&mut state, true);
             if res.is_ok() {
+                let _ = hydrate_home(&mut state);
                 let _ = hydrate_logs(&mut state);
             }
             res.err()
@@ -1472,6 +1626,7 @@ fn run_live_shell(
             let res = hydrate_logs(&mut state);
             if res.is_ok() {
                 let _ = hydrate_console(&mut state, false);
+                let _ = hydrate_home(&mut state);
             }
             res.err()
         }
@@ -1493,6 +1648,7 @@ fn run_live_shell(
     }
     dirty = true;
 
+    let mut next_home_reconcile = Instant::now();
     let mut next_console_reconcile = Instant::now();
     let mut next_logs_reconcile = Instant::now();
     let mut handoff_seq = 0u64;
@@ -1510,13 +1666,40 @@ fn run_live_shell(
                 dirty = true;
             }
 
+            if let Some(evt) = session.take_home_changed() {
+                if state.note_home_changed(&evt) && state.active != NativeDestination::Home {
+                    // Live Home approval badge updates immediately on nav bar.
+                    dirty = true;
+                }
+            }
             if let Some(evt) = session.take_console_changed() {
                 state.note_console_changed(&evt);
             }
             if let Some(evt) = session.take_logs_changed() {
                 if state.note_logs_changed(&evt) && state.active != NativeDestination::Logs {
-                    // Live Logs error badge updates immediately on Console nav bar.
+                    // Live Logs error badge updates immediately on nav bar.
                     dirty = true;
+                }
+            }
+
+            if state.has_runnable_home_work() && now >= next_home_reconcile {
+                let prev_rev = state.home.snapshot.as_ref().map_or(0, |s| s.revision);
+                match session.request_home_snapshot(false, HOST_RPC_TIMEOUT) {
+                    Ok(snap) => {
+                        let new_rev = snap.revision;
+                        state.apply_home_snapshot(snap);
+                        if state.home.pending_reconcile && new_rev <= prev_rev {
+                            next_home_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        }
+                        dirty = true;
+                    }
+                    Err(err) => {
+                        next_home_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        state.home.notice = Some(TransientNotice::error(format!(
+                            "Failed to refresh home: {err}"
+                        )));
+                        dirty = true;
+                    }
                 }
             }
 
@@ -1603,10 +1786,11 @@ fn run_live_shell(
             }
 
             let now_after = Instant::now();
+            let runnable_home = state.has_runnable_home_work() && now_after >= next_home_reconcile;
             let runnable_console =
                 state.has_runnable_console_work() && now_after >= next_console_reconcile;
             let runnable_logs = state.has_runnable_logs_work() && now_after >= next_logs_reconcile;
-            let poll_budget = if runnable_console || runnable_logs {
+            let poll_budget = if runnable_home || runnable_console || runnable_logs {
                 Duration::ZERO
             } else {
                 Duration::from_millis(25)
@@ -1634,7 +1818,9 @@ fn run_live_shell(
                             match execute_shell_intent(
                                 intent,
                                 &mut state,
+                                contract,
                                 &session,
+                                &mut next_home_reconcile,
                                 &mut next_console_reconcile,
                                 &mut next_logs_reconcile,
                             ) {
@@ -1731,6 +1917,7 @@ fn run_live_shell(
                                             if matches!(
                                                 ret_intent,
                                                 ShellUiIntent::UnmigratedDestination(_)
+                                                    | ShellUiIntent::HomeSnapshot { .. }
                                                     | ShellUiIntent::ConsoleSnapshot(_)
                                                     | ShellUiIntent::LogsSnapshot { .. }
                                             ) {
@@ -1740,7 +1927,9 @@ fn run_live_shell(
                                                 execute_shell_intent(
                                                     ret_intent,
                                                     &mut state,
+                                                    contract,
                                                     &session,
+                                                    &mut next_home_reconcile,
                                                     &mut next_console_reconcile,
                                                     &mut next_logs_reconcile,
                                                 ),
@@ -1761,7 +1950,9 @@ fn run_live_shell(
                                         match execute_shell_intent(
                                             ret_intent,
                                             &mut state,
+                                            contract,
                                             &session,
+                                            &mut next_home_reconcile,
                                             &mut next_console_reconcile,
                                             &mut next_logs_reconcile,
                                         ) {
@@ -1845,17 +2036,17 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         }
         if arg == "--start" {
             let val = args.get(idx + 1).ok_or_else(|| {
-                "missing value after --start (expected console|chat|logs)".to_string()
+                "missing value after --start (expected home|console|chat|logs)".to_string()
             })?;
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
-                format!("unsupported --start destination '{val}' (expected console|chat|logs)")
+                format!("unsupported --start destination '{val}' (expected home|console|chat|logs)")
             })?;
             idx += 2;
             continue;
         }
         if let Some(val) = arg.strip_prefix("--start=") {
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
-                format!("unsupported --start destination '{val}' (expected console|chat|logs)")
+                format!("unsupported --start destination '{val}' (expected home|console|chat|logs)")
             })?;
             idx += 1;
             continue;
@@ -1882,18 +2073,29 @@ fn main() {
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         eprintln!("Usage:");
         eprintln!("  tldw-shell --demo");
+        eprintln!("  tldw-shell --demo-home");
         eprintln!("  tldw-shell --demo-console");
-        eprintln!("  tldw-shell --demo-shell [--start console|chat|logs]");
+        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs]");
         eprintln!("  tldw-shell --live-logs -- <host-command> [args...]");
         eprintln!("  tldw-shell --live-console -- <host-command> [args...]");
         eprintln!(
-            "  tldw-shell --live-shell [--start console|chat|logs] -- <host-command> [args...]"
+            "  tldw-shell --live-shell [--start home|console|chat|logs] -- <host-command> [args...]"
         );
         std::process::exit(0);
     }
 
     if args[0] == "--demo" && args.len() == 1 {
         match run_demo(&contract) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tldw-shell: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args[0] == "--demo-home" && args.len() == 1 {
+        match run_demo_home(&contract) {
             Ok(code) => std::process::exit(code),
             Err(err) => {
                 eprintln!("tldw-shell: {err}");
@@ -1981,7 +2183,7 @@ fn main() {
     }
 
     eprintln!(
-        "tldw-shell: unrecognized arguments; pass --demo, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
+        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
     );
     std::process::exit(1);
 }

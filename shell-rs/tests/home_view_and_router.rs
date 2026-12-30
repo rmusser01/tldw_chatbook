@@ -1,0 +1,420 @@
+//! Unit, TestBackend render, and ShellRouter integration tests for the Ratatui Home view
+//! (ADR-385 Rule 5 Step 3 / TASK-51257).
+
+use std::fs;
+use std::path::PathBuf;
+
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::Terminal;
+use serde_json::{Map, Value};
+
+use tldw_shell::contract::ShellContract;
+use tldw_shell::home_protocol::{
+    HomeChangedEvent, HomeCommandRequest, HomeCommandResponse, HomeNavigationPayload,
+    HomeSnapshotResponse,
+};
+use tldw_shell::home_view::{render_home_view, HomeFocusPane, HomeUiIntent, HomeViewState};
+use tldw_shell::protocol::{ControlMessage, LogsChangedEvent, ShellHandoffReturnedEvent};
+use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
+
+fn fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("shell-rs sits under repo root")
+        .join("Tests")
+        .join("fixtures")
+        .join("protocol")
+        .join("home")
+}
+
+fn load_home_snapshot_fixture() -> HomeSnapshotResponse {
+    let raw = fs::read_to_string(fixture_dir().join("home_snapshot_response.json"))
+        .expect("read home_snapshot_response.json");
+    let msg: ControlMessage = serde_json::from_str(&raw).expect("parse ControlMessage");
+    HomeSnapshotResponse::from_control_message(&msg).expect("validate HomeSnapshotResponse")
+}
+
+fn buffer_to_text(terminal: &Terminal<TestBackend>) -> String {
+    let buf = terminal.backend().buffer();
+    let mut lines = Vec::new();
+    for y in 0..buf.area.height {
+        let mut row = String::new();
+        for x in 0..buf.area.width {
+            row.push_str(buf[(x, y)].symbol());
+        }
+        lines.push(row);
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn home_view_renders_populated_fixture_wide_and_narrow() {
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let snap = load_home_snapshot_fixture();
+
+    let mut state = HomeViewState::new();
+    state.apply_snapshot(snap);
+
+    for (width, height) in [(120, 30), (54, 24)] {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        terminal
+            .draw(|frame| render_home_view(&mut state, &contract, &palette, frame))
+            .expect("render home view");
+        let text = buffer_to_text(&terminal);
+        assert!(
+            text.contains("Home | Ready"),
+            "missing header at {width}x{height}:\n{text}"
+        );
+        assert!(
+            text.contains("Needs Attention"),
+            "missing attention section:\n{text}"
+        );
+        assert!(
+            text.contains("Approve repo patch"),
+            "missing selected row:\n{text}"
+        );
+        assert!(
+            text.contains("Index documentation"),
+            "missing running row:\n{text}"
+        );
+        assert!(
+            text.contains("Focus Canvas"),
+            "missing focus canvas:\n{text}"
+        );
+        assert!(text.contains("Approve"), "missing primary action:\n{text}");
+        if width >= 60 {
+            assert!(
+                text.contains("Review pending approvals"),
+                "missing next action on wide layout:\n{text}"
+            );
+        }
+        assert!(
+            text.contains("Tab pane"),
+            "missing ADR-299 footer hints:\n{text}"
+        );
+    }
+
+    // On narrow stacked layout, scrolling the canvas down reveals the Next [p] card.
+    state.focus = HomeFocusPane::Canvas;
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+        &contract,
+    );
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+        &contract,
+    );
+    let backend = TestBackend::new(54, 24);
+    let mut terminal = Terminal::new(backend).expect("narrow terminal");
+    terminal
+        .draw(|frame| render_home_view(&mut state, &contract, &palette, frame))
+        .expect("render scrolled narrow home view");
+    let scrolled_text = buffer_to_text(&terminal);
+    assert!(
+        scrolled_text.contains("Review pending approvals"),
+        "expected next action after scrolling narrow canvas:\n{scrolled_text}"
+    );
+}
+
+#[test]
+fn home_view_sanitizes_ansi_and_osc_escape_sequences_on_render() {
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut snap = load_home_snapshot_fixture();
+    snap.header_line = "Home \x1b[31mRED\x1b[0m \x1b]52;c;QUJD\x07Safe".to_string();
+    snap.rail_sections[0].rows[0].title = "\x1b[2JEvil\x07Title".to_string();
+    snap.canvas.title = "Canvas\x1b[1mBold\x1b[0m".to_string();
+    snap.rail_preferences.details_open = true;
+    snap.details_lines = vec!["Detail\x1b]0;pwn\x07OK".to_string()];
+
+    let mut state = HomeViewState::new();
+    state.apply_snapshot(snap);
+
+    let backend = TestBackend::new(110, 28);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| render_home_view(&mut state, &contract, &palette, frame))
+        .expect("render");
+    let text = buffer_to_text(&terminal);
+    assert!(!text.contains('\x1b'), "ESC leaked into buffer:\n{text}");
+    assert!(!text.contains('\x07'), "BEL leaked into buffer:\n{text}");
+    assert!(
+        text.contains("EvilTitle"),
+        "sanitized row title missing:\n{text}"
+    );
+    assert!(
+        text.contains("DetailOK"),
+        "sanitized details line missing:\n{text}"
+    );
+}
+
+#[test]
+fn home_view_keyboard_navigation_sections_actions_and_modifiers() {
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let snap = load_home_snapshot_fixture();
+    let mut state = HomeViewState::new();
+    state.apply_snapshot(snap);
+    assert_eq!(state.focus, HomeFocusPane::Rail);
+
+    // Release events are ignored.
+    let mut rel = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE);
+    rel.kind = KeyEventKind::Release;
+    assert_eq!(state.handle_key_event(rel, &contract), HomeUiIntent::None);
+
+    // Plain 'r' refreshes; Ctrl+r is NOT captured as refresh (ADR-299).
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL),
+            &contract
+        ),
+        HomeUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+            &contract
+        ),
+        HomeUiIntent::RequestSnapshot { refresh: true }
+    );
+
+    // Rail 'j' moves selection to next visible row ("run-active-2").
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+            &contract
+        ),
+        HomeUiIntent::SendCommand(HomeCommandRequest {
+            action: "select_row".to_string(),
+            row_id: Some("run-active-2".to_string()),
+            section_id: None,
+            open: None,
+            control_id: None,
+            persist: None,
+        })
+    );
+
+    // Section toggles 1..4 send toggle_rail_section with persist: Some(true).
+    for (ch, sec) in [
+        ('1', "attention"),
+        ('2', "running"),
+        ('3', "recent"),
+        ('4', "details"),
+    ] {
+        assert_eq!(
+            state.handle_key_event(
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                &contract
+            ),
+            HomeUiIntent::SendCommand(HomeCommandRequest {
+                action: "toggle_rail_section".to_string(),
+                row_id: None,
+                section_id: Some(sec.to_string()),
+                open: None,
+                control_id: None,
+                persist: Some(true),
+            })
+        );
+    }
+
+    // Rail Enter activates canvas primary_control_id ("home-approve").
+    assert_eq!(
+        state.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract),
+        HomeUiIntent::SendCommand(HomeCommandRequest {
+            action: "activate_control".to_string(),
+            row_id: None,
+            section_id: None,
+            open: None,
+            control_id: Some("home-approve".to_string()),
+            persist: None,
+        })
+    );
+
+    // Tab switches to Canvas; 'j' selects second action ("home-reject"), Enter runs it.
+    assert_eq!(
+        state.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &contract),
+        HomeUiIntent::None
+    );
+    assert_eq!(state.focus, HomeFocusPane::Canvas);
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+            &contract
+        ),
+        HomeUiIntent::None
+    );
+    assert_eq!(state.selected_action_index, 1);
+    assert_eq!(
+        state.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract),
+        HomeUiIntent::SendCommand(HomeCommandRequest {
+            action: "activate_control".to_string(),
+            row_id: None,
+            section_id: None,
+            open: None,
+            control_id: Some("home-reject".to_string()),
+            persist: None,
+        })
+    );
+
+    // 'p' always activates the primary action.
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+            &contract
+        ),
+        HomeUiIntent::SendCommand(HomeCommandRequest {
+            action: "activate_primary".to_string(),
+            row_id: None,
+            section_id: None,
+            open: None,
+            control_id: None,
+            persist: None,
+        })
+    );
+
+    // Ctrl+Q quits.
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+            &contract
+        ),
+        HomeUiIntent::Quit
+    );
+}
+
+#[test]
+fn home_view_enforces_revision_monotonicity_and_changed_coalescing() {
+    let mut snap_v3 = load_home_snapshot_fixture();
+    snap_v3.revision = 3;
+    let mut snap_v2 = load_home_snapshot_fixture();
+    snap_v2.revision = 2;
+    snap_v2.header_line = "Stale Header".to_string();
+
+    let mut state = HomeViewState::new();
+    state.apply_snapshot(snap_v3);
+    state.apply_snapshot(snap_v2);
+    assert_eq!(state.snapshot.as_ref().unwrap().revision, 3);
+    assert!(!state.pending_reconcile);
+
+    // Stale changed event is ignored.
+    assert!(!state.note_changed_event(&HomeChangedEvent {
+        revision: 2,
+        pending_approvals: 9,
+        active_work_count: 9,
+        selected_row_id: String::new(),
+    }));
+    assert_eq!(state.latest_pending_approvals, 1);
+
+    // Advancing changed event updates badge counts and arms reconcile.
+    assert!(state.note_changed_event(&HomeChangedEvent {
+        revision: 4,
+        pending_approvals: 3,
+        active_work_count: 5,
+        selected_row_id: "run-approval-1".to_string(),
+    }));
+    assert!(state.pending_reconcile);
+    assert_eq!(state.latest_pending_approvals, 3);
+    assert_eq!(state.latest_active_work_count, 5);
+}
+
+#[test]
+fn shell_router_switches_home_console_logs_routes_navigation_and_badges() {
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let snap = load_home_snapshot_fixture();
+
+    let mut app = ShellAppState::new(NativeDestination::Console);
+    // Switch Console -> Home via Ctrl+1: triggers initial HomeSnapshot.
+    let to_home = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('1'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Home);
+    assert_eq!(to_home, ShellUiIntent::HomeSnapshot { refresh: true });
+
+    app.apply_home_snapshot(snap);
+    // Global attention badge falls back to Home pending approvals when Console has none.
+    assert_eq!(app.global_attention_badge().as_deref(), Some("1 attn"));
+
+    // Logs error count stays subordinate to Home pending approvals.
+    app.note_logs_changed(&LogsChangedEvent {
+        revision: 2,
+        total_buffered: 5,
+        error_count: 4,
+        paused: false,
+        pending_while_paused: 0,
+    });
+    assert_eq!(app.global_attention_badge().as_deref(), Some("1 attn"));
+
+    // Navigation payload targeting native "chat" switches to Console and requests ConsoleSnapshot.
+    let mut ctx = Map::new();
+    ctx.insert(
+        "resume_id".to_string(),
+        Value::String("conv-42".to_string()),
+    );
+    let nav_to_chat = HomeCommandResponse {
+        action: "activate_primary".to_string(),
+        accepted: true,
+        revision: 2,
+        snapshot: None,
+        navigation: Some(HomeNavigationPayload {
+            target_route: "chat".to_string(),
+            screen_context: ctx,
+        }),
+        persisted: None,
+        reason: None,
+    };
+    let intent = app.apply_home_command_response(nav_to_chat, &contract);
+    assert_eq!(app.active, NativeDestination::Console);
+    assert!(matches!(intent, ShellUiIntent::ConsoleSnapshot(_)));
+
+    // Switch back to Home, then test unmigrated navigation target -> UnmigratedDestination("settings").
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('1'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Home);
+    let nav_to_settings = HomeCommandResponse {
+        action: "activate_primary".to_string(),
+        accepted: true,
+        revision: 3,
+        snapshot: None,
+        navigation: Some(HomeNavigationPayload {
+            target_route: "settings".to_string(),
+            screen_context: Map::new(),
+        }),
+        persisted: None,
+        reason: None,
+    };
+    assert_eq!(
+        app.apply_home_command_response(nav_to_settings, &contract),
+        ShellUiIntent::UnmigratedDestination("settings".to_string())
+    );
+
+    // Handoff return targeting Home marks Home stale and refreshes.
+    let ret = ShellHandoffReturnedEvent {
+        handoff_id: "ho-home-1".to_string(),
+        return_destination: Some("home".to_string()),
+        late_keys: Some(vec!["4".to_string()]),
+        reason: Some("user_switched_destination".to_string()),
+    };
+    let outcome = app.apply_handoff_return(&ret, &contract);
+    assert_eq!(app.active, NativeDestination::Home);
+    assert!(outcome
+        .intents
+        .contains(&ShellUiIntent::HomeSnapshot { refresh: true }));
+    assert!(outcome.intents.iter().any(|i| matches!(
+        i,
+        ShellUiIntent::HomeCommand(cmd)
+            if cmd.action == "toggle_rail_section" && cmd.section_id.as_deref() == Some("details")
+    )));
+
+    // Render Home through unified render_shell_app.
+    let backend = TestBackend::new(110, 26);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render shell app on home");
+}
