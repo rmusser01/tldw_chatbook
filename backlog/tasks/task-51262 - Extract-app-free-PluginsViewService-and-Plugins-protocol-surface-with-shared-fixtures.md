@@ -1,10 +1,11 @@
 ---
 id: task-51262
 title: Extract app-free PluginsViewService and Plugins protocol surface with shared fixtures
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-30 16:05'
+updated_date: '2026-12-30 16:42'
 labels:
   - architecture
   - ratatui
@@ -36,9 +37,13 @@ Reason: Direct implementation of ADR-250 and ADR-385 Rule 5 Steps 1–2 for the 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] `tldw_chatbook/Plugins/plugins_view_service.py` is strictly app-free and Textual-free, owns `PluginsViewService` plus pure browse/details/status/action helpers, and refuses stale workspace results across async operations.
-- [ ] `tldw_chatbook/UI/Screens/plugins_screen.py` delegates pure derivations to `Plugins/plugins_view_service.py` without breaking lazy service creation, `Tests/UI/test_plugins_browse.py`, `Tests/UI/test_plugins_navigation.py`, or `Tests/Architecture/test_timer_path_static_update_inventory.py`.
-- [ ] `tldw_chatbook/Canvas/control_protocol.py` and `tldw_chatbook/Plugins/protocol.py` implement strict v3 `plugins.*` envelopes + coalescable `plugins.changed` with deterministic fixtures under `Tests/fixtures/protocol/plugins/`.
-- [ ] `shell-rs/src/plugins_protocol.rs`, `protocol.rs`, and `transport.rs` mirror Python validation 1:1, decode all committed fixtures, and pass Rust loopback coalescing tests.
-- [ ] Python tests (`Tests/Plugins/test_plugins_view_service_and_protocol.py`, `Tests/UI/test_plugins_*.py`, `Tests/Canvas/test_control_protocol.py`, `Tests/Architecture/test_layer_direction.py`, `Tests/Architecture/test_timer_path_static_update_inventory.py`), Rust (`fmt`/`clippy`/`test`), `ruff`, `./scripts/preflight.sh`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
+- [x] `tldw_chatbook/Plugins/plugins_view_service.py` is strictly app-free and Textual-free, owns `PluginsViewService` plus pure browse/details/status/action helpers, and refuses stale workspace results across async operations.
+- [x] `tldw_chatbook/UI/Screens/plugins_screen.py` delegates pure derivations to `Plugins/plugins_view_service.py` without breaking lazy service creation, `Tests/UI/test_plugins_browse.py`, `Tests/UI/test_plugins_navigation.py`, or `Tests/Architecture/test_timer_path_static_update_inventory.py`.
+- [x] `tldw_chatbook/Canvas/control_protocol.py` and `tldw_chatbook/Plugins/protocol.py` implement strict v3 `plugins.*` envelopes + coalescable `plugins.changed` with deterministic fixtures under `Tests/fixtures/protocol/plugins/`.
+- [x] `shell-rs/src/plugins_protocol.rs`, `protocol.rs`, and `transport.rs` mirror Python validation 1:1, decode all committed fixtures, and pass Rust loopback coalescing tests.
+- [x] Python tests (`Tests/Plugins/test_plugins_view_service_and_protocol.py`, `Tests/UI/test_plugins_*.py`, `Tests/Canvas/test_control_protocol.py`, `Tests/Architecture/test_layer_direction.py`, `Tests/Architecture/test_timer_path_static_update_inventory.py`), Rust (`fmt`/`clippy`/`test`), `ruff`, `./scripts/preflight.sh`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
 <!-- AC:END -->
+
+## Implementation Notes
+- Completed R1 → R2 `/requesting-code-review` with **Gemini 4 Neon** (`Ready to merge? Yes`, 0 Critical / 0 Important / 0 Minor remaining).
+- Verified with `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --test plugins_protocol_fixtures --locked` (4/4), `cargo test --test transport_loopback --locked` (7/7), `ruff check`, targeted `pytest` (`test_plugins_view_service_and_protocol.py` + `test_control_protocol.py`: 91 passed; plus full `test_plugins_browse.py`, `test_plugins_navigation.py`, `test_layer_direction.py`), `Tests/lint/mypy_gate.py` (`MYPY RATCHET OK`), and `./scripts/preflight.sh`.
