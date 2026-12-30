@@ -10190,7 +10190,7 @@ class ConsoleChatController:
         from .console_automatic_submission import settle_unsent_question, submission_scope
 
         scope = submission_scope(self, origin, session_id)
-        shown_question: list[tuple[str, str]] = []
+        shown_question: list[tuple[str, str, str]] = []
         from .console_preparation_reads import issuing_agent_sources
 
         try:
@@ -10327,7 +10327,7 @@ class ConsoleChatController:
         _resume_resolution: Any | None = None,
         _hook_read: Any = None,
         _prompt_mixin_capture: tuple[Any, Any, Callable[[], None]] | None = None,
-        _shown_question: list[tuple[str, str]],
+        _shown_question: list[tuple[str, str, str]],
     ) -> ConsoleSubmitResult:
         """Submit a composer draft through native Console validation and provider resolution.
 
@@ -11025,7 +11025,7 @@ class ConsoleChatController:
             )
         )
         if echoed_user is not None:
-            _shown_question.append((session.id, echoed_user.id))
+            _shown_question.append((session.id, echoed_user.id, library_authority.attempt_id))
 
         def require_mixin_current():
             if _prompt_mixin_capture is None:
