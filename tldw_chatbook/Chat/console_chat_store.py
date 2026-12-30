@@ -17454,11 +17454,16 @@ class ConsoleChatStore(
         """
         with self._generation_owner_scope(message_id):
             message = self._message_or_raise(message_id)
-            message.awaits_acceptance = False
+            # Cleared before the write: a chat save on another thread reads it.
+            awaited, message.awaits_acceptance = message.awaits_acceptance, False
             if self.persistence is None or message.persisted_message_id is not None:
                 return self._snapshot(message)
             session_id = self._message_session_index[message.id]
-            self._persist_new_message_or_defer(session_id=session_id, message=message)
+            try:
+                self._persist_new_message_or_defer(session_id=session_id, message=message)
+            except BaseException:
+                message.awaits_acceptance = awaited
+                raise
             return self._snapshot(message)
 
     def prepare_provider_continuation_resume(

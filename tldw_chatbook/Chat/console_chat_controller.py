@@ -8088,10 +8088,7 @@ class ConsoleChatController:
             except (MixinPreferenceConflictError, MixinSourceChangedError):
                 if preparation.transient_user_message_id is not None:
                     self._mark_transient_echo_blocked(preparation.transient_user_message_id)
-                if preparation.state is ConsoleTurnPreparationState.COMMITTING:
-                    self._rollback_committing_preparation(preparation_id)
-                else:
-                    self._abandon_preparation(preparation_id)
+                self._abandon_preparation(preparation_id)
                 return False
             return True
 
@@ -8203,7 +8200,12 @@ class ConsoleChatController:
                 ),
             )
         current = self._preparation_by_id(preparation_id)
-        if current is not None and current.state is ConsoleTurnPreparationState.PAUSED:
+        if current is None or current.state not in {
+            ConsoleTurnPreparationState.PAUSED,
+            ConsoleTurnPreparationState.READY,
+        }:  # A second press: the first one owns the send.
+            return self._prepared_action_refusal(current)
+        if current.state is ConsoleTurnPreparationState.PAUSED:
             current = self.store.compare_and_set_preparation(
                 current.session_id,
                 ConsolePreparationTransition(
@@ -8302,7 +8304,9 @@ class ConsoleChatController:
             )
         finally:
             try:
-                self._settle_refused_continuation(preparation_id)
+                self._settle_refused_continuation(
+                    preparation_id, preparation.attempt_id
+                )
             finally:
                 if queue_authorization is not None:
                     await self.prompt_queue_coordinator.finish_recovered_entry(
@@ -8311,7 +8315,9 @@ class ConsoleChatController:
                         result,
                     )
 
-    def _settle_refused_continuation(self, preparation_id: str) -> None:
+    def _settle_refused_continuation(
+        self, preparation_id: str, attempt_id: str
+    ) -> None:
         """Hold a card's send again when it was refused before its commit.
 
         TASK-59129: left READY or COMMITTING it had no card and locked its chat.
@@ -8321,6 +8327,7 @@ class ConsoleChatController:
         preparation = self._preparation_by_id(preparation_id)
         if (
             preparation is None
+            or preparation.attempt_id != attempt_id  # a newer attempt owns it
             or preparation.state
             not in {
                 ConsoleTurnPreparationState.READY,
@@ -8352,6 +8359,7 @@ class ConsoleChatController:
         """Whether this send's durable commit is running or done."""
         return (
             self._ordinary_native_commit_owner(preparation_id) is not None
+            or self._chat_start.commit_runs(preparation_id)
             or preparation_id in self.store._durable_commit_in_flight
             or preparation_id in self.store._durable_commit_by_preparation
         )
@@ -8960,7 +8968,9 @@ class ConsoleChatController:
     ) -> None:
         """Cancel and remove one exact preaccept preparation without a wedge."""
 
-        if self._ordinary_native_commit_owner(preparation_id) is not None:
+        if self._ordinary_native_commit_owner(
+            preparation_id
+        ) is not None or self._chat_start.commit_runs(preparation_id):
             return
         preparation = self._preparation_by_id(preparation_id)
         if preparation is None:
@@ -8981,11 +8991,14 @@ class ConsoleChatController:
                     preparation_id, restore_draft=restore_draft
                 )
             return
+        sent = self._prepared_send_continuations.get(preparation_id)
         cancelled = self.store.cancel_preparation(
             preparation.session_id,
             preparation.preparation_id,
             expected_state=preparation.state,
-            restore_draft=restore_draft,
+            # A Buddy or phone reply never came from the composer.
+            restore_draft=restore_draft
+            and not getattr(sent, "preserve_composer", False),
         )
         if cancelled is not None:
             self._drop_preparation(
@@ -9975,10 +9988,7 @@ class ConsoleChatController:
                     if preparation is not None:
                         if preparation.transient_user_message_id is not None:
                             self._mark_transient_echo_blocked(preparation.transient_user_message_id)
-                        if preparation.state is ConsoleTurnPreparationState.COMMITTING:
-                            self._rollback_committing_preparation(preparation.preparation_id)
-                        else:
-                            self._abandon_preparation(preparation.preparation_id)
+                        self._abandon_preparation(preparation.preparation_id)
                 raise
         if reason is not None:
             if (
@@ -10077,10 +10087,7 @@ class ConsoleChatController:
                         preparation = self._preparation_by_id(preparation_id)
                         if preparation is not None and preparation.transient_user_message_id is not None:
                             self._mark_transient_echo_blocked(preparation.transient_user_message_id)
-                        if preparation is not None and preparation.state is ConsoleTurnPreparationState.COMMITTING:
-                            self._rollback_committing_preparation(preparation_id)
-                        else:
-                            self._abandon_preparation(preparation_id)
+                        self._abandon_preparation(preparation_id)
                     self._set_run_state(ConsoleRunState.blocked("Mix-in preparation changed; draft kept."), session_id=owner_key)
             raise
         except asyncio.CancelledError:
@@ -10176,9 +10183,10 @@ class ConsoleChatController:
         coordinator, wake_authorization = resolve_automatic_authorization(
             self, origin, session_id, wake_authorization, goal_authorization
         )
-        from .console_automatic_submission import submission_scope
+        from .console_automatic_submission import settle_unsent_question, submission_scope
 
         scope = submission_scope(self, origin, session_id)
+        shown_question: list[tuple[str, str]] = []
         from .console_preparation_reads import issuing_agent_sources
 
         try:
@@ -10206,8 +10214,10 @@ class ConsoleChatController:
                     _resume_resolution=_resume_resolution,
                     _hook_read=_hook_read,
                     _prompt_mixin_capture=_prompt_mixin_capture,
+                    _shown_question=shown_question,
                 )
         except BaseException as exc:
+            settle_unsent_question(self, shown_question, queue_entry_id, exc)
             # A wake may stop while preparation is still awaiting a helper,
             # before the streaming layer owns its terminal-state cleanup.
             if origin in (
@@ -10232,6 +10242,8 @@ class ConsoleChatController:
                     )
             raise
 
+        if not result.accepted:
+            settle_unsent_question(self, shown_question, queue_entry_id, result)
         if (
             origin
             in (
@@ -10311,6 +10323,7 @@ class ConsoleChatController:
         _resume_resolution: Any | None = None,
         _hook_read: Any = None,
         _prompt_mixin_capture: tuple[Any, Any, Callable[[], None]] | None = None,
+        _shown_question: list[tuple[str, str]],
     ) -> ConsoleSubmitResult:
         """Submit a composer draft through native Console validation and provider resolution.
 
@@ -11007,6 +11020,9 @@ class ConsoleChatController:
                 else None
             )
         )
+        if echoed_user is not None:
+            _shown_question.append((session.id, echoed_user.id))
+
         def require_mixin_current():
             if _prompt_mixin_capture is None:
                 return
@@ -11068,7 +11084,7 @@ class ConsoleChatController:
                         title=pre_send_title,
                         persisted_conversation_id=pre_send_conversation_id,
                     )
-                else:
+                elif resumed_preparation is None:  # else a Retry would skip the row
                     self._mark_transient_echo_blocked(echoed_user.id)
             # Validation owns a busy slot even before a provider starts. Release
             # it on failure so retry and the view's idle polling cleanup can run.
@@ -12060,7 +12076,9 @@ class ConsoleChatController:
         if not self.prompt_queue_coordinator.continuation_current(
             session.id, queue_entry_id
         ):
-            return self._block(session.id, "Hook continuation is no longer current.")
+            from .console_automatic_submission import refuse_stale_continuation
+
+            return refuse_stale_continuation(self, _shown_question, queue_entry_id)
         committed_context_epoch = self.store.conversation_context_epoch(session.id)
         if durable_turn and preparation is not None and echoed_user is not None:
             return await self._accept_durable_turn(
@@ -12167,9 +12185,9 @@ class ConsoleChatController:
             try:
                 continuation_gate.consume()
             except PermissionError:
-                return self._block(
-                    session.id, "Hook continuation is no longer current."
-                )
+                from .console_automatic_submission import refuse_stale_continuation
+
+                return refuse_stale_continuation(self, _shown_question, queue_entry_id)
         # TASK-485: the turn is confirmed to proceed — flush the deferred USER
         # echo to durable storage now (creating the conversation), BEFORE the
         # assistant row, so a reload shows the user's prompt ahead of its reply.
@@ -12191,6 +12209,8 @@ class ConsoleChatController:
                 metadata=MessageMetadata(origin=origin.value),
             )
         else:
+            if hook_context:
+                check_prompt_handoff()  # raises while the question is still unsent
             try:
                 self.store.persist_message_if_needed(echoed_user.id)
             except BaseException:
@@ -12198,7 +12218,6 @@ class ConsoleChatController:
                     self._rollback_committing_preparation(preparation.preparation_id)
                 raise
             if hook_context:
-                check_prompt_handoff()
                 # Run hooks (spec 2026-09-11, Task 7): a UserPromptSubmit
                 # hook's captured stdout is recorded as its own hook-origin
                 # SYSTEM row -- appended only once the user echo is

@@ -52,6 +52,7 @@ from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
 from tldw_chatbook.Chat.console_message_actions import (
     SAVE_AND_SEND_NOT_NEXT_COPY,
+    is_refused_echo,
     left_out_notice,
 )
 from tldw_chatbook.Chat.console_prompt_mixin_models import (
@@ -622,6 +623,45 @@ async def test_the_held_question_is_answered_after_a_plain_save(monkeypatch, cho
         assert store.get_message(held.id).persisted_message_id is not None
 
 
+async def test_a_send_that_fails_in_its_second_context_check_frees_the_chat(monkeypatch):
+    """TASK-58147: the text is back in the composer and the next send is answered."""
+    async with _received_console_case(
+        monkeypatch, "temporary-second-check", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        real, reached = case.controller._compaction_admission_check, []
+
+        async def hook_input(*_args, **_kwargs):  # grows the request: a second check
+            return [{"role": "user", "content": "hook context"}]
+
+        async def check(**kwargs):
+            if kwargs["after_side_effects"]:
+                reached.append(kwargs)
+                raise RuntimeError("token count failed")
+            return await real(**kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(case.controller, "_submission_hook_input", hook_input)
+            patch.setattr(case.controller, "_compaction_admission_check", check)
+            await _send_draft(case, "Never checked")
+            assert await _until(lambda: reached, 15)
+            runtime = case.console._console_runtime()  # it ended: on the shelf
+            assert await _until(lambda: _unsent_turns(runtime, session_id), 15)
+
+        unsettled = [
+            (row.status, row.awaits_acceptance)
+            for row in store.messages_for_session(session_id)
+            if row.role is ConsoleMessageRole.USER and not is_refused_echo(row)
+        ]
+        assert unsettled == [], case.controller.run_state_for(session_id)
+        assert store.preparation_for_session(session_id) is None
+        assert store.session_draft(session_id) == "Never checked"
+        assert case.provider_calls == []
+        await _send_draft(case, "Asked again")
+        assert await _until(lambda: _replied(case, session_id), 20)
+        assert "Never checked" not in str(case.provider_calls)
+
+
 async def test_a_chat_saved_while_its_held_question_is_checked_again(monkeypatch):
     """The resumed send commits to the saved chat, not with temporary authority."""
     async with _received_console_case(
@@ -857,6 +897,7 @@ async def test_a_send_cancelled_as_it_becomes_a_saved_chats_send(monkeypatch):
         ("question", "sent"),
         ("reply", "sent"),
         ("question", "stopped"),
+        ("question", "second check fails"),
         ("question", "card cancelled"),
     ],
 )
@@ -906,11 +947,24 @@ async def test_a_chat_with_a_reply_under_its_held_question_can_be_saved(
         ]
         preparation = store.preparation_for_session(session_id)
         if ending != "sent":  # the question and its reply stay
-            if ending == "stopped":
+            if ending != "card cancelled":
+                real = case.controller._compaction_admission_check
+                second = ending == "second check fails"
 
-                async def stopped(*_args, **_kwargs):
-                    raise asyncio.CancelledError
+                async def hook_input(*_args, **_kwargs):  # leads to a second check
+                    return [{"role": "user", "content": "hook context"}]
 
+                async def stopped(**kwargs):
+                    if not second:
+                        raise asyncio.CancelledError
+                    if kwargs["after_side_effects"]:  # TASK-58147
+                        raise RuntimeError("token count failed")
+                    return await real(**kwargs)
+
+                if second:
+                    monkeypatch.setattr(
+                        case.controller, "_submission_hook_input", hook_input
+                    )
                 monkeypatch.setattr(
                     case.controller, "_compaction_admission_check", stopped
                 )
