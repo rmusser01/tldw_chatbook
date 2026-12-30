@@ -729,10 +729,18 @@ class SubscriptionsDB(BaseDB):
                         f"Unsupported subscriptions schema version {versions} in "
                         f"{self.db_path_str}; this build supports {_CURRENT_SCHEMA_VERSION}"
                     )
-                if max(versions) == 1:
-                    self._migrate_from_v1_to_v2()
                 if max(versions) < 3:
-                    self._migrate_from_v2_to_v3()
+                    # One transaction, so that a file which turns out not to be a
+                    # subscriptions database keeps its version. Another opener may
+                    # have finished the steps while this one waited for the lock.
+                    with self.transaction(immediate=True) as tx_conn:
+                        version = tx_conn.execute(
+                            "SELECT MAX(version) FROM schema_version"
+                        ).fetchone()[0]
+                        if version == 1:
+                            self._migrate_from_v1_to_v2()
+                        if version < 3:
+                            self._migrate_from_v2_to_v3()
                 elif max(versions) == _CURRENT_SCHEMA_VERSION and len(versions) > 1:
                     with self.transaction(immediate=True) as tx_conn:
                         tx_conn.execute(
@@ -1062,79 +1070,92 @@ class SubscriptionsDB(BaseDB):
     def _migrate_from_v1_to_v2(self) -> None:
         """Atomically rebuild durable briefing provenance and active claims."""
         with self.transaction(immediate=True) as conn:
-            conn.execute("ALTER TABLE briefing_items RENAME TO briefing_items_v1")
-            conn.execute(_briefing_items_v2_ddl())
-            legacy_rows = conn.execute(
-                "SELECT bi.briefing_id, bi.item_id, bi.featured, "
-                "i.id AS live_item_id, i.title AS item_title, i.url AS item_url, "
-                "i.published_date AS item_published_date, i.created_at AS item_created_at, "
-                "i.effective_date AS item_effective_date, "
-                "s.id AS source_id, s.name AS source_name, s.type AS source_type, "
-                "s.source AS source_url "
-                "FROM briefing_items_v1 bi "
-                "LEFT JOIN subscription_items i ON i.id = bi.item_id "
-                "LEFT JOIN subscriptions s ON s.id = i.subscription_id "
-                "ORDER BY bi.briefing_id, bi.item_id"
-            ).fetchall()
-            for row in legacy_rows:
-                conn.execute(
-                    "INSERT INTO briefing_items "
-                    "(briefing_id, item_id, live_item_id, featured, cited, "
-                    "item_title, item_url, item_published_date, item_created_at, "
-                    "item_effective_date, "
-                    "source_id, source_name, source_type, source_url, provenance_version) "
-                    "VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-                    (
-                        row["briefing_id"],
-                        row["item_id"],
-                        row["live_item_id"],
-                        int(bool(row["featured"])),
-                        row["item_title"],
-                        _sanitize_provenance_url(row["item_url"]),
-                        row["item_published_date"],
-                        row["item_created_at"],
-                        row["item_effective_date"],
-                        row["source_id"],
-                        row["source_name"],
-                        row["source_type"],
-                        _sanitize_provenance_url(row["source_url"]),
-                    ),
+            # Version 1 files can lack any of these tables: 0.1.8.0 made the run
+            # table only on demand and had no briefings. `effective_date` came on
+            # 11 August 2026. The rest of the start-up creates what is missing.
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_schema WHERE type = 'table'"
                 )
-            conn.execute("DROP TABLE briefing_items_v1")
-            conn.execute(
-                "CREATE INDEX idx_briefing_items_item ON briefing_items(item_id)"
-            )
-            conn.execute(
-                "UPDATE local_watchlist_runs AS older "
-                "SET status = 'failed', error_msg = ?, "
-                "finished_at = COALESCE(finished_at, updated_at) "
-                "WHERE status IN ('queued', 'running') AND EXISTS ("
-                "SELECT 1 FROM local_watchlist_runs AS newer "
-                "WHERE newer.source_id = older.source_id "
-                "AND newer.status IN ('queued', 'running') "
-                "AND (newer.created_at > older.created_at "
-                "OR (newer.created_at = older.created_at AND newer.id > older.id)))",
-                (INTERRUPTED_RUN_ERROR,),
-            )
-            conn.execute(
-                "UPDATE briefings AS older SET status = 'failed', error = ? "
-                "WHERE status = 'generating' AND EXISTS ("
-                "SELECT 1 FROM briefings AS newer "
-                "WHERE newer.watchlist_id = older.watchlist_id "
-                "AND newer.status = 'generating' "
-                "AND (newer.created_at > older.created_at "
-                "OR (newer.created_at = older.created_at AND newer.id > older.id)))",
-                (INTERRUPTED_BRIEFING_ERROR,),
-            )
-            conn.execute(
-                "CREATE UNIQUE INDEX uq_local_watchlist_runs_active_source "
-                "ON local_watchlist_runs(source_id) "
-                "WHERE status IN ('queued', 'running')"
-            )
-            conn.execute(
-                "CREATE UNIQUE INDEX uq_briefings_generating_watchlist "
-                "ON briefings(watchlist_id) WHERE status = 'generating'"
-            )
+            }
+            if "briefing_items" in tables:
+                conn.execute("ALTER TABLE briefing_items RENAME TO briefing_items_v1")
+                conn.execute(_briefing_items_v2_ddl())
+                legacy_rows = conn.execute(
+                    "SELECT bi.briefing_id, bi.item_id, bi.featured, "
+                    "i.id AS live_item_id, i.title AS item_title, i.url AS item_url, "
+                    "i.published_date AS item_published_date, i.created_at AS item_created_at, "
+                    "COALESCE(datetime(i.published_date), datetime(i.created_at)) "
+                    "AS item_effective_date, "
+                    "s.id AS source_id, s.name AS source_name, s.type AS source_type, "
+                    "s.source AS source_url "
+                    "FROM briefing_items_v1 bi "
+                    "LEFT JOIN subscription_items i ON i.id = bi.item_id "
+                    "LEFT JOIN subscriptions s ON s.id = i.subscription_id "
+                    "ORDER BY bi.briefing_id, bi.item_id"
+                ).fetchall()
+                for row in legacy_rows:
+                    conn.execute(
+                        "INSERT INTO briefing_items "
+                        "(briefing_id, item_id, live_item_id, featured, cited, "
+                        "item_title, item_url, item_published_date, item_created_at, "
+                        "item_effective_date, "
+                        "source_id, source_name, source_type, source_url, provenance_version) "
+                        "VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                        (
+                            row["briefing_id"],
+                            row["item_id"],
+                            row["live_item_id"],
+                            int(bool(row["featured"])),
+                            row["item_title"],
+                            _sanitize_provenance_url(row["item_url"]),
+                            row["item_published_date"],
+                            row["item_created_at"],
+                            row["item_effective_date"],
+                            row["source_id"],
+                            row["source_name"],
+                            row["source_type"],
+                            _sanitize_provenance_url(row["source_url"]),
+                        ),
+                    )
+                conn.execute("DROP TABLE briefing_items_v1")
+                conn.execute(
+                    "CREATE INDEX idx_briefing_items_item ON briefing_items(item_id)"
+                )
+            if "local_watchlist_runs" in tables:
+                conn.execute(
+                    "UPDATE local_watchlist_runs AS older "
+                    "SET status = 'failed', error_msg = ?, "
+                    "finished_at = COALESCE(finished_at, updated_at) "
+                    "WHERE status IN ('queued', 'running') AND EXISTS ("
+                    "SELECT 1 FROM local_watchlist_runs AS newer "
+                    "WHERE newer.source_id = older.source_id "
+                    "AND newer.status IN ('queued', 'running') "
+                    "AND (newer.created_at > older.created_at "
+                    "OR (newer.created_at = older.created_at AND newer.id > older.id)))",
+                    (INTERRUPTED_RUN_ERROR,),
+                )
+                conn.execute(
+                    "CREATE UNIQUE INDEX uq_local_watchlist_runs_active_source "
+                    "ON local_watchlist_runs(source_id) "
+                    "WHERE status IN ('queued', 'running')"
+                )
+            if "briefings" in tables:
+                conn.execute(
+                    "UPDATE briefings AS older SET status = 'failed', error = ? "
+                    "WHERE status = 'generating' AND EXISTS ("
+                    "SELECT 1 FROM briefings AS newer "
+                    "WHERE newer.watchlist_id = older.watchlist_id "
+                    "AND newer.status = 'generating' "
+                    "AND (newer.created_at > older.created_at "
+                    "OR (newer.created_at = older.created_at AND newer.id > older.id)))",
+                    (INTERRUPTED_BRIEFING_ERROR,),
+                )
+                conn.execute(
+                    "CREATE UNIQUE INDEX uq_briefings_generating_watchlist "
+                    "ON briefings(watchlist_id) WHERE status = 'generating'"
+                )
             conn.execute("DELETE FROM schema_version")
             conn.execute(
                 "INSERT INTO schema_version (version) VALUES (?)",

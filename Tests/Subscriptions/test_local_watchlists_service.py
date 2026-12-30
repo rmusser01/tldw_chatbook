@@ -1,8 +1,11 @@
 import asyncio
 import json
 import logging
+import sqlite3
 import threading
+from contextlib import closing
 from inspect import isawaitable
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -11,6 +14,7 @@ import pytest
 # Real guarded config consumers retain their collection-time private profile.
 pytestmark = pytest.mark.bootstrap_profile
 
+from Tests.DB.test_subscriptions_db_briefing_provenance_migration import _build_v1
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Notifications import (
     ClientNotificationsDB,
@@ -2493,3 +2497,75 @@ def test_monitoring_engine_imports_logger_exactly_once():
 
     source = inspect.getsource(monitoring_engine)
     assert source.count("from loguru import logger") == 1
+
+
+@pytest.mark.parametrize("ever_checked", [True, False])
+def test_file_of_release_0_1_8_0_opens_with_its_sources_and_items(
+    tmp_path, ever_checked
+):
+    """That release wrote version 1 without the tables added later in July 2026."""
+    path = tmp_path / "subscriptions.db"
+    dump = Path(__file__).parents[1] / "DB/fixtures/subscriptions_0_1_8_0.sql"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(dump.read_text(encoding="utf-8"))
+        if not ever_checked:
+            conn.execute("DROP TABLE local_watchlist_runs")
+
+    for _start in range(2):
+        with closing(SubscriptionsDB(path)) as db:
+            assert db.get_subscription(1)["name"] == "Feed A"
+            titles = db.conn.execute("SELECT title FROM subscription_items ORDER BY id")
+            assert [row[0] for row in titles] == ["First item", "Second item"]
+            runs = db.conn.execute(
+                "SELECT status FROM local_watchlist_runs ORDER BY id"
+            )
+            assert [row[0] for row in runs] == ["failed", "queued"] * ever_checked
+
+
+def test_briefing_from_before_the_effective_date_column_keeps_that_date(tmp_path):
+    """Files last used 30 July to 10 August 2026 have briefings, but no such column."""
+    path = tmp_path / "subscriptions.db"
+    _build_v1(path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("ALTER TABLE subscription_items DROP COLUMN effective_date")
+
+    with closing(SubscriptionsDB(path)) as db:
+        dates = db.conn.execute("SELECT item_effective_date FROM briefing_items")
+        assert [row[0] for row in dates] == ["2026-08-02 01:30:45"]
+
+
+def test_upgrade_that_another_opener_finished_first_is_left_alone(
+    tmp_path, monkeypatch
+):
+    """A second start reads version 1, then waits while the first one upgrades."""
+    path = tmp_path / "subscriptions.db"
+    _build_v1(path)
+    transaction = SubscriptionsDB.transaction
+
+    def after_the_other_opener(db, *, immediate=False):
+        monkeypatch.setattr(SubscriptionsDB, "transaction", transaction)
+        SubscriptionsDB(path).close()
+        return transaction(db, immediate=immediate)
+
+    monkeypatch.setattr(SubscriptionsDB, "transaction", after_the_other_opener)
+    for _start in range(2):
+        with closing(SubscriptionsDB(path)) as db:
+            versions = db.conn.execute("SELECT version FROM schema_version")
+            assert [row[0] for row in versions] == [4]
+
+
+def test_version_1_file_of_another_store_is_refused_unchanged(tmp_path):
+    path = tmp_path / "other.db"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(
+            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY NOT NULL);"
+            "INSERT INTO schema_version VALUES (1);"
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT);"
+        )
+        before = list(conn.iterdump())
+
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        SubscriptionsDB(path)
+
+    with closing(sqlite3.connect(path)) as conn:
+        assert list(conn.iterdump()) == before
