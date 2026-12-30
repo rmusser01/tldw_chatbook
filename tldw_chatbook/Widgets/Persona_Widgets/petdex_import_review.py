@@ -587,6 +587,7 @@ class PetdexImportReviewDialog(
         self.dismiss_safe_once(None)
 
     def on_unmount(self) -> None:
+        super().on_unmount()
         self._review_closed = True
         self._cancel_event.set()
         self._preview_generation += 1
