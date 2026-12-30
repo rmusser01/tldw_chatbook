@@ -33,6 +33,32 @@ class ConsoleRoleplayContext:
     persona_system_template: str | None = None
 
 
+def session_roleplay_context(session: Any) -> ConsoleRoleplayContext:
+    """Return everything a saved Console session stores as roleplay context.
+
+    A character name the saved context cannot hold is left out, so that it
+    never refuses a send, a fork or a save.
+
+    Args:
+        session: The ``ConsoleChatSession``, or a fork's configuration snapshot.
+
+    Returns:
+        The context to write, or to expect in the saved conversation.
+    """
+    character_name = None
+    if session.assistant_kind == "character":
+        try:
+            character_name = _normalize_character_name_snapshot(session.character_name)
+        except ValueError:
+            pass
+    return ConsoleRoleplayContext(
+        user_name_override=session.user_display_name_override,
+        character_system_template=session.character_system_template,
+        character_name_snapshot=character_name,
+        persona_system_template=session.persona_system_template,
+    )
+
+
 def parse_console_roleplay_context(raw_metadata: object) -> ConsoleRoleplayContext:
     """Safely project a supported roleplay context from conversation metadata.
 

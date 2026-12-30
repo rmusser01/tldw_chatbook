@@ -19,6 +19,10 @@ from .console_generation_settings_metadata import (
     snapshot_from_session_settings,
     strict_json_metadata_object,
 )
+from .console_roleplay_metadata import (
+    ConsoleRoleplayContext,
+    merge_console_roleplay_context,
+)
 from .console_turn_preparation import ConsoleTurnPreparationState
 
 
@@ -331,6 +335,15 @@ def prepare_buddy_persona_assignment(
                             else None,
                         )
                     metadata = merge_console_generation_settings(metadata, snapshot)
+                    # The old template would bring the old Persona's prompt back.
+                    metadata = json.loads(
+                        merge_console_roleplay_context(
+                            metadata,
+                            ConsoleRoleplayContext(
+                                user_name_override=target.user_display_name_override
+                            ),
+                        )
+                    )
                     metadata["console_session_settings"] = {
                         "version": 1,
                         **asdict(stored_settings),
@@ -357,6 +370,11 @@ def prepare_buddy_persona_assignment(
             target.persona_memory_mode = settings.persona_memory_mode
             target.assistant_default_notice = ""
             target.character_name = None
+            target.assistant_name = (
+                str(persona.get("name") or "").strip() or None if persona else None
+            )
+            target.character_system_template = None
+            target.persona_system_template = None
             target.canonical_settings_baseline = None
             target.has_user_work = True
             target.updated_at = datetime.now(UTC).isoformat()

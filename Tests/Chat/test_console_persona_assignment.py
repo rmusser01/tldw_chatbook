@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.Chat.test_console_persona_template_saved import _reopen
 from tldw_chatbook.Character_Chat.local_character_persona_service import (
     LocalCharacterPersonaService,
 )
@@ -489,3 +490,43 @@ async def test_prepared_workspace_assignment_rejects_replaced_profile_service(co
     with pytest.raises(ValueError, match="Workspace"):
         await assignment.apply()
     assert ctx.registry.get_workspace("workspace") == workspace
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["other", "#none"])
+async def test_a_changed_persona_does_not_come_back(context, choice):
+    """TASK-64391: the old template and name go with the old Persona."""
+    ctx = context
+    chat = ctx.store.create_session(
+        settings=ctx.session.settings,
+        assistant_kind="persona",
+        assistant_id="guide",
+        assistant_name="Guide",
+        persona_memory_mode="read_only",
+    )
+    ctx.store.seed_persona_roleplay(
+        chat.id, system_template="Guide {{user}}.", global_default="Rowan"
+    )
+    ctx.store.set_session_user_display_name_override(
+        chat.id, "Sage", global_default="Rowan"
+    )
+    ctx.store.persist_session_if_needed(chat.id)
+
+    await prepare(ctx, choice, target=chat).apply()
+
+    prompt = chat.settings.system_prompt
+    if choice == "other":
+        assert "Be other." in prompt
+        assert chat.assistant_name == "Other"
+    else:
+        assert prompt is None
+        assert chat.assistant_name is None
+    reopened_store, reopened = await _reopen(ctx.db, chat.persisted_conversation_id)
+    reopened.assistant_name = chat.assistant_name
+    for store, session in ((ctx.store, chat), (reopened_store, reopened)):
+        assert store.refresh_session_roleplay_projections(
+            session.id, global_default="Rowan"
+        )
+        assert session.persona_system_template is None
+        assert session.settings.system_prompt == prompt
+        assert session.user_display_name_override == "Sage"

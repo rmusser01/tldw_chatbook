@@ -268,6 +268,7 @@ from tldw_chatbook.Chat.console_roleplay_identity import (
 from tldw_chatbook.Chat.console_roleplay_metadata import (
     ConsoleRoleplayContext,
     merge_console_roleplay_context,
+    session_roleplay_context,
 )
 from tldw_chatbook.Chat.console_session_endpoint_policy import (
     ConsoleEndpointAdoptionReceipt,
@@ -490,6 +491,8 @@ FORK_SNAPSHOT_SESSION_FIELDS = frozenset(
         "character_name",
         "user_display_name_override",
         "character_system_template",
+        "assistant_name",
+        "persona_system_template",
         "speech_preferences",
         "project_instruction_state",
         "ephemeral",
@@ -779,9 +782,8 @@ class _RoleplayContextWrite:
 
     writer: Callable[..., object] = field(repr=False, compare=False)
     conversation_id: str
-    user_name_override: str | None
-    character_system_template: str | None
-    character_name_snapshot: str | None
+    context: ConsoleRoleplayContext
+    local_character_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1187,6 +1189,7 @@ class ConsoleChatPersistence(Protocol):
         character_system_template: str | None,
         character_name_snapshot: str | None = None,
         persona_system_template: str | None = None,
+        local_character_id: int | None = None,
     ) -> bool:
         """Persist Console-owned roleplay identity context for a conversation.
 
@@ -1196,6 +1199,8 @@ class ConsoleChatPersistence(Protocol):
             character_system_template: Optional saved character prompt template.
             character_name_snapshot: Optional historical character display name.
             persona_system_template: Optional saved persona prompt template.
+            local_character_id: Local character this context belongs to, saved
+                in the same write; ``None`` keeps the saved assistant.
 
         Returns:
             True when the roleplay context was persisted.
@@ -6700,16 +6705,10 @@ class ConsoleChatStore(
                 )
                 tool_overrides = select_commit_tool_overrides(session, first_persist=first_persist)
                 project_state = session.project_instruction_state  # TASK-33621.13
-                roleplay_context = ConsoleRoleplayContext(
-                    user_name_override=session.user_display_name_override,
-                    character_system_template=session.character_system_template,
-                )
+                roleplay_context = session_roleplay_context(session)
                 roleplay_identity_revision = session.identity_revision
                 initial_metadata: object | None = None
-                if first_persist and (
-                    roleplay_context.user_name_override is not None
-                    or roleplay_context.character_system_template is not None
-                ):
+                if first_persist and roleplay_context != ConsoleRoleplayContext():
                     initial_metadata = merge_console_roleplay_context(
                         initial_metadata,
                         roleplay_context,
@@ -7696,6 +7695,8 @@ class ConsoleChatStore(
             character_name=session.character_name,
             user_display_name_override=session.user_display_name_override,
             character_system_template=session.character_system_template,
+            assistant_name=session.assistant_name,
+            persona_system_template=session.persona_system_template,
             speech_preferences=session.speech_preferences,
             project_instruction_state=sanitize_fork_project_instruction_state(
                 session.project_instruction_state
@@ -8854,6 +8855,8 @@ class ConsoleChatStore(
             character_name=configuration.character_name,
             user_display_name_override=configuration.user_display_name_override,
             character_system_template=configuration.character_system_template,
+            assistant_name=configuration.assistant_name,
+            persona_system_template=configuration.persona_system_template,
             speech_preferences=configuration.speech_preferences,
             project_instruction_state=configuration.project_instruction_state,
             thinking_history_policy=configuration.thinking_history_policy,
@@ -13151,12 +13154,6 @@ class ConsoleChatStore(
             if isinstance(system_template, str) and system_template.strip()
             else None
         )
-        identity_changed = (
-            session.character_name != new_name
-            or session.character_system_template != source
-            or session.assistant_name is not None
-            or session.persona_system_template is not None
-        )
         source_changed = session.character_system_template != source
         session.character_name = new_name
         session.character_system_template = source
@@ -13164,8 +13161,14 @@ class ConsoleChatStore(
         # persona identity bound to this session.
         session.assistant_name = None
         session.persona_system_template = None
-        if identity_changed:
-            self._bump_identity_revision(session_id)
+        if session.settings is not None:
+            session.settings = replace(
+                session.settings,
+                character_label=new_name or "",
+                persona_memory_mode=None,
+            )
+        # Always: a namesake with the same prompt differs only in its id.
+        self._bump_identity_revision(session_id)
 
         context_persisted = self._persist_roleplay_context(session)
         persisted = self._materialize_roleplay_projections(
@@ -13508,15 +13511,7 @@ class ConsoleChatStore(
             writer=writer,
             conversation_id=session.persisted_conversation_id,
             system_prompt=system_prompt,
-            expected_roleplay_context=ConsoleRoleplayContext(
-                user_name_override=session.user_display_name_override,
-                character_system_template=session.character_system_template,
-                character_name_snapshot=(
-                    session.character_name
-                    if session.assistant_kind == "character"
-                    else None
-                ),
-            ),
+            expected_roleplay_context=session_roleplay_context(session),
             expected_system_prompts=expected_system_prompts,
             accepts_roleplay_context_guard=self._persistence_accepts_kwarg(
                 writer, "expected_roleplay_context"
@@ -13746,14 +13741,23 @@ class ConsoleChatStore(
         return _RoleplayContextWrite(
             writer=writer,
             conversation_id=session.persisted_conversation_id,
-            user_name_override=session.user_display_name_override,
-            character_system_template=session.character_system_template,
-            character_name_snapshot=(
-                session.character_name
-                if session.assistant_kind == "character"
-                else None
-            ),
+            context=session_roleplay_context(session),
+            local_character_id=session.local_character_id(),
         )
+
+    @classmethod
+    def _write_roleplay_context(cls, write: _RoleplayContextWrite) -> bool:
+        """Write one frozen context to its conversation."""
+        kwargs = asdict(write.context)
+        # Declare-to-receive: narrow persistence fakes written before this
+        # kwarg existed keep the original three-keyword call shape.
+        if not cls._persistence_accepts_kwarg(write.writer, "persona_system_template"):
+            del kwargs["persona_system_template"]
+        if write.local_character_id is not None and cls._persistence_accepts_kwarg(
+            write.writer, "local_character_id"
+        ):
+            kwargs["local_character_id"] = write.local_character_id
+        return bool(write.writer(conversation_id=write.conversation_id, **kwargs))
 
     @staticmethod
     def persist_roleplay_projection_plan(
@@ -13765,15 +13769,8 @@ class ConsoleChatStore(
         context_persisted = True
         if context_write is not None:
             try:
-                context_persisted = bool(
-                    context_write.writer(
-                        conversation_id=context_write.conversation_id,
-                        user_name_override=context_write.user_name_override,
-                        character_system_template=(
-                            context_write.character_system_template
-                        ),
-                        character_name_snapshot=(context_write.character_name_snapshot),
-                    )
+                context_persisted = ConsoleChatStore._write_roleplay_context(
+                    context_write
                 )
             except Exception as exc:
                 context_persisted = False
@@ -14007,27 +14004,11 @@ class ConsoleChatStore(
             return False
 
     def _persist_roleplay_context(self, session: ConsoleChatSession) -> bool:
-        if self.persistence is None or session.persisted_conversation_id is None:
+        write = self._snapshot_roleplay_context_write(session)
+        if write is None:
             return True
-        writer = getattr(self.persistence, "update_conversation_roleplay_context", None)
-        if not callable(writer):
-            return False
-        context_kwargs: dict[str, Any] = {
-            "conversation_id": session.persisted_conversation_id,
-            "user_name_override": session.user_display_name_override,
-            "character_system_template": session.character_system_template,
-            "character_name_snapshot": (
-                session.character_name
-                if session.assistant_kind == "character"
-                else None
-            ),
-        }
-        # Declare-to-receive: narrow persistence fakes written before this
-        # kwarg existed keep the original three-keyword call shape.
-        if self._persistence_accepts_kwarg(writer, "persona_system_template"):
-            context_kwargs["persona_system_template"] = session.persona_system_template
         try:
-            return bool(writer(**context_kwargs))
+            return self._write_roleplay_context(write)
         except Exception as exc:
             logger.warning(
                 "Failed to persist Console roleplay identity context (error_type={}).",
@@ -19067,24 +19048,10 @@ class ConsoleChatStore(
         )
         if pinned_prefill:
             metadata[PINNED_PREFILL_METADATA_KEY] = pinned_prefill
-        if (
-            session.user_display_name_override is not None
-            or session.character_system_template is not None
-            or session.assistant_kind == "character"
-        ):
+        roleplay_context = session_roleplay_context(session)
+        if roleplay_context != ConsoleRoleplayContext():
             metadata = json.loads(
-                merge_console_roleplay_context(
-                    metadata,
-                    ConsoleRoleplayContext(
-                        user_name_override=session.user_display_name_override,
-                        character_system_template=session.character_system_template,
-                        character_name_snapshot=(
-                            session.character_name
-                            if session.assistant_kind == "character"
-                            else None
-                        ),
-                    ),
-                )
+                merge_console_roleplay_context(metadata, roleplay_context)
             )
         staged_generation_snapshot = (
             snapshot_from_session_settings(persisted_settings)
@@ -19296,12 +19263,16 @@ class ConsoleChatStore(
         if settings_changed:
             session.has_user_work = True
         session.settings = replace(session.settings, system_prompt=normalized)
-        cleared_character_template = session.character_system_template is not None
-        settings_changed = settings_changed or cleared_character_template
-        if cleared_character_template:
+        cleared_template = (
+            session.character_system_template is not None
+            or session.persona_system_template is not None
+        )
+        settings_changed = settings_changed or cleared_template
+        if cleared_template:
             # A manual system-prompt edit revokes the trusted source rather
             # than allowing a later name refresh to overwrite user content.
             session.character_system_template = None
+            session.persona_system_template = None
             self._bump_identity_revision(session_id)
         else:
             self._bump_payload_revision(session_id)
@@ -19312,9 +19283,10 @@ class ConsoleChatStore(
             session.persisted_conversation_id is not None
             and self.persistence is not None
         ):
-            if cleared_character_template and not self._persist_roleplay_context(
-                session
-            ):
+            # Not only when just cleared: a retry must finish a failed clear.
+            if (
+                cleared_template or session.assistant_kind in {"character", "persona"}
+            ) and not self._persist_roleplay_context(session):
                 persisted = False
             update_system_prompt = getattr(
                 self.persistence,
