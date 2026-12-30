@@ -14,7 +14,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, Borders, Paragraph, Wrap},
     Frame,
 };
 
@@ -194,7 +194,11 @@ impl SchedulesViewState {
             SchedulesInputMode::ConfirmDelete { row_id, .. } => {
                 let still_exists = snapshot.view == "queue"
                     && snapshot.queue_rows.iter().any(|r| r.row_id == *row_id);
-                if !still_exists {
+                let locked_by_detail = snapshot
+                    .selected_queue_detail
+                    .as_ref()
+                    .is_some_and(|d| d.row_id == *row_id && !d.can_delete);
+                if !still_exists || locked_by_detail {
                     self.mode = SchedulesInputMode::Normal;
                 }
             }
@@ -203,7 +207,12 @@ impl SchedulesViewState {
                     self.mode = SchedulesInputMode::Normal;
                 }
             }
-            SchedulesInputMode::FilterEdit | SchedulesInputMode::Normal => {}
+            SchedulesInputMode::FilterEdit => {
+                if snapshot.view == "conflicts" {
+                    self.mode = SchedulesInputMode::Normal;
+                }
+            }
+            SchedulesInputMode::Normal => {}
         }
 
         if !matches!(self.mode, SchedulesInputMode::FilterEdit) {
@@ -223,9 +232,14 @@ impl SchedulesViewState {
             self.latest_known_revision = response.revision;
         }
         if let Some(snap) = response.snapshot {
-            let is_refresh = response.action == "refresh";
+            let is_refresh = response.action == "refresh" || response.action == "apply_nav_context";
             self.apply_snapshot_with_refresh(snap, is_refresh);
-        } else if response.accepted {
+        } else if response.accepted
+            || self
+                .snapshot
+                .as_ref()
+                .is_none_or(|s| self.latest_known_revision > s.revision)
+        {
             self.pending_reconcile = true;
         }
 
@@ -310,8 +324,10 @@ impl SchedulesViewState {
     }
 
     fn handle_filter_key(&mut self, key: KeyEvent) -> SchedulesUiIntent {
+        let has_ctrl_or_alt = key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
-            KeyCode::Esc => {
+            KeyCode::Esc if !has_ctrl_or_alt => {
                 self.mode = SchedulesInputMode::Normal;
                 self.filter_draft = self
                     .snapshot
@@ -319,20 +335,16 @@ impl SchedulesViewState {
                     .map_or_else(String::new, |s| s.filter_text.clone());
                 SchedulesUiIntent::None
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if !has_ctrl_or_alt => {
                 self.mode = SchedulesInputMode::Normal;
                 let query = self.filter_draft.trim().to_string();
                 SchedulesUiIntent::SendCommand(Box::new(SchedulesCommandRequest::set_filter(query)))
             }
-            KeyCode::Backspace => {
+            KeyCode::Backspace if !has_ctrl_or_alt => {
                 self.filter_draft.pop();
                 SchedulesUiIntent::None
             }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT)
-                    && !ch.is_control() =>
-            {
+            KeyCode::Char(ch) if !has_ctrl_or_alt && !ch.is_control() => {
                 if self.filter_draft.chars().count() < MAX_SCHEDULES_QUERY_CHARS {
                     self.filter_draft.push(ch);
                 }
@@ -343,13 +355,14 @@ impl SchedulesViewState {
     }
 
     fn handle_new_reminder_key(&mut self, key: KeyEvent, mut draft: String) -> SchedulesUiIntent {
+        let has_ctrl_or_alt = key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
-            KeyCode::Esc => {
+            KeyCode::Esc if !has_ctrl_or_alt => {
                 self.mode = SchedulesInputMode::Normal;
                 SchedulesUiIntent::None
             }
-            KeyCode::Enter => {
-                self.mode = SchedulesInputMode::Normal;
+            KeyCode::Enter if !has_ctrl_or_alt => {
                 let trimmed = draft.trim();
                 if trimmed.is_empty() {
                     self.notice = Some(TransientNotice::info("Reminder title cannot be empty."));
@@ -363,28 +376,41 @@ impl SchedulesViewState {
                     self.notice = Some(TransientNotice::info("Reminder title cannot be empty."));
                     return SchedulesUiIntent::None;
                 }
+                if let Some(cron_str) = cron_part {
+                    if cron_str.len() > 128 {
+                        self.notice = Some(TransientNotice::error(
+                            "Cron expression exceeds 128-byte wire limit.",
+                        ));
+                        return SchedulesUiIntent::None;
+                    }
+                }
                 let title = title_part
                     .chars()
                     .take(MAX_SCHEDULES_TITLE_CHARS)
                     .collect::<String>();
                 let cron = cron_part.map(ToOwned::to_owned);
-                SchedulesUiIntent::SendCommand(Box::new(SchedulesCommandRequest::create_reminder(
+                let cmd = SchedulesCommandRequest::create_reminder(
                     title,
                     Some("recurring".to_string()),
                     cron,
                     None,
-                )))
+                );
+                if let Err(err) = cmd.validate() {
+                    self.notice = Some(TransientNotice::error(format!(
+                        "Invalid reminder input: {}",
+                        sanitize_display_line(&err.detail)
+                    )));
+                    return SchedulesUiIntent::None;
+                }
+                self.mode = SchedulesInputMode::Normal;
+                SchedulesUiIntent::SendCommand(Box::new(cmd))
             }
-            KeyCode::Backspace => {
+            KeyCode::Backspace if !has_ctrl_or_alt => {
                 draft.pop();
                 self.mode = SchedulesInputMode::NewReminder { draft };
                 SchedulesUiIntent::None
             }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT)
-                    && !ch.is_control() =>
-            {
+            KeyCode::Char(ch) if !has_ctrl_or_alt && !ch.is_control() => {
                 if draft.chars().count() < MAX_SCHEDULES_TITLE_CHARS {
                     draft.push(ch);
                 }
@@ -396,17 +422,16 @@ impl SchedulesViewState {
     }
 
     fn handle_confirm_delete_key(&mut self, key: KeyEvent, row_id: String) -> SchedulesUiIntent {
+        let has_ctrl_or_alt = key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT) =>
-            {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter if !has_ctrl_or_alt => {
                 self.mode = SchedulesInputMode::Normal;
                 SchedulesUiIntent::SendCommand(Box::new(SchedulesCommandRequest::delete_reminder(
                     row_id,
                 )))
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc if !has_ctrl_or_alt => {
                 self.mode = SchedulesInputMode::Normal;
                 SchedulesUiIntent::None
             }
@@ -419,7 +444,7 @@ impl SchedulesViewState {
             || key.modifiers.contains(KeyModifiers::ALT);
 
         match key.code {
-            KeyCode::Tab | KeyCode::BackTab => {
+            KeyCode::Tab | KeyCode::BackTab if !has_ctrl_or_alt => {
                 if self.last_layout_mode != SchedulesLayoutMode::ListOnly {
                     self.focus = match self.focus {
                         SchedulesPaneFocus::List => SchedulesPaneFocus::Inspector,
@@ -428,11 +453,14 @@ impl SchedulesViewState {
                 }
                 SchedulesUiIntent::None
             }
-            KeyCode::Esc => {
-                let has_filter = self
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|s| !s.filter_text.is_empty() || s.chip != "all");
+            KeyCode::Esc if !has_ctrl_or_alt => {
+                if self.focus == SchedulesPaneFocus::Inspector {
+                    self.focus = SchedulesPaneFocus::List;
+                    return SchedulesUiIntent::None;
+                }
+                let has_filter = self.snapshot.as_ref().is_some_and(|s| {
+                    s.view != "conflicts" && (!s.filter_text.is_empty() || s.chip != "all")
+                });
                 if has_filter {
                     SchedulesUiIntent::SendCommand(Box::new(SchedulesCommandRequest::simple(
                         "clear_filters",
@@ -441,9 +469,9 @@ impl SchedulesViewState {
                     SchedulesUiIntent::None
                 }
             }
-            KeyCode::Down => self.handle_vertical_nav(1),
-            KeyCode::Up => self.handle_vertical_nav(-1),
-            KeyCode::PageDown => {
+            KeyCode::Down if !has_ctrl_or_alt => self.handle_vertical_nav(1),
+            KeyCode::Up if !has_ctrl_or_alt => self.handle_vertical_nav(-1),
+            KeyCode::PageDown if !has_ctrl_or_alt => {
                 if self.focus == SchedulesPaneFocus::Inspector {
                     self.inspector_scroll = self.inspector_scroll.saturating_add(8);
                     SchedulesUiIntent::None
@@ -451,7 +479,7 @@ impl SchedulesViewState {
                     self.handle_vertical_nav(1)
                 }
             }
-            KeyCode::PageUp => {
+            KeyCode::PageUp if !has_ctrl_or_alt => {
                 if self.focus == SchedulesPaneFocus::Inspector {
                     self.inspector_scroll = self.inspector_scroll.saturating_sub(8);
                     SchedulesUiIntent::None
@@ -474,6 +502,16 @@ impl SchedulesViewState {
             )),
             KeyCode::Char('c') if !has_ctrl_or_alt => self.cycle_queue_chip(),
             KeyCode::Char('/') if !has_ctrl_or_alt => {
+                if self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.view == "conflicts")
+                {
+                    self.notice = Some(TransientNotice::info(
+                        "Filtering applies to Queue and Results views.",
+                    ));
+                    return SchedulesUiIntent::None;
+                }
                 self.filter_draft = self
                     .snapshot
                     .as_ref()
@@ -897,7 +935,11 @@ fn render_schedules_toolbar(
                 ..
             } => Line::from(vec![
                 Span::styled(
-                    format!(" {action_label} '{title}'? "),
+                    format!(
+                        " {} '{}'? ",
+                        sanitize_display_line(action_label),
+                        sanitize_display_line(title),
+                    ),
                     Style::default()
                         .fg(palette.status_warning_readable)
                         .add_modifier(Modifier::BOLD),
@@ -973,7 +1015,19 @@ fn render_schedules_toolbar(
             " Schedules — Connecting to host…",
             Style::default().fg(palette.text_muted),
         )));
-        lines.push(Line::from(""));
+        if let Some(notice) = &state.notice {
+            let color = if notice.is_error {
+                palette.status_error_readable
+            } else {
+                palette.status_ready_readable
+            };
+            lines.push(Line::from(Span::styled(
+                format!(" {}", sanitize_display_line(&notice.text)),
+                Style::default().fg(color),
+            )));
+        } else {
+            lines.push(Line::from(""));
+        }
     }
 
     frame.render_widget(
@@ -1030,6 +1084,7 @@ fn render_list_pane(
         frame.render_widget(
             Paragraph::new("Waiting for schedules snapshot…")
                 .style(Style::default().fg(palette.text_muted))
+                .wrap(Wrap { trim: true })
                 .block(block),
             area,
         );
@@ -1082,10 +1137,15 @@ fn render_list_pane(
             _ if !snap.filter_text.is_empty() || snap.chip != "all" => {
                 "No scheduled items match the current chip/filter. Press Esc to clear."
             }
-            _ => "No scheduled items yet. Press [n] to create a reminder.",
+            _ if snap.capabilities.can_create_reminder => {
+                "No scheduled items yet. Press [n] to create a reminder."
+            }
+            _ => "No scheduled items yet.",
         };
         frame.render_widget(
-            Paragraph::new(empty_msg).style(Style::default().fg(palette.text_muted)),
+            Paragraph::new(empty_msg)
+                .style(Style::default().fg(palette.text_muted))
+                .wrap(Wrap { trim: true }),
             inner,
         );
         return;
@@ -1094,11 +1154,12 @@ fn render_list_pane(
     // Each row renders as 2 compact lines (title + schedule/meta), or 1 line if tight.
     let rows_per_item = if inner.height >= 6 { 2usize } else { 1usize };
     let visible_items = (inner.height as usize / rows_per_item).max(1);
-    let sel = selected_idx.unwrap_or(0);
-    if sel < state.list_scroll {
-        state.list_scroll = sel;
-    } else if sel >= state.list_scroll.saturating_add(visible_items) {
-        state.list_scroll = sel.saturating_add(1).saturating_sub(visible_items);
+    if let Some(sel) = selected_idx {
+        if sel < state.list_scroll {
+            state.list_scroll = sel;
+        } else if sel >= state.list_scroll.saturating_add(visible_items) {
+            state.list_scroll = sel.saturating_add(1).saturating_sub(visible_items);
+        }
     }
     let max_scroll = total_rows.saturating_sub(visible_items);
     state.list_scroll = state.list_scroll.min(max_scroll);
@@ -1111,14 +1172,14 @@ fn render_list_pane(
     match snap.view.as_str() {
         "results" => {
             for (idx, row) in snap.result_rows[start..end].iter().enumerate() {
-                let is_sel = start + idx == sel;
+                let is_sel = selected_idx == Some(start + idx);
                 let (glyph, g_color) = match row.review_state.as_str() {
                     "unread" => ("★", palette.focus_accent),
                     "dismissed" => ("×", palette.text_muted),
                     _ => ("✓", palette.status_ready_readable),
                 };
                 let title =
-                    truncate_chars(&sanitize_display_line(&row.title), max_w.saturating_sub(4));
+                    truncate_cells(&sanitize_display_line(&row.title), max_w.saturating_sub(4));
                 let row_bg = if is_sel {
                     palette.focus_bg
                 } else {
@@ -1150,7 +1211,7 @@ fn render_list_pane(
                     ),
                 ]));
                 if rows_per_item >= 2 {
-                    let meta = truncate_chars(
+                    let meta = truncate_cells(
                         &format!(
                             "  {} · {} · {}",
                             sanitize_display_line(&row.definition_name),
@@ -1168,7 +1229,7 @@ fn render_list_pane(
         }
         "conflicts" => {
             for (idx, row) in snap.conflict_rows[start..end].iter().enumerate() {
-                let is_sel = start + idx == sel;
+                let is_sel = selected_idx == Some(start + idx);
                 let row_bg = if is_sel {
                     palette.focus_bg
                 } else {
@@ -1180,7 +1241,7 @@ fn render_list_pane(
                     palette.text_primary
                 };
                 let title =
-                    truncate_chars(&sanitize_display_line(&row.title), max_w.saturating_sub(4));
+                    truncate_cells(&sanitize_display_line(&row.title), max_w.saturating_sub(4));
                 rendered_lines.push(Line::from(vec![
                     Span::styled(
                         "! ",
@@ -1202,7 +1263,7 @@ fn render_list_pane(
                     ),
                 ]));
                 if rows_per_item >= 2 {
-                    let meta = truncate_chars(
+                    let meta = truncate_cells(
                         &format!(
                             "  {} · {} · retries {}",
                             sanitize_display_line(&row.entity_kind),
@@ -1220,7 +1281,7 @@ fn render_list_pane(
         }
         _ => {
             for (idx, row) in snap.queue_rows[start..end].iter().enumerate() {
-                let is_sel = start + idx == sel;
+                let is_sel = selected_idx == Some(start + idx);
                 let (glyph, g_color) = match row.bucket.as_str() {
                     "active" => ("●", palette.status_ready_readable),
                     "paused" => ("⏸", palette.status_paused),
@@ -1241,7 +1302,7 @@ fn render_list_pane(
                 } else {
                     String::new()
                 };
-                let title = truncate_chars(
+                let title = truncate_cells(
                     &format!("{}{badge}", sanitize_display_line(&row.title)),
                     max_w.saturating_sub(4),
                 );
@@ -1266,7 +1327,7 @@ fn render_list_pane(
                     ),
                 ]));
                 if rows_per_item >= 2 {
-                    let meta = truncate_chars(
+                    let meta = truncate_cells(
                         &format!(
                             "  {} · {} · next {}",
                             sanitize_display_line(&row.schedule_summary),
@@ -1318,30 +1379,36 @@ fn render_inspector_pane(
             if let Some(detail) = &snap.selected_result_detail {
                 build_result_detail_lines(detail, inner_width, palette, &mut lines);
             } else {
-                lines.push(Line::from(Span::styled(
+                push_wrapped_styled(
+                    &mut lines,
                     "Select an automation result to inspect its output.",
+                    inner_width,
                     Style::default().fg(palette.text_muted),
-                )));
+                );
             }
         }
         "conflicts" => {
             if let Some(detail) = &snap.selected_conflict_detail {
                 build_conflict_detail_lines(detail, inner_width, palette, &mut lines);
             } else {
-                lines.push(Line::from(Span::styled(
+                push_wrapped_styled(
+                    &mut lines,
                     "Select a conflict to compare local and server state.",
+                    inner_width,
                     Style::default().fg(palette.text_muted),
-                )));
+                );
             }
         }
         _ => {
             if let Some(detail) = &snap.selected_queue_detail {
                 build_queue_detail_lines(detail, inner_width, palette, &mut lines);
             } else {
-                lines.push(Line::from(Span::styled(
+                push_wrapped_styled(
+                    &mut lines,
                     "Select a reminder or automation to inspect schedule details.",
+                    inner_width,
                     Style::default().fg(palette.text_muted),
-                )));
+                );
             }
         }
     }
@@ -1464,8 +1531,14 @@ fn build_queue_detail_lines(
 
     if !detail.open_incidents.is_empty() {
         out.push(Line::from(""));
+        let has_unacked = detail.open_incidents.iter().any(|i| !i.acknowledged);
+        let inc_header = if has_unacked {
+            format!("Open Incidents ({}) — [i] ack", detail.open_incidents.len())
+        } else {
+            format!("Open Incidents ({})", detail.open_incidents.len())
+        };
         out.push(Line::from(Span::styled(
-            format!("Open Incidents ({}) — [i] ack", detail.open_incidents.len()),
+            inc_header,
             Style::default()
                 .fg(palette.status_error_readable)
                 .add_modifier(Modifier::BOLD),
@@ -1535,7 +1608,16 @@ fn build_result_detail_lines(
     push_kv(out, "Created", &detail.created_at, width, palette);
     push_kv(out, "Owner", &detail.owner_label, width, palette);
     if !detail.review_note.is_empty() {
-        push_kv(out, "Note", &detail.review_note, width, palette);
+        out.push(Line::from(Span::styled(
+            "Note:",
+            Style::default().fg(palette.text_muted),
+        )));
+        push_multiline_sanitized(
+            out,
+            &detail.review_note,
+            width,
+            Style::default().fg(palette.value_fg),
+        );
     }
 
     if !detail.summary.is_empty() {
@@ -1659,6 +1741,10 @@ fn build_conflict_detail_lines(
     }
 }
 
+fn cell_width(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
 fn push_kv(
     out: &mut Vec<Line<'static>>,
     label: &str,
@@ -1671,7 +1757,21 @@ fn push_kv(
         return;
     }
     let prefix = format!("{label}: ");
-    let avail = width.saturating_sub(prefix.chars().count()).max(8);
+    let prefix_w = cell_width(&prefix);
+    if prefix_w + 4 > width {
+        out.push(Line::from(Span::styled(
+            truncate_cells(&prefix, width.max(1)),
+            Style::default().fg(palette.text_muted),
+        )));
+        for chunk in wrap_words(&clean, width.max(1)) {
+            out.push(Line::from(Span::styled(
+                chunk,
+                Style::default().fg(palette.value_fg),
+            )));
+        }
+        return;
+    }
+    let avail = width.saturating_sub(prefix_w).max(1);
     let wrapped = wrap_words(&clean, avail);
     for (idx, chunk) in wrapped.into_iter().enumerate() {
         if idx == 0 {
@@ -1705,6 +1805,28 @@ fn push_wrapped_styled(out: &mut Vec<Line<'static>>, text: &str, width: usize, s
     }
 }
 
+fn split_word_by_cells(word: &str, max_width: usize) -> Vec<String> {
+    let width = max_width.max(1);
+    let mut chunks: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_w = 0usize;
+    let mut buf = [0u8; 4];
+    for ch in word.chars() {
+        let ch_str = ch.encode_utf8(&mut buf);
+        let cw = cell_width(ch_str);
+        if cur_w > 0 && cur_w + cw > width {
+            chunks.push(std::mem::take(&mut cur));
+            cur_w = 0;
+        }
+        cur.push(ch);
+        cur_w += cw;
+    }
+    if !cur.is_empty() {
+        chunks.push(cur);
+    }
+    chunks
+}
+
 fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
     let width = max_width.max(1);
     if text.is_empty() {
@@ -1712,48 +1834,38 @@ fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
     }
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
-    let mut current_len = 0usize;
+    let mut current_w = 0usize;
 
     for word in text.split_whitespace() {
-        let wlen = word.chars().count();
-        if current_len == 0 {
-            if wlen <= width {
+        let w = cell_width(word);
+        if current_w == 0 {
+            if w <= width {
                 current.push_str(word);
-                current_len = wlen;
+                current_w = w;
             } else {
-                let mut iter = word.chars().peekable();
-                while iter.peek().is_some() {
-                    let chunk: String = iter.by_ref().take(width).collect();
-                    let clen = chunk.chars().count();
-                    if iter.peek().is_some() {
-                        lines.push(chunk);
-                    } else {
-                        current = chunk;
-                        current_len = clen;
-                    }
+                let mut parts = split_word_by_cells(word, width);
+                if let Some(last) = parts.pop() {
+                    lines.extend(parts);
+                    current_w = cell_width(&last);
+                    current = last;
                 }
             }
-        } else if current_len + 1 + wlen <= width {
+        } else if current_w + 1 + w <= width {
             current.push(' ');
             current.push_str(word);
-            current_len += 1 + wlen;
+            current_w += 1 + w;
         } else {
             lines.push(std::mem::take(&mut current));
-            current_len = 0;
-            if wlen <= width {
+            current_w = 0;
+            if w <= width {
                 current.push_str(word);
-                current_len = wlen;
+                current_w = w;
             } else {
-                let mut iter = word.chars().peekable();
-                while iter.peek().is_some() {
-                    let chunk: String = iter.by_ref().take(width).collect();
-                    let clen = chunk.chars().count();
-                    if iter.peek().is_some() {
-                        lines.push(chunk);
-                    } else {
-                        current = chunk;
-                        current_len = clen;
-                    }
+                let mut parts = split_word_by_cells(word, width);
+                if let Some(last) = parts.pop() {
+                    lines.extend(parts);
+                    current_w = cell_width(&last);
+                    current = last;
                 }
             }
         }
@@ -1764,18 +1876,29 @@ fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
     lines
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
+fn truncate_cells(text: &str, max_cells: usize) -> String {
+    if max_cells == 0 {
         return String::new();
     }
-    let count = text.chars().count();
-    if count <= max_chars {
+    if cell_width(text) <= max_cells {
         return text.to_string();
     }
-    if max_chars == 1 {
+    if max_cells == 1 {
         return "…".to_string();
     }
-    let mut out: String = text.chars().take(max_chars - 1).collect();
+    let limit = max_cells - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let ch_str = ch.encode_utf8(&mut buf);
+        let cw = cell_width(ch_str);
+        if used + cw > limit {
+            break;
+        }
+        out.push(ch);
+        used += cw;
+    }
     out.push('…');
     out
 }
@@ -1792,40 +1915,59 @@ fn build_footer_actions(state: &SchedulesViewState) -> Vec<(&'static str, &'stat
             vec![("y", "Confirm"), ("n/Esc", "Cancel")]
         }
         SchedulesInputMode::Normal => {
-            let view = state.snapshot.as_ref().map_or("queue", |s| s.view.as_str());
-            match view {
-                "results" => vec![
-                    ("j/k", "Move"),
-                    ("1/2/3", "Views"),
-                    ("m", "Read"),
-                    ("x", "Dismiss"),
-                    ("/", "Filter"),
-                    ("Tab", "Pane"),
-                    ("r", "Refresh"),
-                    ("q", "Quit"),
-                ],
-                "conflicts" => vec![
-                    ("j/k", "Move"),
-                    ("1/2/3", "Views"),
-                    ("s", "Sync"),
-                    ("/", "Filter"),
-                    ("Tab", "Pane"),
-                    ("r", "Refresh"),
-                    ("q", "Quit"),
-                ],
-                _ => vec![
-                    ("j/k", "Move"),
-                    ("1/2/3", "Views"),
-                    ("c", "Chip"),
-                    ("n", "New"),
-                    ("p", "Toggle"),
-                    ("g", "Run"),
-                    ("x", "Del"),
-                    ("/", "Filter"),
-                    ("r", "Refresh"),
-                    ("q", "Quit"),
-                ],
+            let Some(snap) = &state.snapshot else {
+                return vec![("r", "Refresh")];
+            };
+            let mut actions: Vec<(&'static str, &'static str)> = Vec::new();
+            if state.focus == SchedulesPaneFocus::Inspector {
+                actions.push(("j/k", "Scroll"));
+                actions.push(("Esc", "List"));
+            } else {
+                actions.push(("j/k", "Move"));
             }
+            actions.push(("1/2/3", "Views"));
+
+            match snap.view.as_str() {
+                "results" => {
+                    if snap.selected_result_detail.is_some() {
+                        actions.push(("m", "Read"));
+                        actions.push(("x", "Dismiss"));
+                    }
+                    actions.push(("/", "Filter"));
+                }
+                "conflicts" => {
+                    if snap.capabilities.can_sync {
+                        actions.push(("s", "Sync"));
+                    }
+                }
+                _ => {
+                    actions.push(("c", "Chip"));
+                    if snap.capabilities.can_create_reminder {
+                        actions.push(("n", "New"));
+                    }
+                    if let Some(detail) = &snap.selected_queue_detail {
+                        if detail.can_toggle {
+                            actions.push(("p", "Toggle"));
+                        }
+                        if detail.can_run_now {
+                            actions.push(("g", "Run"));
+                        }
+                        if detail.can_delete {
+                            actions.push(("x", "Del"));
+                        }
+                        if detail.open_incidents.iter().any(|i| !i.acknowledged) {
+                            actions.push(("i", "Ack"));
+                        }
+                    }
+                    actions.push(("/", "Filter"));
+                }
+            }
+
+            if state.last_layout_mode != SchedulesLayoutMode::ListOnly {
+                actions.push(("Tab", "Pane"));
+            }
+            actions.push(("r", "Refresh"));
+            actions
         }
     }
 }

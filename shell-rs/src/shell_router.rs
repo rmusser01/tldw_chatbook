@@ -1,10 +1,10 @@
 //! Unified multi-destination Ratatui shell router (ADR-385 Rule 5 Step 4).
 //!
 //! Owns all migrated Ratatui destinations (`Home`, `Console`, `Logs`, `ACP`,
-//! `Plugins`, and `Kanban`) over a single authenticated `ShellControlSession`:
+//! `Plugins`, `Kanban`, and `Schedules`) over a single authenticated `ShellControlSession`:
 //! - Switches active views cleanly via generated `ShellContract` shortcuts
-//!   (`Ctrl+1` Home, `Ctrl+2` Console, `F3` Logs, `Ctrl+0` ACP, `F8` Plugins,
-//!   `F9` Kanban, plus compatibility shortcuts) while preserving each view's
+//!   (`Ctrl+1` Home, `Ctrl+2` Console, `F3` Logs, `Ctrl+7` Schedules, `Ctrl+0` ACP,
+//!   `F8` Plugins, `F9` Kanban, plus compatibility shortcuts) while preserving each view's
 //!   transient client state (scroll, draft, selection, filter).
 //! - Keeps background `*.changed` push events coalesced and reconciles Console
 //!   discovery in the background so pending approvals immediately surface in
@@ -139,7 +139,7 @@ pub enum ShellUiIntent {
     Quit,
 }
 
-/// Multi-destination Ratatui shell state spanning Home, Console, Logs, ACP, Plugins, and Kanban over one host session.
+/// Multi-destination Ratatui shell state spanning Home, Console, Logs, ACP, Plugins, Kanban, and Schedules over one host session.
 #[derive(Debug, Clone)]
 pub struct ShellAppState {
     pub active: NativeDestination,

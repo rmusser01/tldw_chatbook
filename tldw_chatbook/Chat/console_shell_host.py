@@ -474,7 +474,7 @@ class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
     Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``,
-    ``plugins``, ``kanban``) are currently owned by the parent ``tldw-shell`` process. When
+    ``plugins``, ``kanban``, ``schedules``) are currently owned by the parent ``tldw-shell`` process. When
     a route is flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay

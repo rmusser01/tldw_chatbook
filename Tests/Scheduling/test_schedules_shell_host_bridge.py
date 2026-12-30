@@ -264,3 +264,80 @@ async def test_app_console_shell_bridge_serves_schedules_and_pushes_live_changed
         await adapter.close()
         assert adapter._schedules_unsubscribe is None
         await broker.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+async def test_publish_schedules_changed_is_thread_safe_and_start_failure_cleans_up(
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    db = ScheduledTasksDB(db_path=tmp_path / "schedules_thread.db")
+    sched_svc = SchedulingService(db=db, runtime_source="local")
+    view_svc = SchedulesViewService(scheduling_service=sched_svc)
+    handler = SchedulesProtocolHostHandler(view_svc)
+    snapshot_id = "f" * 64
+
+    broker = CanvasControlBroker(runtime_snapshot_id=snapshot_id)
+    await broker.start()
+    launch = broker.issue_child("schedules-thread-child")
+    bridge = LogsShellHostBridge.from_environment(
+        dict(launch.environment),
+        logs_service=LogsViewService(),
+        runtime_snapshot_id=snapshot_id,
+        schedules_handler=handler.handle_message,
+    )
+    assert bridge is not None
+    try:
+        await bridge.start()
+        await broker.wait_connected("schedules-thread-child", timeout=5.0)
+
+        # Off-loop thread publishes schedules.changed safely via call_soon_threadsafe.
+        def _bg() -> None:
+            bridge.publish_schedules_changed(
+                SchedulesChangedEvent(
+                    revision=21,
+                    view="queue",
+                    active_count=2,
+                    unread_results_count=1,
+                    open_conflicts_count=0,
+                    liveness_state="live",
+                )
+            )
+
+        t = threading.Thread(target=_bg)
+        t.start()
+        t.join(timeout=5.0)
+        assert not t.is_alive()
+
+        await broker.request(
+            "schedules-thread-child", "schedules.snapshot.request", {}, timeout=5.0
+        )
+        evt_msg = await broker.next_event("schedules-thread-child", timeout=2.0)
+        evt = SchedulesChangedEvent.from_control_message(evt_msg)
+        assert evt.revision == 21
+    finally:
+        await bridge.close()
+        await broker.aclose()
+
+    # Failed start() unsubscribes cleanly without leaking listener.
+    bad_env = {
+        "CHATBOOK_CANVAS_CONTROL_HOST": "127.0.0.1",
+        "CHATBOOK_CANVAS_CONTROL_PORT": "1",
+        "CHATBOOK_CANVAS_CONTROL_CHILD_ID": "bad-child",
+        "CHATBOOK_CANVAS_CONTROL_SECRET": "a" * 48,
+        "CHATBOOK_CANVAS_CONTROL_VERSION": "3",
+        "CHATBOOK_SHELL_FLIPPED_ROUTES": "schedules",
+    }
+    adapter = AppConsoleShellBridge.from_environment(
+        SimpleNamespace(),
+        bad_env,
+        logs_service=LogsViewService(),
+        runtime_snapshot_id=snapshot_id,
+        schedules_service=view_svc,
+    )
+    assert adapter is not None
+    with pytest.raises((ControlProtocolError, OSError)):
+        await adapter.start()
+    assert adapter._schedules_unsubscribe is None
