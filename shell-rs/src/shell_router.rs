@@ -59,6 +59,13 @@ use crate::schedules_protocol::{
 use crate::schedules_view::{
     render_schedules_view_with_attention, SchedulesUiIntent, SchedulesViewState,
 };
+use crate::workflows_protocol::{
+    WorkflowsChangedEvent, WorkflowsCommandRequest, WorkflowsCommandResponse,
+    WorkflowsSnapshotResponse,
+};
+use crate::workflows_view::{
+    render_workflows_view_with_attention, WorkflowsUiIntent, WorkflowsViewState,
+};
 
 /// Destinations currently native to the Ratatui shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +77,7 @@ pub enum NativeDestination {
     Plugins,
     Kanban,
     Schedules,
+    Workflows,
 }
 
 impl NativeDestination {
@@ -82,6 +90,7 @@ impl NativeDestination {
             Self::Plugins => "plugins",
             Self::Kanban => "kanban",
             Self::Schedules => "schedules",
+            Self::Workflows => "workflows",
         }
     }
 
@@ -94,6 +103,7 @@ impl NativeDestination {
             "plugins" => Some(Self::Plugins),
             "kanban" => Some(Self::Kanban),
             "schedules" => Some(Self::Schedules),
+            "workflows" => Some(Self::Workflows),
             _ => None,
         }
     }
@@ -134,6 +144,10 @@ pub enum ShellUiIntent {
         refresh: bool,
     },
     SchedulesCommand(Box<SchedulesCommandRequest>),
+    WorkflowsSnapshot {
+        refresh: bool,
+    },
+    WorkflowsCommand(Box<WorkflowsCommandRequest>),
     /// User requested a destination not yet migrated to Ratatui (Textual handoff boundary).
     UnmigratedDestination(String),
     Quit,
@@ -150,6 +164,7 @@ pub struct ShellAppState {
     pub plugins: PluginsViewState,
     pub kanban: KanbanViewState,
     pub schedules: SchedulesViewState,
+    pub workflows: WorkflowsViewState,
     /// Whether the connected host serves `home.*` natively. When `false` (for example
     /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
     /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
@@ -166,6 +181,9 @@ pub struct ShellAppState {
     /// Whether the connected host serves `schedules.*` natively. When `false`, `Ctrl+7` routes
     /// `"schedules"` through `UnmigratedDestination("schedules")` for terminal handoff.
     pub schedules_available: bool,
+    /// Whether the connected host serves `workflows.*` natively. When `false`, `Ctrl+8` routes
+    /// `"workflows"` through `UnmigratedDestination("workflows")` for terminal handoff.
+    pub workflows_available: bool,
     /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
     /// (preserves deep-link `screen_context` for callers/handoff inspection).
     pub last_navigation_context: Option<HomeNavigationPayload>,
@@ -196,11 +214,13 @@ impl ShellAppState {
             plugins: PluginsViewState::new(),
             kanban: KanbanViewState::new(),
             schedules: SchedulesViewState::new(),
+            workflows: WorkflowsViewState::new(),
             home_available: true,
             acp_available: true,
             plugins_available: true,
             kanban_available: true,
             schedules_available: true,
+            workflows_available: true,
             last_navigation_context: None,
             last_acp_follow_intent: None,
             pending_console_resume_conversation_id: None,
@@ -235,6 +255,7 @@ impl ShellAppState {
         let had_plugins = self.plugins.notice.is_some();
         let had_kanban = self.kanban.notice.is_some();
         let had_schedules = self.schedules.notice.is_some();
+        let had_workflows = self.workflows.notice.is_some();
         self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
@@ -242,6 +263,7 @@ impl ShellAppState {
         self.plugins.expire_notice_if_needed(now);
         self.kanban.expire_notice_if_needed(now);
         self.schedules.expire_notice_if_needed(now);
+        self.workflows.expire_notice_if_needed(now);
         (had_home && self.home.notice.is_none())
             || (had_console && self.console.notice.is_none())
             || (had_logs && self.logs.notice.is_none())
@@ -249,6 +271,7 @@ impl ShellAppState {
             || (had_plugins && self.plugins.notice.is_none())
             || (had_kanban && self.kanban.notice.is_none())
             || (had_schedules && self.schedules.notice.is_none())
+            || (had_workflows && self.workflows.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -350,6 +373,28 @@ impl ShellAppState {
 
     pub fn apply_schedules_command_response(&mut self, response: SchedulesCommandResponse) {
         self.schedules.apply_command_response(response);
+    }
+
+    /// Record a `workflows.changed` push event even when another destination is active.
+    pub fn note_workflows_changed(&mut self, event: &WorkflowsChangedEvent) -> bool {
+        self.workflows.note_changed_event(event)
+    }
+
+    pub fn apply_workflows_snapshot(&mut self, snapshot: WorkflowsSnapshotResponse) {
+        self.workflows.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_workflows_snapshot_with_refresh(
+        &mut self,
+        snapshot: WorkflowsSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.workflows
+            .apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    pub fn apply_workflows_command_response(&mut self, response: WorkflowsCommandResponse) {
+        self.workflows.apply_command_response(response);
     }
 
     pub fn apply_acp_snapshot(&mut self, snapshot: AcpSnapshotResponse) {
@@ -464,9 +509,16 @@ impl ShellAppState {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
-            let schedules_view = nav
+            let context_view = nav
                 .screen_context
                 .get("view")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let workflow_id = nav
+                .screen_context
+                .get("workflow_id")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -504,15 +556,28 @@ impl ShellAppState {
                 NativeDestination::from_destination_id(&target_route),
                 Some(NativeDestination::Schedules)
             ) && self.schedules_available
-                && (schedules_task_id.is_some() || schedules_view.is_some())
+                && (schedules_task_id.is_some() || context_view.is_some())
             {
                 self.active = NativeDestination::Schedules;
                 let cmd =
-                    SchedulesCommandRequest::apply_nav_context(schedules_task_id, schedules_view);
+                    SchedulesCommandRequest::apply_nav_context(schedules_task_id, context_view);
                 if cmd.validate().is_ok() {
                     return ShellUiIntent::SchedulesCommand(Box::new(cmd));
                 }
                 return ShellUiIntent::SchedulesSnapshot { refresh: true };
+            }
+            if matches!(
+                NativeDestination::from_destination_id(&target_route),
+                Some(NativeDestination::Workflows)
+            ) && self.workflows_available
+                && (workflow_id.is_some() || context_view.is_some())
+            {
+                self.active = NativeDestination::Workflows;
+                let cmd = WorkflowsCommandRequest::apply_nav_context(workflow_id, context_view);
+                if cmd.validate().is_ok() {
+                    return ShellUiIntent::WorkflowsCommand(Box::new(cmd));
+                }
+                return ShellUiIntent::WorkflowsSnapshot { refresh: true };
             }
             return self.route_destination_id(&target_route, contract);
         }
@@ -685,6 +750,15 @@ impl ShellAppState {
                     ShellUiIntent::None
                 }
             }
+            NativeDestination::Workflows => {
+                if self.workflows.snapshot.is_none() || self.workflows.needs_host_refresh {
+                    ShellUiIntent::WorkflowsSnapshot { refresh: true }
+                } else if self.workflows.pending_reconcile {
+                    ShellUiIntent::WorkflowsSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
         }
     }
 
@@ -741,6 +815,11 @@ impl ShellAppState {
         self.active == NativeDestination::Schedules && self.schedules.pending_reconcile
     }
 
+    /// Whether Workflows has immediate reconcile work runnable now.
+    pub fn has_runnable_workflows_work(&self) -> bool {
+        self.active == NativeDestination::Workflows && self.workflows.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
         self.has_runnable_home_work()
@@ -750,6 +829,7 @@ impl ShellAppState {
             || self.has_runnable_plugins_work()
             || self.has_runnable_kanban_work()
             || self.has_runnable_schedules_work()
+            || self.has_runnable_workflows_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -763,6 +843,7 @@ impl ShellAppState {
             NativeDestination::Plugins => self.plugins.notice = Some(notice),
             NativeDestination::Kanban => self.kanban.notice = Some(notice),
             NativeDestination::Schedules => self.schedules.notice = Some(notice),
+            NativeDestination::Workflows => self.workflows.notice = Some(notice),
         }
     }
 
@@ -777,6 +858,7 @@ impl ShellAppState {
             NativeDestination::Plugins => self.plugins.notice = Some(notice),
             NativeDestination::Kanban => self.kanban.notice = Some(notice),
             NativeDestination::Schedules => self.schedules.notice = Some(notice),
+            NativeDestination::Workflows => self.workflows.notice = Some(notice),
         }
     }
 
@@ -863,6 +945,17 @@ impl ShellAppState {
                     self.route_destination_id(&dest_id, contract)
                 }
             },
+            NativeDestination::Workflows => match self.workflows.handle_key_event(key, contract) {
+                WorkflowsUiIntent::None => ShellUiIntent::None,
+                WorkflowsUiIntent::Quit => ShellUiIntent::Quit,
+                WorkflowsUiIntent::RequestSnapshot { refresh } => {
+                    ShellUiIntent::WorkflowsSnapshot { refresh }
+                }
+                WorkflowsUiIntent::SendCommand(cmd) => ShellUiIntent::WorkflowsCommand(cmd),
+                WorkflowsUiIntent::SwitchDestination(dest_id) => {
+                    self.route_destination_id(&dest_id, contract)
+                }
+            },
         }
     }
 
@@ -875,6 +968,7 @@ impl ShellAppState {
                 NativeDestination::Plugins => self.plugins_available,
                 NativeDestination::Kanban => self.kanban_available,
                 NativeDestination::Schedules => self.schedules_available,
+                NativeDestination::Workflows => self.workflows_available,
                 NativeDestination::Console | NativeDestination::Logs => true,
             };
             if available {
@@ -938,6 +1032,8 @@ impl ShellAppState {
         self.kanban.needs_host_refresh = true;
         self.schedules.pending_reconcile = true;
         self.schedules.needs_host_refresh = true;
+        self.workflows.pending_reconcile = true;
+        self.workflows.needs_host_refresh = true;
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
@@ -948,6 +1044,7 @@ impl ShellAppState {
                     NativeDestination::Plugins => self.plugins_available,
                     NativeDestination::Kanban => self.kanban_available,
                     NativeDestination::Schedules => self.schedules_available,
+                    NativeDestination::Workflows => self.workflows_available,
                     NativeDestination::Console | NativeDestination::Logs => true,
                 };
                 if !native_available {
@@ -990,6 +1087,9 @@ impl ShellAppState {
                 }
                 NativeDestination::Schedules => {
                     intents.push(ShellUiIntent::SchedulesSnapshot { refresh: true });
+                }
+                NativeDestination::Workflows => {
+                    intents.push(ShellUiIntent::WorkflowsSnapshot { refresh: true });
                 }
             }
         }
@@ -1172,6 +1272,15 @@ pub fn render_shell_app(
         NativeDestination::Schedules => {
             render_schedules_view_with_attention(
                 &mut state.schedules,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
+        NativeDestination::Workflows => {
+            render_workflows_view_with_attention(
+                &mut state.workflows,
                 global_badge.as_deref(),
                 contract,
                 palette,

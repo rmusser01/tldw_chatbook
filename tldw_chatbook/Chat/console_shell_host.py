@@ -55,6 +55,7 @@ from tldw_chatbook.Chat.console_remote_receipts import (
     ExpiredConsoleCommand,
 )
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+from tldw_chatbook.DB.Workflows_DB import WorkflowsDB
 from tldw_chatbook.DB.console_command_receipts import (
     COMMAND_RECEIPT_MIGRATION,
     ConsoleCommandReceiptRepository,
@@ -87,6 +88,12 @@ from tldw_chatbook.Scheduling.protocol import (
 from tldw_chatbook.Scheduling.scheduler_heartbeat import SchedulerHeartbeat
 from tldw_chatbook.Scheduling.schedules_view_service import SchedulesViewService
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
+from tldw_chatbook.Workflows.document_service import DocumentService
+from tldw_chatbook.Workflows.protocol import (
+    WorkflowsChangedEvent,
+    WorkflowsProtocolHostHandler,
+)
+from tldw_chatbook.Workflows.workflows_view_service import WorkflowsViewService
 
 
 class _InMemoryReceiptsDB:
@@ -403,7 +410,7 @@ class DemoConsoleHost:
 
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
-    {"home", "chat", "logs", "acp", "plugins", "kanban", "schedules"}
+    {"home", "chat", "logs", "acp", "plugins", "kanban", "schedules", "workflows"}
 )
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
 _SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
@@ -474,7 +481,7 @@ class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
     Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``,
-    ``plugins``, ``kanban``, ``schedules``) are currently owned by the parent ``tldw-shell`` process. When
+    ``plugins``, ``kanban``, ``schedules``, ``workflows``) are currently owned by the parent ``tldw-shell`` process. When
     a route is flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay
@@ -954,6 +961,33 @@ async def _build_demo_schedules_service(
         raise
 
 
+async def _build_demo_workflows_service(
+    *, seed_demo: bool
+) -> tuple[WorkflowsViewService, WorkflowsProtocolHostHandler, WorkflowsDB]:
+    """Build an in-memory profile-free WorkflowsViewService for loopback testing."""
+    db = WorkflowsDB(Path(":memory:"))
+    service: WorkflowsViewService | None = None
+    try:
+        docs = DocumentService(db)
+        service = WorkflowsViewService(documents=docs)
+        if seed_demo:
+            await service.create_workflow("Daily Research Digest")
+            await service.add_step("prompt")
+            await service.edit_field(
+                "/steps/0/config/template", "Summarize {{inputs.topic}}"
+            )
+            await service.save_revision()
+            await service.refresh()
+        handler = WorkflowsProtocolHostHandler(service)
+        return service, handler, db
+    except BaseException:
+        if service is not None:
+            with contextlib.suppress(Exception):
+                await service.aclose()
+        db.close()
+        raise
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
@@ -964,6 +998,7 @@ async def _run_standalone_console_host(
     emit_plugins_after_ms: int | None = None,
     emit_kanban_after_ms: int | None = None,
     emit_schedules_after_ms: int | None = None,
+    emit_workflows_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
@@ -1022,6 +1057,29 @@ async def _run_standalone_console_host(
         _svc, proto = await _ensure_schedules_ready()
         return await proto.handle_message(request)
 
+    workflows_lock = asyncio.Lock()
+    workflows_state: dict[str, Any] = {}
+
+    async def _ensure_workflows_ready() -> tuple[
+        WorkflowsViewService, WorkflowsProtocolHostHandler
+    ]:
+        existing = workflows_state.get("pair")
+        if existing is not None:
+            return existing
+        async with workflows_lock:
+            existing = workflows_state.get("pair")
+            if existing is not None:
+                return existing
+            svc, proto, db = await _build_demo_workflows_service(seed_demo=seed_demo)
+            pair = (svc, proto)
+            workflows_state["pair"] = pair
+            workflows_state["db"] = db
+            return pair
+
+    async def _workflows_handler(request: ControlMessage) -> ControlMessage:
+        _svc, proto = await _ensure_workflows_ready()
+        return await proto.handle_message(request)
+
     snapshot_id = hashlib.sha256(
         f"console-shell-host-{os.getpid()}".encode("utf-8")
     ).hexdigest()
@@ -1075,6 +1133,7 @@ async def _run_standalone_console_host(
         plugins_handler=plugins_protocol.handle_message_async,
         kanban_handler=_kanban_handler,
         schedules_handler=_schedules_handler,
+        workflows_handler=_workflows_handler,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -1286,6 +1345,31 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_schedules_later()))
 
+        if emit_workflows_after_ms is not None and emit_workflows_after_ms >= 0:
+
+            async def _emit_workflows_later() -> None:
+                await asyncio.sleep(emit_workflows_after_ms / 1000.0)
+                workflows_service, workflows_protocol = await _ensure_workflows_ready()
+                created = await workflows_service.create_workflow(
+                    "Live pushed workflow"
+                )
+                if created.snapshot is not None:
+                    evt_payload = workflows_protocol.changed_event_from_snapshot(
+                        created.snapshot
+                    )
+                    bridge.publish_workflows_changed(
+                        WorkflowsChangedEvent(
+                            revision=evt_payload["revision"],
+                            view=evt_payload["view"],
+                            total_workflows_count=evt_payload["total_workflows_count"],
+                            issue_count=evt_payload["issue_count"],
+                            draft_status=evt_payload["draft_status"],
+                            run_state=evt_payload["run_state"],
+                        )
+                    )
+
+            emitter_tasks.append(asyncio.create_task(_emit_workflows_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -1304,6 +1388,14 @@ async def _run_standalone_console_host(
         if schedules_tmpdir is not None:
             with contextlib.suppress(Exception):
                 schedules_tmpdir.cleanup()
+        workflows_pair = workflows_state.get("pair")
+        if workflows_pair is not None:
+            with contextlib.suppress(Exception):
+                await workflows_pair[0].aclose()
+        workflows_db = workflows_state.get("db")
+        if workflows_db is not None:
+            with contextlib.suppress(Exception):
+                workflows_db.close()
     return 0
 
 
@@ -1360,6 +1452,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: create a live reminder and emit schedules.changed after N ms.",
     )
     parser.add_argument(
+        "--emit-workflows-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: create a live workflow and emit workflows.changed after N ms.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -1377,6 +1475,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_plugins_after_ms=args.emit_plugins_after_ms,
                 emit_kanban_after_ms=args.emit_kanban_after_ms,
                 emit_schedules_after_ms=args.emit_schedules_after_ms,
+                emit_workflows_after_ms=args.emit_workflows_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )
