@@ -18,11 +18,22 @@ import hashlib
 import os
 import sqlite3
 import sys
+import threading
 from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
+from tldw_chatbook.ACP_Interop.acp_view_service import (
+    DEFAULT_ACP_SESSION_TITLE,
+    ACPViewService,
+)
+from tldw_chatbook.ACP_Interop.protocol import ACPProtocolHandler
+from tldw_chatbook.ACP_Interop.runtime_process import (
+    ACPRuntimeProcessResult,
+    ACPRuntimeProcessStatus,
+)
+from tldw_chatbook.ACP_Interop.runtime_session import ACPRuntimeSessionState
 from tldw_chatbook.Canvas.control_protocol import (
     CONTROL_PROTOCOL_VERSION,
     ControlMessage,
@@ -373,7 +384,7 @@ class DemoConsoleHost:
         self._db.close()
 
 
-_SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"home", "chat", "logs"})
+_SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"home", "chat", "logs", "acp"})
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
 _SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
     "CHATBOOK_SHELL_PID",
@@ -442,8 +453,9 @@ def capture_external_shell_launch(
 class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
-    Tracks which canonical routes (``chat``, ``logs``) are currently owned by the
-    parent ``tldw-shell`` process. When a route is flipped to the shell:
+    Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``) are
+    currently owned by the parent ``tldw-shell`` process. When a route is
+    flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay
       paused so a flipped Console route does not pay both hidden Textual poll
@@ -585,16 +597,125 @@ def _build_demo_home_service(
     return service, handler, holder
 
 
+def _build_demo_acp_service(
+    *, seed_demo: bool
+) -> tuple[ACPViewService, ACPProtocolHandler, dict[str, Any]]:
+    """Build an in-memory profile-free ACPViewService for standalone loopback runs."""
+    state_lock = threading.Lock()
+    if seed_demo:
+        initial_state = ACPRuntimeSessionState(
+            runtime_id="local-acp-runtime",
+            runtime_label="Local ACP Runtime",
+            runtime_version="1.2.0",
+        )
+        state_box: dict[str, Any] = {
+            "session": initial_state,
+            "status": "configured",
+            "launch_available": True,
+            "stop_available": False,
+            "recovery": "ACP runtime is configured.",
+            "seq": 0,
+        }
+    else:
+        state_box = {
+            "session": ACPRuntimeSessionState(),
+            "status": "not_configured",
+            "launch_available": False,
+            "stop_available": False,
+            "recovery": "Configure an ACP runtime in ACP before launch.",
+            "seq": 0,
+        }
+
+    def _read_session() -> ACPRuntimeSessionState:
+        with state_lock:
+            return state_box["session"]
+
+    def _write_session(session: ACPRuntimeSessionState) -> None:
+        with state_lock:
+            state_box["session"] = session
+
+    def _read_proc() -> dict[str, Any]:
+        with state_lock:
+            return {
+                "status": state_box["status"],
+                "launch_available": state_box["launch_available"],
+                "stop_available": state_box["stop_available"],
+                "recovery": state_box["recovery"],
+                "command_display": "acp-agent --stdio" if seed_demo else "not configured",
+            }
+
+    def _start(*, title: str = DEFAULT_ACP_SESSION_TITLE) -> ACPRuntimeProcessResult:
+        with state_lock:
+            state_box["seq"] += 1
+            seq = state_box["seq"]
+            launched = ACPRuntimeSessionState(
+                runtime_id="local-acp-runtime",
+                runtime_label="Local ACP Runtime",
+                runtime_version="1.2.0",
+                session_id=f"acp-session-{seq:03d}",
+                session_title=title,
+                session_status="running",
+                session_payload={
+                    "pid": 4200 + seq,
+                    "started_at": "2026-12-30T07:30:00+00:00",
+                    "command": "acp-agent --stdio",
+                },
+            )
+            state_box["session"] = launched
+            state_box["status"] = "running"
+            state_box["launch_available"] = False
+            state_box["stop_available"] = True
+            state_box["recovery"] = "ACP runtime is running."
+        return ACPRuntimeProcessResult(
+            status=ACPRuntimeProcessStatus.RUNNING,
+            recovery="ACP runtime is running.",
+            session_state=launched,
+        )
+
+    def _stop() -> ACPRuntimeProcessResult:
+        stopped_state = ACPRuntimeSessionState(
+            runtime_id="local-acp-runtime",
+            runtime_label="Local ACP Runtime",
+            runtime_version="1.2.0",
+        )
+        with state_lock:
+            state_box["session"] = stopped_state
+            state_box["status"] = "stopped"
+            state_box["launch_available"] = True
+            state_box["stop_available"] = False
+            state_box["recovery"] = "ACP runtime stopped."
+        return ACPRuntimeProcessResult(
+            status=ACPRuntimeProcessStatus.STOPPED,
+            recovery="ACP runtime stopped.",
+            session_state=stopped_state,
+        )
+
+    service = ACPViewService(
+        read_session_state=_read_session,
+        read_explicit_session_state=_read_session,
+        write_session_state=_write_session,
+        read_process_snapshot=_read_proc,
+        start_runtime_session=_start if seed_demo else None,
+        stop_runtime=_stop if seed_demo else None,
+    )
+    handler = ACPProtocolHandler(service)
+    return service, handler, state_box
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
     emit_after_ms: int | None,
     emit_log_after_ms: int | None = None,
     emit_home_after_ms: int | None = None,
+    emit_acp_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
     home_service, home_protocol, home_input_holder = _build_demo_home_service(
+        seed_demo=seed_demo
+    )
+    acp_service, acp_protocol, _acp_state_box = _build_demo_acp_service(
         seed_demo=seed_demo
     )
     snapshot_id = hashlib.sha256(
@@ -646,6 +767,7 @@ async def _run_standalone_console_host(
         runtime_snapshot_id=snapshot_id,
         console_handler=_console_handler,
         home_handler=home_protocol.handle_message_async,
+        acp_handler=acp_protocol.handle_message_async,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -754,6 +876,19 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_home_later()))
 
+        if emit_acp_after_ms is not None and emit_acp_after_ms >= 0:
+
+            async def _emit_acp_later() -> None:
+                await asyncio.sleep(emit_acp_after_ms / 1000.0)
+                result = await asyncio.to_thread(
+                    acp_service.restart, title="Live ACP Agent"
+                )
+                bridge.publish_acp_changed(
+                    acp_protocol.changed_event_from_snapshot(result.snapshot)
+                )
+
+            emitter_tasks.append(asyncio.create_task(_emit_acp_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -796,6 +931,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: emit a live home.changed approval item after N milliseconds.",
     )
     parser.add_argument(
+        "--emit-acp-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: start a live ACP session and emit acp.changed after N milliseconds.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -809,6 +950,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_after_ms=args.emit_after_ms,
                 emit_log_after_ms=args.emit_log_after_ms,
                 emit_home_after_ms=args.emit_home_after_ms,
+                emit_acp_after_ms=args.emit_acp_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )

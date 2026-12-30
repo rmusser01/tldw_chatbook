@@ -22,6 +22,7 @@ import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, MutableMapping
 from typing import Any
 
+from tldw_chatbook.ACP_Interop.protocol import ACPChangedEvent
 from tldw_chatbook.Canvas.control_protocol import (
     _ENV_CHILD_ID,
     _ENV_HOST,
@@ -59,6 +60,7 @@ class LogsShellHostBridge:
         on_shutdown: Callable[[], None] | None = None,
         console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         home_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        acp_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
     ) -> None:
         self._service = logs_service
@@ -66,6 +68,7 @@ class LogsShellHostBridge:
         self._on_shutdown = on_shutdown
         self._console_handler = console_handler
         self._home_handler = home_handler
+        self._acp_handler = acp_handler
         self._on_handoff = on_handoff
         self._client = CanvasControlClient(
             environment,
@@ -81,6 +84,9 @@ class LogsShellHostBridge:
         self._pending_home_changed: HomeChangedEvent | None = None
         self._last_sent_home_revision: int | None = None
         self._home_flush_task: asyncio.Task[None] | None = None
+        self._pending_acp_changed: ACPChangedEvent | None = None
+        self._last_sent_acp_revision: int | None = None
+        self._acp_flush_task: asyncio.Task[None] | None = None
         self._bound_buffer_handler: Any | None = None
 
     @classmethod
@@ -94,6 +100,7 @@ class LogsShellHostBridge:
         on_shutdown: Callable[[], None] | None = None,
         console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         home_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        acp_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
@@ -121,6 +128,7 @@ class LogsShellHostBridge:
             on_shutdown=on_shutdown,
             console_handler=console_handler,
             home_handler=home_handler,
+            acp_handler=acp_handler,
             on_handoff=on_handoff,
         )
 
@@ -193,7 +201,12 @@ class LogsShellHostBridge:
         self._loop = None
         tasks = [
             task
-            for task in (self._flush_task, self._console_flush_task, self._home_flush_task)
+            for task in (
+                self._flush_task,
+                self._console_flush_task,
+                self._home_flush_task,
+                self._acp_flush_task,
+            )
             if task is not None and not task.done()
         ]
         for task in tasks:
@@ -207,6 +220,9 @@ class LogsShellHostBridge:
         self._home_flush_task = None
         self._pending_home_changed = None
         self._last_sent_home_revision = None
+        self._acp_flush_task = None
+        self._pending_acp_changed = None
+        self._last_sent_acp_revision = None
         await self._client.aclose()
 
     def publish_record(
@@ -383,6 +399,60 @@ class LogsShellHostBridge:
             except ControlProtocolError:
                 return
 
+    def publish_acp_changed(self, event: ACPChangedEvent) -> None:
+        """Schedule a coalesced ``acp.changed`` push (latest-wins by revision).
+
+        Safe to call from any thread once :meth:`start` has captured the running loop.
+        """
+        if not isinstance(event, ACPChangedEvent):
+            raise TypeError("event must be an ACPChangedEvent")
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not loop:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._schedule_coalesced_acp_push, event)
+            return
+        self._schedule_coalesced_acp_push(event)
+
+    def _schedule_coalesced_acp_push(self, event: ACPChangedEvent) -> None:
+        if self._loop is None or self._loop.is_closed():
+            return
+        if (
+            self._last_sent_acp_revision is not None
+            and event.revision < self._last_sent_acp_revision
+        ):
+            return
+        if (
+            self._pending_acp_changed is not None
+            and event.revision < self._pending_acp_changed.revision
+        ):
+            return
+        self._pending_acp_changed = event
+        if self._acp_flush_task is None or self._acp_flush_task.done():
+            self._acp_flush_task = asyncio.create_task(
+                self._flush_pending_acp_changed()
+            )
+
+    async def _flush_pending_acp_changed(self) -> None:
+        while self._pending_acp_changed is not None:
+            event = self._pending_acp_changed
+            self._pending_acp_changed = None
+            if (
+                self._last_sent_acp_revision is not None
+                and event.revision < self._last_sent_acp_revision
+            ):
+                continue
+            self._last_sent_acp_revision = event.revision
+            try:
+                await self._client.send_acp_changed_event(event.to_payload())
+            except ControlProtocolError:
+                return
+
     async def send_handoff_returned(
         self,
         handoff_id: str,
@@ -499,6 +569,10 @@ class LogsShellHostBridge:
             if self._home_handler is None:
                 raise ControlProtocolError("authority_unavailable")
             return await self._home_handler(message)
+        if message.message_type.startswith("acp."):
+            if self._acp_handler is None:
+                raise ControlProtocolError("authority_unavailable")
+            return await self._acp_handler(message)
         return await self._handler.handle_message_async(message)
 
 

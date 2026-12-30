@@ -20,6 +20,11 @@ use ratatui::{
 };
 use serde_json::{json, Value};
 
+use crate::acp_protocol::{
+    AcpChangedEvent, AcpCommandRequest, AcpCommandResponse, AcpConsoleFollowIntentPayload,
+    AcpSnapshotResponse,
+};
+use crate::acp_view::{render_acp_view_with_attention, AcpUiIntent, AcpViewState};
 use crate::console_protocol::{
     ConsoleChangedEvent, ConsoleReceipt, ConsoleReplyTail, ConsoleReplyTailRequest,
     ConsoleSnapshot, ConsoleSnapshotRequest,
@@ -32,7 +37,8 @@ use crate::home_protocol::{
 };
 use crate::home_view::{render_home_view_with_attention, HomeUiIntent, HomeViewState};
 use crate::logs_view::{
-    render_logs_view_with_attention, LogsUiIntent, LogsViewState, TransientNotice,
+    render_logs_view_with_attention, sanitize_display_line, LogsUiIntent, LogsViewState,
+    TransientNotice,
 };
 use crate::protocol::{
     validate_handoff_destination, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse,
@@ -45,6 +51,7 @@ pub enum NativeDestination {
     Home,
     Console,
     Logs,
+    Acp,
 }
 
 impl NativeDestination {
@@ -53,6 +60,7 @@ impl NativeDestination {
             Self::Home => "home",
             Self::Console => "console",
             Self::Logs => "logs",
+            Self::Acp => "acp",
         }
     }
 
@@ -61,6 +69,7 @@ impl NativeDestination {
             "home" => Some(Self::Home),
             "console" | "chat" | "coding" => Some(Self::Console),
             "logs" => Some(Self::Logs),
+            "acp" => Some(Self::Acp),
             _ => None,
         }
     }
@@ -85,25 +94,35 @@ pub enum ShellUiIntent {
         reseed: bool,
     },
     LogsCommand(LogsCommandRequest),
+    AcpSnapshot {
+        refresh: bool,
+    },
+    AcpCommand(AcpCommandRequest),
     /// User requested a destination not yet migrated to Ratatui (Textual handoff boundary).
     UnmigratedDestination(String),
     Quit,
 }
 
-/// Multi-destination Ratatui shell state spanning Home + Console + Logs over one host session.
+/// Multi-destination Ratatui shell state spanning Home + Console + Logs + ACP over one host session.
 #[derive(Debug, Clone)]
 pub struct ShellAppState {
     pub active: NativeDestination,
     pub home: HomeViewState,
     pub console: ConsoleViewState,
     pub logs: LogsViewState,
+    pub acp: AcpViewState,
     /// Whether the connected host serves `home.*` natively. When `false` (for example
     /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
     /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
     pub home_available: bool,
+    /// Whether the connected host serves `acp.*` natively. When `false`, `Ctrl+0` routes
+    /// `"acp"` through `UnmigratedDestination("acp")` for terminal handoff.
+    pub acp_available: bool,
     /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
     /// (preserves deep-link `screen_context` for callers/handoff inspection).
     pub last_navigation_context: Option<HomeNavigationPayload>,
+    /// Most recent `AcpConsoleFollowIntentPayload` routed by `apply_acp_command_response`.
+    pub last_acp_follow_intent: Option<AcpConsoleFollowIntentPayload>,
     /// Optional conversation id requested by Home `resume_local_conversation_id` when
     /// Console has not hydrated its catalog yet.
     pub pending_console_resume_conversation_id: Option<String>,
@@ -125,8 +144,11 @@ impl ShellAppState {
             home: HomeViewState::new(),
             console: ConsoleViewState::new(),
             logs: LogsViewState::new(),
+            acp: AcpViewState::new(),
             home_available: true,
+            acp_available: true,
             last_navigation_context: None,
+            last_acp_follow_intent: None,
             pending_console_resume_conversation_id: None,
             console_needs_hydration: false,
         }
@@ -155,12 +177,15 @@ impl ShellAppState {
         let had_home = self.home.notice.is_some();
         let had_console = self.console.notice.is_some();
         let had_logs = self.logs.notice.is_some();
+        let had_acp = self.acp.notice.is_some();
         self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
+        self.acp.expire_notice_if_needed(now);
         (had_home && self.home.notice.is_none())
             || (had_console && self.console.notice.is_none())
             || (had_logs && self.logs.notice.is_none())
+            || (had_acp && self.acp.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -191,6 +216,65 @@ impl ShellAppState {
     /// Record a `home.changed` push event even when another destination is active.
     pub fn note_home_changed(&mut self, event: &HomeChangedEvent) -> bool {
         self.home.note_changed_event(event)
+    }
+
+    /// Record an `acp.changed` push event even when another destination is active.
+    pub fn note_acp_changed(&mut self, event: &AcpChangedEvent) -> bool {
+        self.acp.note_changed_event(event)
+    }
+
+    pub fn apply_acp_snapshot(&mut self, snapshot: AcpSnapshotResponse) {
+        self.acp.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_acp_snapshot_with_refresh(
+        &mut self,
+        snapshot: AcpSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.acp.apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    /// Apply an `acp.command.response` and route any accepted `follow_intent`
+    /// natively to Console (preserving `last_acp_follow_intent`, forcing a fresh
+    /// Console discovery refresh, and surfacing a follow notice on Console).
+    pub fn apply_acp_command_response(
+        &mut self,
+        response: AcpCommandResponse,
+        contract: &ShellContract,
+    ) -> ShellUiIntent {
+        let _ = self.acp.apply_command_response(response);
+        if let Some(intent) = self.acp.take_pending_follow_intent() {
+            let dest = intent.destination.clone();
+            let title = sanitize_display_line(&intent.title);
+            self.last_acp_follow_intent = Some(intent);
+            if matches!(
+                NativeDestination::from_destination_id(&dest),
+                Some(NativeDestination::Console)
+            ) {
+                self.active = NativeDestination::Console;
+                self.console.active_reply_tail = None;
+                self.console.pending_reply_tail = false;
+                self.console.pending_snapshot_refresh = true;
+                self.console.pending_discovery_refresh = true;
+                self.console_needs_hydration = true;
+                self.acp.notice = None;
+                let notice_text = if title.is_empty() {
+                    "Following ACP session in Console".to_string()
+                } else {
+                    format!("Following ACP session: {title}")
+                };
+                self.console.notice = Some(TransientNotice::info(notice_text));
+                return ShellUiIntent::ConsoleSnapshot(ConsoleSnapshotRequest {
+                    target: None,
+                    cursor: None,
+                    limit: Some(50),
+                    receipt_cursor: None,
+                });
+            }
+            return self.route_destination_id(&dest, contract);
+        }
+        ShellUiIntent::None
     }
 
     pub fn apply_home_snapshot(&mut self, snapshot: HomeSnapshotResponse) {
@@ -277,6 +361,7 @@ impl ShellAppState {
 
     pub fn apply_console_snapshot(&mut self, snapshot: ConsoleSnapshot) {
         let was_background = self.active != NativeDestination::Console;
+        let was_discovery_request = self.console.pending_discovery_refresh;
         let is_discovery = snapshot.messages.is_empty()
             && snapshot.latest_message.is_none()
             && snapshot.chats.iter().any(|c| c.live);
@@ -302,6 +387,10 @@ impl ShellAppState {
                     self.console.selected_target = None;
                 }
             }
+        }
+        if !was_background && was_discovery_request && self.console.selected_live_target().is_some()
+        {
+            self.console.pending_snapshot_refresh = true;
         }
         self.console_needs_hydration = was_background || is_discovery;
     }
@@ -363,6 +452,15 @@ impl ShellAppState {
                     ShellUiIntent::None
                 }
             }
+            NativeDestination::Acp => {
+                if self.acp.snapshot.is_none() || self.acp.needs_host_refresh {
+                    ShellUiIntent::AcpSnapshot { refresh: true }
+                } else if self.acp.pending_reconcile {
+                    ShellUiIntent::AcpSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
         }
     }
 
@@ -399,11 +497,17 @@ impl ShellAppState {
         self.active == NativeDestination::Home && self.home.pending_reconcile
     }
 
+    /// Whether ACP has immediate reconcile work runnable now.
+    pub fn has_runnable_acp_work(&self) -> bool {
+        self.active == NativeDestination::Acp && self.acp.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
         self.has_runnable_home_work()
             || self.has_runnable_console_work()
             || self.has_runnable_logs_work()
+            || self.has_runnable_acp_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -413,6 +517,7 @@ impl ShellAppState {
             NativeDestination::Home => self.home.notice = Some(notice),
             NativeDestination::Console => self.console.notice = Some(notice),
             NativeDestination::Logs => self.logs.notice = Some(notice),
+            NativeDestination::Acp => self.acp.notice = Some(notice),
         }
     }
 
@@ -423,6 +528,7 @@ impl ShellAppState {
             NativeDestination::Home => self.home.notice = Some(notice),
             NativeDestination::Console => self.console.notice = Some(notice),
             NativeDestination::Logs => self.logs.notice = Some(notice),
+            NativeDestination::Acp => self.acp.notice = Some(notice),
         }
     }
 
@@ -467,13 +573,27 @@ impl ShellAppState {
                     self.route_destination_id(&dest_id, contract)
                 }
             },
+            NativeDestination::Acp => match self.acp.handle_key_event(key, contract) {
+                AcpUiIntent::None => ShellUiIntent::None,
+                AcpUiIntent::Quit => ShellUiIntent::Quit,
+                AcpUiIntent::RequestSnapshot { refresh } => ShellUiIntent::AcpSnapshot { refresh },
+                AcpUiIntent::SendCommand(cmd) => ShellUiIntent::AcpCommand(cmd),
+                AcpUiIntent::SwitchDestination(dest_id) => {
+                    self.route_destination_id(&dest_id, contract)
+                }
+            },
         }
     }
 
     fn route_destination_id(&mut self, dest_id: &str, contract: &ShellContract) -> ShellUiIntent {
         let normalized = dest_id.trim().to_ascii_lowercase();
         if let Some(native) = NativeDestination::from_destination_id(&normalized) {
-            if native != NativeDestination::Home || self.home_available {
+            let available = match native {
+                NativeDestination::Home => self.home_available,
+                NativeDestination::Acp => self.acp_available,
+                NativeDestination::Console | NativeDestination::Logs => true,
+            };
+            if available {
                 return self.switch_to(native);
             }
         }
@@ -526,11 +646,18 @@ impl ShellAppState {
         self.home.needs_host_refresh = true;
         self.console.pending_snapshot_refresh = true;
         self.logs.pending_reconcile = true;
+        self.acp.pending_reconcile = true;
+        self.acp.needs_host_refresh = true;
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
             if let Some(native) = NativeDestination::from_destination_id(dest_id) {
-                if native == NativeDestination::Home && !self.home_available {
+                let native_available = match native {
+                    NativeDestination::Home => self.home_available,
+                    NativeDestination::Acp => self.acp_available,
+                    NativeDestination::Console | NativeDestination::Logs => true,
+                };
+                if !native_available {
                     allow_late_keys = false;
                 } else if self.active != native {
                     let switch_intent = self.switch_to(native);
@@ -558,6 +685,9 @@ impl ShellAppState {
                     intents.push(ShellUiIntent::LogsSnapshot {
                         reseed: self.logs.snapshot.is_none(),
                     });
+                }
+                NativeDestination::Acp => {
+                    intents.push(ShellUiIntent::AcpSnapshot { refresh: true });
                 }
             }
         }
@@ -704,6 +834,15 @@ pub fn render_shell_app(
         NativeDestination::Logs => {
             render_logs_view_with_attention(
                 &mut state.logs,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
+        NativeDestination::Acp => {
+            render_acp_view_with_attention(
+                &mut state.acp,
                 global_badge.as_deref(),
                 contract,
                 palette,

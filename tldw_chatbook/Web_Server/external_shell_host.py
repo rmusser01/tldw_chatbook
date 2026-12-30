@@ -15,6 +15,8 @@ import math
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from typing import Any
 
+from tldw_chatbook.ACP_Interop.acp_view_service import ACPViewService
+from tldw_chatbook.ACP_Interop.protocol import ACPProtocolHandler
 from tldw_chatbook.Canvas.control_protocol import ControlMessage, ControlProtocolError
 from tldw_chatbook.Chat.console_shell_host import (
     _ENV_FLIPPED_ROUTES,
@@ -49,6 +51,7 @@ class AppConsoleShellBridge:
         route_guard: ConsoleShellRouteGuard,
         *,
         home_protocol: HomeProtocolHandler | None = None,
+        acp_protocol: ACPProtocolHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -61,6 +64,7 @@ class AppConsoleShellBridge:
         self._bridge = bridge
         self._route_guard = route_guard
         self._home_protocol = home_protocol
+        self._acp_protocol = acp_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -78,6 +82,7 @@ class AppConsoleShellBridge:
         logs_service: Any,
         runtime_snapshot_id: str,
         home_service: HomeViewService | None = None,
+        acp_service: ACPViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -104,10 +109,13 @@ class AppConsoleShellBridge:
         home_handler = (
             home_protocol.handle_message_async if home_protocol is not None else None
         )
-        if home_service is None:
-            # Never claim shell ownership of "home" unless a real HomeViewService is wired
-            # so Textual HomeScreen stays authoritative and handoff to "home" succeeds.
-            resolved_guard.rollback_route("home")
+
+        acp_protocol = (
+            ACPProtocolHandler(acp_service) if acp_service is not None else None
+        )
+        acp_handler = (
+            acp_protocol.handle_message_async if acp_protocol is not None else None
+        )
 
         bridge = LogsShellHostBridge.from_environment(
             environment,
@@ -117,11 +125,20 @@ class AppConsoleShellBridge:
             on_shutdown=on_shutdown,
             console_handler=_console_handler,
             home_handler=home_handler,
+            acp_handler=acp_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
         if bridge is None:
             return None
+        if home_service is None:
+            # Never claim shell ownership of "home" unless a real HomeViewService is wired
+            # so Textual HomeScreen stays authoritative and handoff to "home" succeeds.
+            resolved_guard.rollback_route("home")
+        if acp_service is None:
+            # Never claim shell ownership of "acp" unless a real ACPViewService is wired
+            # so Textual ACPScreen stays authoritative and handoff to "acp" succeeds.
+            resolved_guard.rollback_route("acp")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -129,6 +146,7 @@ class AppConsoleShellBridge:
             bridge,
             resolved_guard,
             home_protocol=home_protocol,
+            acp_protocol=acp_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -140,6 +158,10 @@ class AppConsoleShellBridge:
     @property
     def home_protocol(self) -> HomeProtocolHandler | None:
         return self._home_protocol
+
+    @property
+    def acp_protocol(self) -> ACPProtocolHandler | None:
+        return self._acp_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -243,6 +265,20 @@ def _resolve_app_home_service(app: Any) -> HomeViewService | None:
         getattr(app, "home_view_service", None),
     ):
         if isinstance(candidate, HomeViewService):
+            return candidate
+    return None
+
+
+def _resolve_app_acp_service(app: Any) -> ACPViewService | None:
+    """Resolve an app-owned ``ACPViewService`` when registered, else ``None``."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "acp_service", None) if services is not None else None,
+        getattr(platform, "acp_service", None) if platform is not None else None,
+        getattr(app, "acp_view_service", None),
+    ):
+        if isinstance(candidate, ACPViewService):
             return candidate
     return None
 
@@ -537,6 +573,7 @@ def start_external_shell_host(
             logs_service=_resolve_app_logs_service(app),
             runtime_snapshot_id=snap_id,
             home_service=_resolve_app_home_service(app),
+            acp_service=_resolve_app_acp_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,
