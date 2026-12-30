@@ -43,7 +43,7 @@ A persona chat keeps the persona's prompt template, so that a new display name r
 <!-- SECTION:NOTES:BEGIN -->
 Reported for forks and saved temporary chats. Reproducing it showed that every persona chat lost its template at its first send, because each place that wrote the roleplay context listed its fields by hand and most left the persona template out.
 
-- `session_roleplay_context` in `console_roleplay_metadata.py` now builds the context for the name-change write, the guard on system prompt writes and the save of a temporary chat. The first send still lists its fields: it leaves the character name out on purpose, because a name that is not display-safe would refuse the send.
+- `session_roleplay_context` in `console_roleplay_metadata.py` now builds the context for the name-change write, the guard on system prompt writes and the save of a temporary chat. TASK-64511 moves the first send and the fork to it as well.
 - The fork snapshot carries `persona_system_template` and `assistant_name`, and both are part of its fingerprint.
 - `set_session_system_prompt` clears the persona template, as it did for characters; otherwise a template that now survives would replace a typed prompt. Applying the prompt again also finishes a clear that failed to save.
 - Review found that a persona change in Buddy settings left the old template and name in place. The lost template had hidden this, so `console_persona_assignment.py` now clears them in the same transaction.

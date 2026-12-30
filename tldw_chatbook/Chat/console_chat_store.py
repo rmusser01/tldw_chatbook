@@ -6701,11 +6701,7 @@ class ConsoleChatStore(
                 )
                 tool_overrides = select_commit_tool_overrides(session, first_persist=first_persist)
                 project_state = session.project_instruction_state  # TASK-33621.13
-                roleplay_context = ConsoleRoleplayContext(
-                    user_name_override=session.user_display_name_override,
-                    character_system_template=session.character_system_template,
-                    persona_system_template=session.persona_system_template,
-                )
+                roleplay_context = session_roleplay_context(session)
                 roleplay_identity_revision = session.identity_revision
                 initial_metadata: object | None = None
                 if first_persist and roleplay_context != ConsoleRoleplayContext():

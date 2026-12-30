@@ -2886,12 +2886,18 @@ class ChatPersistenceService:
             and current_conversation.get("version") != expected_roleplay_version
         ):
             return False
-        if (
-            expected_roleplay_context is not None
-            and parse_console_roleplay_context(current_conversation.get("metadata"))
-            != expected_roleplay_context
-        ):
-            return False
+        if expected_roleplay_context is not None:
+            saved_context = parse_console_roleplay_context(
+                current_conversation.get("metadata")
+            )
+            # Chats sent or forked before TASK-64511 were saved without the name.
+            # A different saved name is refused: the character may have been swapped.
+            if saved_context.character_name_snapshot is None:
+                expected_roleplay_context = replace(
+                    expected_roleplay_context, character_name_snapshot=None
+                )
+            if saved_context != expected_roleplay_context:
+                return False
         if (
             expected_system_prompts is not None
             and not allow_source_owned_repair

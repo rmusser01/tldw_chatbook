@@ -124,7 +124,8 @@ async def _reopen(db, conversation_id: str):
         settings=apply_resume_settings_overrides(_SETTINGS, tree["conversation"]),
     )
     # The screen looks the persona's name up again on every reopen.
-    session.assistant_name = "Archivist"
+    if session.assistant_kind == "persona":
+        session.assistant_name = "Archivist"
     return store, session
 
 

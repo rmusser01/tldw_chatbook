@@ -43,6 +43,7 @@ from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
     sanitize_fork_project_instruction_state,
 )
+from tldw_chatbook.Chat.console_roleplay_metadata import session_roleplay_context
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.console_session_endpoint_policy import (
     ConsoleEndpointPolicyState,
@@ -1682,20 +1683,10 @@ def _fork_conversation_kwargs(
     )
     if configuration.rag_scope is not None:
         metadata["rag_scope"] = host.serialize_scope(configuration.rag_scope)
-    if (
-        configuration.user_display_name_override is not None
-        or configuration.character_system_template is not None
-        or configuration.persona_system_template is not None
-    ):
+    roleplay_context = session_roleplay_context(configuration)
+    if roleplay_context != host.ConsoleRoleplayContext():
         metadata = host.json.loads(
-            host.merge_console_roleplay_context(
-                metadata,
-                host.ConsoleRoleplayContext(
-                    user_name_override=(configuration.user_display_name_override),
-                    character_system_template=(configuration.character_system_template),
-                    persona_system_template=configuration.persona_system_template,
-                ),
-            )
+            host.merge_console_roleplay_context(metadata, roleplay_context)
         )
     prepared["metadata"] = metadata or None
     return prepared
