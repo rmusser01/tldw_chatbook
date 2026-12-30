@@ -921,9 +921,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-27 (shrink, owner: move code out rather than raise the row): the
     # voice-profile code moved to UI/Persona_Modules/character_tts_mixin.py (16,537).
     # 2026-12-06, TASK-45600..45608: Roleplay UX audit Wave 3 integration
-    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): -> 17,045 (rebased
+    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): -> 17,043 (rebased
     # onto dev 0001434604, measured).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17045,
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17043,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

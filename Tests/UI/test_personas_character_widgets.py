@@ -1013,15 +1013,17 @@ class TestRoleplayCharacterUxAudit:
             ]
             await pilot.pause()
 
-            # Repeated selection changes must not nest quotes or accumulate prefixes.
+            # Repeated selection changes must leave sample text alone (TASK-57231)
+            # instead of nesting quotes or accumulating prefixes.
+            sample_area = widget.query_one("#sample-text-area", TextArea)
+            sample_area.text = "Hello, this is a voice sample."
             widget.selected_character_index = 0
             await pilot.pause()
             widget.selected_character_index = 1
             await pilot.pause()
             widget.selected_character_index = 0
             await pilot.pause()
-            sample = widget.query_one("#sample-text-area", TextArea).text
-            assert sample == "Alice: Hello, this is a voice sample."
+            assert sample_area.text == "Hello, this is a voice sample."
 
             # Unimplemented Preview and Apply to Selected stubs are honestly disabled.
             preview_btn = widget.query_one("#preview-voice-btn", Button)
