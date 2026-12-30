@@ -1,14 +1,11 @@
-"""Kanban board view-models (TASK-18934, ADR-237).
+"""Kanban board view-models (TASK-18934, ADR-237, TASK-51264).
 
-Pure logic, no Textual and no store imports: adapted from backlog-md-py's
-``tui/models.py`` (filtering, refresh-stable selection) with unified
-local-store and backlog-md view-model fields. Source adapters are the only
-code that maps backend rows/files onto these models.
+Re-exports the pure domain models and filter/selection helpers from
+``tldw_chatbook.Kanban_Interop.board_models`` so dependency direction stays
+strictly ``presentation -> domain`` while keeping existing UI imports intact.
 """
 
 from __future__ import annotations
-
-from dataclasses import dataclass, replace
 
 from tldw_chatbook.Kanban_Interop.board_models import (
     BoardCapabilities,
@@ -16,148 +13,15 @@ from tldw_chatbook.Kanban_Interop.board_models import (
     BoardSnapshot,
     CardView,
     ChecklistItemView,
+    FilterState,
+    SelectionState,
+    filter_snapshot,
+    find_card_by_id,
+    moved_row_selection,
+    next_column_selection,
+    replace_card_in_snapshot,
+    select_after_refresh,
 )
-
-
-@dataclass(frozen=True)
-class FilterState:
-    """The board's active filters (text search, exact priority, exact label)."""
-
-    text: str = ""
-    priority: str = ""
-    label: str = ""
-
-
-@dataclass(frozen=True)
-class SelectionState:
-    """The board's cursor: which card, in which column, at which row."""
-
-    card_id: str | None = None
-    status: str | None = None
-    row: int = 0
-
-    def __post_init__(self) -> None:
-        if self.card_id is not None:
-            object.__setattr__(self, "card_id", str(self.card_id))
-
-
-def filter_snapshot(snapshot: BoardSnapshot, filters: FilterState) -> BoardSnapshot:
-    """Return ``snapshot`` with each column narrowed by active filters."""
-    needle = filters.text.strip().casefold()
-    priority = filters.priority.strip().casefold()
-    label = filters.label.strip().casefold()
-    if not needle and not priority and not label:
-        return snapshot
-    columns = {
-        status: tuple(
-            card
-            for card in cards
-            if _matches(card, needle=needle, priority=priority, label=label)
-        )
-        for status, cards in snapshot.columns.items()
-    }
-    return replace(snapshot, columns=columns)
-
-
-def _matches(
-    card: CardView,
-    *,
-    needle: str,
-    priority: str,
-    label: str,
-) -> bool:
-    if priority and (card.priority or "").casefold() != priority:
-        return False
-    if label and not any(item.casefold() == label for item in card.labels):
-        return False
-    if not needle:
-        return True
-    haystacks = (
-        card.id,
-        card.display_id,
-        card.title,
-        card.description,
-        card.milestone,
-        *card.labels,
-        *card.assignees,
-    )
-    return any(needle in value.casefold() for value in haystacks if value)
-
-
-def select_after_refresh(
-    previous: BoardSnapshot,
-    current: BoardSnapshot,
-    old_selection: SelectionState,
-) -> SelectionState:
-    """Pick the selection a refresh should keep (upstream's contract).
-
-    The still-existing selected card wins; otherwise the same row of the
-    same column; otherwise the nearest following (then preceding) column
-    that holds a card; otherwise the first card on the board.
-    """
-    if old_selection.card_id is not None:
-        preserved = _find_card_selection(current, old_selection.card_id)
-        if preserved is not None:
-            return preserved
-
-    if old_selection.status in current.columns:
-        cards = current.columns[old_selection.status]
-        if cards:
-            row = _bounded_row(old_selection.row, len(cards))
-            return SelectionState(
-                card_id=cards[row].id, status=old_selection.status, row=row
-            )
-
-    if old_selection.status in previous.statuses:
-        start = previous.statuses.index(old_selection.status)
-    elif old_selection.status in current.statuses:
-        start = current.statuses.index(old_selection.status)
-    else:
-        return _first_available_selection(current)
-
-    for index in range(start + 1, len(current.statuses)):
-        selection = _first_in_column(current, index)
-        if selection is not None:
-            return selection
-    for index in range(min(start - 1, len(current.statuses) - 1), -1, -1):
-        selection = _first_in_column(current, index)
-        if selection is not None:
-            return selection
-    return SelectionState()
-
-
-def _find_card_selection(
-    snapshot: BoardSnapshot, card_id: str | int
-) -> SelectionState | None:
-    target = str(card_id)
-    for status in snapshot.statuses:
-        for row, card in enumerate(snapshot.columns.get(status, ())):
-            if card.id == target:
-                return SelectionState(card_id=card.id, status=status, row=row)
-    return None
-
-
-def _bounded_row(row: int, length: int) -> int:
-    if length <= 0:
-        return 0
-    return max(0, min(row, length - 1))
-
-
-def _first_in_column(snapshot: BoardSnapshot, index: int) -> SelectionState | None:
-    status = snapshot.statuses[index]
-    cards = snapshot.columns.get(status, ())
-    if not cards:
-        return None
-    return SelectionState(card_id=cards[0].id, status=status, row=0)
-
-
-def _first_available_selection(snapshot: BoardSnapshot) -> SelectionState:
-    for index in range(len(snapshot.statuses)):
-        selection = _first_in_column(snapshot, index)
-        if selection is not None:
-            return selection
-    return SelectionState()
-
 
 __all__ = [
     "BoardCapabilities",
@@ -168,5 +32,9 @@ __all__ = [
     "FilterState",
     "SelectionState",
     "filter_snapshot",
+    "find_card_by_id",
+    "moved_row_selection",
+    "next_column_selection",
+    "replace_card_in_snapshot",
     "select_after_refresh",
 ]

@@ -1,0 +1,203 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": false,
+    "action": "delete_card",
+    "message": "Board Chatbook Backlog is read-only.",
+    "reason": "board_read_only",
+    "revision": 3,
+    "severity": "warning",
+    "snapshot": {
+      "actions": [
+        {
+          "action_id": "new_card",
+          "enabled": true,
+          "label": "New card",
+          "reason": ""
+        },
+        {
+          "action_id": "edit_card",
+          "enabled": true,
+          "label": "Edit",
+          "reason": ""
+        },
+        {
+          "action_id": "move_left",
+          "enabled": true,
+          "label": "Move \u2190",
+          "reason": ""
+        },
+        {
+          "action_id": "move_right",
+          "enabled": true,
+          "label": "Move \u2192",
+          "reason": ""
+        },
+        {
+          "action_id": "reorder_up",
+          "enabled": false,
+          "label": "Reorder \u2191",
+          "reason": "Card is already at the top of the column."
+        },
+        {
+          "action_id": "reorder_down",
+          "enabled": false,
+          "label": "Reorder \u2193",
+          "reason": "Card is already at the bottom of the column."
+        },
+        {
+          "action_id": "archive_card",
+          "enabled": true,
+          "label": "Archive",
+          "reason": ""
+        },
+        {
+          "action_id": "delete_card",
+          "enabled": true,
+          "label": "Delete",
+          "reason": ""
+        },
+        {
+          "action_id": "refresh",
+          "enabled": true,
+          "label": "Refresh",
+          "reason": ""
+        }
+      ],
+      "active_board_key": "local:1",
+      "available_labels": [
+        "architecture",
+        "ratatui",
+        "ux"
+      ],
+      "available_priorities": [
+        "low",
+        "medium",
+        "high",
+        "urgent"
+      ],
+      "board_name": "Personal",
+      "boards": [
+        {
+          "board_key": "local:1",
+          "name": "Personal",
+          "origin": "local_db",
+          "read_only": false,
+          "source_kind": "local"
+        },
+        {
+          "board_key": "backlog_md:/projects/chatbook",
+          "name": "Chatbook Backlog",
+          "origin": "workspace",
+          "read_only": true,
+          "source_kind": "backlog_md"
+        }
+      ],
+      "capabilities": {
+        "can_add_checklist_items": true,
+        "can_delete_cards": true,
+        "can_edit_assignees": false,
+        "can_edit_due_date": true,
+        "can_edit_milestone": false,
+        "can_manage_columns": true,
+        "can_reorder_cards": true,
+        "read_only": false
+      },
+      "columns": [
+        {
+          "cards": [],
+          "list_id": "11",
+          "status": "To Do",
+          "total_count": 1,
+          "visible_count": 0
+        },
+        {
+          "cards": [
+            {
+              "assignees": [
+                "@dev"
+              ],
+              "card_id": "101",
+              "checklist_done": 1,
+              "checklist_total": 2,
+              "details_loaded": true,
+              "display_id": "#101",
+              "due_date": "2026-12-31",
+              "labels": [
+                "architecture",
+                "ratatui"
+              ],
+              "milestone": "v0.9",
+              "priority": "high",
+              "status": "Doing",
+              "title": "Ship Ratatui Kanban board"
+            }
+          ],
+          "list_id": "10",
+          "status": "Doing",
+          "total_count": 1,
+          "visible_count": 1
+        },
+        {
+          "cards": [],
+          "list_id": "12",
+          "status": "Done",
+          "total_count": 1,
+          "visible_count": 0
+        }
+      ],
+      "filter_label": "",
+      "filter_priority": "high",
+      "filter_text": "ratatui",
+      "has_board": true,
+      "parse_warnings": [],
+      "revision": 3,
+      "schema_version": 1,
+      "selected_card": {
+        "assignees": [
+          "@dev"
+        ],
+        "card_id": "101",
+        "checklist_done": 1,
+        "checklist_total": 2,
+        "checklists": [
+          {
+            "checked": true,
+            "checklist_id": "cl-1",
+            "checklist_name": "Acceptance Criteria",
+            "item_id": "item-1",
+            "text": "Extract app-free KanbanViewService"
+          },
+          {
+            "checked": false,
+            "checklist_id": "cl-1",
+            "checklist_name": "Acceptance Criteria",
+            "item_id": "item-2",
+            "text": "Export shared v3 fixtures"
+          }
+        ],
+        "description": "Build pure view-models, v3 protocol, and keyboard-first Ratatui board.\nIncludes checklist support.",
+        "details_loaded": true,
+        "display_id": "#101",
+        "due_date": "2026-12-31",
+        "labels": [
+          "architecture",
+          "ratatui"
+        ],
+        "milestone": "v0.9",
+        "priority": "high",
+        "status": "Doing",
+        "title": "Ship Ratatui Kanban board",
+        "updated_at": "2026-12-30T18:00:00Z"
+      },
+      "selected_card_id": "101",
+      "selected_column": "Doing",
+      "source_kind": "local",
+      "status_line": "Personal \u00b7 1/3 cards matching filter \u00b7 3 columns"
+    },
+    "status": "declined"
+  },
+  "request_id": "kanban-cmd-2",
+  "type": "kanban.command.response",
+  "version": 3
+}

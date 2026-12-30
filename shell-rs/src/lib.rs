@@ -13,6 +13,7 @@ pub mod console_view;
 pub mod contract;
 pub mod home_protocol;
 pub mod home_view;
+pub mod kanban_protocol;
 pub mod logs_view;
 pub mod plugins_protocol;
 pub mod plugins_view;
