@@ -305,6 +305,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
 )
 from tldw_chatbook.Chat.console_trace_models import FrozenTracePolicy, new_opaque_id
 from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
+    fail_reply,
     freeze_action_capture,
     action_dropped,
     restore_original_attempts,
@@ -314,6 +315,7 @@ from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
     stream_action,
     turn_user_id,
 )
+from tldw_chatbook.Chat.console_message_actions import is_refused_echo, turn_user
 from tldw_chatbook.Chat.console_trace_custom_pii import (
     redact_pii_value_for_ruleset_revision,
 )
@@ -9128,7 +9130,13 @@ class ConsoleChatController:
         """Fail a live echo, tolerating only an exact close-time removal."""
 
         try:
+            if self.store.get_message(message_id).persisted_message_id is not None:
+                return  # TASK-55873: Continue sent it, and a save stored it.
             self.store.mark_message_send_blocked(message_id)
+        except ValueError:
+            if self.store.get_message(message_id).persisted_message_id is not None:
+                return
+            raise
         except KeyError:
             try:
                 self.store.get_message(message_id)
@@ -10858,7 +10866,7 @@ class ConsoleChatController:
                         else None
                     ),
                     attachments=staged_attachments,
-                    persist=False,
+                    awaits_acceptance=True,
                 )
                 if origin
                 not in (
@@ -11862,6 +11870,30 @@ class ConsoleChatController:
             )
             if stop is not None:
                 return stop
+        if library_authority.policy.source == "temporary" and not session.ephemeral:
+            # The chat was saved since this send began: commit it as a saved
+            # chat's send, with that chat's authority under the same attempt.
+            try:
+                saved_authority = await self._capture_turn_library_authority(
+                    session.id, configuration
+                )
+            except BaseException:
+                self._release_send_cancelled_before_acceptance(
+                    session.id, echoed_user, preparation, origin
+                )
+                raise
+            turn_context = replace(
+                turn_context,
+                library_authority=replace(
+                    saved_authority, attempt_id=library_authority.attempt_id
+                ),
+            )
+            staged_title = session.title
+            durable_turn = origin in {
+                ConsoleSubmissionOrigin.MANUAL,
+                ConsoleSubmissionOrigin.QUEUED,
+                ConsoleSubmissionOrigin.AGENT_CHAT_START,
+            }
         require_mixin_current()
         if preparation is not None:
             current_preparation = self._preparation_by_id(preparation.preparation_id)
@@ -12345,11 +12377,10 @@ class ConsoleChatController:
                 try:
                     if explicit_cancellation:
                         self._mark_stream_stopped(
-                            assistant.id,
-                            visible_copy="Response stopped.",
+                            assistant.id, visible_copy="Response stopped."
                         )
                     else:
-                        self.store.mark_message_failed(assistant.id)
+                        fail_reply(self.store, assistant.id)
                         self._set_run_state(
                             ConsoleRunState(
                                 ConsoleRunStatus.FAILED,
@@ -13838,6 +13869,7 @@ class ConsoleChatController:
                 provider_started=not before_dispatch,
             )
         except BaseException as exc:
+            from .console_native_commit import publish_failed_turn_recovery_owner
             from .console_unproven_cleanup import explain_pre_run_stop  # TASK-41307
 
             if not isinstance(exc, asyncio.CancelledError):
@@ -13848,7 +13880,7 @@ class ConsoleChatController:
                         native_owner, commit
                     )
                 native_owner.caller_cancelled |= isinstance(exc, asyncio.CancelledError)
-                self.store.publish_durable_recovery_owner(session_id, commit)
+                publish_failed_turn_recovery_owner(self.store, continuation)
                 explain_pre_run_stop(self, commit.assistant_message_id, exc)
                 self._restore_dispatch_recovery_after_settlement_failure(
                     session_id, commit.assistant_message_id
@@ -14057,8 +14089,7 @@ class ConsoleChatController:
                         # never clears armed state, only declines to arm.
                         # Forwarding the finalizer here instead would arm it on a
                         # turn whose delivery is unknown -- provenance worse than
-                        # absent. All three orderings pinned by the TASK-22617
-                        # tests in test_console_terminal_citation_persistence.py.
+                        # absent. Tests pin this on the native path only (TASK-22617).
                         terminal_citation_finalizer=None,
                         defer_terminal_persistence=(
                             continuation.citation_repair_session is not None
@@ -18634,9 +18665,11 @@ class ConsoleChatController:
             )
             return ConsoleSubmitResult(False, False, visible_copy)
 
-        from .console_turn_resend import _replay_message
+        from .console_turn_resend import CONTINUE_NOT_SENT_COPY, _replay_message
 
         message = self.store.get_message(message_id)
+        if is_refused_echo(message):
+            return ConsoleSubmitResult(False, False, CONTINUE_NOT_SENT_COPY)
         return await _replay_message(
             self,
             message_id,
@@ -23116,16 +23149,15 @@ class ConsoleChatController:
                 return None
             persisted_id = message.persisted_message_id
             if not persisted_id:
-                # The just-created assistant placeholder is not part of the
-                # request and has no durable content to summarize.
-                if (
-                    message.role is ConsoleMessageRole.ASSISTANT
+                # A refused question or new assistant placeholder is in no request.
+                if not (
+                    message.role is ConsoleMessageRole.SYSTEM
+                    or is_refused_echo(message)
+                    or message.role is ConsoleMessageRole.ASSISTANT
                     and message.status != "complete"
                 ):
-                    continue
-                if message.role is ConsoleMessageRole.SYSTEM:
-                    continue
-                return None
+                    return None
+                continue
             if batched_versions is not None:
                 # A positive int if present; absent means missing/deleted/
                 # untrustworthy, which the point-read path treated as fatal.
@@ -24629,14 +24661,9 @@ class ConsoleChatController:
         assistant_position = next(
             i for i, row in enumerate(transcript) if row.id == assistant_message_id
         )
-        current_user = next(
-            (
-                row
-                for row in reversed(transcript[:assistant_position])
-                if row.role is ConsoleMessageRole.USER
-            ),
-            None,
-        ) if wake_authorization is None else None
+        current_user = None
+        if wake_authorization is None:
+            current_user = turn_user(transcript[:assistant_position])
         pending = None  # TASK-33621.195: a reply row saved here, and its checkpoint
         if current_user is None and wake_authorization is not None:
             # The attempt's write was the reply row's only pre-provider save.
@@ -27955,7 +27982,8 @@ class ConsoleChatController:
     ) -> list[dict[str, Any]]:
         collected: list[ConsoleChatMessage] = []
         for message in self.store.messages_for_session(session_id):
-            collected.append(message)
+            if not is_refused_echo(message):  # never sent, so in no request
+                collected.append(message)
             if message.id == message_id:
                 break
         return self._leading_system_message(

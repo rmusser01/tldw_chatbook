@@ -28,11 +28,19 @@ import pytest
 from textual.widgets import Button, Static
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.console_rail_section_helpers import (
+    _wait_for_right_rail_condition,
+    open_rail_section,
+)
 from Tests.UI.test_destination_shells import _visible_text, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from Tests.UI.consolidated_css import APP_STYLESHEETS
+
+# Without it every test stops at start-up: the per-test config is refused with
+# `RecoveryRequired: raw_source_selection_changed`.
+pytestmark = pytest.mark.bootstrap_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = ROOT / "tldw_chatbook" / "css" / "tldw_cli_modular.tcss"
@@ -52,7 +60,7 @@ def _static_text(widget: Static) -> str:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(140, 42), (160, 48)])
 async def test_session_rows_fit_inside_the_rail(size: tuple[int, int]) -> None:
-    """LY-01/LY-07: every Session-section row fits its container at 140 and
+    """LY-01/LY-07: every Workspaces row fits its container at 140 and
     160 cols -- no mid-word clipping of the Workspace value, and the
     Switch/New/RAG/New conversation buttons render inside the rail."""
     app = _build_test_app()
@@ -61,10 +69,27 @@ async def test_session_rows_fit_inside_the_rail(size: tuple[int, int]) -> None:
     async with host.run_test(size=size) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-workspace-context")
-        await _wait_for_selector(console, pilot, "#console-new-workspace-conversation")
-        await pilot.pause(0.2)
-
-        tray = console.query_one("#console-workspace-context")
+        # TASK-23193 ships Workspaces closed, and a closed section has no geometry.
+        await open_rail_section(console, pilot, "workspace")
+        measured = (
+            "#console-active-workspace-label",
+            "#console-active-workspace-value",
+            "#console-change-workspace",
+            "#console-new-workspace",
+            "#console-workspace-rag-scope-open",
+            "#console-new-workspace-conversation",
+        )
+        # Opening the section rebuilds its tray at the new width, so wait for all
+        # of them to stay laid out. Nothing below awaits, so none can go again.
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: all(
+                any(widget.region.width for widget in console.query(selector))
+                for selector in measured
+            ),
+            description="the Workspaces rows and buttons to be laid out",
+            stable_polls=3,
+        )
 
         # Workspace status pair: 13-col label (12 visible characters plus the
         # required gutter) + value with the spec's 10-cell floor, neither
@@ -82,14 +107,20 @@ async def test_session_rows_fit_inside_the_rail(size: tuple[int, int]) -> None:
         # The default workspace name must fit whole, not ellipsize mid-word.
         assert value.region.width >= len("Default")
 
-        # Every Session action button renders inside the tray's content box.
+        # Every action button renders inside its own tray's content box.
+        workspaces = console.query_one("#console-workspaces-context")
+        conversations = console.query_one("#console-workspace-context")
         checks = (
-            ("#console-change-workspace", len("Switch")),
-            ("#console-new-workspace", len("New")),
-            ("#console-workspace-rag-scope-open", len("RAG")),
-            ("#console-new-workspace-conversation", len("New conversation")),
+            ("#console-change-workspace", len("Switch"), workspaces),
+            ("#console-new-workspace", len("New"), workspaces),
+            ("#console-workspace-rag-scope-open", len("RAG"), workspaces),
+            (
+                "#console-new-workspace-conversation",
+                len("New conversation"),
+                conversations,
+            ),
         )
-        for selector, label_width in checks:
+        for selector, label_width, tray in checks:
             button = console.query_one(selector, Button)
             assert button.display, f"{selector} must be displayed"
             if selector == "#console-workspace-rag-scope-open":
@@ -177,15 +208,19 @@ async def test_selected_summary_drops_the_synthetic_chats_suffix() -> None:
 
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(
-            console, pilot, "#console-workspace-selected-conversation"
-        )
-        await pilot.pause(0.2)
 
-        summary = _static_text(
-            console.query_one("#console-workspace-selected-conversation", Static)
+        def summaries() -> list[str]:
+            return [
+                _static_text(widget)
+                for widget in console.query("#console-workspace-selected-conversation")
+            ]
+
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: summaries() not in ([], ["No active conversation."]),
+            description=lambda: f"a selected conversation: {summaries()}",
         )
-        assert " - Chats" not in summary
+        assert summaries() == ["Chat 1"]
 
 
 @pytest.mark.asyncio
@@ -196,14 +231,12 @@ async def test_retired_grouped_browser_stays_absent_from_empty_rail() -> None:
 
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-workspace-context")
-        await pilot.pause(0.2)
+        toggle = "#console-conversation-browser-section-toggle"
+        await _wait_for_selector(console, pilot, f"{toggle}-chats")
 
         visible_text = _visible_text(console)
         assert "No starred conversations." not in visible_text
         assert "No workspace conversations." not in visible_text
         assert len(console.query("#console-workspace-tree")) == 1
-        assert len(console.query("#console-conversation-browser-section-starred")) == 0
-        assert (
-            len(console.query("#console-conversation-browser-section-workspaces")) == 0
-        )
+        assert not console.query(f"{toggle}-starred")
+        assert not console.query(f"{toggle}-workspaces")

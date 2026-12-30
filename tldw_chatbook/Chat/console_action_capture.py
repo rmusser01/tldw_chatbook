@@ -139,6 +139,7 @@ class _OnceSent:
             MessageMetadata,
         )
         from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+        from tldw_chatbook.Chat.console_message_actions import turn_user
 
         store = self._controller.store
         for note in self._notes:
@@ -150,11 +151,9 @@ class _OnceSent:
         text = self._context["content"]
         rows = store.messages_for_session(self._session_id)
         reply = next(i for i, row in enumerate(rows) if row.id == self._assistant_id)
-        turn = next(
-            (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER),
-            0,
-        )
-        if any(row.role is ConsoleMessageRole.USER for row in rows[reply:]):
+        user = turn_user(rows[:reply])
+        turn = rows.index(user) if user is not None else 0
+        if turn_user(rows[reply:]) is not None:
             # Only a Retry sent with Capture Off; SYSTEM rows render literally.
             words = " ".join(rows[turn].content.split()) or "an image"
             named = words if len(words) <= 60 else words[:59].rstrip() + "…"
@@ -226,11 +225,13 @@ def continues_earlier_message(
     at the end of the chat.
     """
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_message_actions import is_refused_echo
 
     rows = controller.store.messages_for_session(session_id)
     position = next((i for i, row in enumerate(rows) if row.id == message_id), None)
     return position is None or any(
-        row.role is not ConsoleMessageRole.SYSTEM for row in rows[position + 1 :]
+        row.role is not ConsoleMessageRole.SYSTEM and not is_refused_echo(row)
+        for row in rows[position + 1 :]
     )
 
 
@@ -280,17 +281,16 @@ def turn_user_id(
     controller: ConsoleChatController, session_id: str, assistant_message_id: str
 ) -> str:
     """Return the saved user row that owns the reply, as the reply path does."""
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_message_actions import turn_user
 
     transcript = controller.store.messages_for_session(session_id)
     position = next(
         i for i, row in enumerate(transcript) if row.id == assistant_message_id
     )
-    return next(
-        row.id
-        for row in reversed(transcript[:position])
-        if row.role is ConsoleMessageRole.USER
-    )
+    user = turn_user(transcript[:position])
+    if user is None:
+        raise LookupError("The reply has no saved user row.")
+    return user.id
 
 
 def _trace_request(
@@ -780,6 +780,32 @@ def kept_reply_copy(route: ConsoleRequestRoute | str) -> str:
     )
 
 
+def fail_reply(store: Any, reply_id: str) -> None:
+    """Mark a reply failed, and show it as failed even if that is not saved.
+
+    The refused write puts the reply back to streaming. Unless a recovery card
+    owns it, it would look unfinished until a restart and refuse Retry
+    (TASK-57043). The database's error is raised either way.
+    """
+    try:
+        store.mark_message_failed(reply_id)
+    except Exception:
+        with store._generation_owner_scope(reply_id):
+            session_id = store.session_id_for_message(reply_id)
+            owner = store.dispatch_recovery_for_session(session_id)
+            message = store._message_or_raise(reply_id)
+            if (
+                (owner is None or owner.assistant_message_id != reply_id)
+                and not message.generation_projection_quarantined
+                and message.status in {"pending", "streaming"}
+            ):
+                store._fold_stream_buffer_without_persistence(message)
+                store._settle_thinking_envelope(message, "failed")
+                message.status = message.assistant_generation_state = "failed"
+                store._bump_payload_revision(session_id)
+        raise
+
+
 def _fail_unsent(
     controller: ConsoleChatController,
     session_id: str,
@@ -788,7 +814,8 @@ def _fail_unsent(
     *,
     recovering: bool = False,
 ) -> ConsoleSubmitResult:
-    """Keep and fail the reply of an action the trace refused.
+    """Keep and fail the reply of an action the trace refused, or a Retry's
+    reply that could not be saved.
 
     ``recovering``: a recovery card owns the reply, so a failure that cannot
     be saved is raised and the card comes back.
@@ -804,7 +831,7 @@ def _fail_unsent(
     # The agent path settles its run the same way; the reply fails and keeps
     # Retry. The run state is settled whatever else fails.
     try:
-        controller.store.mark_message_failed(assistant_id)
+        fail_reply(controller.store, assistant_id)
     except KeyError:
         if not any(row.id == session_id for row in controller.store.sessions()):
             return controller._session_closed_result(session_id=session_id)
@@ -846,6 +873,7 @@ __all__ = [
     "TEMPORARY_CAPTURE_COPY",
     "TRACE_REFUSED_COPY",
     "action_dropped",
+    "fail_reply",
     "freeze_action_capture",
     "kept_reply_copy",
     "restore_original_attempts",

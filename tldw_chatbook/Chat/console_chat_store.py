@@ -3415,7 +3415,9 @@ class ConsoleChatStore(
     ) -> None:
         """Remove one optimistic echo and restore its pre-send identity."""
 
-        self.delete_message(message_id)
+        # TASK-55873: a saved one was sent by Continue, and holds its reply.
+        if self._message_or_raise(message_id).persisted_message_id is None:
+            self.delete_message(message_id)
         self._restore_pre_send_identity(
             self._session_or_raise(session_id), title, persisted_conversation_id
         )
@@ -5006,10 +5008,10 @@ class ConsoleChatStore(
 
         self._session_or_raise(session_id)
         nodes = self._nodes_by_session.get(session_id, {})
-        for message_id in reversed(self.active_path_message_ids(session_id)):
-            message = nodes.get(message_id)
-            if message is not None and message.role is ConsoleMessageRole.USER:
-                return message.id
+        from .console_message_actions import turn_user
+        path = [nodes[key] for key in self.active_path_message_ids(session_id)]
+        if (user := turn_user(path)) is not None:
+            return user.id
         raise RuntimeError("Library activity requires an active USER turn opener.")
 
     def library_activity_snapshot(
@@ -5073,14 +5075,13 @@ class ConsoleChatStore(
                 }
             )
 
+        from .console_message_actions import is_refused_echo, turn_user
         selected_turn_id: str | None = None
         if selected_message_id in active_path:
             selected_index = active_path.index(selected_message_id)
-            for native_id in reversed(active_path[: selected_index + 1]):
-                message = nodes.get(native_id)
-                if message is not None and message.role is ConsoleMessageRole.USER:
-                    selected_turn_id = message.persisted_message_id or message.id
-                    break
+            user = turn_user([nodes[key] for key in active_path[: selected_index + 1]])
+            if user is not None:
+                selected_turn_id = user.persisted_message_id or user.id
         view = project_library_activity(rows, active_turn_ids, selected_turn_id)
         # One pass over the rows, not a projection per turn (TASK-33628.5.2).
         count_by_turn = count_library_activity_by_turn(rows, active_turn_ids)
@@ -5088,7 +5089,7 @@ class ConsoleChatStore(
         current_turn_id: str | None = None
         for native_id in active_path:
             message = nodes.get(native_id)
-            if message is None:
+            if message is None or is_refused_echo(message):
                 continue
             if message.role is ConsoleMessageRole.USER:
                 current_turn_id = message.persisted_message_id or message.id
@@ -5904,6 +5905,17 @@ class ConsoleChatStore(
             if (
                 transient_id is not None
                 and self._message_session_index.get(transient_id) == session_id
+                # TASK-55873: a question saved before this send's own commit was
+                # sent by Continue; deleting it would take its reply along. A
+                # trace pause comes after that commit, whose rows Cancel discards.
+                and (
+                    self._message_or_raise(transient_id).persisted_message_id is None
+                    or current.pause_kind
+                    in {
+                        ConsolePreparationPauseKind.TRACE_PROVENANCE,
+                        ConsolePreparationPauseKind.TRACE_CALL,
+                    }
+                )
             ):
                 self.delete_message(transient_id)
             session = self._sessions.get(session_id)
@@ -11072,6 +11084,7 @@ class ConsoleChatStore(
         raw_cli_presentation: RawCliPresentation | None = None,
         record_trajectory: bool = True,
         message_id: str | None = None,
+        awaits_acceptance: bool = False,
     ) -> ConsoleChatMessage:
         """Append one source node within an atomic fork-transition window."""
 
@@ -11097,6 +11110,7 @@ class ConsoleChatStore(
                 raw_cli_presentation=raw_cli_presentation,
                 record_trajectory=record_trajectory,
                 message_id=message_id,
+                awaits_acceptance=awaits_acceptance,
             )
 
     def _append_message(
@@ -11121,6 +11135,7 @@ class ConsoleChatStore(
         raw_cli_presentation: RawCliPresentation | None = None,
         record_trajectory: bool = True,
         message_id: str | None = None,
+        awaits_acceptance: bool = False,
     ) -> ConsoleChatMessage:
         """Append a message; scalar image kwargs become a one-item tuple.
 
@@ -11218,6 +11233,7 @@ class ConsoleChatStore(
             role=role,
             content=content,
             status=self._initial_status(role=role, content=content),
+            awaits_acceptance=awaits_acceptance,
             tool_output_full=tool_output_full,
             tool_diff=tool_diff,
             change_review_run_id=change_review_run_id,
@@ -15481,11 +15497,10 @@ class ConsoleChatStore(
         except ValueError:
             return None
         nodes = self._nodes_by_session[session_id]
-        for candidate_id in reversed(message_ids[:index]):
-            candidate = nodes[candidate_id]
-            if candidate.role is ConsoleMessageRole.USER:
-                return candidate.content
-        return None
+        from .console_message_actions import turn_user
+
+        user = turn_user([nodes[key] for key in message_ids[:index]])
+        return user.content if user is not None else None
 
     def set_message_metadata(
         self, message_id: str, metadata: MessageMetadata
@@ -17400,6 +17415,7 @@ class ConsoleChatStore(
                     "mark_message_send_blocked requires a never-persisted USER echo."
                 )
             message.status = "failed"
+            message.awaits_acceptance = False
             self._bump_message_speech_revision(message.id)
             self._bump_payload_revision(self._message_session_index[message.id])
             return self._snapshot(message)
@@ -17424,6 +17440,7 @@ class ConsoleChatStore(
         """
         with self._generation_owner_scope(message_id):
             message = self._message_or_raise(message_id)
+            message.awaits_acceptance = False
             if self.persistence is None or message.persisted_message_id is not None:
                 return self._snapshot(message)
             session_id = self._message_session_index[message.id]
@@ -18811,24 +18828,16 @@ class ConsoleChatStore(
                 if self.canvas_promotion_participant is not None
                 else None
             )
-            combined_contributions: tuple[
-                ConsolePromotionTransactionContribution, ...
-            ] = tuple(contributions)
-            if canvas_contribution is not None:
-                combined_contributions = (
-                    *combined_contributions,
+            combined_contributions = tuple(
+                item
+                for item in (
+                    *contributions,
                     canvas_contribution,
-                )
-            if activity_contribution is not None:
-                combined_contributions = (
-                    *combined_contributions,
                     activity_contribution,
-                )
-            if progress_contribution is not None:
-                combined_contributions = (
-                    *combined_contributions,
                     progress_contribution,
                 )
+                if item is not None
+            )
             return self._promote_ephemeral_session_atomically(
                 session,
                 reservation=reservation,
@@ -18873,24 +18882,8 @@ class ConsoleChatStore(
     ) -> str:
         """Stage the promotable transcript and publish after commit only."""
         from .console_reasoning_store import staged_reasoning_prefill_metadata
+        from .console_prompt_mixin_service import saved_attempt_contributions
 
-        from .console_prompt_mixin_service import (
-            MixinAttemptContribution,
-            MixinHistoryContribution,
-        )
-
-        contributions = (
-            *contributions,
-            *(
-                (MixinHistoryContribution(session.prompt_mixin_history),)
-                if session.prompt_mixin_history is not None
-                else ()
-            ),
-            *(
-                MixinAttemptContribution(batch)
-                for batch in session.prompt_mixin_attempts.values()
-            ),
-        )
         mixin_preferences = session.prompt_mixin_preferences.preferences
         if mixin_preferences is None:
             raise MixinPreferenceConflictError("mixin_preferences_unavailable")
@@ -18926,19 +18919,68 @@ class ConsoleChatStore(
                 )
             ):
                 raise RuntimeError("Only the unsent active USER leaf may be excluded.")
-            messages = tuple(
-                message
-                for message in all_messages
-                if message.id != excluded_transient_message_id
-            )
-            promoted_active_leaf = self._native_parent_by_message.get(
-                excluded_transient_message_id
-            )
-        else:
-            messages = all_messages
-            promoted_active_leaf = self._active_leaf_by_session.get(session_id)
+        from .console_message_actions import is_pending_echo, is_refused_echo
+        # A refused question stays on screen, unsaved: a restore loads every
+        # saved row as sent (TASK-485). One refused only after its turn was
+        # accepted has a recorded attempt, and is saved as in a saved chat.
+        accepted = {
+            batch.user_message_id for batch in session.prompt_mixin_attempts.values()
+        }
+        # A question still being checked is saved once its send is accepted. The
+        # notes under it stay unsaved: a saved one would become the reply's
+        # parent, and cut the question off after a restore. Notes under a refused
+        # question stay saved (TASK-52593), re-parented via staged_id().
+        pending = {
+            message.id
+            for message in all_messages
+            if is_pending_echo(message) and message.id not in accepted
+        }
+        left_out = set(pending)
+        for message in all_messages:  # parents come first
+            if (
+                message.role is ConsoleMessageRole.SYSTEM
+                and self._native_parent_by_message.get(message.id) in left_out
+            ):
+                left_out.add(message.id)
+        messages = tuple(
+            m
+            for m in all_messages
+            if m.id != excluded_transient_message_id
+            and (m.id in accepted or not is_refused_echo(m))
+            and m.id not in left_out
+        )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}
+        contributions = (
+            *contributions,
+            *saved_attempt_contributions(session, staged_message_ids),
+        )
+
+        def saved_ancestor(native_id: str | None) -> str | None:
+            while native_id is not None and native_id not in staged_message_ids:
+                native_id = self._native_parent_by_message.get(native_id)
+            return native_id
+
+        def staged_id(native_id: str | None) -> str | None:
+            """Return the staged id of a row, or of its nearest saved ancestor."""
+            ancestor = saved_ancestor(native_id)
+            return None if ancestor is None else staged_message_ids[ancestor]
+
+        # Re-anchor Canvas edits made on live-but-unsaved rows to their nearest saved ancestor.
+        move_origins = getattr(canvas_contribution, "moved_origins", None)
+        if move_origins is not None:
+            remap = {
+                m.id: anc
+                for m in all_messages
+                if m.id not in staged_message_ids and (anc := saved_ancestor(m.id))
+            }
+            if remap:
+                remapped = move_origins(remap)
+                contributions = tuple(remapped if c is canvas_contribution else c for c in contributions)
+                canvas_contribution = remapped
+        # The staging store never renumbers, so it has no such method.
+        saved_sequences = getattr(canvas_contribution, "saved_sequences", None)
+        canvas_sequences = saved_sequences(staged_message_ids) if saved_sequences else {}
         prepared_messages: list[dict[str, object]] = []
         remapped_message_metadata: dict[str, MessageMetadata] = {}
         for message in messages:
@@ -18947,11 +18989,7 @@ class ConsoleChatStore(
                 "sender": message.role.value,
                 "content": message.content,
                 "message_id": staged_message_ids[message.id],
-                "parent_message_id": (
-                    staged_message_ids[native_parent]
-                    if native_parent is not None
-                    else None
-                ),
+                "parent_message_id": staged_id(native_parent),
                 "feedback": message.feedback,
             }
             if message.role is ConsoleMessageRole.ASSISTANT:
@@ -19015,7 +19053,7 @@ class ConsoleChatStore(
                 create_kwargs["metadata_json"] = fork_metadata_json
             elif message.metadata is not None and not message.metadata.is_empty:
                 remapped_metadata = message.metadata.remap_canvas_origins(
-                    staged_message_ids
+                    staged_message_ids, canvas_sequences
                 )
                 # Promotion writes retained attempts in order. Their contribution
                 # publishes the newest marker only after every predecessor exists.
@@ -19132,17 +19170,11 @@ class ConsoleChatStore(
             ),
             conversation_kwargs=conversation_kwargs,
             messages=prepared_messages,
-            active_leaf_message_id=(
-                staged_message_ids[promoted_active_leaf]
-                if promoted_active_leaf is not None
-                else None
+            active_leaf_message_id=staged_id(
+                self._active_leaf_by_session.get(session_id)
             ),
             context_summary=summary,
-            context_summary_boundary_message_id=(
-                staged_message_ids[boundary_native_id]
-                if boundary_native_id is not None
-                else None
-            ),
+            context_summary_boundary_message_id=staged_id(boundary_native_id),
             project_context_json=encode_project_context_json(
                 session.project_instruction_state
             ),
@@ -19185,11 +19217,7 @@ class ConsoleChatStore(
                 if remapped_metadata is not None:
                     message.metadata = remapped_metadata
                 native_parent = self._native_parent_by_message.get(message.id)
-                message.parent_message_id = (
-                    staged_message_ids[native_parent]
-                    if native_parent is not None
-                    else None
-                )
+                message.parent_message_id = staged_id(native_parent)
 
             if (
                 canvas_contribution is not None
@@ -19211,6 +19239,16 @@ class ConsoleChatStore(
                         reservation,
                         canvas_contribution,
                     )
+
+        for message in all_messages:
+            # Accepted while the save was writing, when it could not be saved.
+            if message.id in pending and not (
+                is_pending_echo(message) or is_refused_echo(message)
+            ):
+                try:
+                    self.persist_message_if_needed(message.id)
+                except Exception as exc:  # the chat itself is saved by now
+                    logger.warning(f"Accepted question not saved: {type(exc).__name__}")
 
         if activity_contribution is not None:
             self._library_activity_buffer.confirm_contribution(

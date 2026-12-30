@@ -164,6 +164,13 @@ class OrdinaryTurn:
         self.external_file_route = None
 
     def check(self):
+        # Read once under self.lock so a concurrent save/check cannot race publication.
+        with self.lock:
+            conversation = self.session.persisted_conversation_id
+            if self.temporary and self.conversation is None:
+                # TASK-55873: a save keeps the temporary chat; only its id is new.
+                self.conversation = conversation
+            expected_conversation = self.conversation
         if (
             self.controller._hooks_v2_runtime is not self.runtime
             or self.runtime._chat_controller is not self.controller
@@ -174,7 +181,7 @@ class OrdinaryTurn:
             or self.session.incarnation_id != self.incarnation
             or self.session.conversation_binding_revision != self.binding_revision
             or self.session.workspace_id != self.workspace
-            or self.session.persisted_conversation_id != self.conversation
+            or conversation != expected_conversation
             or self.runtime._execution_capacity is not self.capacity
             or self.runtime._worktree_activity is not self.activity
         ):

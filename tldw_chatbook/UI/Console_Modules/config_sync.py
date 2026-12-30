@@ -460,7 +460,9 @@ def request_control_bar_sync(screen: Any, delayed: bool | float) -> None:
     screen._console_control_bar_sync_scheduled = True
     run = screen._run_coalesced_control_bar_sync
     if not delayed:
-        screen.call_after_refresh(run)
+        # Never call_after_refresh: Textual queues that on the screen on top, and
+        # a run lost with a closing Settings held every later sync (TASK-54387).
+        screen.call_later(run)
     elif delayed is True:
         screen.set_timer(0.2, run)
     else:

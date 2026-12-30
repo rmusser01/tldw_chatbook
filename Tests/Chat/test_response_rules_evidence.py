@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from Tests.Chat.response_rules_fixtures import source
+from Tests.Chat.test_console_chat_controller import owned_store  # noqa: F401
 from tldw_chatbook.Agents.agent_models import ToolResult
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
@@ -36,6 +37,25 @@ def test_capture_contains_only_original_user_text_and_response():
     assert value.request_text == user.content and value.response_text == answer.content
     assert value.evidence == () and not value.evidence_complete
     assert value.work_revision is None
+
+
+def test_capture_skips_a_question_that_was_refused_and_never_sent():
+    store, session, user, _answer, _origin = exchange()
+    refused = store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="Refused"
+    )
+    store.mark_message_send_blocked(refused.id)
+    answer = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="Continued"
+    )
+    origin = source(
+        session_id=session.id,
+        conversation_id=None,
+        branch_id=answer.id,
+        message_id=answer.id,
+        message_version=store.response_rule_source_version(answer.id),
+    )
+    assert capture_rule_input(store, origin).request_text == user.content
 
 
 @pytest.mark.parametrize(
@@ -211,12 +231,12 @@ def test_explicit_scope_root_retains_original_request_for_correction_chain():
 @pytest.mark.bootstrap_profile
 @pytest.mark.requires_cleanup
 async def test_actual_agent_send_binds_definitive_callback_to_response_owner(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, owned_store  # noqa: F811
 ):
     from Tests.Chat.test_console_chat_controller import (
         test_controller_bridge_agent_service_bound_private_history_on_real_send,
     )
 
     await test_controller_bridge_agent_service_bound_private_history_on_real_send(
-        tmp_path, monkeypatch
+        tmp_path, monkeypatch, owned_store
     )

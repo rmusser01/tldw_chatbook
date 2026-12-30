@@ -395,9 +395,15 @@ _NOTES_CLUSTER_SCREEN_DELEGATOR_PRUNED: frozenset[str] = frozenset(
 #: accidental re-add fails loudly. 2026-10-25, TASK-34000.28 (N-23):
 #: ``_library_notes_folder_target_options`` built the folder pickers' choices
 #: from the branches this visit had loaded; the pickers now page every active
-#: folder through ``_page_library_notes_folder_targets``.
+#: folder through ``_page_library_notes_folder_targets``. 2026-12-28,
+#: TASK-49587: the other three had no caller left anywhere.
 _NOTES_CLUSTER_RETIRED: frozenset[str] = frozenset(
-    ("_library_notes_folder_target_options",)
+    (
+        "_library_note_meta_base_line",
+        "_library_notes_folder_target_options",
+        "_library_notes_operation_is_current_and_active",
+        "_move_library_notes_operation",
+    )
 )
 
 

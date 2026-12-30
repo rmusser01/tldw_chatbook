@@ -15,6 +15,7 @@ from textual.widgets import Static
 
 if TYPE_CHECKING:
     from textual.app import App
+    from textual.messages import InvokeLater
     from textual.screen import Screen
     from textual.signal import Signal
 
@@ -44,6 +45,27 @@ def _updates_held(app: App) -> bool:
     return app._batch_count > 0
 
 
+def layout_follows_refresh(widget: Widget) -> bool:
+    """Return whether the next refresh lays out ``widget``'s screen.
+
+    A covered screen gets no layout from the top one (TASK-40728), and while
+    updates are held Textual runs after-refresh callbacks at idle without any
+    layout (TASK-47241). Code that measures, changes something and measures
+    again after the next refresh repeats without end there, because the second
+    measurement reads the old geometry. It must wait for the screen's
+    ``screen_layout_refresh_signal`` instead.
+
+    Args:
+        widget: An attached widget.
+
+    Returns:
+        ``True`` when its screen is on top and no batch is open.
+    """
+
+    # Textual's is_current also includes background screens with stale geometry.
+    return widget.screen is widget.app.screen and not _updates_held(widget.app)
+
+
 def set_height_class(node: Widget, name: str) -> None:
     """Make ``name`` the node's only ``h-*`` class, restyling the node alone.
 
@@ -61,6 +83,22 @@ def set_height_class(node: Widget, name: str) -> None:
     node.update_classes({**swap, name: True}, update=False)
     if node.classes != before and node.is_attached:
         node.app.stylesheet.update_nodes([node], animate=True)
+
+
+class OwnScreenRefresh:
+    """Keep a widget's ``call_after_refresh`` work on the widget's own screen.
+
+    Textual queues that work on the screen on top. Asked for under another
+    screen, it is lost when that screen closes before its next idle, and a
+    "scheduled" flag only the lost callback clears then stops every later
+    request (TASK-54573). List this before the Textual base class.
+    """
+
+    def _on_invoke_later(self, message: InvokeLater) -> None:
+        """Queue the callback as Textual does, on this widget's screen."""
+        message.prevent_default()  # Textual's own handler would queue it again.
+        if self.is_attached:
+            self.screen._invoke_later(message.callback, message._sender or self)
 
 
 class BoundedSectionViewport(VerticalScroll):
@@ -88,7 +126,7 @@ class BoundedSectionViewport(VerticalScroll):
             self._on_scroll_changed()
 
 
-class ConsoleBoundedSection(Vertical):
+class ConsoleBoundedSection(OwnScreenRefresh, Vertical):
     """Lay out owner-supplied content within a bounded local viewport.
 
     The widget owns only transient presentation state. Owners retain domain data,
@@ -235,6 +273,16 @@ class ConsoleBoundedSection(Vertical):
         return self._viewport
 
     @property
+    def reconcile_waits_for_layout(self) -> bool:
+        """Whether the scheduled pass runs only after this screen's next layout.
+
+        An owner that follows this section must then wait for that layout too:
+        asking again after every refresh would repeat without end (TASK-55037).
+        """
+
+        return self._reconcile_layout_signal is not None
+
+    @property
     def native_scroll_owner(self) -> ScrollView | None:
         """The direct native scroll owner, or ``None`` in legacy wrapper mode."""
 
@@ -355,18 +403,14 @@ class ConsoleBoundedSection(Vertical):
     def _wait_for_reconcile_layout(self) -> None:
         """Retry after the next layout of this section's screen.
 
-        On the top screen with updates flowing, the next refresh lays out, so
-        the retry is queued at once as before. A covered screen gets no layout
-        from the top one (TASK-40728), and while updates are held
-        (``App.batch_update``) Textual runs after-refresh callbacks at idle
-        without any layout (TASK-47241); an immediate retry would repeat the
-        same unequal pass without end, so both wait for the screen's layout
+        When the next refresh lays out, the retry is queued at once as before.
+        Otherwise (``layout_follows_refresh``) an immediate retry would repeat
+        the same unequal pass without end, so it waits for the screen's layout
         signal instead. Textual lays nothing out when a hold ends by itself;
         the wait ends at whatever next refreshes the screen (``delay_update``
         and the ADR-385 spike's host refresh it when they release).
         """
-        # Textual's is_current also includes background screens with stale geometry.
-        if self.screen is self.app.screen and not _updates_held(self.app):
+        if layout_follows_refresh(self):
             self.request_reconcile()
             return
         # Keep the original full-retry semantics, including demotion of a scoped
@@ -649,4 +693,6 @@ __all__ = [
     "ConsoleBoundedSection",
     "LOCAL_SCROLL_HINT",
     "MAX_SECTION_CONTENT_LINES",
+    "OwnScreenRefresh",
+    "layout_follows_refresh",
 ]

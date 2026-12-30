@@ -23,6 +23,7 @@ import sqlite3
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -41,6 +42,7 @@ from tldw_chatbook.Chat.console_context_policy import (
 from tldw_chatbook.Chat.console_library_destination import (
     resolve_console_destination,
 )
+from tldw_chatbook.Chat.console_message_actions import is_refused_echo
 from tldw_chatbook.Chat.console_provider_gateway import (
     AuxiliaryCompletionResult,
     ConsoleProviderGateway,
@@ -275,6 +277,149 @@ async def test_live_compact_now_succeeds_after_real_durable_sends(
     assert [row["status"] for row in _attempt_rows(db)] == ["succeeded"]
     assert [row["failure_reason"] for row in _attempt_rows(db)] == [None]
     assert _active_memory_count(db) == 1
+
+
+_REFUSED = "refused-question: which secret did I nearly send?"
+
+
+class _RefusingGateway(_LiveProviderGateway):
+    """Refuses a send before it is accepted while ``refusing``; keeps requests."""
+
+    refusing = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.summary_requests: list[str] = []
+        self.replies_to: list[str] = []
+
+    async def resolve_for_send(self, selection: object) -> Any:
+        if self.refusing:
+            return SimpleNamespace(ready=False, visible_copy="Provider blocked")
+        return await super().resolve_for_send(selection)
+
+    async def stream_chat(self, resolution, messages, **kwargs: Any):
+        self.replies_to.append(str(getattr(messages, "messages", messages)))
+        async for chunk in super().stream_chat(resolution, messages, **kwargs):
+            yield chunk
+
+    async def complete_auxiliary(self, request, *, route=None):
+        self.summary_requests.append(str(request.messages))
+        return await super().complete_auxiliary(request, route=route)
+
+
+async def _refuse_a_send(
+    store: ConsoleChatStore,
+    controller: ConsoleChatController,
+    gateway: _RefusingGateway,
+) -> None:
+    gateway.refusing = True
+    result = await controller.submit_draft(_REFUSED, session_id="session-1")
+    gateway.refusing = False
+    assert result.accepted is False
+    row = [
+        message
+        for message in store.messages_for_session("session-1")
+        if message.role is ConsoleMessageRole.USER
+    ][-1]
+    assert is_refused_echo(row) and row.content == _REFUSED
+
+
+@pytest.mark.asyncio
+async def test_live_automatic_compaction_goes_on_after_a_refused_send(
+    tmp_path: Path,
+) -> None:
+    """A refused question stays in the chat; it must not end compaction."""
+
+    db, store, controller, gateway = _live_controller(
+        tmp_path, gateway=_RefusingGateway()
+    )
+    await controller.submit_draft("question-first.", session_id="session-1")
+    await _refuse_a_send(store, controller, gateway)
+
+    await _send_until_compaction(controller, gateway)
+
+    assert [row["status"] for row in _attempt_rows(db)] == ["succeeded"]
+    assert _active_memory_count(db) == 1
+
+    # A refusal after that must not put the stored summary out of use either.
+    await _refuse_a_send(store, controller, gateway)
+    follow_up = await controller.submit_draft(
+        "question-next: one more detail.", session_id="session-1"
+    )
+    assert follow_up.accepted is True
+    assert _SUMMARY in gateway.replies_to[-1]
+    assert "question-first." not in gateway.replies_to[-1]
+    assert _REFUSED not in str(gateway.summary_requests + gateway.replies_to)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["compact now", "summarize up to here"])
+async def test_live_manual_summary_works_after_a_refused_send(
+    tmp_path: Path, action: str
+) -> None:
+    """Both manual summaries work, and neither reads the refused question."""
+
+    db, store, controller, gateway = _live_controller(
+        tmp_path,
+        gateway=_RefusingGateway(),
+        overrides=replace(_OVERRIDES, compaction_mode=ContextCompactionMode.OFF),
+    )
+    await controller.submit_draft("question-0: explain.", session_id="session-1")
+    await _refuse_a_send(store, controller, gateway)
+    for index in (1, 2):
+        result = await controller.submit_draft(
+            f"question-{index}: explain step {index}.", session_id="session-1"
+        )
+        assert result.accepted is True
+
+    if action == "compact now":
+        succeeded, copy = await controller.compact_context_now("session-1")
+    else:
+        last = [
+            message
+            for message in store.messages_for_session("session-1")
+            if message.role is ConsoleMessageRole.USER
+        ][-1]
+        result = await controller.summarize_up_to(last.id)
+        succeeded, copy = result.accepted, result.visible_copy
+
+    assert succeeded is True, copy
+    assert [row["status"] for row in _attempt_rows(db)] == ["succeeded"]
+    assert _active_memory_count(db) == 1
+    assert "question-0" in gateway.summary_requests[0]
+    assert _REFUSED not in str(gateway.summary_requests)
+
+
+@pytest.mark.asyncio
+async def test_live_rewind_summary_is_offered_when_the_last_row_was_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A check that raises leaves no notice row, so the question is the tip."""
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    db, store, controller, gateway = _live_controller(
+        tmp_path, gateway=_RefusingGateway()
+    )
+    for index in range(2):
+        await controller.submit_draft(f"question-{index}.", session_id="session-1")
+    sent = store.messages_for_session("session-1")[-2]
+
+    async def broken(_selection: object) -> None:
+        raise RuntimeError("probe failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gateway, "resolve_for_send", broken)
+        with pytest.raises(RuntimeError, match="probe failed"):
+            await controller.submit_draft(_REFUSED, session_id="session-1")
+    assert is_refused_echo(store.messages_for_session("session-1")[-1])
+
+    reason = ChatScreen._console_rewind_summary_disabled_reason(controller, "session-1")
+    result = await controller.summarize_up_to(sent.id)
+
+    assert reason == ""
+    assert result.accepted is True, result.visible_copy
+    assert _active_memory_count(db) == 1
+    assert _REFUSED not in str(gateway.summary_requests)
 
 
 def _system_rows(store: ConsoleChatStore) -> list[str]:

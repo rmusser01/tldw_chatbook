@@ -965,7 +965,7 @@ view, including after resizing.
 | < > | Step between regenerated variants — see [branching & rewind](branching-and-rewind.md). | Messages with variants |
 | Fork | Opens a focused naming dialog, then creates a new independent chat containing the active conversation path through this message, inclusive. Press **f** for the same action — see [branching & rewind](branching-and-rewind.md). | Stable User and Assistant messages |
 | ♻ | Regenerate — fork another assistant variant for this turn; the old answer is kept, not overwritten — see [branching & rewind](branching-and-rewind.md). | Assistant replies |
-| ---> | Continue — extend the selected message with more generated text. | All messages |
+| ---> | Continue — extend the selected message with more generated text. A question whose send was refused is left out of the request, and cannot be continued itself: send it again instead. | All messages |
 | Retry | Retry a failed reply. | Failed assistant replies |
 | Resend | Re-runs a broken turn in place — see [Resend a broken turn](#resend-a-broken-turn). It takes the ♻ slot, and Continue is not offered on that row. | Your last message, only when its turn is broken |
 | More… | Opens the captured message's **Save as…**, **Helpful**, **Not helpful**, **Delete** and note actions. Delete removes the message plus every later message under it, so it first asks on the message's own row and offers **Undo** afterwards — see [Delete a message and its follow-ups](#delete-a-message-and-its-follow-ups). | User and Assistant messages with an available overflow action |
@@ -1004,6 +1004,11 @@ for the scopes, note actions, and terminal clipboard limits.
 ### Retry a failed reply
 1. Select the reply marked "Failed".
 2. Click **Retry** or press **r** — the reply is retried in place.
+
+If Chatbook cannot save the new reply, for example because its database is
+busy, the reply is marked "Failed" again and a line below it says why. Its text
+stays on screen, but may be missing after a restart. You can retry it again or
+send your next message.
 
 ### Resend a broken turn
 When a send fails or gets stuck, select your own message and click
@@ -1046,7 +1051,9 @@ first instead of overwriting them or sending them along.
 Every gate a normal send applies still applies — provider readiness, the
 image (vision) check for attached images, and skill checks. A backup pause
 refuses Resend before anything is cleared. A refused Resend shows the same
-message a refused send would, and the turn keeps offering **Resend**.
+message a refused send would, and the turn keeps offering **Resend**. The same
+goes for a Resend that cannot clear the broken reply, for example because the
+database is busy: nothing is removed, and you can press **Resend** again.
 
 ### Delete a message and its follow-ups
 Delete removes the selected message **and every later message under it**,

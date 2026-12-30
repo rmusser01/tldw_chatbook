@@ -617,7 +617,7 @@ class StudyWindow(Container):
         super().__init__(**kwargs)
         self.app_instance = app_instance
         self.show_sidebar = show_sidebar
-        # Bumped on every sub-view swap; the Flashcards guard compares it.
+        # Bumped on every sub-view swap; `_quiet_when_swapped_out` compares it.
         self.view_swaps = 0
         self.flashcards_controller = StudyFlashcardsController(self)
         self.quizzes_controller = StudyQuizzesController(self)

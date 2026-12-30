@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from weakref import ref
@@ -110,6 +110,52 @@ class MixinHistoryContribution(ConsoleExactNativeIdTransactionContribution):
         writer.append_mixin_history(
             state=self.state, native_message_ids=native_message_ids
         )
+
+
+def saved_attempt_contributions(
+    session: Any, live_ids: Collection[str]
+) -> tuple[MixinHistoryContribution | MixinAttemptContribution, ...]:
+    """Plan the attempt writes of a temporary chat that is being saved.
+
+    A deleted message is not saved, so an attempt that names one is left out,
+    and so is a link to it. The session itself keeps both, because until the
+    save an Undo can bring the message back.
+
+    Args:
+        session: The temporary Console session.
+        live_ids: Native ids of the messages still in its tree.
+
+    Returns:
+        The fork history, if any, then the live attempts in recorded order.
+    """
+    from dataclasses import replace
+
+    history = session.prompt_mixin_history
+    if history is not None:
+        history = history.remap({key: key for key in live_ids})
+    kept = [
+        batch
+        for batch in session.prompt_mixin_attempts.values()
+        if batch.user_message_id in live_ids and batch.assistant_message_id in live_ids
+    ]
+    saved = {row.attempt_id for row in (*(history.attempts if history else ()), *kept)}
+
+    def link(attempt_id: str | None) -> str | None:
+        return attempt_id if attempt_id in saved else None
+
+    return (
+        *((MixinHistoryContribution(history),) if history is not None else ()),
+        *(
+            MixinAttemptContribution(
+                replace(
+                    batch,
+                    retry_of_attempt_id=link(batch.retry_of_attempt_id),
+                    replaces_attempt_id=link(batch.replaces_attempt_id),
+                )
+            )
+            for batch in kept
+        ),
+    )
 
 
 class ConsolePromptMixinService:

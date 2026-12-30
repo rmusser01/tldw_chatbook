@@ -6250,10 +6250,8 @@ async def test_real_canvas_controller_allows_exact_failed_assistant_retry(
                     RuntimeError("injected generation transaction failure")
                 ),
             )
-            with pytest.raises(
-                RuntimeError, match="injected generation transaction failure"
-            ):
-                await controller.retry_message(assistant.id)
+            refused = await controller.retry_message(assistant.id)
+            assert refused.terminal_status is ConsoleRunStatus.FAILED
             # The run ended with its reply, so the next Retry can register its own.
             assert canvas.settlement_for_assistant(assistant.id) is None
             assert marks.list_console_unseen_marks() == first_marks
@@ -6270,11 +6268,6 @@ async def test_real_canvas_controller_allows_exact_failed_assistant_retry(
             )
             monkeypatch.setattr(
                 db, "replace_assistant_generation_projection", generation_writer
-            )
-            # The run state stays at STREAMING here, a separate fault: see the
-            # notes of TASK-49707.
-            controller._set_run_state(
-                ConsoleRunState(ConsoleRunStatus.FAILED, ""), session_id=session.id
             )
         retried = await controller.retry_message(assistant.id)
         assert retried.accepted is True

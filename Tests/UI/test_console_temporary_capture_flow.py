@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -45,7 +46,10 @@ from Tests.UI.test_console_runtime_ownership import (
     _configure_native_ready_console,
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
-from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+from tldw_chatbook.Chat import Chat_Functions
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
+from tldw_chatbook.Chat.console_message_actions import left_out_notice
+from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
@@ -78,6 +82,15 @@ async def _temporary_tab(case) -> str:
     return store.active_session_id
 
 
+def _sends_directly(case) -> None:
+    """Skip the harness's closing check of the send's first settings read.
+
+    It expects the received route's own short-lived thread. A direct or queued
+    send reads on a pool thread, which keeps its connection.
+    """
+    case.probe.registry = None
+
+
 async def _turn_capture_on(case, session_id: str) -> None:
     """Choose Capture On for this still-temporary chat (the dialog's call)."""
     controller = case.controller
@@ -89,6 +102,18 @@ async def _turn_capture_on(case, session_id: str) -> None:
         expected_policy_revision=revision,
     )
     assert controller.capture_policy_snapshot(session_id).effective_capture_enabled
+
+
+async def _turn_capture_off(case, session_id: str) -> None:
+    """Choose Capture Off for this chat (the dialog's call)."""
+    await case.controller.replace_conversation_trace_privacy(
+        session_id,
+        capture_enabled=False,
+        pii_redaction_enabled=None,
+        expected_policy_revision=case.controller.capture_policy_snapshot(
+            session_id
+        ).policy_revision,
+    )
 
 
 def _paused_for_capture(case, session_id: str) -> bool:
@@ -180,6 +205,12 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         monkeypatch, "temporary-save-send", durable=True
     ) as case:
         session_id = await _temporary_tab(case)
+        refused = case.store.append_message(
+            session_id, role=ConsoleMessageRole.USER, content="Refused before"
+        )
+        case.store.mark_message_send_blocked(refused.id)
+        notify = MagicMock()
+        monkeypatch.setattr(case.console._session.app_instance, "notify", notify)
         await _turn_capture_on(case, session_id)
         await _send_draft(case, "Keep this one")
         assert await _until(lambda: _paused_for_capture(case, session_id), 15)
@@ -201,6 +232,359 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         assert run.status is ConsoleRunStatus.COMPLETED, run
         assert "Validating" not in run.visible_copy
         assert "Preparing" not in run.visible_copy
+        # The question refused before it was not saved, and the user is told.
+        assert case.store.get_message(refused.id).persisted_message_id is None
+        notice = left_out_notice(case.store, session_id)
+        assert notice
+        assert await _until(
+            lambda: notice in [call.args[0] for call in notify.call_args_list], 10
+        )
+
+
+@pytest.mark.parametrize("choice", ["save-send", "send-without", "cancel"])
+async def test_the_held_question_is_answered_after_a_plain_save(monkeypatch, choice):
+    """Save chat leaves out a question held on its card; the card still works."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-plain-save-{choice}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        button = case.console.query_one(f"#console-trace-{choice}", Button)
+        assert await _until(lambda: button.display and not button.disabled, 10)
+
+        await case.console._session._promote_console_temporary_session()
+
+        assert not store.session_is_ephemeral(session_id)
+        held = store.messages_for_session(session_id)[-1]
+        assert (held.content, held.persisted_message_id) == ("Held question", None)
+        button.press()
+        if choice == "cancel":
+            assert await _until(
+                lambda: store.preparation_for_session(session_id) is None, 10
+            )
+            assert store.messages_for_session(session_id) == []
+            assert case.provider_calls == []
+            return
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        assert store.get_message(held.id).persisted_message_id is not None
+
+
+async def test_a_chat_saved_while_its_held_question_is_checked_again(monkeypatch):
+    """The resumed send commits to the saved chat, not with temporary authority."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-while-resumed", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        button = case.console.query_one("#console-trace-send-without", Button)
+        assert await _until(lambda: button.display and not button.disabled, 10)
+        resolve = case.controller._resolve_for_send_bounded
+        checking, checked = asyncio.Event(), asyncio.Event()
+
+        async def slow_check(selection):
+            checking.set()
+            await checked.wait()
+            return await resolve(selection)
+
+        monkeypatch.setattr(case.controller, "_resolve_for_send_bounded", slow_check)
+        button.press()
+        assert await _until(checking.is_set, 10)
+
+        assert store.promote_ephemeral_session(session_id)
+
+        assert store.get_message(held.id).persisted_message_id is None
+        checked.set()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        question = store.get_message(held.id).persisted_message_id
+        reply = store.messages_for_session(session_id)[-1]
+        assert question and reply.parent_message_id == question
+
+
+@pytest.mark.parametrize("route", ["composer", "direct"])
+@pytest.mark.parametrize(
+    "step", ["_resolve_for_send_bounded", "_compaction_admission_check"]
+)
+async def test_a_chat_saved_while_a_new_send_is_checked_gets_its_reply(
+    monkeypatch, step, route
+):
+    """The send began as a temporary chat's, and commits as a saved chat's.
+
+    ``direct`` is how queued prompts and Buddy replies send: without the
+    composer's received-turn claim.
+    """
+    async with _received_console_case(
+        monkeypatch, f"temporary-save-{step}-{route}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        original = getattr(case.controller, step)
+        checking, checked = asyncio.Event(), asyncio.Event()
+
+        async def slow_step(*args, **kwargs):
+            checking.set()
+            await checked.wait()
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(case.controller, step, slow_step)
+        sending = None
+        if route == "composer":
+            await _send_draft(case, "First question")
+        else:
+            _sends_directly(case)
+            sending = asyncio.create_task(
+                case.controller.submit_draft("First question", session_id=session_id)
+            )
+        assert await _until(checking.is_set, 20)
+
+        await case.console._session._promote_console_temporary_session()
+
+        assert not store.session_is_ephemeral(session_id)
+        checked.set()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        if sending is not None:
+            assert (await sending).accepted
+        else:  # the text that was sent leaves the message box
+            composer = case.console._console_composer_or_none()
+            assert await _until(lambda: composer.draft_text() == "", 5)
+        assert await _until(
+            lambda: store.preparation_for_session(session_id) is None, 10
+        )
+        # Capture Off: with it On, this setup refuses the second message of any
+        # saved chat, also of one that never was temporary.
+        await _turn_capture_off(case, session_id)
+        second = await case.controller.submit_draft(
+            "Second question", session_id=session_id
+        )
+        assert second.accepted, second.visible_copy
+        assert await _until(lambda: len(case.provider_calls) == 2, 20)
+        assert await _until(
+            lambda: (
+                case.controller.run_state_for(session_id).status
+                is ConsoleRunStatus.COMPLETED
+            ),
+            20,
+        ), case.controller.run_state_for(session_id)
+        rows = store.persistence.db.get_messages_for_conversation(
+            store._sessions[session_id].persisted_conversation_id
+        )
+        assert [row["content"] for row in rows] == [
+            "First question",
+            _REPLY,
+            "Second question",
+            _REPLY,
+        ]
+        assert [row["parent_message_id"] for row in rows] == [
+            None,
+            *(row["id"] for row in rows[:-1]),
+        ]
+
+
+async def test_a_queued_message_still_gets_its_reply_after_a_save(monkeypatch):
+    """The queue sends it under its own origin; the save lands in its check."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-queued", durable=True
+    ) as case:
+        controller, store = case.controller, case.store
+        session_id = await _temporary_tab(case)
+        _sends_directly(case)
+        check, answer = controller._resolve_for_send_bounded, Chat_Functions.chat_api_call
+        answering, queued = threading.Event(), threading.Event()
+        checking, checked = asyncio.Event(), asyncio.Event()
+
+        def answer_once_queued(*args, **kwargs):
+            answering.set()
+            assert queued.wait(30)
+            return answer(*args, **kwargs)
+
+        async def slow_check(*args, **kwargs):
+            if queued.is_set():
+                checking.set()
+                await checked.wait()
+            return await check(*args, **kwargs)
+
+        monkeypatch.setattr(Chat_Functions, "chat_api_call", answer_once_queued)
+        monkeypatch.setattr(controller, "_resolve_for_send_bounded", slow_check)
+        sending = asyncio.create_task(
+            controller.run_prompt_chain("First question", session_id=session_id)
+        )
+        try:
+            assert await _until(answering.is_set, 30)
+            admitted = await controller.queue_prompt(
+                session_id,
+                text="Queued",
+                expected_revision=controller.prompt_queue_registry.snapshot(
+                    session_id
+                ).revision,
+            )
+            assert admitted.status is QueueMutationStatus.APPLIED
+        finally:
+            queued.set()
+        assert await _until(checking.is_set, 30)
+
+        await case.console._session._promote_console_temporary_session()
+        # Capture Off: see test_a_chat_saved_while_a_new_send_is_checked_gets_its_reply.
+        await _turn_capture_off(case, session_id)
+        checked.set()
+        await asyncio.wait_for(sending, 40)
+
+        rows = store.persistence.db.get_messages_for_conversation(
+            store._sessions[session_id].persisted_conversation_id
+        )
+        assert [row["content"] for row in rows] == [
+            "First question",
+            _REPLY,
+            "Queued",
+            _REPLY,
+        ]
+        assert [row["parent_message_id"] for row in rows] == [
+            None,
+            *(row["id"] for row in rows[:-1]),
+        ]
+
+
+async def test_a_send_cancelled_as_it_becomes_a_saved_chats_send(monkeypatch):
+    """Cancelled while it takes the saved chat's authority, just before the commit."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-cancelled", durable=True
+    ) as case:
+        controller, store = case.controller, case.store
+        session_id = await _temporary_tab(case)
+        _sends_directly(case)
+        check, capture = (
+            controller._resolve_for_send_bounded,
+            controller._capture_turn_library_authority,
+        )
+        taking, never = asyncio.Event(), asyncio.Event()
+
+        async def save_during_the_check(*args, **kwargs):
+            await case.console._session._promote_console_temporary_session()
+            return await check(*args, **kwargs)
+
+        async def slow_capture(*args, **kwargs):
+            if not store.session_is_ephemeral(session_id) and not taking.is_set():
+                taking.set()
+                await never.wait()
+            return await capture(*args, **kwargs)
+
+        monkeypatch.setattr(
+            controller, "_resolve_for_send_bounded", save_during_the_check
+        )
+        monkeypatch.setattr(controller, "_capture_turn_library_authority", slow_capture)
+        sending = asyncio.create_task(
+            controller.submit_draft("Cancelled question", session_id=session_id)
+        )
+        assert await _until(taking.is_set, 20)
+        sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+
+        assert store.messages_for_session(session_id) == []  # its text is a draft again
+        assert store.session_draft(session_id) == "Cancelled question"
+        assert store.preparation_for_session(session_id) is None
+        assert controller.run_state_for(session_id).status is ConsoleRunStatus.STOPPED
+
+        monkeypatch.setattr(controller, "_resolve_for_send_bounded", check)
+        sent = await controller.submit_draft("Next question", session_id=session_id)
+        assert sent.accepted, sent.visible_copy
+        rows = store.persistence.db.get_messages_for_conversation(
+            store._sessions[session_id].persisted_conversation_id
+        )
+        assert [row["content"] for row in rows] == ["Next question", _REPLY]
+
+
+@pytest.mark.parametrize(
+    ("target", "ending"),
+    [
+        ("question", "sent"),
+        ("reply", "sent"),
+        ("question", "stopped"),
+        ("question", "card cancelled"),
+    ],
+)
+async def test_a_chat_with_a_reply_under_its_held_question_can_be_saved(
+    monkeypatch, target, ending
+):
+    """Continue sent the held question, so the save keeps it; the card still works."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-continued-{target}-{ending}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _send_draft(case, "First question")
+        assert await _until(lambda: _replied(case, session_id), 20)
+        assert await _until(
+            lambda: (
+                store.dispatch_recovery_for_session(session_id) is None
+                and store.preparation_for_session(session_id) is None
+            ),
+            10,
+        )
+        first_reply = store.messages_for_session(session_id)[-1]
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        await _turn_capture_off(case, session_id)
+        continued = await case.controller.continue_from_message(
+            held.id if target == "question" else first_reply.id
+        )
+        assert continued.accepted, continued.visible_copy
+        assert await _until(
+            lambda: store.dispatch_recovery_for_session(session_id) is None, 10
+        )
+
+        assert store.promote_ephemeral_session(session_id)
+
+        rows = store.messages_for_session(session_id)
+        assert [row.content for row in rows] == [
+            "First question",
+            _REPLY,
+            "Held question",
+            _REPLY,
+        ]
+        assert [row.parent_message_id for row in rows] == [
+            None,
+            *(row.persisted_message_id for row in rows[:-1]),
+        ]
+        preparation = store.preparation_for_session(session_id)
+        if ending != "sent":  # the question and its reply stay
+            if ending == "stopped":
+
+                async def stopped(*_args, **_kwargs):
+                    raise asyncio.CancelledError
+
+                monkeypatch.setattr(
+                    case.controller, "_compaction_admission_check", stopped
+                )
+                sent = await case.controller.send_without_capture(
+                    preparation.preparation_id
+                )
+                assert not sent.accepted
+            else:
+                case.controller.cancel_library_preparation(preparation.preparation_id)
+            assert store.preparation_for_session(session_id) is None
+            assert store.messages_for_session(session_id) == rows
+            assert (
+                len(
+                    store.persistence.db.get_messages_for_conversation(
+                        store._sessions[session_id].persisted_conversation_id
+                    )
+                )
+                == 4
+            )
+            return
+        sent = await case.controller.send_without_capture(preparation.preparation_id)
+        assert sent.accepted, sent.visible_copy
+        assert sent.terminal_status is ConsoleRunStatus.COMPLETED, sent
 
 
 def _unsent_turns(runtime, session_id: str) -> list:

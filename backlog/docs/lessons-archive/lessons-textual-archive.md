@@ -173,6 +173,22 @@ A retry that needs new geometry must be woken by a layout
 (`screen_layout_refresh_signal`), and checked against every state in which none
 comes: covered screen, held updates, and geometry no layout can produce.
 
+**TASK-55037, 2026-12-28: whoever follows the waiter needs the same wait.** The fix
+above left the section scheduled until a layout, and Console's right rail asked again
+after every refresh while any section was scheduled, so the loop had only moved one
+level up: 1,437 passes in 1.5 s on the real application, hidden with the Inspector
+open and resized to 100x30. Grep for readers of the flag a fix makes long-lived.
+Textual lays out once on a resize even under a hold; that one layout is what made the
+sections want a second. A first version of the route check missed the loop because its
+resizes arrived while Console was still mounting: wait until the route goes quiet, and
+prove a check on the known fault before trusting a pass.
+
+Review then found a third loop, the rail's second, at one terminal height: with content
+one row taller than the body, hiding the fold hint and measuring the old geometry asks
+for the hint back, 792 passes in 2.5 s. The check had passed because its four sizes
+missed that height. Fix the pattern (measure, change, measure again after a refresh),
+not the one caller seen looping: `layout_follows_refresh` now answers for every caller.
+
 ---
 
 ## `run_worker` does not forward positional arguments to the callable

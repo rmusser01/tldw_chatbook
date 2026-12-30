@@ -20,7 +20,13 @@ Study > Quizzes rebuilds #quiz-question-list in refresh_questions the way Flashc
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Two overlapping question-list rebuilds leave exactly one row per question, in order, and current_quiz_questions matches the rows
+- [x] #1 Two overlapping question-list rebuilds leave exactly one row per question, in order, and current_quiz_questions matches the rows
 - [ ] #2 A question-list rebuild still in flight when the Quizzes view is torn down (or the app shuts down) stops without writing, and no caller writes the attempt panel after it
-- [ ] #3 A regression test fails on origin/dev for the stated reason and passes with the fix
+- [x] #3 A regression test fails on origin/dev for the stated reason and passes with the fix
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+TASK-55943 reproduced this and did #1 and #3: `refresh_questions` takes a lock, and `Tests/UI/test_study_quizzes_quit_mid_refresh.py` covers it. For #2, a rebuild that outlives its panel no longer ends the app. What is left: it still sets `current_quiz_questions`, and after a quick swap out and back it can write the new panel's status line (the Flashcards twin is TASK-34755).
+<!-- SECTION:NOTES:END -->

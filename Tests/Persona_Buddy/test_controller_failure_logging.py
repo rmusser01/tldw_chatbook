@@ -438,6 +438,7 @@ EXCEPTION_TYPE_TOKEN_ROWS: dict[tuple[str, str, str], tuple[int, str]] = {
     ("tldw_chatbook/UI/Screens/personas_screen.py", "PersonasScreen._handle_policy_rules_changed", "keyword"): (1, "loguru bind; also held to a class name by the bind-site census above"),
     ("tldw_chatbook/UI/Wizards/first_run_step_guard.py", "_persist", "keyword"): (1, "persistent-diagnostics event/metadata keyword, not loguru extra"),
     ("tldw_chatbook/Utils/persistent_diagnostics.py", "<module>", "string"): (1, "persistent-diagnostics allowed field name"),
+    ("tldw_chatbook/Utils/persistent_diagnostics.py", "persist_failure", "keyword"): (1, "persistent-diagnostics event/metadata keyword, held to type(error).__name__; not loguru extra"),
     ("tldw_chatbook/Workspaces/agent_provisioning.py", "WorkspaceAgentProvisioner.provision", "keyword"): (1, "loguru bind; also held to a class name by the bind-site census above"),
     ("tldw_chatbook/Workspaces/agent_provisioning.py", "run_workspace_agent_backfill", "keyword"): (1, "loguru bind; also held to a class name by the bind-site census above"),
     ("tldw_chatbook/Workspaces/display_state.py", "build_library_workspace_depth_state", "keyword"): (1, "grouped membership fallback binds only the exception class name"),

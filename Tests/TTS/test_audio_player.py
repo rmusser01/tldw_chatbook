@@ -79,7 +79,8 @@ def test_play_does_not_raise_unbound_local_error_on_a_non_darwin_afplay_path(
         )
         assert player.get_current_file() == audio_file
         popen.assert_called_once()
-        assert popen.call_args.args[0] == ["aplay", "-q", str(audio_file)]
+        # The executable the probe found, not its bare name.
+        assert popen.call_args.args[0] == (sys.executable, "-q", str(audio_file))
     finally:
         player.cleanup()
 
@@ -512,6 +513,7 @@ def _speech_host():
     host.screen = host.app.screen
     host.init_playback_state()
     host.query_one = MagicMock(return_value=MagicMock())
+    host.query = MagicMock(return_value=[host.query_one.return_value])
     host._sync_idle_transport_actions = MagicMock()
     host._sync_active_transport_actions = MagicMock()
     host._current_result_status_copy = MagicMock(return_value="Ready")

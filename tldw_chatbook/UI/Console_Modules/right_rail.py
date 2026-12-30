@@ -72,6 +72,8 @@ from textual.dom import NoScreen
 from textual.events import DescendantBlur, DescendantFocus, Key, MouseDown, Resize
 from textual.geometry import Size
 from textual.message import Message
+from textual.screen import Screen
+from textual.signal import Signal
 from textual.widget import Widget
 from textual.widgets import Button, Input, Static, TextArea
 
@@ -108,6 +110,10 @@ from ...Widgets.Console import (
     ConsoleSettingsSummary,
     ConsoleStagedContextTray,
     ConsoleStagedSourceOpenRequested,
+)
+from ...Widgets.Console.console_bounded_section import (
+    OwnScreenRefresh,
+    layout_follows_refresh,
 )
 from ...Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
@@ -437,7 +443,7 @@ def _resolve_inspector_ownership_policy() -> InspectorOwnershipPolicy:
     return InspectorOwnershipPolicy.RESILIENT
 
 
-class ConsoleInspectorRail(Vertical):
+class ConsoleInspectorRail(OwnScreenRefresh, Vertical):
     """The Console shell's right rail: staged Context, Scope, and the run Inspector.
 
     All display data is supplied at construction, computed by the screen
@@ -466,7 +472,8 @@ class ConsoleInspectorRail(Vertical):
       growth actually takes — geometry only, *not* owner demand;
       ``ConsoleBoundedSection`` has no ``on_reconcile`` of its own — full
       (geometry only)
-    * hint display-toggle continuation — full (geometry only)
+    * hint display-toggle continuation — full (geometry only); after the next
+      layout when no refresh brings one (``layout_follows_refresh``)
     * body ``scroll_y`` change: wheel, keys, ``scroll_to``, reveal — pure
       scroll
 
@@ -645,6 +652,7 @@ class ConsoleInspectorRail(Vertical):
         self._outer_reconcile_dirty = False
         self._outer_reconcile_owner_demand = False
         self._outer_owner_reconcile_count = 0
+        self._outer_layout_signal: Signal[Screen] | None = None
         self._on_viewport_resize = on_viewport_resize
         self._library_activity_focus_pending = False
         #: (P1-C final fix round, M2) ``screen.focused`` when the activity
@@ -971,8 +979,8 @@ class ConsoleInspectorRail(Vertical):
         """Whether a cap re-fit is still scheduled (TASK-41959's fleet reveal).
 
         One flag covers the bounded sections too: the outer reconcile stays
-        scheduled while any of them reconciles (`_run_scheduled_outer_reconcile`
-        re-queues itself).
+        scheduled while any of them reconciles, whether it asks again after the
+        next refresh or waits for the next layout (`_wait_for_sections`).
         """
         return self._outer_reconcile_scheduled
 
@@ -1022,6 +1030,64 @@ class ConsoleInspectorRail(Vertical):
         self._outer_reconcile_scheduled = False
         self._outer_reconcile_dirty = False
         self._outer_reconcile_owner_demand = False
+        self._stop_waiting_for_layout()
+
+    def _wait_for_layout(self) -> None:
+        """Put the outer pass off until this screen's next layout.
+
+        For when no refresh brings one (``layout_follows_refresh``): asking
+        again after every refresh would repeat without end (TASK-55037). The
+        pass stays scheduled meanwhile, as ``_outer_layout_settling`` expects.
+        Whoever ends a hold must refresh the screen: Textual lays nothing out
+        when a batch closes by itself, and the rail waits until something does.
+        """
+
+        self._outer_reconcile_scheduled = True
+        if self._outer_layout_signal is None:
+            signal = self.screen.screen_layout_refresh_signal
+            signal.subscribe(self, self._outer_reconcile_after_layout, immediate=True)
+            self._outer_layout_signal = signal
+
+    def _stop_waiting_for_layout(self) -> None:
+        """Drop the layout subscription, if there is one."""
+
+        if self._outer_layout_signal is not None:
+            self._outer_layout_signal.unsubscribe(self)
+            self._outer_layout_signal = None
+
+    def _wait_for_sections(self) -> bool:
+        """Put the outer pass off while a section has yet to settle.
+
+        A section that waits for a layout stays scheduled until one comes, so
+        the rail then waits for the same layout. A rail that already waits for
+        one, for a section or after its own hint change, goes on waiting.
+
+        Returns:
+            ``True`` when the outer pass was put off.
+        """
+
+        if self._outer_layout_signal is not None:
+            return True
+        pending = [
+            section
+            for section in self.query(ConsoleBoundedSection)
+            if section._reconcile_scheduled
+        ]
+        if not pending:
+            return False
+        if not any(section.reconcile_waits_for_layout for section in pending):
+            self.call_after_refresh(self._run_scheduled_outer_reconcile)
+        else:
+            self._wait_for_layout()
+        return True
+
+    def _outer_reconcile_after_layout(self, _screen: Screen) -> None:
+        """Queue the put-off outer pass now that geometry is fresh."""
+
+        if self._outer_layout_signal is None:
+            return
+        self._stop_waiting_for_layout()
+        self.call_after_refresh(self._run_scheduled_outer_reconcile)
 
     def _run_scheduled_outer_reconcile(self) -> None:
         """Reconcile the outer fold only after every local body has settled."""
@@ -1029,11 +1095,7 @@ class ConsoleInspectorRail(Vertical):
         if not self.is_mounted or not self.is_attached or self._pruning:
             self._clear_outer_reconcile_state()
             return
-        if any(
-            section._reconcile_scheduled
-            for section in self.query(ConsoleBoundedSection)
-        ):
-            self.call_after_refresh(self._run_scheduled_outer_reconcile)
+        if self._wait_for_sections():
             return
         # A local pass may have changed a fixed-height owner in this refresh.
         # Let Textual commit that physical geometry before measuring the outer
@@ -1051,11 +1113,7 @@ class ConsoleInspectorRail(Vertical):
         if not self.is_mounted or not self.is_attached or self._pruning:
             self._clear_outer_reconcile_state()
             return
-        if any(
-            section._reconcile_scheduled
-            for section in self.query(ConsoleBoundedSection)
-        ):
-            self.call_after_refresh(self._run_scheduled_outer_reconcile)
+        if self._wait_for_sections():
             return
         if self._outer_reconcile_dirty:
             self._outer_reconcile_dirty = False
@@ -1072,6 +1130,9 @@ class ConsoleInspectorRail(Vertical):
         if owner_demand:
             self._outer_owner_reconcile_count += 1
         if self._library_activity_focus_pending:
+            if not layout_follows_refresh(self):
+                self._wait_for_layout()
+                return
             self._library_activity_focus_pending = False
             self._focus_library_activity()
 
@@ -1195,7 +1256,12 @@ class ConsoleInspectorRail(Vertical):
             # the next refresh using the new actual body height.
             hint.update("")
             hint.display = required
-            self._request_outer_geometry_reconcile()
+            if layout_follows_refresh(self):
+                self._request_outer_geometry_reconcile()
+            else:
+                # Until the hint's change is laid out, the old geometry asks for
+                # the opposite when content is one row taller than the body.
+                self._wait_for_layout()
             return False
 
         self._update_outer_hint()

@@ -842,10 +842,24 @@ async def _paint_then(
 
 
 def _hand_off(screen: Any, session_id: str, dispatch: Callable[[], None]) -> None:
-    if not screen.call_after_refresh(
-        _dispatch_once_laid_out, screen, session_id, dispatch, 0
+    if not _after_own_refresh(
+        screen, _dispatch_once_laid_out, screen, session_id, dispatch, 0
     ):
         dispatch()
+
+
+def _after_own_refresh(screen: Any, callback: Callable[..., Any], *args: Any) -> bool:
+    """``screen.call_after_refresh``, but queued on ``screen`` itself.
+
+    TASK-54610: Textual queues that callback on the screen on top. If that one
+    closes before its next idle the callback is gone, and with it the send:
+    the chat stayed on "Sending…" and no later send started.
+
+    Returns:
+        True once queued (only ``screen`` closing can still drop it); False
+        when ``screen`` is already closing, so the caller acts at once.
+    """
+    return screen.call_later(screen._invoke_later, partial(callback, *args), screen)
 
 
 @dataclass
@@ -860,9 +874,9 @@ class _RowMount:
 def _row_anchor(screen: Any) -> Any | None:
     """The status line whose "Sending…" repaint the row's mount waits for.
 
-    Posting the mount on the line does not order it after that repaint by
-    itself: the line forwards its ``InvokeLater`` to the screen before its
-    own idle posts the ``Update``. The order holds for three other reasons.
+    Queueing the mount does not order it after that repaint by itself: it can
+    reach the screen before the line's own idle posts the ``Update``. The
+    order holds for three other reasons.
     The tabs sync's await before the post lets the changed widgets hand
     their repaints to the screen first. The screen runs after-refresh
     callbacks only when it is idle with nothing dirty, and draws first
@@ -967,7 +981,7 @@ def _dispatch_once_laid_out(
     straight after the paint is red there (nothing drawn yet), and live it
     left the tab dot off the frame for the whole admission block (80x24,
     first and warm sends). The mounted row and shown chip update from their
-    own pumps after the first refresh, so after one ``call_after_refresh``
+    own pumps after the first refresh, so after one ``_after_own_refresh``
     each further hop is a frame-length timer until both have a region,
     bounded by ``_PAINT_HOPS``. The harness cannot tell a single hop from
     these hops; live it could (a new-tab send drew its dot only after
@@ -1061,9 +1075,12 @@ async def paint_acknowledgement(screen: Any, session_id: str) -> _RowMount | Non
     # 30 ms). The row mounts once the status line's repaint is drawn, and the
     # hand-off to the send waits for that mount (``_paint_then``).
     mount = _RowMount()
+    # One turn for the status line to hand its repaint to the screen: the
+    # mount then follows that draw instead of a timer hop.
+    await asyncio.sleep(0)
     anchor = _row_anchor(screen)
-    if anchor is None or not anchor.call_after_refresh(
-        _mount_row, screen, session_id, mount, 0
+    if anchor is None or not _after_own_refresh(
+        screen, _mount_row, screen, session_id, mount, 0
     ):
         await _mount_row(screen, session_id, mount, _PAINT_HOPS)
     return mount

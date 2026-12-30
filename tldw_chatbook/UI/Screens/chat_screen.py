@@ -7161,7 +7161,7 @@ class ChatScreen(BaseAppScreen):
             | None
         ) = None
         # PR2b Task 5: coalescing flag for `_request_console_agent_fleet_
-        # sync` -- mirrors `_console_control_bar_sync_scheduled` exactly
+        # sync` -- follows `_console_control_bar_sync_scheduled`
         # (see that flag's own call site, `_request_console_control_bar_
         # sync`, for the precedent this follows).
         self._console_agent_fleet_sync_scheduled = False
@@ -8582,8 +8582,8 @@ class ChatScreen(BaseAppScreen):
     def _request_console_agent_fleet_sync(self) -> None:
         """Coalesce Agent-fleet-section syncs into one trailing run (task-5).
 
-        Mirrors ``_request_console_control_bar_sync`` exactly -- a
-        scheduled-flag + ``call_after_refresh`` trailing run, not a timer.
+        Follows ``_request_console_control_bar_sync`` -- here a
+        scheduled-flag + ``call_later`` trailing run, not a timer.
         That precedent's own docstring records the measurement that
         motivated the shape (one screen push ran a ~47ms sync 14 times --
         0.65s of a ~1.2s push, every caller individually justified, nothing
@@ -8602,7 +8602,7 @@ class ChatScreen(BaseAppScreen):
         if self._console_agent_fleet_sync_scheduled:
             return
         self._console_agent_fleet_sync_scheduled = True
-        self.call_after_refresh(self._run_coalesced_console_agent_fleet_sync)
+        self.call_later(self._run_coalesced_console_agent_fleet_sync)  # TASK-54573: not on the screen on top.
 
     def _run_coalesced_console_agent_fleet_sync(self) -> None:
         """Execute one coalesced Agent-fleet-section sync (task-5).
@@ -12873,13 +12873,7 @@ class ChatScreen(BaseAppScreen):
             )
             if alias_kick_needed:
                 workspace_context._console_alias_kick_done = True
-                self.call_after_refresh(
-                    lambda: self.run_worker(
-                        self._sync_console_legacy_workspace_context_aliases,
-                        group="console-workspace-context-legacy-aliases",
-                        exclusive=True,
-                    )
-                )
+                self._on_console_workspace_context_recomposed()
             # The Workspace Files modal is intentionally not part of the
             # recompose path, so push only its small typed attention snapshot.
             self._workspace.update_workspace_files_attention()
@@ -12955,12 +12949,16 @@ class ChatScreen(BaseAppScreen):
     @on(ConsoleWorkspaceContextTray.Recomposed)
     def _on_console_workspace_context_recomposed(self) -> None:
         """Re-mount out-of-band tray controls after any tray rebuild."""
-        self.call_after_refresh(
+        # TASK-54643: not `call_after_refresh`, which queues on the screen on
+        # top. If that one closed first, the control stayed away.
+        self.call_later(
+            self._invoke_later,
             lambda: self.run_worker(
                 self._sync_console_legacy_workspace_context_aliases,
                 group="console-workspace-context-legacy-aliases",
                 exclusive=True,
-            )
+            ),
+            self,
         )
 
     @on(ConsoleWorkspaceContextTray.WorkspaceFilesRequested)
@@ -19361,6 +19359,8 @@ class ChatScreen(BaseAppScreen):
         session_id: str,
     ) -> str:
         """Return only synchronously known run/tip refusal guidance."""
+        from ...Chat.console_message_actions import is_refused_echo
+
         if not controller.run_state_for(session_id).is_send_allowed:
             return "A run is already running in this tab."
         held = controller._held_send_echo_id(session_id)  # TASK-33621.4
@@ -19374,7 +19374,7 @@ class ChatScreen(BaseAppScreen):
             tip = messages.get(path[-1]) if path else None
         except KeyError:
             tip = None
-        if tip is not None and (
+        if tip is not None and not is_refused_echo(tip) and (
             tip.role is ConsoleMessageRole.USER
             or (tip.role is ConsoleMessageRole.ASSISTANT and tip.status != "complete")
         ):

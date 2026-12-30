@@ -183,6 +183,9 @@ cloning, independent of the audio.cpp runtime.
   transcript*, so clone voices are managed as profiles in the Voice
   Cloning window (which asks for the transcript). A bare reference upload
   in the playground cannot clone.
+- **A clip that cannot be encoded**: with `pydub` but no FFmpeg, every format
+  except WAV and PCM fails, FLAC too. The Console and Speech Lab then say to
+  choose WAV; Speech Lab also says what to install.
 
 
 ## llama.cpp transport checks
@@ -609,3 +612,30 @@ the mixer, and the old entries are kept in it unchanged. A voice stored as
 and the AudioBook voice list show it as that mix. One exception: a
 Settings ▸ Speech & TTS default voice stored as `blend:<name>` shows there as
 "blend:<name> (custom)", and still speaks with the converted mix.
+
+## Speech: audiobooks
+
+In Lab ▸ **Speech**, choose **AudioBook/Podcast** in the rail.
+
+- **Bring in text.** Open **Import Content**, choose a text file, notes or a
+  conversation, and press the **Import Content** button. The text goes to
+  **Content Preview**, where you can edit it. With **Paste Text**, the button
+  only opens that box, and you paste the text there yourself.
+- **Check the chapters.** **Chapter Editor** lists each chapter with its length.
+  Highlight one and press Enter to read its text and change its title. **Split**
+  cuts it at the cursor's line in the chapter text, and **Merge** joins it with
+  the next one. Finish editing the text first: any change in **Content Preview**
+  detects the chapters again and replaces this list, with your changes to it.
+- **Give the speakers their own voices.** Open **Voice Assignment** and turn on
+  **Enable Multi-voice**; without it the narrator reads everything. **Detect
+  Characters** lists the speakers it finds in lines such as
+  `"Hello," said Anna.`, with straight quotes. While **Auto-detect characters** is
+  on, it also gives each of them a voice, until the provider's voices run out. To
+  change a voice, highlight the speaker and press Enter, choose a **Voice** and
+  press **Save Assignment**. Detecting again makes a new list, and while that
+  switch is on it also replaces the voices you saved.
+  With OpenAI, choose Alloy, Echo, Fable, Onyx, Nova or Shimmer; for now Alloy
+  reads for every other choice. **Preview Voice** and **Voice Settings** have no
+  effect on the audio yet.
+- **Generate.** **Generate AudioBook** and **Export AudioBook** stay at the top.
+  Generating scrolls down to **Generation Progress**, where you can follow it.

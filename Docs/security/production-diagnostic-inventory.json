@@ -575,8 +575,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 77,
-      "diagnostic_digest": "2e5964caa39957a52d61",
+      "call_count": 78,
+      "diagnostic_digest": "55568994410865dc584b",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_chat_store.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -1640,7 +1640,7 @@
     },
     {
       "call_count": 28,
-      "diagnostic_digest": "d9da5efb1a3d884c6cf7",
+      "diagnostic_digest": "5b9cf1c8af17930a320a",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Event_Handlers/STTS_Events/stts_events.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3005,7 +3005,7 @@
     },
     {
       "call_count": 10,
-      "diagnostic_digest": "edc356a942387df5b313",
+      "diagnostic_digest": "2430bde64f535fc064c7",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/audio_service.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3019,7 +3019,7 @@
     },
     {
       "call_count": 5,
-      "diagnostic_digest": "a2ef117127824ee42ee0",
+      "diagnostic_digest": "4276d469be94d9fe65fe",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/audiobook_generator.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3599,8 +3599,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "177efc01e1a10fd331ac",
+      "call_count": 2,
+      "diagnostic_digest": "9bdb77488055f2de7845",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/workspace_activation.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3922,7 +3922,7 @@
     },
     {
       "call_count": 2,
-      "diagnostic_digest": "4efd5908f3aa3c231091",
+      "diagnostic_digest": "9b2822ed87140c62a8a2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Navigation/surface_swap_guard.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5496,8 +5496,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 111,
-      "diagnostic_digest": "7ef1fc465cae6cf07534",
+      "call_count": 108,
+      "diagnostic_digest": "5bf28d1dbe130ba96b61",
       "owner": "TASK-494",
       "path": "tldw_chatbook/app.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5587,8 +5587,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 24,
-      "diagnostic_digest": "84decda0ff25df6c9086",
+      "call_count": 25,
+      "diagnostic_digest": "8b62449faddb318e20ca",
       "owner": "TASK-494",
       "path": "tldw_chatbook/app_service_wiring.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -10277,10 +10277,10 @@
     {
       "candidates": [
         {
-          "call_digest": "da1fc5afb6a276c8",
+          "call_digest": "01dfe2a6823a677b",
           "method": "error",
           "path_expressions": [
-            "result.stderr"
+            "failure"
           ],
           "scope": "AudioService.create_m4b_with_chapters",
           "status": "legacy_unreviewed"

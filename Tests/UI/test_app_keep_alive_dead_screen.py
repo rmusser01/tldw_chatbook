@@ -517,9 +517,9 @@ class _RecordingApp(App):
     def _handle_exception(self, error: Exception) -> None:
         from textual.message_pump import active_message_pump
 
-        from tldw_chatbook.app_lifecycle import _exception_frames
+        from tldw_chatbook.Utils.persistent_diagnostics import exception_frames
 
-        self.errors.append((active_message_pump.get(None), _exception_frames(error)))
+        self.errors.append((active_message_pump.get(None), exception_frames(error)))
 
 
 @pytest.mark.asyncio
@@ -635,12 +635,12 @@ class _KeepAliveApp(App):
         from textual.message_pump import active_message_pump
 
         from tldw_chatbook.app_keep_alive import retire_dead_pump
-        from tldw_chatbook.app_lifecycle import _exception_frames
+        from tldw_chatbook.Utils.persistent_diagnostics import exception_frames
 
         pump = active_message_pump.get(None)
         kind = None
         if pump is not None and pump is not self:
-            kind = retire_dead_pump(self, pump, _exception_frames(error))
+            kind = retire_dead_pump(self, pump, exception_frames(error))
         self.kinds.append(kind)
         if kind is None:
             super()._handle_exception(error)

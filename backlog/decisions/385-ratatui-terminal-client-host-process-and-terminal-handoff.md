@@ -280,7 +280,7 @@ Rules 2 and 3 are accepted for Windows. On Linux and macOS they are provisional 
 
 These hold before the shell is offered to users, even as an opt-in (rule 6).
 
-- **The spin.** The Console section fix with its test, and the check that hides every route (rule 3). Proposed as a task of its own on 2026-12-13.
+- **The spin (built).** The Console section fix with its test (TASK-47241), and the check that hides every route (rule 3; TASK-55037, `Tests/ProductionApp/test_hidden_host_routes.py`, run with `--run-slow`). Two more loops in Console's right rail were found while building and reviewing the check, and fixed with it. One ran at a single terminal height, which a test of the rail pins: the check itself tries four sizes. It enters each route in its opening state; open dialogs, changing content, and loops in workers or made of messages are not covered. It has no CI run of its own, so it is run by hand before the shell is offered.
 - **The hidden state** of rule 3.
 - **Terminal use before the first show:** the start-up unlock and the recovery app under the shell, and a design for the recovery restart (rule 2).
 - **No second host during a shutdown:** ADR-244's execution fence, or an interim guard (rule 1).

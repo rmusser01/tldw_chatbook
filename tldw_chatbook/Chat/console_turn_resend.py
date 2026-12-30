@@ -29,8 +29,13 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
 )
-from tldw_chatbook.Chat.console_message_actions import is_refused_echo, resend_target_id
+from tldw_chatbook.Chat.console_message_actions import (
+    is_refused_echo,
+    resend_target_id,
+    turn_user,
+)
 from tldw_chatbook.Utils.input_validation import validate_console_draft
+from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_chat_controller import (
@@ -40,7 +45,9 @@ if TYPE_CHECKING:
 
 RESEND_NOT_BROKEN_COPY = "Only the last broken turn can be resent."
 RESEND_OTHER_SESSION_COPY = "Open the original session before resending this message."
+CONTINUE_NOT_SENT_COPY = "This message was not sent. Send it again to get a reply."
 TURN_CHANGED_COPY = "Turn changed before replay; try again."
+NOT_CLEARED_COPY = "The broken reply could not be cleared. Try Resend again."
 RESEND_COMPOSER_BUSY_COPY = (
     "Send or clear the composer draft before resending this message."
 )
@@ -97,6 +104,9 @@ def _delete_rows_after(store: Any, session_id: str, anchor_id: str) -> str | Non
         # A pending dispatch or an unpersistable tombstone refuses the delete;
         # report it like any other refusal instead of failing the worker.
         return str(exc)
+    except Exception as exc:  # noqa: BLE001 -- the database's own errors
+        persist_failure("console", "resend_not_cleared", exc)
+        return NOT_CLEARED_COPY
     return None
 
 
@@ -266,14 +276,8 @@ async def _replay_message(
     if prompt is None:
         rows = controller.store.messages_for_session(session_id)
         position = next(i for i, row in enumerate(rows) if row.id == message_id)
-        prompt = next(
-            (
-                row.content
-                for row in reversed(rows[: position + 1])
-                if row.role is ConsoleMessageRole.USER
-            ),
-            "",
-        )
+        user = turn_user(rows[: position + 1])
+        prompt = user.content if user is not None else ""
 
     def refused(copy):
         controller._set_run_state(ConsoleRunState.blocked(copy), session_id=session_id)

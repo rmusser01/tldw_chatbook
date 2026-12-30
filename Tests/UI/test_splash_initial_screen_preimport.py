@@ -46,7 +46,6 @@ from tldw_chatbook import app as app_module
 from tldw_chatbook.Constants import TAB_CHAT, TAB_HOME
 from tldw_chatbook.UI.Navigation import screen_registry
 from tldw_chatbook.UI.Navigation.screen_registry import (
-    ScreenRoute,
     resolve_screen_route,
     resolve_screen_target,
 )
@@ -412,6 +411,62 @@ async def test_zero_delay_falls_back_to_call_after_refresh(monkeypatch):
 
 
 # --- live: the loop never pays the initial import ----------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("import_works", [True, False])
+async def test_splash_progress_completes_when_the_initial_screen_is_loaded(
+    monkeypatch, import_works
+):
+    """The bar reaches 100% on the splash, and only for an import that worked.
+
+    Every call used to be made before the first paint or after the splash was
+    gone, so the bar stood at 50% from start to finish.
+    """
+    from textual.widgets import ProgressBar
+
+    monkeypatch.setenv("TLDW_SCREEN_PREIMPORT", "1")
+    for name in [n for n in list(sys.modules) if n.startswith(CHAT_MODULE)]:
+        sys.modules.pop(name, None)
+    release_import = threading.Event()
+    real_import_module = screen_registry.import_module
+
+    def held_import_module(name, *args, **kwargs):
+        if threading.current_thread().name == "tldw-initial-screen-preimport":
+            release_import.wait(60)
+            if not import_works:
+                raise ImportError("simulated broken initial screen module")
+        return real_import_module(name, *args, **kwargs)
+
+    monkeypatch.setattr(screen_registry, "import_module", held_import_module)
+    real_get_cli_setting = app_module.get_cli_setting
+
+    def long_splash(section, key=None, default=None, *args, **kwargs):
+        if section == "splash_screen" and key == "duration":
+            return 120.0  # the test, not the clock, decides what happens first
+        return real_get_cli_setting(section, key, default, *args, **kwargs)
+
+    set_app_global(monkeypatch, "get_cli_setting", long_splash)
+    app = _build_test_app(configured_default="chat")
+    try:
+        async with app.run_test(size=(120, 36)) as pilot:
+            assert await _wait_until(
+                lambda: app._initial_screen_preimport_thread is not None,
+                pause=pilot.pause,
+            )
+            bar = app.query_one("#splash-progress", ProgressBar)
+            assert bar.progress == 0.5, "the import is still running"
+
+            release_import.set()
+            thread = app._initial_screen_preimport_thread
+            assert await _wait_until(
+                lambda: not thread.is_alive(), pause=pilot.pause, timeout_seconds=60.0
+            )
+            await pilot.pause()
+            assert app.splash_screen_active
+            assert bar.progress == (1.0 if import_works else 0.5)
+    finally:
+        release_import.set()
 
 
 @pytest.mark.asyncio

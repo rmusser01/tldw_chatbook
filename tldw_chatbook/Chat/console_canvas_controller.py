@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
@@ -108,6 +108,47 @@ class _StagedRevision:
     created_at: str
     creates_document: bool
     actor_kind: str = "assistant"
+
+
+def _saved_revisions(
+    revisions: tuple[_StagedRevision, ...], live_ids: Collection[str]
+) -> tuple[_StagedRevision, ...]:
+    """Plan the revisions of a temporary chat that is being saved.
+
+    A deleted message is not saved, so its revisions are left out. The rest
+    are renumbered without gaps, as a saved Canvas requires. One whose parent
+    is gone continues from its nearest kept ancestor, or without one from the
+    version numbered before it.
+
+    Args:
+        revisions: Every committed revision of the chat.
+        live_ids: Native ids of the messages being saved.
+
+    Returns:
+        The kept revisions, parents first; the first of each Canvas creates it.
+    """
+    parents = {row.info.revision_id: row.info.parent_revision_id for row in revisions}
+    kept: dict[str, _StagedRevision] = {}
+    latest: dict[str, CanvasRevisionInfo] = {}
+    for row in sorted(revisions, key=lambda row: row.info.sequence):
+        info = row.info
+        if info.origin.message_id not in live_ids:
+            continue
+        previous = latest.get(info.canvas_id)
+        parent_id = info.parent_revision_id
+        while parent_id is not None and parent_id not in kept:
+            parent_id = parents.get(parent_id)
+        if parent_id is None and previous is not None:
+            parent_id = previous.revision_id
+        info = latest[info.canvas_id] = replace(
+            info,
+            parent_revision_id=parent_id,
+            sequence=previous.sequence + 1 if previous is not None else 1,
+        )
+        kept[info.revision_id] = replace(
+            row, info=info, creates_document=previous is None
+        )
+    return tuple(kept.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +262,55 @@ class CanvasSessionPromotionContribution(ConsoleExactNativeIdTransactionContribu
     def revision_count(self) -> int:
         return self.turn.revision_count
 
+    def moved_origins(
+        self, remap: Mapping[str, str]
+    ) -> CanvasSessionPromotionContribution:
+        """Return the write with unsaved live messages' revisions given to saved ancestors.
+
+        Save & Send or Save may leave out unsent questions (excluded, refused,
+        or pending echoes and their SYSTEM notes) that currently own a Canvas
+        rename or edit; those revisions are re-anchored to the nearest saved
+        ancestor while revisions of deleted messages stay dropped.
+        """
+        if not remap:
+            return self
+        revisions = tuple(
+            replace(
+                row,
+                info=replace(
+                    row.info,
+                    origin=replace(
+                        row.info.origin,
+                        message_id=remap[row.info.origin.message_id],
+                    ),
+                ),
+            )
+            if row.info.origin.message_id in remap
+            else row
+            for row in self.turn.revisions
+        )
+        return replace(self, turn=replace(self.turn, revisions=revisions))
+
+    def moved_origin(
+        self, message_id: str, parent_id: str | None
+    ) -> CanvasSessionPromotionContribution:
+        """Return the write with one message's revisions given to another."""
+        return self if parent_id is None else self.moved_origins({message_id: parent_id})
+
+    def saved_sequences(self, live_ids: Collection[str]) -> dict[str, int]:
+        """Return the number each kept revision is saved under, by its id.
+
+        Args:
+            live_ids: Native ids of the messages being saved.
+
+        Returns:
+            Revision id to saved number; revisions left out are absent.
+        """
+        return {
+            row.info.revision_id: row.info.sequence
+            for row in _saved_revisions(self.turn.revisions, live_ids)
+        }
+
     def write_exact(
         self,
         *,
@@ -228,7 +318,10 @@ class CanvasSessionPromotionContribution(ConsoleExactNativeIdTransactionContribu
         conversation_id: str,
         native_message_ids: Mapping[str, str],
     ) -> None:
-        self.turn.write_exact(
+        revisions = _saved_revisions(self.turn.revisions, native_message_ids)
+        if not revisions:
+            return
+        replace(self.turn, revisions=revisions).write_exact(
             writer=writer,
             conversation_id=conversation_id,
             native_message_ids=native_message_ids,

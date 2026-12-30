@@ -286,7 +286,10 @@ _BUDGETS: dict[str, int] = {
     # +2 -> 5,768, exact measurement.
     # 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
     # 2026-10-04, expand limits): +8 (dev 5,768 -> 5,776, measured).
-    "tldw_chatbook/app.py": 5776,
+    # 2026-12-26, TASK-50873 (PR #4521 on dev a6228a2669): 5,776 -> 5,754, exact
+    # measurement; three splash progress calls that nobody could see went, plus
+    # RuntimeError guard on daemon call_later during shutdown.
+    "tldw_chatbook/app.py": 5754,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
@@ -627,7 +630,10 @@ _BUDGETS: dict[str, int] = {
     # staged until then; both steps live in console_store_first_persistence: 28,995, exact.
     # 2026-12-27 (TASK-49401): the rest of a failed queued or agent-started turn's
     # closing moved to console_native_commit: 28,945, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28945,
+    # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +26, a
+    # send whose temporary chat was saved meanwhile commits as a saved chat's
+    # send: 28,971, exact (after Batch 4 TOCTOU guard: 28,971, exact).
+    "tldw_chatbook/Chat/console_chat_controller.py": 28971,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -756,7 +762,9 @@ _BUDGETS: dict[str, int] = {
     # the claims on a shared saved-chat load and the chat a failed open left. 22,485, measured.
     # 2026-12-28 (TASK-49401): a message's trajectory rows are built in
     # console_native_commit: 22,401, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22401,
+    # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +45, a
+    # question whose send is still checked is left out of a save; 22,439 measured.
+    "tldw_chatbook/Chat/console_chat_store.py": 22439,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -905,7 +913,9 @@ _BUDGETS: dict[str, int] = {
     # 17,106 (+4, measured), the first-row auto-select skips a dialog on top.
     # 2026-12-12, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +126: each ChaChaNotes offload on the
     # Roleplay screen runs through run_finite_local_worker (rebased onto dev).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17256,
+    # 2026-12-27 (shrink, owner: move code out rather than raise the row): the
+    # voice-profile code moved to UI/Persona_Modules/character_tts_mixin.py.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 16537,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -1993,7 +2003,9 @@ _BUDGETS: dict[str, int] = {
     # raises the row): a character return that used the composer moves focus once.
     # 2026-12-26, TASK-49363: 9212 -> 9202, measured. The agent markers and live
     # names of a resumed chat moved to workspace_activation.py.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9202,
+    # 2026-12-28, TASK-51217 +23 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): a character activation leaves the user on the chat they went to.
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9225,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -2165,7 +2177,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 6,984 and 7,059 were each
     # raised from 6,980; the merged file measures 7,069 (sum of both changes 7,063: the
     # merge-base file was 6,974, and both sides used the 6 lines the 6,980 row had over it).
-    "tldw_chatbook/UI/Console_Modules/session.py": 7069,
+    # 2026-12-28, TASK-51217 +4 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): pressing a tab whose chat is gone no longer ends the screen.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7073,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,
@@ -2464,7 +2478,10 @@ _BUDGETS: dict[str, int] = {
     # exact measurement 6,083.
     # 2026-12-23 batch merge (PR #3569 joined after the rows above): 6,089 and 6,083 were each
     # raised from 6,087; the merged file measures 6,085 (sum of both changes 6,085).
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6085,
+    # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): a package
+    # scan interrupted while it repaints finishes the repaint, and the repaint no longer
+    # cancels its own scan: 6085 -> 6097.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6097,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
@@ -2709,7 +2726,9 @@ _BUDGETS: dict[str, int] = {
     # change's own lines): the inspector answers for its Advanced payload: +8.
     # 2026-12-14, TASK-47110 review: 4182 -> 4173, finding_remediation moved
     # to mcp_audit_mode.py (paying for the removal guards).
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4173,
+    # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): closing the
+    # test panel twice in a row finishes the first removal: 4173 -> 4177.
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4177,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

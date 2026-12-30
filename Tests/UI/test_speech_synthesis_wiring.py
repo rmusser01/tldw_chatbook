@@ -24,6 +24,10 @@ from tldw_chatbook.TTS.profile_service import TTSPlaygroundSelectionPreset
 from tldw_chatbook.TTS.studio_preferences import StudioTTSPreferencesSnapshot
 from tldw_chatbook.TTS import CanonicalTTSCloneReference, STTSPlaygroundCloneSnapshot
 
+# Without it the guarded config loader refuses the per-test config
+# (RecoveryRequired "raw_source_selection_changed", TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _Harness(App[None]):
     def compose(self) -> ComposeResult:

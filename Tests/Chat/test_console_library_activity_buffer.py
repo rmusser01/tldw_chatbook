@@ -363,6 +363,23 @@ def test_store_projects_pending_and_durable_activity_to_native_assistant(
     assert durable_counts == ((assistant.id, 1),)
     assert durable_state.status == "saved"
 
+    # A refused question below the reply was never saved: a reply continued
+    # below it still belongs to the answered question (TASK-52063).
+    refused = store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="refused"
+    )
+    store.mark_message_send_blocked(refused.id)
+    continued = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="more", persist=True
+    )
+    turn_id = store.current_library_activity_turn_id(session.id)
+    store.admit_library_activity(session.id, turn_id, _event(2))
+
+    assert store.flush_library_activity(session.id).status == "saved"
+    view, counts, _state = store.library_activity_snapshot(session.id, continued.id)
+    assert {item.event.event_id for item in view.actions} == {"event-1", "event-2"}
+    assert counts == ((assistant.id, 2), (continued.id, 2))
+
 
 def test_store_projection_follows_active_branch_without_losing_other_activity() -> None:
     store = ConsoleChatStore()

@@ -86,8 +86,12 @@ def hand_off_refusal(given: PureWindowsPath, resolved: PureWindowsPath) -> str |
     return None
 
 
-def can_hand_off(file_path: Path) -> bool:
-    """Check both given and resolved local audio names before delegation."""
+def can_hand_off(file_path: Path) -> Path | None:
+    """Check both given and resolved local audio names before delegation.
+
+    Returns:
+        The resolved clip, which is the path to open, or None when refused.
+    """
     try:
         resolved = file_path.resolve(strict=True)
     except (OSError, RuntimeError):
@@ -100,8 +104,8 @@ def can_hand_off(file_path: Path) -> bool:
         # Literal text: the category is derived from the path, and no part of
         # a path is logged.
         logger.warning("Windows audio hand-off refused: not a local audio file")
-        return False
-    return True
+        return None
+    return resolved
 
 
 def hand_off(
@@ -111,12 +115,11 @@ def hand_off(
     notify: bool = True,
 ) -> bool:
     """Return True when ShellExecute accepts the validated file."""
-    if not can_hand_off(file_path) or (
-        start_authority is not None and not start_authority()
-    ):
+    clip = can_hand_off(file_path)
+    if clip is None or (start_authority is not None and not start_authority()):
         return False
     try:
-        os.startfile(os.fspath(file_path))  # type: ignore[attr-defined]  # nosec B606
+        os.startfile(os.fspath(clip))  # type: ignore[attr-defined]  # nosec B606
     except OSError as exc:
         logger.warning("Windows audio hand-off failed ({})", type(exc).__name__)
         return False

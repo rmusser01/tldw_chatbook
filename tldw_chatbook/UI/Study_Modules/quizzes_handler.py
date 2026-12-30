@@ -13,6 +13,7 @@ from textual.widgets import Input, Label, ListItem, ListView, Select, Static, Te
 
 from ...Study_Interop import LocalQuizService, QuizScopeService, ServerQuizService
 from ..Screens.study_scope_models import StudyScopeType
+from .flashcards_handler import _quiet_when_swapped_out
 
 if TYPE_CHECKING:
     from ..Study_Window import StudyWindow
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
 
 class StudyQuizzesController:
     """Own quiz CRUD and attempt interactions inside the Study screen."""
+
+    SUB_VIEW = "quizzes"
 
     def __init__(self, window: "StudyWindow"):
         self.window = window
@@ -34,7 +37,8 @@ class StudyQuizzesController:
         self.current_attempt_history: list[dict[str, Any]] = []
         self._scope_service_cache: Optional[QuizScopeService] = None
         self.has_quizzes: bool = False
-        self._suppress_quiz_change_events: bool = False
+        # One `#quiz-question-list` rebuild at a time; see `refresh_questions`.
+        self._refresh_questions_lock = asyncio.Lock()
 
     def _current_mode(self) -> str:
         getter = getattr(self.app_instance, "get_authoritative_runtime_source", None)
@@ -174,13 +178,11 @@ class StudyQuizzesController:
 
         try:
             quiz_select = self.window.query_one("#quiz-select", Select)
-            self._suppress_quiz_change_events = True
-            quiz_select.set_options([("No quizzes available", Select.BLANK)])
-            quiz_select.clear()
+            with quiz_select.prevent(Select.Changed):
+                quiz_select.set_options([("No quizzes available", Select.BLANK)])
+                quiz_select.clear()
         except Exception:
             pass
-        finally:
-            self._suppress_quiz_change_events = False
 
         try:
             question_list = self.window.query_one("#quiz-question-list", ListView)
@@ -329,7 +331,10 @@ class StudyQuizzesController:
         self.current_attempt_answers = []
         self.current_question_index = 0
         self.current_quiz_questions = []
-        self.window.query_one("#quiz-answer-input", Input).value = ""
+        try:
+            self.window.query_one("#quiz-answer-input", Input).value = ""
+        except Exception:
+            pass
         self._set_attempt_question("")
         self._set_attempt_status(message)
         self._set_attempt_history_summary("")
@@ -349,6 +354,7 @@ class StudyQuizzesController:
             await asyncio.sleep(0.01)
         return False
 
+    @_quiet_when_swapped_out
     async def initialize_view(self) -> None:
         service = self._scope_service()
         if service is None:
@@ -400,11 +406,15 @@ class StudyQuizzesController:
                 self.reset_quiz_panel(self._scope_empty_message())
                 return
             options = [("No quizzes available", Select.BLANK)]
-        quiz_select.set_options(options)
-
         available_values = [option[1] for option in options]
-        try:
-            self._suppress_quiz_change_events = True
+        # End a running attempt: the picker may leave its quiz, and a new panel
+        # does not show its question.
+        self.current_attempt_id = None
+        self.current_attempt_questions = []
+        # Not a flag: Changed is handled later, when a flag held here would be
+        # down again, and a second refresh would run.
+        with quiz_select.prevent(Select.Changed):
+            quiz_select.set_options(options)
             if preferred_selection in available_values:
                 quiz_select.value = str(preferred_selection)
             elif selected_before in available_values:
@@ -413,8 +423,6 @@ class StudyQuizzesController:
                 quiz_select.value = str(available_values[0])
             else:
                 quiz_select.clear()
-        finally:
-            self._suppress_quiz_change_events = False
 
         await self.refresh_questions()
         await self.refresh_attempt_history()
@@ -422,6 +430,15 @@ class StudyQuizzesController:
         self._notify_shell_state_changed()
 
     async def refresh_questions(self) -> None:
+        """Rebuild `#quiz-question-list`; concurrent rebuilds run one by one.
+
+        Interleaved, as when another quiz was picked during a load, the list
+        held both quizzes' rows, and Delete takes the highlighted row's number.
+        """
+        async with self._refresh_questions_lock:
+            await self._rebuild_question_list()
+
+    async def _rebuild_question_list(self) -> None:
         service = self._scope_service()
         if service is None:
             self.reset_quiz_panel("Study quizzes backend is unavailable.")
@@ -431,6 +448,7 @@ class StudyQuizzesController:
             return
 
         list_view = self.window.query_one("#quiz-question-list", ListView)
+        answer_input = self.window.query_one("#quiz-answer-input", Input)
         await list_view.clear()
 
         quiz_id = self._selected_quiz_id()
@@ -438,7 +456,8 @@ class StudyQuizzesController:
             if not self.has_quizzes:
                 self.reset_quiz_panel(self._scope_empty_message())
             else:
-                self.reset_quiz_panel("Select a quiz to manage its questions.")
+                # Not `reset_quiz_panel`: it empties the picker.
+                self.reset_attempt_panel("Select a quiz to manage its questions.")
             return
 
         questions = await service.list_questions(
@@ -449,6 +468,8 @@ class StudyQuizzesController:
             limit=100,
             offset=0,
         )
+        if quiz_id != self._selected_quiz_id():
+            return
         self.current_quiz_questions = list(questions)
 
         if not questions:
@@ -461,7 +482,7 @@ class StudyQuizzesController:
 
         if self.current_attempt_id is None:
             self._set_attempt_question("")
-            self.window.query_one("#quiz-answer-input", Input).value = ""
+            answer_input.value = ""
             self._set_attempt_status("Ready to manage selected quiz.")
         self._notify_shell_state_changed()
 
@@ -505,6 +526,8 @@ class StudyQuizzesController:
             raise
         if publication_allowed is not None and not publication_allowed():
             return
+        if quiz_id != self._selected_quiz_id():
+            return  # another quiz was picked meanwhile; its refresh lists its own
         self.current_attempt_history = list(attempts or [])
         options = [
             (
@@ -531,6 +554,7 @@ class StudyQuizzesController:
             history_select.value = str(options[0][1])
         self._notify_shell_state_changed()
 
+    @_quiet_when_swapped_out
     async def delete_quiz(self) -> None:
         service = self._scope_service()
         if service is None:
@@ -569,6 +593,7 @@ class StudyQuizzesController:
             self._set_attempt_status("Quiz deleted.")
         self._notify_shell_state_changed()
 
+    @_quiet_when_swapped_out
     async def delete_question(self) -> None:
         service = self._scope_service()
         if service is None:
@@ -618,6 +643,7 @@ class StudyQuizzesController:
         self._set_attempt_status("Question deleted.")
         self._notify_shell_state_changed()
 
+    @_quiet_when_swapped_out
     async def create_quiz(self) -> None:
         service = self._scope_service()
         if service is None:
@@ -667,6 +693,7 @@ class StudyQuizzesController:
         self._set_attempt_status(f"Quiz '{created.get('name', name)}' created.")
         self._notify_shell_state_changed()
 
+    @_quiet_when_swapped_out
     async def create_question(self) -> None:
         service = self._scope_service()
         if service is None:
@@ -925,6 +952,7 @@ class StudyQuizzesController:
         self._sync_quiz_controls()
         self._notify_shell_state_changed()
 
+    @_quiet_when_swapped_out
     async def load_selected_attempt(self) -> None:
         service = self._scope_service()
         if service is None:
@@ -988,9 +1016,8 @@ class StudyQuizzesController:
         self._sync_quiz_controls()
         self._notify_shell_state_changed()
 
+    @_quiet_when_swapped_out
     async def handle_quiz_changed(self) -> None:
-        if self._suppress_quiz_change_events:
-            return
         self.current_attempt_id = None
         self.current_attempt_questions = []
         self.current_attempt_answers = []

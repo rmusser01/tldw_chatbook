@@ -1272,7 +1272,10 @@ class PersonasConversationsController:
                 self._resume_cancellation = None
             if self._resume_in_flight_attempts.get(target_id) is attempt:
                 self._resume_in_flight_attempts.pop(target_id, None)
-        if result.kind is ConsoleActivationResultKind.OPENED:
+        if result.kind in (
+            ConsoleActivationResultKind.OPENED,
+            ConsoleActivationResultKind.SUPERSEDED,
+        ):
             return
         if result.kind is ConsoleActivationResultKind.FAILED:
             # FAILED is the closed-union recovery for a stale global search

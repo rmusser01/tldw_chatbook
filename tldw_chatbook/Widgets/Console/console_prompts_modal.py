@@ -34,6 +34,11 @@ from tldw_chatbook.Prompt_Management.prompt_artifact_models import (
 from tldw_chatbook.Prompt_Management.prompt_legacy_decomposer import (
     decompose_legacy_lanes,
 )
+from tldw_chatbook.UI.Navigation.surface_swap_guard import (
+    finish_removal,
+    replace_children,
+)
+from tldw_chatbook.Utils.prune_safe_select import is_retired
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.Widgets.Prompts.prompt_block_editor import (
     RECIPE_MAPPED_CONTEXT_BLOCKED_COPY,
@@ -242,6 +247,7 @@ class ConsolePromptsModal(
     ) -> None:
         super().__init__(**kwargs)
         self._mixin_generation = 0
+        self._mixin_inspection = 0
         self._mixin_flow = mixin_flow
         self._mixin_save_worker = None
         # A leave held for an in-flight save, with the editor draft it saw.
@@ -371,52 +377,54 @@ class ConsolePromptsModal(
 
     @staticmethod
     def _mixin_editor_snapshot(view):
-        editors = view.query("PromptMixinEditor") if view is not None else ()
-        editor = editors.first() if editors else None
+        editor = view.editor if view is not None else None
         return editor, editor.read_draft() if editor is not None else None
+
+    def _live_mixins_view(self) -> ConsolePromptMixinsView | None:
+        """The Mix-ins view, unless a newer one is already replacing it."""
+        views = self.query(ConsolePromptMixinsView)
+        return next((view for view in views if not is_retired(view)), None)
 
     async def _refresh_mixins(self, *, query=None, page=None):
         if self.state.mode != "mixins" or not self.is_mounted:
             return None
-        views = self.query(ConsolePromptMixinsView)
-        prior_view = views.first() if views else None
+        prior_view = self._live_mixins_view()
         if prior_view is not None and prior_view.dirty:
             return None
         self._mixin_generation += 1
         generation = self._mixin_generation
-        editor_snapshot = self._mixin_editor_snapshot(prior_view)
         body = self.query_one("#console-prompts-body", Vertical)
         try:
             projection = await self._mixin_flow.project(query=query, page=page)
         except Exception:  # noqa: BLE001 - stale ownership cannot mutate another chat.
-            if (
-                not self._mixin_ui_current(generation, prior_view)
-                or self._mixin_editor_snapshot(prior_view) != editor_snapshot
+            if not self._mixin_ui_current(generation, prior_view) or (
+                prior_view is not None and prior_view.dirty
             ):
                 return None
-            await body.remove_children()
-            if self._mixin_ui_current(generation):
-                await body.mount(
-                    Static(
-                        "Mix-ins unavailable or chat changed. Close and reopen Prompts.",
-                        markup=False,
-                    )
-                )
+            await replace_children(
+                body,
+                Static(
+                    "Mix-ins unavailable or chat changed. Close and reopen Prompts.",
+                    markup=False,
+                ),
+                is_current=lambda: self._mixin_ui_current(generation),
+            )
             return None
-        if (
-            not self._mixin_ui_current(generation, prior_view)
-            or self._mixin_editor_snapshot(prior_view) != editor_snapshot
+        if not self._mixin_ui_current(generation, prior_view) or (
+            prior_view is not None and prior_view.dirty
         ):
             return None
-        await body.remove_children()
-        if not self._mixin_ui_current(generation):
-            return None
         view = ConsolePromptMixinsView(projection)
-        await body.mount(view)
+        # The next "console-mixins" press cancels this exclusive worker.
+        await replace_children(
+            body, view, is_current=lambda: self._mixin_ui_current(generation)
+        )
         return view if self._mixin_ui_current(generation, view) else None
 
     @on(ConsolePromptsBrowse.MixinsRequested)
     def _open_mixins(self) -> None:
+        if self.state.mode != "browse":
+            return  # A second press, from a Browse view that is already leaving.
         self.run_worker(
             self.enter_mode("mixins"), exclusive=True, group="console-mixins"
         )
@@ -464,26 +472,28 @@ class ConsolePromptsModal(
         )
 
     async def _apply_mixin_intent(self, intent) -> None:
-        views = self.query(ConsolePromptMixinsView)
-        if not self._mixin_ui_current(self._mixin_generation) or not views:
+        view = self._live_mixins_view()
+        if not self._mixin_ui_current(self._mixin_generation) or view is None:
             return
-        view = views.first()
         generation = self._mixin_generation
-        editor_snapshot = self._mixin_editor_snapshot(view)
         try:
             if intent.action == "inspect":
+                # A saved mix-in opened from Browse loads in another worker group,
+                # so the next Inspect does not cancel it.
+                self._mixin_inspection += 1
+                inspection = self._mixin_inspection
+
+                def is_current() -> bool:
+                    return (
+                        self._mixin_ui_current(generation, view)
+                        and inspection == self._mixin_inspection
+                    )
+
                 record, definition = await self._mixin_flow.inspect(intent)
-                if (
-                    not self._mixin_ui_current(generation, view)
-                    or self._mixin_editor_snapshot(view) != editor_snapshot
-                ):
+                if not is_current() or view.dirty:  # Text typed meanwhile wins.
                     return
                 self._mixin_editor_intent = intent
-                await view.show_editor(
-                    record,
-                    definition,
-                    is_current=lambda: self._mixin_ui_current(generation, view),
-                )
+                await view.show_editor(record, definition, is_current=is_current)
                 return
             await self._mixin_flow.apply(intent)
             if not self._mixin_ui_current(generation, view):
@@ -592,6 +602,9 @@ class ConsolePromptsModal(
 
     @on(ConsolePromptMixinsView.SaveRequested)
     def _mixins_save(self) -> None:
+        view = self._live_mixins_view()
+        if view is None or view.editor is None:
+            return  # Pressed while another mix-in was replacing the editor.
         if not self._mixin_save_in_flight():
             self._mixin_save_worker = self.run_worker(
                 self._save_mixin_editor(), exclusive=True, group="console-mixins"
@@ -600,14 +613,11 @@ class ConsolePromptsModal(
 
     async def _save_mixin_editor(self) -> bool:
         """Save the open mix-in editor; True once the editor holds the saved record."""
-        from ..Prompts.prompt_mixin_editor import PromptMixinEditor
-
-        views = self.query(ConsolePromptMixinsView)
-        if not self._mixin_ui_current(self._mixin_generation) or not views:
+        view = self._live_mixins_view()
+        editor = view.editor if view is not None else None
+        if not self._mixin_ui_current(self._mixin_generation) or editor is None:
             return False
-        view = views.first()
         generation = self._mixin_generation
-        editor = view.query_one(PromptMixinEditor)
         submitted = editor.read_draft()
         intent = self._mixin_editor_intent
         try:
@@ -649,10 +659,9 @@ class ConsolePromptsModal(
         self.run_worker(self._preview_mixins(), exclusive=True, group="console-mixins")
 
     async def _preview_mixins(self) -> None:
-        views = self.query(ConsolePromptMixinsView)
-        if not self._mixin_ui_current(self._mixin_generation) or not views:
+        view = self._live_mixins_view()
+        if not self._mixin_ui_current(self._mixin_generation) or view is None:
             return
-        view = views.first()
         generation = self._mixin_generation
         try:
             snapshot, payload = await self._mixin_flow.preview(view.intent("inspect"))
@@ -831,11 +840,18 @@ class ConsolePromptsModal(
 
     async def _mount_mode(self, mode: PromptModalMode) -> None:
         self._mixin_generation += 1
-        body = self.query_one("#console-prompts-body", Vertical)
-        await body.remove_children()
         self.query_one("#console-prompts-location", Static).update(
             self._location_copy(mode)
         )
+        # TASK-54907: Back cancels the worker that redraws Improve. A cancel
+        # inside the removal would end the app.
+        await finish_removal(self._replace_mode_body(mode, self._mixin_generation))
+
+    async def _replace_mode_body(self, mode: PromptModalMode, generation: int) -> None:
+        body = self.query_one("#console-prompts-body", Vertical)
+        await body.remove_children()
+        if generation != self._mixin_generation:
+            return  # A newer mode or refresh fills the body.
         if mode == "mixins":
             await self._refresh_mixins()
         elif mode == "browse":
@@ -848,15 +864,16 @@ class ConsolePromptsModal(
             await browse.show_result(self.browse_result, query=self.state.query)
         elif mode == "edit":
             if self._editor_state is not None:
+                notes = []
                 if self._decoded is not None and self._decoded.compatibility_stale:
-                    await body.mount(
+                    notes.append(
                         Static(
                             "Saved compiled text differs from the blocks. The block definition is authoritative; Saving repairs the compiled System and User fields.",
                             id="console-prompts-compatibility-stale",
                             markup=False,
                         )
                     )
-                await body.mount(
+                notes.append(
                     Static(
                         "",
                         id="console-prompts-improvement-status",
@@ -869,7 +886,8 @@ class ConsolePromptsModal(
                     show_back=False,
                     id="console-prompts-editor",
                 )
-                await body.mount(editor)
+                # One mount: a newer mode then removes all of these or none.
+                await body.mount(*notes, editor)
                 self._sync_editor_host_gates(editor)
             else:
                 await self._mount_compatibility(body)
@@ -1079,6 +1097,13 @@ class ConsolePromptsModal(
         record = self._selected_record or {}
         system = str(record.get("system_prompt") or "")
         user = str(record.get("user_prompt") or "")
+        convert = Button(
+            "Convert and save as new",
+            id="console-prompts-convert",
+            disabled=not bool(system or user),
+        )
+        if convert.disabled:
+            convert.tooltip = "Conversion unavailable — this artifact has no compatible System or User text."
         await body.mount(
             Static(
                 (
@@ -1092,15 +1117,8 @@ class ConsolePromptsModal(
             TextArea(system, read_only=True, id="console-prompts-compat-system"),
             Static("User compatibility text", markup=False),
             TextArea(user, read_only=True, id="console-prompts-compat-user"),
+            convert,
         )
-        convert = Button(
-            "Convert and save as new",
-            id="console-prompts-convert",
-            disabled=not bool(system or user),
-        )
-        if convert.disabled:
-            convert.tooltip = "Conversion unavailable — this artifact has no compatible System or User text."
-        await body.mount(convert)
 
     async def set_query(self, query: str) -> None:
         self.state = self.state.with_query(query).begin_search()
@@ -2339,6 +2357,8 @@ class ConsolePromptsModal(
     @on(ConsolePromptsBrowse.ArtifactSelected)
     def _artifact_requested(self, event: ConsolePromptsBrowse.ArtifactSelected) -> None:
         event.stop()
+        if self.state.mode != "browse":
+            return  # A second press, from a Browse view that is already leaving.
         self.run_worker(
             self.open_artifact(event.identifier),
             exclusive=True,

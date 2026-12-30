@@ -43,13 +43,13 @@ async def test_explicit_return_syncs_only_for_a_captured_unread_token(state):
     owner._pending_manual_read_visit = None
     owner._manual_read_scheduled = False
     owner._screen = SimpleNamespace(
-        call_after_refresh=lambda callback: effects.append("after_paint")
+        call_later=lambda callback: effects.append("acknowledge")
     )
 
     await owner.acknowledge_explicit_console_return()
 
     if state == "unread":
-        assert effects == [("read", "saved"), "sync", "after_paint"]
+        assert effects == [("read", "saved"), "sync", "acknowledge"]
         assert owner._pending_manual_read_visit.token is token
         assert owner._pending_manual_read_visit.session_id == session.id
     else:

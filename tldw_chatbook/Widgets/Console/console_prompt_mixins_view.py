@@ -15,6 +15,8 @@ from textual.widgets import Button, Checkbox, Input, Select, Static
 
 from ...Chat.console_prompt_mixins import MixinPreferences, MixinSourceRef
 from ...Prompt_Management.prompt_artifact_models import LiteralMixinDefinition
+from ...UI.Navigation.surface_swap_guard import finish_removal
+from ...Utils.prune_safe_select import is_retired
 from ..Prompts.prompt_mixin_editor import PromptMixinEditor
 
 
@@ -243,9 +245,20 @@ class ConsolePromptMixinsView(Vertical):
         self._ready = True
 
     @property
+    def editor(self) -> PromptMixinEditor | None:
+        """The open editor, unless its fields are not there yet or are leaving."""
+        return next(
+            (
+                editor
+                for editor in self.query(PromptMixinEditor)
+                if editor.is_mounted and not is_retired(editor)
+            ),
+            None,
+        )
+
+    @property
     def dirty(self) -> bool:
-        editors = self.query(PromptMixinEditor)
-        editor = editors.first() if editors else None
+        editor = self.editor
         return editor is not None and editor.read_draft() != self.editor_initial
 
     def intent(
@@ -358,7 +371,8 @@ class ConsolePromptMixinsView(Vertical):
         if not is_current():
             return
         area = self.query_one("#console-mixins-editor", Vertical)
-        await area.remove_children()
+        # The next Mix-ins press cancels this exclusive worker (TASK-54907).
+        await finish_removal(area.remove_children())
         if not is_current():
             return
         self.editor_record = record

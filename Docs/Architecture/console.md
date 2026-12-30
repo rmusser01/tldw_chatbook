@@ -154,7 +154,18 @@ fresh layout. Foreground reconciliation and unmount cleanup retain their existin
 They wait the same way while updates are held (`App.batch_update`, TASK-47241):
 Textual then runs after-refresh callbacks at idle without any layout, so an immediate
 retry repeated forever. Textual also lays nothing out when a hold ends; the retry runs
-after whatever next refreshes the screen.
+after whatever next refreshes the screen. A waiting section stays scheduled, and the
+right rail's outer pass follows its sections, so the rail waits for the same layout
+(`ConsoleBoundedSection.reconcile_waits_for_layout`, TASK-55037). It also waits after
+showing or hiding its own fold hint: until that is laid out, the old geometry asks for
+the opposite when content is one row taller than the body. `layout_follows_refresh`
+answers for both whether the next refresh lays the screen out. So whoever ends a hold
+must refresh the screen; a bare `batch_update()` around a change to a rail section's
+height leaves the rail stale until something else does.
+`Tests/ProductionApp/test_hidden_host_routes.py --run-slow` enters every route while
+updates are held, tries four terminal sizes, and fails if one callback of one widget
+is asked for more than 100 times on entry, at any of them, or across the 10 s total
+(ADR-385 rule 3). Its docstring lists what it cannot see.
 
 CSS application retains upstream Textual style resolution. A bounded 1024-entry
 candidate LRU uses live subject/ancestor names and the parsed rules-map identity;
@@ -1099,6 +1110,17 @@ joins the same provisional row holds its own claim: cancelling or failing one
 releases only that claim, and the row is rolled back when the last claim goes and
 no opener is still waiting for it. A successful remote or other opener
 publishes/adopts the owner and revokes cleanup.
+A character activation is superseded, not failed, when the user goes to another
+chat before it commits: it keeps an already opened row as an ordinary tab, does
+not open one still loading, and never restores the chat it started from. The
+store's activation epoch tells the two apart. An epoch that a failed open made by
+putting the starting chat back (`failed_open_left`) does not count, and a blank chat made by a starting Console or the
+neighbour of a closed tab is not the user's choice. An open that fails undoes
+only its own switch (`undo_failed_open`), so it never moves a user who has gone
+to another chat. A removed row takes its tab along (`remove_restored_row`), but
+with no chat in front the repaint is left to the restore that follows: a sync
+pass would make a blank chat first, because the app runs tasks eagerly
+(TASK-51217).
 Runtime shutdown drains the physical read and existing native teardown before
 returning cancellation. Detached task/future failures are consumed.
 

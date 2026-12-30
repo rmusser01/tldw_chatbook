@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import DataTable, Select
+from textual.widgets import DataTable, Select, TextArea
 
 from tldw_chatbook.TTS.audiobook_generator import Character
 from tldw_chatbook.Widgets.TTS import (
@@ -143,6 +143,86 @@ async def test_remove_selected_character_refreshes_table() -> None:
 
         assert _table(pilot).row_count == 0
         assert widget.characters == []
+
+
+@pytest.mark.asyncio
+async def test_all_parts_show_the_character_and_voice_the_buttons_act_on() -> None:
+    """Every table refresh put the highlight on the first row, and after Remove
+    or Detect the details still named the old character, while Save and Remove
+    acted on another one."""
+    app = _CharacterVoiceWidgetTestApp()
+    async with app.run_test() as pilot:
+        widget = _widget(pilot)
+        voice = pilot.app.query_one("#character-voice-select", Select)
+        sample = pilot.app.query_one("#sample-text-area", TextArea)
+        sample.text = "My own words."
+
+        async def shown() -> tuple:
+            await pilot.pause()
+            table = _table(pilot)
+            rows = [table.get_row_at(i) for i in range(table.row_count)]
+            return (
+                table.cursor_row,
+                str(pilot.app.query_one("#selected-character-name").render()),
+                voice.value,
+                [f"{name}: {label}" for name, _, label in rows],
+                str(pilot.app.query_one("#assignment-summary").render()),
+            )
+
+        widget.characters = [
+            Character(name=name, voice="narrator") for name in ("Ann", "Bob", "Cat")
+        ]
+        widget.selected_character_index = 1
+        await pilot.pause()
+        voice.value = "nova"
+        widget._save_voice_assignment()
+        assert await shown() == (
+            1,
+            "Character: Bob",
+            "nova",
+            ["Ann: 📖 Narrator", "Bob: Nova", "Cat: 📖 Narrator"],
+            "• Bob: Nova",
+        )
+
+        widget._remove_selected_character()
+        assert await shown() == (
+            1,
+            "Character: Cat",
+            "narrator",
+            ["Ann: 📖 Narrator", "Cat: 📖 Narrator"],
+            "No assignments yet",
+        )
+
+        pilot.app.query_one("#bulk-voice-select", Select).value = "echo"
+        widget._apply_voice_to_all()
+        assert await shown() == (
+            1,
+            "Character: Cat",
+            "echo",
+            ["Ann: Echo", "Cat: Echo"],
+            "• Ann: Echo\n• Cat: Echo",
+        )
+
+        dee = (0, "Character: Dee", "alloy", ["Dee: Alloy"], "• Dee: Alloy")
+        widget.detect_characters_from_text('"Hello," said Dee.', auto_assign=True)
+        assert await shown() == dee
+
+        widget._reset_all_voices()
+        assert await shown() == (
+            0,
+            "Character: Dee",
+            "narrator",
+            ["Dee: 📖 Narrator"],
+            "No assignments yet",
+        )
+
+        # The same characters again: equal to the old ones, so no watcher runs.
+        widget.detect_characters_from_text('"Hello," said Dee.', auto_assign=True)
+        assert await shown() == dee
+
+        widget.detect_characters_from_text("Nobody speaks.", auto_assign=True)
+        assert (await shown())[1] == "No character selected"
+        assert sample.text == "My own words."
 
 
 # ---------------------------------------------------------------------------
@@ -282,3 +362,10 @@ async def test_selecting_a_style_option_stores_the_id_not_the_label() -> None:
 
         settings = widget._get_current_voice_settings()
         assert settings["style"] == "happy"
+
+
+def test_get_voice_label_survives_malformed_markup():
+    widget = CharacterVoiceWidget()
+    widget.voice_options = [("Voice [unclosed", "v1"), ("[/bad] label", "v2")]
+    assert widget._get_voice_label("v1") == "Voice [unclosed"
+    assert widget._get_voice_label("v2") == "[/bad] label"

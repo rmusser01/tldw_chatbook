@@ -1359,7 +1359,11 @@ class _DeferredConsoleTerminalController:
                 screen, modal
             ),
             marshal_to_ui=lambda callback: _marshal_terminal_to_ui(screen, callback),
-            schedule_frame=lambda callback: screen.call_after_refresh(callback),
+            # TASK-54643: not `call_after_refresh`, which queues on the screen on
+            # top. A frame lost with that screen stopped every later redraw.
+            schedule_frame=lambda callback: screen.call_later(
+                screen._invoke_later, callback, screen
+            ),
             shell_choices=discover_shell_choices,
         )
         screen._terminal = controller
@@ -1701,9 +1705,6 @@ def build_console_controllers(
         screen,
         sync_session_titles=lambda: screen._sync_console_native_session_tabs(),
         await_title_views=lambda: screen._await_console_title_views(),
-        notify_character_navigation=lambda message, severity: screen._notify(
-            message, severity
-        ),
         app_instance=screen.app_instance,
         # Late-binding lambdas, not the bound methods directly -- same
         # staleness reason as `ConsoleDictationController`'s own wiring

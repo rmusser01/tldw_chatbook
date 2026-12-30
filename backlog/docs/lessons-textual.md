@@ -9,6 +9,7 @@
 ## Lifecycle, Mount & MRO Dispatch
 
 - **Do not call `super().on_unmount()` (TASK-31418).** Just like `on_mount`, Textual walks the MRO for message handlers; calling `super()` runs the base teardown twice.
+- **`call_after_refresh` queues on the screen on top, not on the caller (TASK-54387).** Textual's `_on_invoke_later` hands the callback to `app.screen`. Asked for under another screen, it is lost when that screen closes before its next idle. The Console's control-bar run went with a closing Settings, its "scheduled" flag stayed set, and every later full sync waited for it. Flagged work that needs no fresh layout uses `call_later`, which stays with the caller; work that measures layout must clear its flag another way when the screen on top closes.
 - **Base private `_on_*` handlers also run in the MRO walk — and run LAST (TASK-32251).** Inline state tweaks in a subclass handler can be undone by the base's `_on_*`.
 - **Overriding an `@on`-decorated handler by name does not replace the base's handler (TASK-40132).** Both run unless the base hook is designed for override; similarly, monkeypatching an `@on`-decorated method on a class does not intercept already-bound dispatch tables.
 - **Overriding `watch_<name>` replaces the base watcher.** Unlike message handlers, watchers are plain attribute dispatch — call `super().watch_<name>(...)` when extending one.
@@ -24,9 +25,12 @@
   - Dropping `Mount` also skips every flag `on_mount` sets. Dictation's "ignore start-up events" flag was one, so leaving mid-mount saved settings nobody had changed. Set such a flag in `__init__` (TASK-48551).
   - While a test holds a widget mid-mount, poll with `until` from `Tests/UI/removal_window.py`. `pilot.pause()` waits for the held widget too, and the test timed out after 300 s (TASK-48547).
   - A child of a widget whose recompose is only queued is not `_pruning` yet, and focus placed on it is lost on recompose (TASK-40293).
-- **Do not `await widget.remove()` or `remove_children()` unshielded in an exclusive worker (TASK-48547).** Cancelling the worker cancels the message pumps the removal waits on, and the app's own. Two quick Speech rail presses stopped the app with no traceback. Use `await asyncio.shield(...)`.
+- **Do not `await widget.remove()` or `remove_children()` unshielded in an exclusive worker (TASK-48547).** Cancelling the worker cancels the message pumps the removal waits on, and the app's own. Two quick Speech rail presses stopped the app with no traceback. Use `finish_removal(...)` or `replace_children(...)` from `UI/Navigation/surface_swap_guard.py`.
+  - What the user sees depends on the removed widgets (TASK-54907). If one of them has children of its own, the app closes. If all are flat, the next worker repaints and nothing shows, but the area stays blank when no next worker comes.
+  - Shield the removal together with the mount, and check after the removal that the replacement is still the newest. The shielded one runs on beside its successor, and both would mount the same ids.
 - **Never name a widget method `_detach` (TASK-37960).** It silently shadows Textual's internal `_detach`.
 - **Shutdown paths must use the module logger, never `self.log`.** Once the app exits, `self.log` raises `NoActiveAppError`.
+- **A cancelled `await` on a removal no longer closes the app, but it still leaves the area empty (TASK-55021).** `CancelledRemovalGuard` shields the removed pumps in `App._prune`, and `BaseAppScreen.recompose` finishes a started whole-screen rebuild. A bare `App` in a test has neither. Everything after the `await` is still skipped, so set "already shown" flags after the mount, and do not count on a successor: on `dev`, two quick deep links into Library closed the app in 2 of 3 runs, and with the guard alone they left it without even a navigation bar.
 
 - **A render that writes an `Input`, `Select` or `TextArea` can undo a change still on its way to the screen (TASK-47537, TASK-47538).** `Changed` needs several message-loop turns to bubble there; in between, a Chunking Lab render put the old value back, and "1" then "2" left "2". Number accepted changes in the widget's `post_message` and stamp the number on the message. Reading the count when the message is handled is too late: it may already include the next key, and the render then writes "1" over "12". An action that drains the edit queue before it saves or runs misses that change too, because the queue is still empty (TASK-47541). Wait on the numbers, with a limit.
 
@@ -66,6 +70,8 @@
   - `Button.label` repaints without re-laying out, wrapping longer text inside the old box (TASK-34000.22), and `Button` raises at 2 content cells (TASK-38740).
   - An empty `Static` still occupies its row — set `display = False` to collapse it. A `Static` with no width takes the whole row (TASK-38757); `width: auto` on a card container can render blank.
   - `call_after_refresh` is two message hops, not a guaranteed layout pass; measure a surviving container rather than a freshly recomposed child (TASK-34000.25, TASK-32554).
+  - A widget that measures layout behind a "scheduled" flag lists `OwnScreenRefresh` (`console_bounded_section.py`) before its Textual base. Textual queues `call_after_refresh` on the screen on top; one closed before its next idle takes the callback along. With that order forced, both Console rails, their sections and the transcript's trimming stopped for good (TASK-54573).
+  - While updates are held (`App.batch_update`) or a screen is covered, `call_after_refresh` runs at idle with no layout, so measure-and-retry loops spin forever — gate retries with `layout_follows_refresh(widget)` and wait on `screen.screen_layout_refresh_signal` (TASK-47241, TASK-55037).
   - Reserve scrollbar gutters on panes whose content just fits so focus borders do not flip scrollbars.
 - **CSS cascade traps:**
   - `A:focus-within B` restyles `B` only if `A` carries its own `:focus-within` rule (TASK-33007.3).

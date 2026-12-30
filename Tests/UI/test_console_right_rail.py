@@ -3144,3 +3144,220 @@ async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
             stable_polls=3,
         )
         assert 0 < sum(held_runs) <= 60, f"{sum(held_runs)} wait runs during the hold"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ("shown", "removed"))
+async def test_the_rail_waits_with_a_section_that_waits_for_a_layout(
+    monkeypatch, ending
+):
+    """TASK-55037: while updates are held the rail does not re-queue itself.
+
+    A section that waits for a layout (TASK-47241) stays scheduled until one
+    comes, and held updates lay nothing out. The rail asked again after every
+    refresh while any section was scheduled: about 1,200 passes and one core a
+    second, for as long as the hold lasted.
+    """
+    from tldw_chatbook.UI.Console_Modules.right_rail import ConsoleInspectorRail
+
+    passes: list[int] = []
+    run = ConsoleInspectorRail._run_scheduled_outer_reconcile
+
+    def counted(rail) -> None:
+        passes.append(1)
+        run(rail)
+
+    monkeypatch.setattr(ConsoleInspectorRail, "_run_scheduled_outer_reconcile", counted)
+    async with make_console_pilot(size=(160, 70)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=CAPPED_TRAY_ROWS, open_rail=True
+        )
+        rail = screen.query_one(ConsoleInspectorRail)
+        section = screen.query_one(
+            "#console-bounded-section-sources", ConsoleBoundedSection
+        )
+        await _wait_reveal(
+            pilot,
+            lambda: (
+                not rail._outer_reconcile_scheduled
+                and not section._reconcile_scheduled
+                and section.viewport.content_region.height > 2
+            ),
+            description="the open rail to settle",
+            stable_polls=3,
+        )
+        laid_out = section.viewport.content_region.height
+        owner_passes = rail._outer_owner_reconcile_count
+        passes.clear()
+
+        app._begin_batch()
+        try:
+            section.set_allocation(laid_out - 2)
+            rail.request_outer_reconcile()
+            for _ in range(10):
+                # Not `pilot.pause`, which forces a layout. 20 ms, because
+                # Windows runs a shorter timer at once.
+                await asyncio.sleep(0.02)
+            assert len(passes) <= 3, f"{len(passes)} passes while updates were held"
+            assert section.reconcile_waits_for_layout
+            assert rail._outer_reconcile_scheduled
+            if ending == "removed":
+                await rail.remove()
+                assert rail not in screen.screen_layout_refresh_signal._subscriptions
+        finally:
+            app._end_batch()
+            app.refresh(layout=True)
+        if ending == "shown":
+            await _wait_reveal(
+                pilot,
+                lambda: (
+                    not rail._outer_reconcile_scheduled
+                    and section.viewport.content_region.height == laid_out - 2
+                ),
+                description="the rail to settle after the hold",
+            )
+            assert rail._outer_owner_reconcile_count > owner_passes
+
+
+@pytest.mark.asyncio
+async def test_the_fold_hint_does_not_flip_while_updates_are_held(monkeypatch):
+    """TASK-55037: one terminal height made the hidden rail loop by itself.
+
+    With content exactly one row taller than the body, hiding the hint gives
+    the body the row it lacks. Until that is laid out the old geometry asks for
+    the hint back, so measuring again after every refresh flipped it without end.
+    """
+    import time
+
+    from textual import events
+    from textual.geometry import Size
+
+    from tldw_chatbook.UI.Console_Modules.right_rail import (
+        INSPECTOR_OUTER_HINT_ID,
+        ConsoleInspectorRail,
+    )
+
+    passes: list[int] = []
+    run = ConsoleInspectorRail._run_scheduled_outer_reconcile
+
+    def counted(rail) -> None:
+        passes.append(1)
+        run(rail)
+
+    monkeypatch.setattr(ConsoleInspectorRail, "_run_scheduled_outer_reconcile", counted)
+    async with make_console_pilot(size=(160, 50)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=CAPPED_TRAY_ROWS, open_rail=True
+        )
+        rail = screen.query_one(ConsoleInspectorRail)
+        body = screen.query_one("#console-inspector-rail-body")
+        hint = screen.query_one(f"#{INSPECTOR_OUTER_HINT_ID}")
+
+        def rows_missing() -> int:
+            """Rows the body lacks to show all its content, hint and all."""
+            wanted = max(
+                child.virtual_region_with_margin.bottom
+                for child in body.children
+                if child.display
+            )
+            return wanted - body.content_region.height
+
+        await _wait_reveal(
+            pilot,
+            lambda: not rail._outer_reconcile_scheduled and hint.display,
+            description="the open rail to settle with its hint shown",
+            stable_polls=3,
+        )
+
+        app._begin_batch()
+        try:
+            for _ in range(5):
+                # Resize as the driver does, until one row is missing. Textual
+                # lays out once on a resize even while updates are held.
+                missing = rows_missing()
+                if missing == 1:
+                    break
+                size = Size(app.size.width, app.size.height + missing - 1)
+                app.post_message(events.Resize(size, size))
+                deadline = time.monotonic() + 5.0
+                while screen.size != size:
+                    assert (
+                        time.monotonic() < deadline
+                    ), f"screen never resized to {size} while updates were held"
+                    await asyncio.sleep(0.02)
+                # Let the single post-resize reconcile pass settle before
+                # measuring rows_missing() for the next step.
+                for _ in range(3):
+                    await asyncio.sleep(0.02)
+            assert rows_missing() == 1, "no height leaves exactly one row missing"
+            passes.clear()
+            for _ in range(10):
+                await asyncio.sleep(0.02)
+            assert len(passes) <= 3, f"{len(passes)} passes while updates were held"
+        finally:
+            app._end_batch()
+            app.refresh(layout=True)
+        await _wait_reveal(
+            pilot,
+            lambda: (
+                not rail._outer_reconcile_scheduled
+                and not hint.display
+                and rows_missing() <= 0
+            ),
+            description="the rail to settle without its hint after the hold",
+        )
+
+
+@pytest.mark.asyncio
+async def test_library_activity_focus_waits_for_layout_while_updates_are_held(
+    monkeypatch,
+):
+    """TASK-55037: pending library-activity focus waits for layout while held.
+
+    While updates are held, ``call_after_refresh`` fires without any layout
+    pass; consuming ``_library_activity_focus_pending`` there would run
+    ``_focus_library_activity`` against uncommitted geometry or burn its
+    refresh-attempt budget at idle.
+    """
+    from tldw_chatbook.UI.Console_Modules.right_rail import ConsoleInspectorRail
+
+    focus_calls: list[int] = []
+    original_focus = ConsoleInspectorRail._focus_library_activity
+
+    def counted_focus(rail, attempts=ConsoleInspectorRail._LIBRARY_ACTIVITY_FOCUS_ATTEMPTS):
+        focus_calls.append(attempts)
+        return original_focus(rail, attempts=attempts)
+
+    monkeypatch.setattr(ConsoleInspectorRail, "_focus_library_activity", counted_focus)
+    async with make_console_pilot(size=(160, 70)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        await _start_fleet_with_staged_tray(
+            pilot, screen, tray_rows=CAPPED_TRAY_ROWS, open_rail=True
+        )
+        rail = screen.query_one(ConsoleInspectorRail)
+        await _wait_reveal(
+            pilot,
+            lambda: not rail._outer_reconcile_scheduled,
+            description="the open rail to settle before holding updates",
+            stable_polls=3,
+        )
+
+        app._begin_batch()
+        try:
+            rail.request_library_activity_focus()
+            for _ in range(10):
+                await asyncio.sleep(0.02)
+            assert not focus_calls, "focus ran before layout while updates were held"
+            assert rail._library_activity_focus_pending
+            assert rail._outer_layout_signal is not None
+        finally:
+            app._end_batch()
+            app.refresh(layout=True)
+
+        await _wait_reveal(
+            pilot,
+            lambda: bool(focus_calls) and not rail._library_activity_focus_pending,
+            description="library-activity focus to run after the hold ends",
+        )
