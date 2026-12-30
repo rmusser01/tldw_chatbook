@@ -341,6 +341,8 @@ class ConsoleForkConfigurationSnapshot:
     tool_overrides: ConsoleSessionToolOverrides = field(
         default_factory=ConsoleSessionToolOverrides
     )
+    assistant_name: str | None = None
+    persona_system_template: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -772,6 +774,8 @@ def fingerprint_console_fork_configuration(
             "character_name": (str, type(None)),
             "user_display_name_override": (str, type(None)),
             "character_system_template": (str, type(None)),
+            "assistant_name": (str, type(None)),
+            "persona_system_template": (str, type(None)),
             "thinking_history_policy": (str,),
         },
     )
@@ -988,6 +992,8 @@ def fingerprint_console_fork_configuration(
         "character_name": configuration.character_name,
         "user_display_name_override": configuration.user_display_name_override,
         "character_system_template": configuration.character_system_template,
+        "assistant_name": configuration.assistant_name,
+        "persona_system_template": configuration.persona_system_template,
         "thinking_history_policy": configuration.thinking_history_policy,
         "speech_preferences": {
             "auto_speak": configuration.speech_preferences.auto_speak,
@@ -1679,6 +1685,7 @@ def _fork_conversation_kwargs(
     if (
         configuration.user_display_name_override is not None
         or configuration.character_system_template is not None
+        or configuration.persona_system_template is not None
     ):
         metadata = host.json.loads(
             host.merge_console_roleplay_context(
@@ -1686,6 +1693,7 @@ def _fork_conversation_kwargs(
                 host.ConsoleRoleplayContext(
                     user_name_override=(configuration.user_display_name_override),
                     character_system_template=(configuration.character_system_template),
+                    persona_system_template=configuration.persona_system_template,
                 ),
             )
         )

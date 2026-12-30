@@ -756,7 +756,9 @@ _BUDGETS: dict[str, int] = {
     # the claims on a shared saved-chat load and the chat a failed open left. 22,485, measured.
     # 2026-12-28 (TASK-49401): a message's trajectory rows are built in
     # console_native_commit: 22,401, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22401,
+    # 2026-12-29 (TASK-64391): the saved roleplay context is built in
+    # console_roleplay_metadata: 22,368, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22368,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

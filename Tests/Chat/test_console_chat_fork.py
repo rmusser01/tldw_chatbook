@@ -932,6 +932,8 @@ def test_fork_records_are_frozen_slotted_contracts() -> None:
                 "thinking_history_policy",
                 "ephemeral_endpoint_policy",
                 "tool_overrides",
+                "assistant_name",
+                "persona_system_template",
             ),
         ),
         (
@@ -2243,6 +2245,8 @@ def test_validate_fork_fence_rechecks_every_captured_source_field(mutation) -> N
         "character_name",
         "user_display_name_override",
         "character_system_template",
+        "assistant_name",
+        "persona_system_template",
         "speech_preferences",
         "project_instruction_state",
     ),
@@ -2284,6 +2288,8 @@ def test_every_allowlisted_configuration_field_stales_the_fence(field_name) -> N
             "character_name": "Alba",
             "user_display_name_override": "Morgan",
             "character_system_template": "Changed template",
+            "assistant_name": "Scribe",
+            "persona_system_template": "Changed template",
         }
         setattr(session, field_name, replacement_values[field_name])
 
