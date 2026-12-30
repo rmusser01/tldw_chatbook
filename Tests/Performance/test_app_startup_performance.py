@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -1002,6 +1003,172 @@ async def test_startup_db_size_update_leaves_the_app_message_pump_free(
             timeout_seconds=30.0,
         )
         assert set(app.db_sizes_status) == {"prompts", "chachanotes", "media"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_periodic_db_size_tick_leaves_the_app_message_pump_free(
+    monkeypatch,
+) -> None:
+    """TASK-47377: App messages keep moving while a periodic tick reads the DB sizes.
+
+    The 120 s interval ran ``lambda: app.call_later(update_db_sizes)``, and
+    Textual awaits a ``call_later`` callback on the App's message pump, so
+    each tick held every App message, typed keys included, until its stat
+    thread finished. It sits beside the start-up test and uses the same app
+    factory and waits. The start-up update runs unheld and settles; then
+    the interval is re-armed at 50 ms, the stat thread is held, and an App
+    callback posted meanwhile must still run. The ticks that come while the
+    update waits must not start more updates: one timer-started update runs
+    at a time.
+    """
+
+    from Tests.UI.app_factory import _build_test_app
+    from tldw_chatbook.Utils.db_status_manager import DBStatusManager
+
+    hold = threading.Event()
+    collect_started = threading.Event()
+    release_collect = threading.Event()
+    original_collect = DBStatusManager._collect_db_sizes
+
+    def held_collect(self):
+        if hold.is_set():
+            collect_started.set()
+            assert release_collect.wait(timeout=30)
+        return original_collect(self)
+
+    monkeypatch.setattr(DBStatusManager, "_collect_db_sizes", held_collect)
+    app = _build_test_app()
+    manager = app.db_status_manager
+    ran: list[str] = []
+
+    def settled() -> bool:
+        return (
+            manager._maintenance_calls == 0
+            and not manager._maintenance_workers
+            and getattr(app, "db_sizes_status", None) is not None
+        )
+
+    # ``_wait_until`` sleeps on the loop, never through the pilot:
+    # ``Pilot.pause`` first waits for the screen to process a message, which
+    # a held App pump would never let it do.
+    async with app.run_test(size=(120, 36)):
+        try:
+            await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
+            await _wait_until(settled, timeout_seconds=30.0)
+            # Count the interval's ticks from here on, so the start-up
+            # one-shot is not one of them. ``start_periodic_updates`` looks
+            # the method up on the instance when it arms the interval.
+            ticks: list[float] = []
+            real_start = manager.start_update_task
+
+            def counted_start() -> None:
+                ticks.append(time.monotonic())
+                real_start()
+
+            monkeypatch.setattr(manager, "start_update_task", counted_start)
+            hold.set()
+            manager.start_periodic_updates(0.05)
+            await _wait_until(collect_started.is_set, timeout_seconds=10.0)
+            app.call_later(lambda: ran.append("app callback"))
+            # Other App work can hold the pump for a while on a loaded
+            # machine; the stat thread is held for 30 s.
+            await _wait_until(lambda: ran, timeout_seconds=10.0)
+            # Three more ticks come while the update still waits.
+            seen = len(ticks)
+            await _wait_until(lambda: len(ticks) >= seen + 3, timeout_seconds=10.0)
+            assert manager._maintenance_calls == 1
+        finally:
+            release_collect.set()
+            manager.stop_periodic_updates()
+
+        # A real collection, which took seconds under machine load.
+        await _wait_until(settled, timeout_seconds=30.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
+    monkeypatch,
+) -> None:
+    """TASK-47377: a periodic tick's update is one of the app's deferred tasks.
+
+    The app quits while a tick's stat thread is held. Shutdown cancels the
+    update with the other deferred startup tasks; its maintenance count
+    settles at once, and the shielded stat worker stays tracked until its
+    thread returns.
+    """
+
+    from Tests.UI.app_factory import _build_test_app
+    from tldw_chatbook.Utils.db_status_manager import DBStatusManager
+
+    hold = threading.Event()
+    collect_started = threading.Event()
+    release_collect = threading.Event()
+    original_collect = DBStatusManager._collect_db_sizes
+
+    def held_collect(self):
+        if hold.is_set():
+            collect_started.set()
+            release_collect.wait(timeout=120)
+        return original_collect(self)
+
+    monkeypatch.setattr(DBStatusManager, "_collect_db_sizes", held_collect)
+    app = _build_test_app()
+    manager = app.db_status_manager
+    safety: threading.Timer | None = None
+    try:
+        async with app.run_test(size=(120, 36)):
+            try:
+                await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
+                await _wait_until(
+                    lambda: (
+                        manager._maintenance_calls == 0
+                        and not manager._maintenance_workers
+                        and getattr(app, "db_sizes_status", None) is not None
+                    ),
+                    timeout_seconds=30.0,
+                )
+                hold.set()
+                manager.start_periodic_updates(0.05)
+                await _wait_until(collect_started.is_set, timeout_seconds=10.0)
+                # Find the update the way shutdown sees it: one pending task
+                # in the app's deferred-task registry.
+                pending = [
+                    t
+                    for t in app._deferred_startup_tasks
+                    if t.get_name() == "deferred_db_size_update" and not t.done()
+                ]
+                assert len(pending) == 1, (
+                    "the tick's update is not one task the app tracks, so "
+                    "shutdown cannot cancel it"
+                )
+                (task,) = pending
+                # From the quit on, the thread is let go after 60 s whatever
+                # happens, so a shutdown that waits for it fails the test
+                # instead of hanging the run.
+                safety = threading.Timer(60.0, release_collect.set)
+                safety.start()
+                quit_started = time.monotonic()
+            except BaseException:
+                # Let the held thread go first, so a failure here does not
+                # also wait out its 120 s hold during shutdown.
+                release_collect.set()
+                raise
+        shutdown_seconds = time.monotonic() - quit_started
+        assert not release_collect.is_set(), (
+            f"shutdown took {shutdown_seconds:.1f} s and outlasted the 60 s "
+            "safety release: it waited for the held thread, or the machine "
+            "was too loaded to tell"
+        )
+        assert task.cancelled()
+        assert manager._maintenance_calls == 0
+        assert manager._maintenance_workers
+    finally:
+        release_collect.set()
+        if safety is not None:
+            safety.cancel()
+    await _wait_until(lambda: not manager._maintenance_workers, timeout_seconds=30.0)
 
 
 @pytest.mark.asyncio
