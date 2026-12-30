@@ -47,4 +47,4 @@ The argument is removed. TASK-55873 already leaves out every question whose send
 
 **Tests stay on the first question.** In this test setup, with Capture On, the second message of any chat stops with "Trace capture could not start". A chat that was never temporary does the same, so it is not a fault of Save & Send.
 
-Files: `console_chat_store.py`, `console_chat_controller.py`, `console_message_actions.py`; tests in `test_console_temporary_capture_flow.py`; two size rows; a sentence in the User Guide.
+Files: `console_chat_store.py`, `console_chat_controller.py`, `console_message_actions.py`; tests in `test_console_temporary_capture_flow.py`; the rename test in `test_console_temporary_save_library_canvas.py` marks its question as pending instead of naming it; two size rows; a sentence in the User Guide.

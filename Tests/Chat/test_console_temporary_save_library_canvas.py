@@ -323,7 +323,9 @@ def test_save_and_send_keeps_a_rename_made_while_the_send_was_paused(chat):
     """The rename belongs to the unsent question, which is saved only later."""
     chat.say(USER, "one")
     reply, page = chat.canvas_reply("page")
-    unsent = chat.say(USER, "two")
+    unsent = chat.store.append_message(
+        chat.session_id, role=USER, content="two", awaits_acceptance=True
+    )
     renamed = chat.canvas.interactive_rename_canvas(
         chat.scope(),
         origin_message_id=unsent.id,
@@ -333,7 +335,7 @@ def test_save_and_send_keeps_a_rename_made_while_the_send_was_paused(chat):
         temporary=True,
     ).revision
 
-    assert chat.store.promote_ephemeral_session(chat.session_id, unsent.id)
+    assert chat.store.promote_ephemeral_session(chat.session_id)
 
     origin = chat.saved_id(reply)
     assert chat.saved_id(unsent) is None
