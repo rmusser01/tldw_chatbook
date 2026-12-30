@@ -225,12 +225,12 @@ def continues_earlier_message(
     at the end of the chat.
     """
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-    from tldw_chatbook.Chat.console_message_actions import is_unsent_echo
+    from tldw_chatbook.Chat.console_message_actions import is_refused_echo
 
     rows = controller.store.messages_for_session(session_id)
     position = next((i for i, row in enumerate(rows) if row.id == message_id), None)
     return position is None or any(
-        row.role is not ConsoleMessageRole.SYSTEM and not is_unsent_echo(row)
+        row.role is not ConsoleMessageRole.SYSTEM and not is_refused_echo(row)
         for row in rows[position + 1 :]
     )
 

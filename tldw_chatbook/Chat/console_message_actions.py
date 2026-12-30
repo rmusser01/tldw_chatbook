@@ -57,11 +57,6 @@ def is_pending_echo(message: ConsoleChatMessage) -> bool:
     )
 
 
-def is_unsent_echo(message: ConsoleChatMessage) -> bool:
-    """Whether ``message`` is a USER echo that was never sent (refused or pending)."""
-    return is_refused_echo(message) or is_pending_echo(message)
-
-
 def turn_user(rows: Sequence[ConsoleChatMessage]) -> ConsoleChatMessage | None:
     """Return the question a reply placed after ``rows`` belongs to.
 
@@ -69,14 +64,15 @@ def turn_user(rows: Sequence[ConsoleChatMessage]) -> ConsoleChatMessage | None:
         rows: The active-path rows above the reply, oldest first.
 
     Returns:
-        The nearest USER row that was sent, or ``None``. A refused or pending
-        echo was never saved or sent, so it owns no reply (TASK-52063, TASK-55873).
+        The nearest USER row that was sent (or is being answered via Continue),
+        or ``None``. A refused echo was never saved or sent, so it owns no reply
+        (TASK-52063).
     """
     return next(
         (
             row
             for row in reversed(rows)
-            if row.role is ConsoleMessageRole.USER and not is_unsent_echo(row)
+            if row.role is ConsoleMessageRole.USER and not is_refused_echo(row)
         ),
         None,
     )

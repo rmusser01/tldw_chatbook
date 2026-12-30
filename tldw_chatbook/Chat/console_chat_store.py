@@ -5075,7 +5075,7 @@ class ConsoleChatStore(
                 }
             )
 
-        from .console_message_actions import is_unsent_echo, turn_user
+        from .console_message_actions import is_refused_echo, turn_user
         selected_turn_id: str | None = None
         if selected_message_id in active_path:
             selected_index = active_path.index(selected_message_id)
@@ -5089,7 +5089,7 @@ class ConsoleChatStore(
         current_turn_id: str | None = None
         for native_id in active_path:
             message = nodes.get(native_id)
-            if message is None or is_unsent_echo(message):
+            if message is None or is_refused_echo(message):
                 continue
             if message.role is ConsoleMessageRole.USER:
                 current_turn_id = message.persisted_message_id or message.id

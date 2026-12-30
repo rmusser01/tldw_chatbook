@@ -1802,11 +1802,12 @@ async def test_resend_is_refused_by_a_stop_that_lands_after_its_gate(
     assert len(console.gateway.seen) == calls, "the resend reached the provider"
 
 
-def test_turn_user_and_left_out_notice_handle_pending_and_refused_echoes(
+def test_left_out_notice_handles_combined_pending_and_refused_echoes(
     tmp_path, databases
 ):
     from tldw_chatbook.Chat.console_message_actions import (
-        is_unsent_echo,
+        is_pending_echo,
+        is_refused_echo,
         left_out_notice,
         turn_user,
     )
@@ -1833,10 +1834,11 @@ def test_turn_user_and_left_out_notice_handle_pending_and_refused_echoes(
         persisted_message_id=None,
         awaits_acceptance=True,
     )
-    assert is_unsent_echo(refused) is True
-    assert is_unsent_echo(pending) is True
-    assert is_unsent_echo(sent) is False
-    assert turn_user([sent, refused, pending]) is sent
+    assert is_refused_echo(refused) is True
+    assert is_pending_echo(pending) is True
+    assert turn_user([sent, refused]) is sent
+    # TASK-55873: Continue can answer a held question, so turn_user keeps pending.
+    assert turn_user([sent, refused, pending]) is pending
 
     console = _console(tmp_path, databases, "ok")
     refused_row = console.store.append_message(
