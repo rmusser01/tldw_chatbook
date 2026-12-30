@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unicodedata import normalize
 from urllib.parse import quote_from_bytes
 
@@ -115,13 +115,20 @@ class DiscoveredImportSource:
 
 @dataclass(frozen=True, slots=True)
 class ImportDiscoveryFailure:
-    """One nested unsafe entry retained for a later visible Skip item."""
+    """One nested unsafe entry retained for a later visible Skip item.
+
+    ``identities`` are the files behind an entry that sync leaves out: the file
+    itself, or every file below the folder. They tell a synced note's file that
+    was renamed or moved there from one that was deleted.
+    """
 
     display_path: str
     reason_code: str
     user_message: str
     source_path: Path = field(repr=False, compare=False)
-    identity: SourceIdentity | None = field(default=None, repr=False, compare=False)
+    identities: tuple[SourceIdentity, ...] = field(
+        default=(), repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +175,7 @@ class ImportDiscovery:
 @dataclass(slots=True)
 class _DiscoveryState:
     bounds: ImportBounds
-    skip_oversized_files: bool = False
+    for_sync: bool = False
     candidates: list[DiscoveredImportSource] = field(default_factory=list)
     failures: list[ImportDiscoveryFailure] = field(default_factory=list)
     total_bytes: int = 0
@@ -293,15 +300,16 @@ def discover_import_sources(
     bounds: ImportBounds,
     *,
     obsidian_mode: bool = False,
-    skip_oversized_files: bool = False,
+    for_sync: bool = False,
 ) -> ImportDiscovery:
     """Dispatch source discovery to the platform's read-only strategy.
 
     Args:
         paths: User-selected files or one directory to discover.
         bounds: Resource and diagnostic limits for the discovery pass.
-        skip_oversized_files: Let lasting sync report oversized folder members
-            individually. One-time imports keep their whole-selection limit.
+        for_sync: Lasting sync reports an oversized folder member individually,
+            and identifies the files behind an entry it leaves out. One-time
+            imports keep their whole-selection limit.
         obsidian_mode: Whether a detected Obsidian vault's own folders
             (``.obsidian/``, ``.trash/`` and ``Templates/``) are skipped with a
             reason instead of walked. It has no effect on a folder that is not a
@@ -325,14 +333,14 @@ def discover_import_sources(
             paths,
             bounds,
             obsidian_mode=obsidian_mode,
-            skip_oversized_files=skip_oversized_files,
+            for_sync=for_sync,
             filesystem=_windows_filesystem(),  # type: ignore[arg-type]
         )
     return _discover_import_sources_posix(
         paths,
         bounds,
         obsidian_mode=obsidian_mode,
-        skip_oversized_files=skip_oversized_files,
+        for_sync=for_sync,
     )
 
 
@@ -341,7 +349,7 @@ def _discover_import_sources_posix(
     bounds: ImportBounds,
     *,
     obsidian_mode: bool = False,
-    skip_oversized_files: bool = False,
+    for_sync: bool = False,
 ) -> ImportDiscovery:
     """Validate a file-only or single-directory selection without reading content."""
     if not isinstance(bounds, ImportBounds):
@@ -368,7 +376,7 @@ def _discover_import_sources_posix(
     state = _DiscoveryState(
         bounds=bounds,
         obsidian_mode=obsidian_mode,
-        skip_oversized_files=skip_oversized_files,
+        for_sync=for_sync,
     )
     if directory_count == 1:
         selected_root = selected[0]
@@ -797,9 +805,7 @@ def _scan_directory_fd(
         with os.scandir(directory_fd) as iterator:
             entries: list[os.DirEntry[str]] = []
             for entry in iterator:
-                state.entry_count += 1
-                if state.entry_count > state.bounds.max_entries:
-                    _reject(state.bounds, "max_entries_exceeded")
+                _count_entry(state)
                 entries.append(entry)
             entries.sort(key=lambda entry: _display_sort_key(entry.name))
             scanned_entries = _snapshot_directory_entries(entries)
@@ -881,9 +887,11 @@ def _scan_entry(
     entry_path = directory_path / entry.name
     entry_parts = (*relative_parts, entry.name)
     display_path = _display_path(root_label, entry_parts)
-    if not _is_safe_display_path(display_path):
-        safe_display_path = _unsafe_failure_display_path(root_label, entry_parts)
-        _add_failure(state, entry_path, safe_display_path, "nested_unsafe_name")
+    files_behind = _files_behind(entry, directory_fd, parent_depth + 1, state)
+    # Sync reads a first name such as "A:B.md" as a Windows drive.
+    drive = state.for_sync and not relative_parts and PureWindowsPath(entry.name).drive
+    if drive or not _is_safe_display_path(display_path):
+        _add_unsafe_name(state, entry_path, root_label, entry_parts, files_behind)
         return
     metadata = scanned_entry.metadata
     if metadata is None:
@@ -912,13 +920,7 @@ def _scan_entry(
         try:
             normalize_folder_name(entry.name)
         except FolderValidationError:
-            safe_display_path = _unsafe_failure_display_path(root_label, entry_parts)
-            _add_failure(
-                state,
-                entry_path,
-                safe_display_path,
-                "nested_unsafe_name",
-            )
+            _add_unsafe_name(state, entry_path, root_label, entry_parts, files_behind)
             return
         child_depth = parent_depth + 1
         if child_depth > state.bounds.max_depth:
@@ -999,6 +1001,32 @@ def _scan_child_directory(
         _add_failure(state, entry_path, display_path, "nested_unavailable")
 
 
+def _files_behind(
+    entry: os.DirEntry[str],
+    parent_fd: int,
+    depth: int,
+    state: _DiscoveryState,
+) -> Iterator[SourceIdentity]:
+    """Identify the file an entry is, or every file below the folder it is."""
+    metadata = entry.stat(follow_symlinks=False)
+    if stat.S_ISREG(metadata.st_mode):
+        yield _identity_from_stat(metadata)
+    elif (
+        stat.S_ISDIR(metadata.st_mode)
+        and entry.name.casefold() not in _ALWAYS_SKIPPED_FOLDERS
+    ):
+        if depth > state.bounds.max_depth:
+            _reject(state.bounds, "max_depth_exceeded")
+        directory_fd = os.open(entry.name, _directory_open_flags(), dir_fd=parent_fd)
+        try:
+            with os.scandir(directory_fd) as children:
+                for child in children:
+                    _count_entry(state)
+                    yield from _files_behind(child, directory_fd, depth + 1, state)
+        finally:
+            os.close(directory_fd)
+
+
 def _admit_file(
     path: Path,
     display_path: str,
@@ -1009,13 +1037,13 @@ def _admit_file(
 ) -> None:
     size = metadata.st_size
     if size < 0 or size > state.bounds.max_file_bytes:
-        if state.skip_oversized_files and kind is ImportSourceKind.DIRECTORY_MEMBER:
+        if state.for_sync and kind is ImportSourceKind.DIRECTORY_MEMBER:
             _add_failure(
                 state,
                 path,
                 display_path,
                 "max_file_bytes_exceeded",
-                _identity_from_stat(metadata),
+                (_identity_from_stat(metadata),),
             )
             return
         _reject(state.bounds, "max_file_bytes_exceeded")
@@ -1237,6 +1265,37 @@ def _obsidian_skip_reason(
     return OBSIDIAN_SKIPPED_ROOT_FOLDERS.get(name.casefold())
 
 
+def _count_entry(state: _DiscoveryState) -> None:
+    state.entry_count += 1
+    if state.entry_count > state.bounds.max_entries:
+        _reject(state.bounds, "max_entries_exceeded")
+
+
+def _add_unsafe_name(
+    state: _DiscoveryState,
+    source_path: Path,
+    root_label: str,
+    entry_parts: tuple[str, ...],
+    files_behind: Iterable[SourceIdentity],
+) -> None:
+    """Leave one entry out because of its name.
+
+    For sync, an entry whose files cannot be listed is unavailable instead: a
+    synced note's file may be among them.
+    """
+    reason_code = "nested_unsafe_name"
+    identities: tuple[SourceIdentity, ...] = ()
+    if state.for_sync:
+        try:
+            identities = tuple(files_behind)
+        except ImportSelectionError:
+            raise
+        except (OSError, RuntimeError, TypeError, ValueError):
+            reason_code = "nested_unavailable"
+    display_path = _unsafe_failure_display_path(root_label, entry_parts)
+    _add_failure(state, source_path, display_path, reason_code, identities)
+
+
 def _add_skip(
     state: _DiscoveryState,
     source_path: Path,
@@ -1258,7 +1317,7 @@ def _add_failure(
     source_path: Path,
     display_path: str,
     reason_code: str,
-    identity: SourceIdentity | None = None,
+    identities: tuple[SourceIdentity, ...] = (),
 ) -> None:
     state.failures.append(
         ImportDiscoveryFailure(
@@ -1266,7 +1325,7 @@ def _add_failure(
             reason_code=reason_code,
             user_message=_bounded_message(state.bounds, reason_code),
             source_path=source_path,
-            identity=identity,
+            identities=identities,
         )
     )
 

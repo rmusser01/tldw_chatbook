@@ -620,6 +620,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | os.link | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/file_notes_service.py | _publish_restored_note | os.rename | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/git_process_containment.py | _WindowsAsyncChildProcess.communicate.write_input | write | 1 | process_artifact | process-transport |
+| tldw_chatbook/Notes/note_import_discovery.py | _files_behind | open | 1 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/note_import_discovery.py | _inspect_selected_path | open | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/note_import_discovery.py | _open_verified_directory | open | 2 | external_input | external-notes-workspace-or-export |
 | tldw_chatbook/Notes/note_import_discovery.py | _read_discovered_source_posix | open | 3 | external_input | external-notes-workspace-or-export |

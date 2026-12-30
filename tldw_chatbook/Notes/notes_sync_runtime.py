@@ -130,6 +130,7 @@ _DISCOVERY_FILE_GATES = {
     "max_file_bytes_exceeded": "max_file_bytes_exceeded",
     "nested_symlink": "link_or_reparse",
     "nested_not_regular": "non_regular",
+    "nested_unsafe_name": "nested_unsafe_name",
 }
 
 
@@ -978,14 +979,13 @@ class _ProductionRuntimeAdapter:
             discover_import_sources,
             (Path(root.canonical_path),),
             self._discovery_bounds,
-            skip_oversized_files=True,
+            for_sync=True,
         )
-        codes = Counter(f.reason_code for f in discovery.failures)
-        unlisted = [c for c, _ in codes.most_common() if c not in _DISCOVERY_FILE_GATES]
-        if unlisted:
-            raise NotesSyncRootRefused(
-                "root_discovery_incomplete", reason_code=unlisted[0]
-            )
+        for reason_code in {f.reason_code for f in discovery.failures}:
+            if reason_code not in _DISCOVERY_FILE_GATES:
+                raise NotesSyncRootRefused(
+                    "root_discovery_incomplete", reason_code=reason_code
+                )
         return discovery
 
     async def observe_root(self, root: NotesSyncRootRecord) -> ReconciliationInput:
@@ -1018,18 +1018,16 @@ class _ProductionRuntimeAdapter:
         refused: dict[str, str] = {}
         # Fix round 1 (I-1/I-3): a refused file's identity, from the walk's
         # own stat, so a bound binding whose file was RENAMED onto a refused
-        # path is recognised as that file (a skip), never as a deleted one.
+        # path, or into a refused folder, is a skip, never a deleted file.
         refused_identities: dict[str, str] = {}
         for failure in discovery.failures:
             relative_path = failure.source_path.relative_to(
                 root.canonical_path
             ).as_posix()
             refused[relative_path] = _DISCOVERY_FILE_GATES[failure.reason_code]
-            if failure.identity is not None:
+            for identity in failure.identities:
                 refused_identities[
-                    NotesSyncExecutor.identity_digest(
-                        failure.identity.device, failure.identity.inode
-                    )
+                    NotesSyncExecutor.identity_digest(identity.device, identity.inode)
                 ] = relative_path
         # Fix round 2 (R2-2): the refused files that are a BOUND binding's own
         # file (by path, or by identity after a rename). Only these hold a
@@ -1441,7 +1439,7 @@ class _ProductionRuntimeAdapter:
         for root_id, path in roots.items():
             try:
                 discovery = discover_import_sources(
-                    (Path(path),), self._discovery_bounds, skip_oversized_files=True
+                    (Path(path),), self._discovery_bounds, for_sync=True
                 )
                 signature: tuple[object, ...] = self._discovery_signature(discovery)
             except (ImportSelectionError, OSError):

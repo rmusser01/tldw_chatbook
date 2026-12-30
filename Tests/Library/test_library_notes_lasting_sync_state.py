@@ -899,6 +899,52 @@ def test_file_gate_skips_project_as_rows_that_name_the_file_and_the_fix() -> Non
     assert review.skip_count == 2
 
 
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Icon\r", "Icon<U+000D>"),
+        (
+            "\U0001f469\u200d\U0001f4bb ideas.md",
+            "\U0001f469<U+200D>\U0001f4bb ideas.md",
+        ),
+        (" a  b ", "<U+0020>a  b<U+0020>"),
+        ("  ", "<U+0020><U+0020>"),
+        ("sub/a\\b.md", "sub/a<U+005C>b.md"),
+        ("\x1b[31mred", "<U+001B>[31mred"),
+        # A byte that is no UTF-8, as a Linux disk can hold it.
+        ("caf\udce9.md", "caf<U+DCE9>.md"),
+        ("A:B test.md", "A<U+003A>B test.md"),
+        # Printable, but Notes reads it as a plain slash in a folder's name.
+        ("A\uff0fB", "A\uff0fB"),
+    ],
+)
+def test_a_name_sync_cannot_use_is_shown_in_a_safe_form(name: str, shown: str) -> None:
+    """TASK-66389: on the row and in the line that holds a migration."""
+    plan = replace(
+        _plan_with_gate_skips(),
+        item_skips=(ReconciliationItemSkip(name, "nested_unsafe_name", bound=True),),
+    )
+    review = build_reconciliation_review(plan, activation=True, source="migration")
+    assert [row.relative_path for row in review.rows] == [shown]
+    assert review.activation_blockers == (
+        f"{shown} · Its name has a character sync can't use, or a space at the "
+        "start or end — rename it to sync it",
+    )
+
+
+def test_a_long_name_sync_cannot_use_does_not_break_the_review() -> None:
+    """TASK-66389: a code point takes eight characters, and a row name 255."""
+    name = "a" + "\u200d" * 80 + "z.md"
+    row = build_reconciliation_review(
+        replace(
+            _plan_with_gate_skips(),
+            item_skips=(ReconciliationItemSkip(name, "nested_unsafe_name"),),
+        )
+    ).rows[0]
+    assert row.relative_path.startswith("a<U+200D>")
+    assert row.relative_path.endswith("<U+200D>z.md")
+
+
 def test_a_gate_code_root_refusal_row_never_shows_the_class_name() -> None:
     """TASK-34000.16 AC#4: the belt under the runtime's skip channel."""
     from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRootRefused

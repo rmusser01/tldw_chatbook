@@ -4580,8 +4580,7 @@ def test_discovery_signature_tracks_syncable_entries_only(
     ordinary = signature(discover_import_sources((root,), bounds))
     (root / "linked.md").symlink_to(root / "other.md")
     assert (
-        signature(discover_import_sources((root,), bounds, skip_oversized_files=True))
-        != ordinary
+        signature(discover_import_sources((root,), bounds, for_sync=True)) != ordinary
     )
 
 

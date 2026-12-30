@@ -27,9 +27,12 @@ from tldw_chatbook.Notes.note_import_discovery import (
     ImportSelectionError,
     SourceIdentity,
     VerifiedSourceReadError,
+    _ALWAYS_SKIPPED_FOLDERS,
+    _add_failure,
     _add_skip,
-    _bounded_message,
+    _add_unsafe_name,
     _copy_bounded_selection,
+    _count_entry,
     _disambiguate_failure_paths,
     _display_collision_key,
     _display_path,
@@ -39,7 +42,6 @@ from tldw_chatbook.Notes.note_import_discovery import (
     _obsidian_skip_reason,
     _reject,
     _selection_error,
-    _unsafe_failure_display_path,
 )
 from tldw_chatbook.Notes.note_import_plan_models import (
     ImportBounds,
@@ -246,7 +248,7 @@ class _ScannedEntry:
 @dataclass(slots=True)
 class _DiscoveryState:
     bounds: ImportBounds
-    skip_oversized_files: bool = False
+    for_sync: bool = False
     candidates: list[DiscoveredImportSource] = field(default_factory=list)
     failures: list[ImportDiscoveryFailure] = field(default_factory=list)
     total_bytes: int = 0
@@ -267,7 +269,7 @@ def discover_import_sources(
     bounds: ImportBounds,
     *,
     obsidian_mode: bool = False,
-    skip_oversized_files: bool = False,
+    for_sync: bool = False,
     filesystem: WindowsReadOnlyFilesystem = OS_WINDOWS_FILESYSTEM,
 ) -> ImportDiscovery:
     """Discover sources through bounded, non-following Windows path checks.
@@ -278,6 +280,8 @@ def discover_import_sources(
         obsidian_mode: Whether a detected Obsidian vault's own root folders
             (``.obsidian/``, ``.trash/`` and ``Templates/``) are skipped with a
             reason instead of walked.
+        for_sync: Lasting sync's rules, as in
+            :func:`note_import_discovery.discover_import_sources`.
         filesystem: Read-only Windows filesystem capability provider.
 
     Returns:
@@ -312,7 +316,7 @@ def discover_import_sources(
     state = _DiscoveryState(
         bounds=bounds,
         obsidian_mode=obsidian_mode,
-        skip_oversized_files=skip_oversized_files,
+        for_sync=for_sync,
     )
     if directory_count:
         selected_root = selected[0]
@@ -618,9 +622,7 @@ def _scan_directory(
         with filesystem.scandir(directory_path) as iterator:
             entries = []
             for entry in iterator:
-                state.entry_count += 1
-                if state.entry_count > state.bounds.max_entries:
-                    _reject(state.bounds, "max_entries_exceeded")
+                _count_entry(state)
                 entries.append(entry)
             entries.sort(key=lambda entry: _display_sort_key(entry.name))
             for entry in entries:
@@ -697,13 +699,11 @@ def _scan_entry(
     entry_path = directory_path / scanned_entry.name
     entry_parts = (*relative_parts, scanned_entry.name)
     display_path = _display_path(root_label, entry_parts)
+    files_behind = _files_behind(
+        entry_path, directory_identities, parent_depth + 1, state, filesystem
+    )
     if not _is_safe_display_path(display_path):
-        _add_failure(
-            state,
-            entry_path,
-            _unsafe_failure_display_path(root_label, entry_parts),
-            "nested_unsafe_name",
-        )
+        _add_unsafe_name(state, entry_path, root_label, entry_parts, files_behind)
         return
     metadata = scanned_entry.metadata
     if metadata is None:
@@ -734,12 +734,7 @@ def _scan_entry(
     try:
         normalize_folder_name(scanned_entry.name)
     except FolderValidationError:
-        _add_failure(
-            state,
-            entry_path,
-            _unsafe_failure_display_path(root_label, entry_parts),
-            "nested_unsafe_name",
-        )
+        _add_unsafe_name(state, entry_path, root_label, entry_parts, files_behind)
         return
     child_depth = parent_depth + 1
     if child_depth > state.bounds.max_depth:
@@ -767,6 +762,38 @@ def _scan_entry(
         _add_failure(state, entry_path, display_path, "nested_unavailable")
 
 
+def _files_behind(
+    path: Path,
+    parent_identities: tuple[SourceIdentity, ...],
+    depth: int,
+    state: _DiscoveryState,
+    filesystem: WindowsReadOnlyFilesystem,
+) -> Iterator[SourceIdentity]:
+    """Identify the file an entry is, or every file below the folder it is."""
+    metadata = filesystem.lstat(path)
+    if _is_reparse(metadata):
+        return
+    identity = _identity_from_stat(metadata)
+    if stat.S_ISREG(metadata.st_mode):
+        yield identity
+    elif (
+        stat.S_ISDIR(metadata.st_mode)
+        and path.name.casefold() not in _ALWAYS_SKIPPED_FOLDERS
+    ):
+        if depth > state.bounds.max_depth:
+            _reject(state.bounds, "max_depth_exceeded")
+        identities = (*parent_identities, identity)
+        with (
+            _pinned_directory_chain(path, identities, filesystem),
+            filesystem.scandir(path) as children,
+        ):
+            for child in children:
+                _count_entry(state)
+                yield from _files_behind(
+                    path / child.name, identities, depth + 1, state, filesystem
+                )
+
+
 def _admit_file(
     path: Path,
     display_path: str,
@@ -777,13 +804,13 @@ def _admit_file(
 ) -> None:
     size = metadata.st_size
     if size < 0 or size > state.bounds.max_file_bytes:
-        if state.skip_oversized_files and kind is ImportSourceKind.DIRECTORY_MEMBER:
+        if state.for_sync and kind is ImportSourceKind.DIRECTORY_MEMBER:
             _add_failure(
                 state,
                 path,
                 display_path,
                 "max_file_bytes_exceeded",
-                _identity_from_stat(metadata),
+                (_identity_from_stat(metadata),),
             )
             return
         _reject(state.bounds, "max_file_bytes_exceeded")
@@ -802,24 +829,6 @@ def _admit_file(
             size_bytes=size,
             identity=_identity_from_stat(metadata),
             parent_identities=parent_identities,
-        )
-    )
-
-
-def _add_failure(
-    state: _DiscoveryState,
-    source_path: Path,
-    display_path: str,
-    reason_code: str,
-    identity: SourceIdentity | None = None,
-) -> None:
-    state.failures.append(
-        ImportDiscoveryFailure(
-            display_path=display_path,
-            reason_code=reason_code,
-            user_message=_bounded_message(state.bounds, reason_code),
-            source_path=source_path,
-            identity=identity,
         )
     )
 

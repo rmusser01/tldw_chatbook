@@ -117,6 +117,17 @@ def _deep(folder: Path) -> None:
     (folder / _CANARY / _CANARY / _CANARY).mkdir(parents=True)
 
 
+def _many_entries_skipped(folder: Path) -> None:
+    """TASK-66389: what is in a subfolder sync skips for its name counts too."""
+
+    (folder / f"{_CANARY}\u200d").mkdir()
+    _many_entries(folder / f"{_CANARY}\u200d")
+
+
+def _deep_skipped(folder: Path) -> None:
+    (folder / f"{_CANARY}\u200d" / _CANARY / _CANARY).mkdir(parents=True)
+
+
 def _heavy(folder: Path) -> None:
     for index in range(3):
         (folder / f"{_CANARY}-{index}.pdf").write_bytes(b"x" * 1024 * 700)
@@ -128,6 +139,13 @@ _LIMITS = pytest.mark.parametrize(
         (_many_files, {"max_files": 3}, "max_files_exceeded", "(limit: 3)"),
         (_many_entries, {"max_entries": 5}, "max_entries_exceeded", "(limit: 5)"),
         (_deep, {"max_depth": 2}, "max_depth_exceeded", "(limit: 2)"),
+        (
+            _many_entries_skipped,
+            {"max_entries": 5},
+            "max_entries_exceeded",
+            "(limit: 5)",
+        ),
+        (_deep_skipped, {"max_depth": 2}, "max_depth_exceeded", "(limit: 2)"),
         # The one limit that follows the user's own setting
         # (``[notes] recovery_capacity_bytes``): 1 MB in this harness.
         (_heavy, {}, "max_total_bytes_exceeded", "(limit: 1 MB)"),
@@ -142,7 +160,7 @@ def test_every_refusal_of_a_folder_has_both_messages() -> None:
     the walk cannot raise one that is missing there.
     """
 
-    assert {"max_files_exceeded", "nested_unsafe_name"} <= set(_FOLDER_CODES)
+    assert {"max_files_exceeded", "nested_unavailable"} <= set(_FOLDER_CODES)
     assert _ONLY_FOR_SEVERAL_PATHS <= set(walk._MESSAGES)
     assert set(_FOLDER_CODES) - set(copy._CHECK_REFUSAL_COPY) == set()
     assert set(_FOLDER_CODES) - set(copy._CHECK_FAILURE_ROW) == set()
@@ -411,30 +429,69 @@ async def test_a_pressed_pass_leaves_its_reason_on_the_row(
 @pytest.mark.asyncio
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file names")
 @pytest.mark.parametrize(
-    "name", ["Icon\r", "\U0001f469\u200d\U0001f4bb ideas.md", "a "]
+    ("name", "shown"),
+    [
+        # Finder's invisible file for a folder with a custom icon.
+        (f"{_CANARY}Icon\r", f"{_CANARY}Icon<U+000D>"),
+        (
+            f"{_CANARY} \U0001f469\u200d\U0001f4bb ideas.md",
+            f"{_CANARY} \U0001f469<U+200D>\U0001f4bb ideas.md",
+        ),
+        (f"{_CANARY} ", f"{_CANARY}<U+0020>"),
+        (f"{_CANARY}\\a.md", f"{_CANARY}<U+005C>a.md"),
+        # Finder's "A/B": sync reads the start as a Windows drive.
+        (f"A:B {_CANARY}.md", f"A<U+003A>B {_CANARY}.md"),
+    ],
 )
-async def test_a_name_sync_cannot_use_is_named_as_the_reason(
-    vault: Vault, tmp_path: Path, name: str
+@pytest.mark.parametrize("folder_entry", [False, True])
+async def test_a_name_sync_cannot_use_is_a_skipped_row_and_the_rest_syncs(
+    vault: Vault,
+    tmp_path: Path,
+    warnings: list[str],
+    name: str,
+    shown: str,
+    folder_entry: bool,
 ) -> None:
-    """The user can open every file there, so "couldn't be read" is no help."""
+    """TASK-66389: it used to refuse the whole folder, also for a file nobody sees."""
+
+    def add_entry(folder: Path) -> None:
+        if folder_entry:
+            (folder / name).mkdir()
+            (folder / name / f"{_CANARY}-inside.md").write_text("body\n", "utf-8")
+        else:
+            (folder / name).write_bytes(b"")
 
     folder = tmp_path / "second"
     folder.mkdir()
-    (folder / name).write_bytes(b"")
+    for note in ("one.md", "two.md"):
+        (folder / note).write_text("body\n", encoding="utf-8")
+    add_entry(folder)
     owner = build_owner(vault)
     await owner.start()
     try:
-        with pytest.raises(sync_runtime.NotesSyncRootRefused) as refused:
-            await owner.review_setup(_setup(folder))
-        (vault.root / name).write_bytes(b"")
+        plan = await owner.review_setup(_setup(folder))
+        review = copy.build_reconciliation_review(plan, activation=True)
+
+        # The running sync goes on in both directions beside such an entry.
+        add_entry(vault.root)
         assert owner.schedule_hint("root-1") is not None
         await owner.settle()
-        row = _row(owner)
+        assert (_row(owner).status, _row(owner).failure) == ("up_to_date", "")
+        vault.edit_note(TAIL_EDIT)
+        await owner.note_changed("note-1")
+        await owner.settle()
+        assert "second edit line" in vault.file.read_text(encoding="utf-8")
     finally:
         await owner.shutdown()
 
-    assert "has a name sync can't use" in copy.check_failure_line(refused.value)
-    assert row.failure.startswith("Sync stopped — a file or subfolder there has a name")
+    assert [action.kind.value for action in plan.safe_actions] == ["create_note"] * 2
+    assert review.can_activate
+    skipped = [row for row in review.rows if row.category == "skipped"]
+    assert [row.relative_path for row in skipped] == [shown]
+    assert "rename it" in skipped[0].effect
+    logged = "\n".join(warnings)
+    assert "nested_unsafe_name" in logged
+    assert _CANARY not in logged
 
 
 @pytest.mark.asyncio
