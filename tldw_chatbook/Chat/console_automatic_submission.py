@@ -810,8 +810,8 @@ def settle_unsent_question(controller, shown_question, queue_entry_id, outcome) 
 
     Args:
         controller: The Console chat controller.
-        shown_question: The session and message id of the question this send
-            showed, or empty when it showed none.
+        shown_question: The session id, message id and attempt id of the question
+            this send showed, or empty when it showed none.
         queue_entry_id: The claimed queue entry, for a queued send.
         outcome: The result the send returned, or the exception that ended it.
     """
@@ -819,17 +819,17 @@ def settle_unsent_question(controller, shown_question, queue_entry_id, outcome) 
 
     if not shown_question:
         return
-    [(session_id, message_id)] = shown_question
+    [(session_id, message_id, attempt_id)] = shown_question
     try:
         _settle_unsent_question(
-            controller, session_id, message_id, queue_entry_id, outcome
+            controller, session_id, message_id, attempt_id, queue_entry_id, outcome
         )
     except Exception as exc:  # never hide how the send itself ended
         logger.warning(f"Unsent question not settled: {type(exc).__name__}")
 
 
 def _settle_unsent_question(
-    controller, session_id, message_id, queue_entry_id, outcome
+    controller, session_id, message_id, attempt_id, queue_entry_id, outcome
 ) -> None:
     from .console_chat_models import (
         FEEDBACK_ACTIVE_RUN_STATUSES,
@@ -855,7 +855,10 @@ def _settle_unsent_question(
     ):
         return
     if owned:
-        if preparation.state is ConsoleTurnPreparationState.PAUSED:
+        if (
+            preparation.state is ConsoleTurnPreparationState.PAUSED
+            or preparation.attempt_id != attempt_id  # a newer attempt owns it
+        ):
             return
         before = store.conversation_context_epoch(session_id)
         # Takes the question back, and returns its text to the composer.
