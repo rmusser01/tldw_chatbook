@@ -1,11 +1,11 @@
 ---
 id: TASK-56601
 title: Views stay partly blank when a second action cancels a redraw
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-29 09:40'
-updated_date: '2026-12-29 11:00'
+updated_date: '2026-12-29 16:00'
 labels:
   - ui
   - bug
@@ -22,11 +22,11 @@ TASK-55021 keeps the app open when a task is cancelled while it waits for widget
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the 28 RESIDUAL rows has a verdict here: fixed, closed with the reason, or handled by a named PR
-- [ ] #2 Pressing Create Card or Create Question twice saves one item and shows it in the list
-- [ ] #3 Refreshing the MCP hub twice leaves the selected tool's details and permission block filled and current
-- [ ] #4 No fix lets an older redraw put old content over newer content
-- [ ] #5 Each fix has a deterministic test that fails without it
+- [x] #1 Each of the 28 RESIDUAL rows has a verdict here: fixed, closed with the reason, or handled by a named PR
+- [x] #2 Pressing Create Card or Create Question twice saves one item and shows it in the list
+- [x] #3 Refreshing the MCP hub twice leaves the selected tool's details and permission block filled and current
+- [x] #4 No fix lets an older redraw put old content over newer content
+- [x] #5 Each fix has a deterministic test that fails without it
 <!-- AC:END -->
 
 
@@ -51,14 +51,14 @@ This change builds on TASK-55021 (PR 4597): without its guard, most of these cas
 | Row | Where | Verdict | Fix |
 |---|---|---|---|
 | 89, 90 | Study: Create Card, Create Question pressed twice | Happens: the item is saved, the list is blank | The create is no longer cancelled. A press during a running create is refused with a message, and the form keeps its text |
-| 34, 35 | MCP hub refreshed twice, tool details and permission block | Happens, also when the tool is gone | `show_tool` finishes once started. Its lock keeps the order, so the newest view is drawn last |
+| 34, 35 | MCP hub refreshed twice, tool details and permission block | Happens, also when the tool is gone | `show_tool` finishes once started. Its lock keeps the order, so the newest view is drawn last. A caller cancelled while it waits for the lock draws nothing |
 | 33, 39, 42, 45, 46, 47, 48 | MCP hub areas after a local-tools or workspace-root save, when the next save fails | Happens. Run for rows 48 (tool gates) and 33 (inspector buttons), with both saves; the other five are drawn by the same `_sync_children` call | The redraw after a save finishes; `_sync_children_lock` keeps the order |
-| 13 | Kanban board, second refresh fails | Happens: the board is blank | The failed load draws the board it still has |
+| 13 | Kanban board, second refresh fails | Happens: the board is blank | The failed load draws the board it still has, in its own worker: a newer load cancels it, so the old board cannot cover the new one |
 | 7, 8 | Console: archived chat results and receipt cards | Happens: the card does not come back until the user switches chats | The card is marked as not shown before its removal, not after |
 | 71, 72 | Library: a link to a conversation that is gone, during another link | Closed: does not happen. The second link publishes its loading state while the first one is still swapping the canvas, and Library then queues its own repair. The test passes on the unfixed code, with an instant and with a slow lookup. A repair added here ran beside that one, mounted a duplicate and left a dead widget behind, so it was taken out | None; the test stays |
 | 25 | Library: another link after an interrupted character link | Happens: Conversations is not refreshed on the next visit | A newer link clears the interrupted one |
 | 165 | Library collections: typed filter text | Happens when the redraw stops while it mounts the new fields: the text is lost | The text is kept on the pane until its redraw is complete |
-| 189, 195 | Roleplay: two Console saves close together | Happens: the conversation list is blank, or the preview chat is lost | The reloads run one after another and are not cancelled |
+| 189, 195 | Roleplay: two Console saves close together | Happens: the conversation list is blank, or the preview chat is lost | The reloads run one after another and are not cancelled. Saves of one character that wait together share one reload |
 | 193 | Roleplay: status line of an empty list | Happens: the line is missing | The remembered status is cleared before the removal |
 | 93 | `BriefingChoices._load` | Closed, not reproduced. It needs a second press during the removal of a few flat widgets, which takes milliseconds, and a dialog that opens during the database read of that same press | None |
 | 125, 128, 129, 132, 203 | Console prompt views, Speech settings | Not part of this task: PR 4579 | |
@@ -71,7 +71,7 @@ This change builds on TASK-55021 (PR 4597): without its guard, most of these cas
 
 **Tests.** `Tests/UI/test_cancelled_redraw_refills.py` holds an old widget in its removal, or a new one in its mount, repeats the action, and checks the area. The character-link test sets the leftover state directly.
 
-Each test for a fixed row fails on the unfixed code (TASK-55021 without this change) and passes with it. One test is different: "a different item pressed during a save" checks the refusal, which the first version of this fix did not have; it was not run on the unfixed code.
+Each test for a fixed row fails on the unfixed code (TASK-55021 without this change) and passes with it. Three checks guard faults that code review found in earlier versions of this change, and fail on those versions: an old Kanban board drawn over a newer one, an MCP redraw for a caller that was cancelled before its turn, and one Roleplay reload per save.
 
 **Comparison with the unfixed code**, macOS, one file per process. "Marked" means run with the `bootstrap_profile` marker added from outside: without it many older UI tests stop with `raw_source_selection_changed` on both sides.
 

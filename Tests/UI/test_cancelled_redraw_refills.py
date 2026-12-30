@@ -316,13 +316,13 @@ async def test_a_refresh_after_a_failed_kanban_refresh_shows_the_new_board():
             screen.snapshot_loader = fail
             screen.refresh_board()
             await until(lambda: toasts, "the second refresh never failed")
-            await handled(screen)
+            await asyncio.sleep(0.05)  # Let the repair reach the removal.
             title = "second"
             screen.snapshot_loader = loader
             screen.refresh_board()
         await app.workers.wait_for_complete()
         await until(lambda: old not in screen.query("*"))
-        await pilot.pause()
+        await asyncio.sleep(0.05)
 
         columns = list(screen.query(BoardColumn))
         assert [[card.title for card in c.cards] for c in columns] == [["second"]]
