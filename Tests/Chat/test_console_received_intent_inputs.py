@@ -475,12 +475,20 @@ def test_received_cancel_recovery_cannot_overwrite_newer_draft(input_store):
     assert store.session_input_snapshot(session.id).draft_revision == revision
 
 
-def test_legacy_manual_cancel_keeps_original_draft_restore(input_store):
+@pytest.mark.parametrize(
+    ("draft", "left"),
+    [("typed", "typed"), ("", "spoken"), ("  \n", "spoken")],
+    ids=["typed", "empty", "blank"],
+)
+def test_cancel_without_a_draft_revision_fills_only_an_empty_draft(
+    input_store, draft, left
+):
+    """TASK-67512: speech and phone sends own no draft; they never replace one."""
     from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 
     store, session = input_store
-    store.set_session_draft(session.id, "later")
-    preparation = _received_preparation(session, draft="legacy executed")
+    store.set_session_draft(session.id, draft)
+    preparation = _received_preparation(session, draft="spoken")
     assert store.begin_preparation(preparation) is preparation
     before = store.session_input_snapshot(session.id).draft_revision
 
@@ -492,8 +500,10 @@ def test_legacy_manual_cancel_keeps_original_draft_restore(input_store):
 
     assert cancelled is not None
     assert cancelled.input_draft_revision is None
-    assert store.session_draft(session.id) == "legacy executed"
-    assert store.session_input_snapshot(session.id).draft_revision > before
+    assert store.session_draft(session.id) == left
+    after = store.session_input_snapshot(session.id).draft_revision
+    assert (after > before) is (left != draft)
+    assert cancelled.cancelled_draft_revision == (after if left != draft else None)
 
 
 @pytest.mark.asyncio
