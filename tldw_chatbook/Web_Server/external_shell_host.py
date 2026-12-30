@@ -30,6 +30,8 @@ from tldw_chatbook.Logs.shell_host_bridge import (
     LogsShellHostBridge,
     suspend_textual_host_for_shell,
 )
+from tldw_chatbook.Plugins.plugins_view_service import PluginsViewService
+from tldw_chatbook.Plugins.protocol import PluginsProtocolHandler
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.Web_Server import served_console_app
 from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
@@ -52,6 +54,7 @@ class AppConsoleShellBridge:
         *,
         home_protocol: HomeProtocolHandler | None = None,
         acp_protocol: ACPProtocolHandler | None = None,
+        plugins_protocol: PluginsProtocolHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -65,6 +68,7 @@ class AppConsoleShellBridge:
         self._route_guard = route_guard
         self._home_protocol = home_protocol
         self._acp_protocol = acp_protocol
+        self._plugins_protocol = plugins_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -83,6 +87,7 @@ class AppConsoleShellBridge:
         runtime_snapshot_id: str,
         home_service: HomeViewService | None = None,
         acp_service: ACPViewService | None = None,
+        plugins_service: PluginsViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -117,6 +122,17 @@ class AppConsoleShellBridge:
             acp_protocol.handle_message_async if acp_protocol is not None else None
         )
 
+        plugins_protocol = (
+            PluginsProtocolHandler(plugins_service)
+            if plugins_service is not None
+            else None
+        )
+        plugins_handler = (
+            plugins_protocol.handle_message_async
+            if plugins_protocol is not None
+            else None
+        )
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -126,6 +142,7 @@ class AppConsoleShellBridge:
             console_handler=_console_handler,
             home_handler=home_handler,
             acp_handler=acp_handler,
+            plugins_handler=plugins_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -139,6 +156,10 @@ class AppConsoleShellBridge:
             # Never claim shell ownership of "acp" unless a real ACPViewService is wired
             # so Textual ACPScreen stays authoritative and handoff to "acp" succeeds.
             resolved_guard.rollback_route("acp")
+        if plugins_service is None:
+            # Never claim shell ownership of "plugins" unless a real PluginsViewService is wired
+            # so Textual PluginsScreen stays authoritative and handoff to "plugins" succeeds.
+            resolved_guard.rollback_route("plugins")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -147,6 +168,7 @@ class AppConsoleShellBridge:
             resolved_guard,
             home_protocol=home_protocol,
             acp_protocol=acp_protocol,
+            plugins_protocol=plugins_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -162,6 +184,10 @@ class AppConsoleShellBridge:
     @property
     def acp_protocol(self) -> ACPProtocolHandler | None:
         return self._acp_protocol
+
+    @property
+    def plugins_protocol(self) -> PluginsProtocolHandler | None:
+        return self._plugins_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -279,6 +305,20 @@ def _resolve_app_acp_service(app: Any) -> ACPViewService | None:
         getattr(app, "acp_view_service", None),
     ):
         if isinstance(candidate, ACPViewService):
+            return candidate
+    return None
+
+
+def _resolve_app_plugins_service(app: Any) -> PluginsViewService | None:
+    """Resolve an app-owned ``PluginsViewService`` without eagerly starting plugin authority."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "plugins_service", None) if services is not None else None,
+        getattr(platform, "plugins_service", None) if platform is not None else None,
+        getattr(app, "plugins_view_service", None),
+    ):
+        if isinstance(candidate, PluginsViewService):
             return candidate
     return None
 
@@ -574,6 +614,7 @@ def start_external_shell_host(
             runtime_snapshot_id=snap_id,
             home_service=_resolve_app_home_service(app),
             acp_service=_resolve_app_acp_service(app),
+            plugins_service=_resolve_app_plugins_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,

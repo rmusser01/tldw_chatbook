@@ -744,3 +744,164 @@ fn real_python_host_and_rust_shell_router_drive_live_acp_and_follow_in_console()
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_plugins() {
+    let python = match env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "a".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-plugins-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("plugins-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-plugins-after-ms",
+            "120",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env(
+        "CHATBOOK_SHELL_FLIPPED_ROUTES",
+        "home,acp,plugins,chat,logs",
+    );
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn standalone console_shell_host"),
+        probe_dir,
+    );
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(20))
+        .expect("authenticate real Python host");
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+
+    // 1. Switch Console -> Plugins via F8 and hydrate live snapshot.
+    let f8_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE), &contract);
+    assert_eq!(app.active, NativeDestination::Plugins);
+    assert_eq!(f8_intent, ShellUiIntent::PluginsSnapshot { refresh: true });
+
+    let init_snap = session
+        .request_plugins_snapshot(true, Duration::from_secs(5))
+        .expect("initial plugins snapshot");
+    assert_eq!(init_snap.view, "installed");
+    assert_eq!(init_snap.plugin_rows[0].item_id, "inst-review-001");
+    app.apply_plugins_snapshot_with_refresh(init_snap, true);
+
+    // 2. Press Enter -> select_item, then 'm' -> read_readme over real Python host.
+    let sel_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
+    let ShellUiIntent::PluginsCommand(sel_cmd) = sel_intent else {
+        panic!("expected PluginsCommand(select_item), got {sel_intent:?}");
+    };
+    let sel_resp = session
+        .send_plugins_command(&sel_cmd, Duration::from_secs(5))
+        .expect("select_item response");
+    assert!(sel_resp.accepted);
+    app.apply_plugins_command_response(sel_resp);
+
+    let readme_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::PluginsCommand(readme_cmd) = readme_intent else {
+        panic!("expected PluginsCommand(read_readme), got {readme_intent:?}");
+    };
+    let readme_resp = session
+        .send_plugins_command(&readme_cmd, Duration::from_secs(5))
+        .expect("read_readme response");
+    assert!(readme_resp.accepted);
+    app.apply_plugins_command_response(readme_resp);
+    assert!(app
+        .plugins
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.readme_text.contains("Retained revision")));
+
+    // 3. Receive live pushed plugins.changed from --emit-plugins-after-ms and reconcile.
+    let pushed = session
+        .wait_plugins_changed(Duration::from_secs(5))
+        .expect("live plugins.changed");
+    assert!(app.note_plugins_changed(&pushed));
+    assert!(app.has_runnable_plugins_work());
+    let live_snap = session
+        .request_plugins_snapshot(false, Duration::from_secs(5))
+        .expect("reconcile plugins snapshot");
+    app.apply_plugins_snapshot(live_snap);
+    assert!(app
+        .plugins
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.plugin_rows.iter().any(|r| r.item_id == "inst-live-002")));
+
+    // 4. Render Plugins through render_shell_app and assert the live pushed plugin draws.
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render plugins");
+    let rendered: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Live Audit Skill"),
+        "expected pushed Plugins row in rendered buffer:\n{rendered}"
+    );
+
+    // 5. Switch Plugins -> Console (Ctrl+2) cleanly and shut down.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}
