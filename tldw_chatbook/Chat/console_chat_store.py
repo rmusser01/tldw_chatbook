@@ -783,6 +783,7 @@ class _RoleplayContextWrite:
     writer: Callable[..., object] = field(repr=False, compare=False)
     conversation_id: str
     context: ConsoleRoleplayContext
+    local_character_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1188,6 +1189,7 @@ class ConsoleChatPersistence(Protocol):
         character_system_template: str | None,
         character_name_snapshot: str | None = None,
         persona_system_template: str | None = None,
+        local_character_id: int | None = None,
     ) -> bool:
         """Persist Console-owned roleplay identity context for a conversation.
 
@@ -1197,6 +1199,8 @@ class ConsoleChatPersistence(Protocol):
             character_system_template: Optional saved character prompt template.
             character_name_snapshot: Optional historical character display name.
             persona_system_template: Optional saved persona prompt template.
+            local_character_id: Local character this context belongs to, saved
+                in the same write; ``None`` keeps the saved assistant.
 
         Returns:
             True when the roleplay context was persisted.
@@ -13150,12 +13154,6 @@ class ConsoleChatStore(
             if isinstance(system_template, str) and system_template.strip()
             else None
         )
-        identity_changed = (
-            session.character_name != new_name
-            or session.character_system_template != source
-            or session.assistant_name is not None
-            or session.persona_system_template is not None
-        )
         source_changed = session.character_system_template != source
         session.character_name = new_name
         session.character_system_template = source
@@ -13163,8 +13161,14 @@ class ConsoleChatStore(
         # persona identity bound to this session.
         session.assistant_name = None
         session.persona_system_template = None
-        if identity_changed:
-            self._bump_identity_revision(session_id)
+        if session.settings is not None:
+            session.settings = replace(
+                session.settings,
+                character_label=new_name or "",
+                persona_memory_mode=None,
+            )
+        # Always: a namesake with the same prompt differs only in its id.
+        self._bump_identity_revision(session_id)
 
         context_persisted = self._persist_roleplay_context(session)
         persisted = self._materialize_roleplay_projections(
@@ -13738,6 +13742,7 @@ class ConsoleChatStore(
             writer=writer,
             conversation_id=session.persisted_conversation_id,
             context=session_roleplay_context(session),
+            local_character_id=session.local_character_id(),
         )
 
     @classmethod
@@ -13748,6 +13753,10 @@ class ConsoleChatStore(
         # kwarg existed keep the original three-keyword call shape.
         if not cls._persistence_accepts_kwarg(write.writer, "persona_system_template"):
             del kwargs["persona_system_template"]
+        if write.local_character_id is not None and cls._persistence_accepts_kwarg(
+            write.writer, "local_character_id"
+        ):
+            kwargs["local_character_id"] = write.local_character_id
         return bool(write.writer(conversation_id=write.conversation_id, **kwargs))
 
     @staticmethod

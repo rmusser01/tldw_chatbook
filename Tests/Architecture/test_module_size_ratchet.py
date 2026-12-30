@@ -758,7 +758,9 @@ _BUDGETS: dict[str, int] = {
     # console_native_commit: 22,401, exact.
     # 2026-12-29 (TASK-64391, TASK-64511): the saved roleplay context is built in
     # console_roleplay_metadata: 22,364, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22364,
+    # 2026-12-30, TASK-64631 (owner rule: raise by the change's own lines): +9,
+    # the saved roleplay context names its character. 22,373, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22373,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2167,7 +2169,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 6,984 and 7,059 were each
     # raised from 6,980; the merged file measures 7,069 (sum of both changes 7,063: the
     # merge-base file was 6,974, and both sides used the 6 lines the 6,980 row had over it).
-    "tldw_chatbook/UI/Console_Modules/session.py": 7069,
+    # 2026-12-30, TASK-64631 (owner rule: raise by the change's own lines): +1,
+    # a swap to a character clears the persona's memory mode. 7,070, exact.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7070,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

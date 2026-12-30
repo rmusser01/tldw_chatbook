@@ -2921,6 +2921,7 @@ class ChatPersistenceService:
         character_system_template: str | None,
         character_name_snapshot: str | None = None,
         persona_system_template: str | None = None,
+        local_character_id: int | None = None,
     ) -> bool:
         """Merge Console-owned roleplay identity context with one retry.
 
@@ -2935,11 +2936,22 @@ class ChatPersistenceService:
             character_system_template: Optional saved character prompt template.
             character_name_snapshot: Optional historical character display name.
             persona_system_template: Optional saved persona prompt template.
+            local_character_id: Local character this context belongs to, saved
+                in the same write; ``None`` keeps the saved assistant.
 
         Returns:
             True when the roleplay context was persisted; False when the
             conversation no longer exists.
         """
+        assistant: dict[str, Any] = {}
+        if local_character_id is not None:
+            assistant = {
+                "runtime_backend": "local",
+                "assistant_kind": "character",
+                "assistant_id": str(local_character_id),
+                "character_id": local_character_id,
+                "persona_memory_mode": None,
+            }
         for attempt in range(2):
             record = self.db.get_conversation_by_id(str(conversation_id))
             if record is None:
@@ -2956,7 +2968,7 @@ class ChatPersistenceService:
             try:
                 self.db.update_conversation(
                     str(conversation_id),
-                    {"metadata": metadata},
+                    {"metadata": metadata, **assistant},
                     expected_version=record["version"],
                 )
                 return True

@@ -4980,6 +4980,7 @@ class ConsoleSessionController:
             ("assistant_id", str(character_id)),
             ("assistant_authority_id", None),
             ("character_id", character_id),
+            ("persona_memory_mode", None),
         ):
             try:
                 object.__setattr__(session, field, value)
