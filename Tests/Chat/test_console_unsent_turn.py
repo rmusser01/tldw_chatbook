@@ -292,9 +292,8 @@ def test_a_release_that_fails_still_keeps_the_composers_draft(monkeypatch):
         (ConsolePreparationPauseKind.TEMPORARY_CAPTURE, True),
         (ConsolePreparationPauseKind.TRACE_CALL, True),
         (ConsolePreparationPauseKind.TRACE_PROVENANCE, True),
-        # TASK-34350's hold records no unsent turn at all; its card gives the
-        # text back itself.
-        (ConsolePreparationPauseKind.CONTEXT_COMPACTION, False),
+        # TASK-67411: the hold's card stops covering the turn at its press.
+        (ConsolePreparationPauseKind.CONTEXT_COMPACTION, True),
         # The shelf's own pauses stay offered there (TASK-33621.20).
         (ConsolePreparationPauseKind.RETRIEVAL, False),
         (ConsolePreparationPauseKind.DESTINATION_CHANGED, False),
