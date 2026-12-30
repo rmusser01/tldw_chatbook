@@ -1646,6 +1646,9 @@ WIZARD_OWNED_SECTIONS = frozenset(
         "model_catalog",
         "splash_screen",
         "transcription",
+        # TASK-45163: the Speech step's engine choice, where Console dictation
+        # would not otherwise follow it.
+        "dictation",
         # TASK-34100.13 (voice-speech-15): the Speech step's cloud choice
         # points remote Whisper at OpenAI (the key stays the provider's).
         "transcription.remote_whisper",

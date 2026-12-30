@@ -286,7 +286,10 @@ _BUDGETS: dict[str, int] = {
     # +2 -> 5,768, exact measurement.
     # 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
     # 2026-10-04, expand limits): +8 (dev 5,768 -> 5,776, measured).
-    "tldw_chatbook/app.py": 5776,
+    # 2026-12-28, TASK-45163: 5,776 -> 5,704, exact measurement on dev
+    # 51c7766b23 (5,763 there); the speech-stack startup diagnostic and its new
+    # thread-worker starter live in app_speech.py behind two stubs.
+    "tldw_chatbook/app.py": 5704,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
@@ -1478,7 +1481,10 @@ _BUDGETS: dict[str, int] = {
     # default too: 1,717 -> 1,714 (+2 over dev), exact measurement.
     # 2026-12-07, PR #3819 review: offer "Use as default" on Parakeet-to-Parakeet
     # selection changes via shared _selection_differs: +10 -> 1,724.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1724,
+    # 2026-12-28, TASK-45163: 1,724 -> 1,723. The step's commits also keep
+    # [dictation] provider in line; that and wizard_state_sections live in
+    # first_run_speech_engine.py. 2026-12-29: 1,723 -> 1,722, exact measurement.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1722,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained

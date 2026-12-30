@@ -224,10 +224,19 @@ behavior. That does not permit a Library ingestion worker to download.
 4. After the local **STT…** step, the English transcript is inserted at the
    current caret. It is not sent automatically.
 
-Console dictation uses explicit `en`, Parakeet v2 INT8, and either
-`transcription.parakeet_onnx_model_dir` or the verified Library-installed
-bundle. Missing dependencies, model files, microphone access, empty audio, and
-transcription failures leave the draft unchanged and display an error.
+Console dictation uses Parakeet ONNX whenever its runtime, the managed VAD and
+a Parakeet model for `transcription.default_language` are installed, and
+`transcription.default_provider` is still the shipped `faster-whisper` (or
+unset). The model is v2 for English (v3 if only v3 is installed) and v3 for its
+validated languages, at `transcription.default_precision` (INT8 by default);
+`auto` and other languages stay on faster-whisper. It may be a managed install
+from Lab ▸ Models or the Library, a saved external folder,
+`transcription.parakeet_onnx_model_dir`, or the verified bundle an older
+version installed, which needs no VAD. Any other configured provider is kept.
+`dictation.provider` overrides both when it names an installed local engine;
+set it to `faster-whisper` to keep Whisper with Parakeet installed. Missing dependencies, model files,
+microphone access, empty audio, and transcription failures leave the draft
+unchanged and display an error.
 
 ### Basic Transcription
 

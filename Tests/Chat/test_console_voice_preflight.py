@@ -220,7 +220,7 @@ async def process_failure_session(monkeypatch, failure="provider"):
     app = SimpleNamespace(audio_output=AudioOutputOwnership(), notify=lambda message, **kw: notices.append(message))
     monkeypatch.setattr(
         console_voice_input,
-        "resolve",
+        "resolve_configured",
         lambda: SimpleNamespace(provider="faster-whisper", model="tiny", language="en"),
     )
     monkeypatch.setattr(

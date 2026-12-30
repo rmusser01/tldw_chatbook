@@ -237,11 +237,32 @@ class _OwnerTrackingSource:
         self.accepted.append(commit)
 
 
+@pytest.fixture(autouse=True)
+def _loads(monkeypatch):
+    """Console's check for a model it can load: never this machine's own store.
+
+    ``_step`` sets the answer to whether its fake install is active and ready;
+    a test sets another answer, or a function, with ``_loads.answer = ...``.
+    """
+    from tldw_chatbook.UI.Wizards import first_run_speech_engine
+
+    _LOADS.answer = False
+    monkeypatch.setattr(
+        first_run_speech_engine,
+        "parakeet_source_ready",
+        lambda *source: _LOADS.answer(*source) if callable(_LOADS.answer) else _LOADS.answer,
+    )
+    return _LOADS
+
+
+_LOADS = SimpleNamespace(answer=False)
+
+
 def _step(*, installed=(), wizard=None, runtime_installed=None) -> SpeechSetupStep:
     # runtime_installed defaults to True (not the real probe) so these tests
     # are deterministic regardless of whether onnx-asr happens to be
     # installed in the environment running the suite -- see Important 4.
-    return SpeechSetupStep(
+    step = SpeechSetupStep(
         wizard=wizard or _wizard(),
         config=WizardStepConfig(id="speech", title="Speech", step_number=5),
         service_factory=lambda: _FakeService(installed=installed),
@@ -252,15 +273,17 @@ def _step(*, installed=(), wizard=None, runtime_installed=None) -> SpeechSetupSt
         engine="parakeet",
         engine_facts=_PARAKEET_FACTS,
     )
+    # Parakeet is where the step starts, as on a re-run; picking it in the
+    # list is a choice of its own (TASK-45163).
+    step._engine_chosen = False
+    if any(item.active and item.ready for item in installed):
+        _LOADS.answer = True
+    return step
 
 
 _PARAKEET_FACTS = __import__(
     "tldw_chatbook.UI.Wizards.first_run_speech_engine", fromlist=["EngineFacts"]
 ).EngineFacts(parakeet_mib=633)
-
-
-def _active_lookup(result):
-    return lambda model, precision, *, service: result
 
 
 async def _pick_language(pilot, step: SpeechSetupStep, language: str) -> None:
@@ -360,7 +383,6 @@ async def test_non_english_f32_selection_changes_the_exact_managed_target():
 
 @pytest.mark.asyncio
 async def test_summary_checks_the_configured_exact_artifact(tmp_path, monkeypatch):
-    import tldw_chatbook.UI.Wizards.first_run_summary_step as summary_step_module
     from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 
     policy = speech_state.routing_policy()
@@ -369,10 +391,9 @@ async def test_summary_checks_the_configured_exact_artifact(tmp_path, monkeypatc
 
     def exact_active(model, precision):
         calls.append((model, precision))
-        return tmp_path
+        return True
 
-    monkeypatch.setattr(summary_step_module, "managed_model_artifact_root", lambda: tmp_path)
-    monkeypatch.setattr(summary_step_module, "active_managed_parakeet_dir", exact_active)
+    _LOADS.answer = exact_active
     wizard = _wizard(wizard_data={"welcome": {"track": "quick"}})
     step = SummaryStep(
         wizard=wizard,
@@ -395,6 +416,38 @@ async def test_summary_checks_the_configured_exact_artifact(tmp_path, monkeypatc
 
     assert calls
     assert set(calls) == {(policy.parakeet_v3_model_id, "f32")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ready", [True, False])
+async def test_summary_asks_for_any_source_of_the_saved_model(ready):
+    """A model folder counts, and v3 may be saved with the language "auto"."""
+    from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
+
+    policy = speech_state.routing_policy()
+    _LOADS.answer = lambda model, _precision: (
+        ready and model == policy.parakeet_v3_model_id
+    )
+    step = SummaryStep(
+        wizard=_wizard(wizard_data={"welcome": {"track": "quick"}}),
+        config=WizardStepConfig(id="summary", title="Summary", step_number=9),
+        load_config=lambda: {
+            "transcription": {
+                "default_provider": policy.parakeet_provider_id,
+                "default_model": policy.parakeet_v3_model_id,
+                "default_language": "auto",
+            }
+        },
+        rag_deps_installed=lambda: False,
+        speech_runtime_installed=lambda: True,
+    )
+    async with _StepHost(step).run_test(size=(120, 40)) as pilot:
+        for _ in range(200):
+            await pilot.pause(0.02)
+            rows = str(step.query_one("#setup-summary-rows", Static).render())
+            if "Speech" in rows:
+                break
+    assert ("configured but not installed" in rows) is not ready
 
 
 @pytest.mark.asyncio
@@ -681,12 +734,8 @@ async def test_commit_persists_after_use_as_default_without_reinstalling(monkeyp
     """End-to-end proof the affordance actually makes the promise true:
     pressing it, then Next (commit()), persists the recommended selection
     with no install/activate worker involved."""
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    active_dir = Path("/fake/active")
-    monkeypatch.setattr(
-        speech_step_module, "active_managed_parakeet_dir", _active_lookup(active_dir)
-    )
+    _LOADS.answer = True
     wizard = _elsewhere_wizard()
     step = _step(installed=[_installed_item(active=True, ready=True)], wizard=wizard)
     app = _StepHost(step)
@@ -1024,11 +1073,8 @@ def test_failed_activation_does_not_mark_the_step_as_acted():
 
 @pytest.mark.asyncio
 async def test_commit_is_skip_safe_when_never_verified_active(monkeypatch):
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    monkeypatch.setattr(
-        speech_step_module, "active_managed_parakeet_dir", _active_lookup(None)
-    )
+    _LOADS.answer = False
     wizard = _wizard()
     step = _step(wizard=wizard)
     step._acted_this_run = (
@@ -1043,10 +1089,8 @@ async def test_commit_is_skip_safe_when_never_verified_active(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_commit_does_not_verify_or_persist_an_unavailable_selection(monkeypatch):
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    active_lookup = MagicMock(return_value=Path("/should-not-be-used"))
-    monkeypatch.setattr(speech_step_module, "active_managed_parakeet_dir", active_lookup)
+    active_lookup = _LOADS.answer = MagicMock(return_value=True)
     wizard = _wizard()
     step = _step(wizard=wizard)
     step._curated_selections = lambda: frozenset()
@@ -1070,12 +1114,8 @@ async def test_commit_does_not_persist_when_active_but_user_did_not_act_this_run
     already persisted in [transcription] completely untouched -- proven at
     the correct boundary: wizard.commit_config, the only write path, is
     never even awaited, so no bytes of the real config file can change."""
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    active_dir = tmp_path / "installed"
-    monkeypatch.setattr(
-        speech_step_module, "active_managed_parakeet_dir", _active_lookup(active_dir)
-    )
+    _LOADS.answer = True
     wizard = _wizard()
     step = _step(wizard=wizard)
     assert step._acted_this_run is False  # sanity: nothing was done this run
@@ -1090,12 +1130,8 @@ async def test_commit_does_not_persist_when_active_but_user_did_not_act_this_run
 async def test_commit_persists_the_recommended_selection_once_verified_active(
     tmp_path, monkeypatch
 ):
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    active_dir = tmp_path / "installed"
-    monkeypatch.setattr(
-        speech_step_module, "active_managed_parakeet_dir", _active_lookup(active_dir)
-    )
+    _LOADS.answer = True
     wizard = _wizard()
     step = _step(wizard=wizard)
     step._acted_this_run = True  # the user just installed/activated it THIS run
@@ -1126,12 +1162,8 @@ async def test_commit_persists_the_live_pressed_default_selection(
     real step (real curated_registry, nothing monkeypatched about
     selectability) so English/INT8 is genuinely the only pre-pressed radio,
     and proves the live-radio path is byte-identical to the old constant."""
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    active_dir = tmp_path / "installed"
-    monkeypatch.setattr(
-        speech_step_module, "active_managed_parakeet_dir", _active_lookup(active_dir)
-    )
+    _LOADS.answer = True
     wizard = _wizard()
     step = _step(wizard=wizard)
     step._acted_this_run = True
@@ -1165,16 +1197,12 @@ async def test_commit_follows_a_hypothetical_second_selectable_language(
     THAT selection instead of silently keeping the English/v2 default --
     the exact scenario the review flagged as "will silently diverge the
     moment a second combination becomes selectable"."""
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
     from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 
     policy = speech_state.routing_policy()
     v3_language = sorted(policy.validated_v3_languages)[0]
 
-    active_dir = tmp_path / "installed"
-    monkeypatch.setattr(
-        speech_step_module, "active_managed_parakeet_dir", _active_lookup(active_dir)
-    )
+    _LOADS.answer = True
     wizard = _wizard()
     step = _step(wizard=wizard)
     step._acted_this_run = True
@@ -1202,26 +1230,17 @@ async def test_commit_follows_a_hypothetical_second_selectable_language(
 async def test_commit_requires_and_persists_the_exact_v3_f32_artifact(
     tmp_path, monkeypatch
 ):
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
     from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 
     policy = speech_state.routing_policy()
     language = sorted(policy.validated_v3_languages)[0]
     active_calls = []
 
-    def exact_active(model, precision, *, service):
+    def exact_active(model, precision):
         active_calls.append((model, precision))
-        return (
-            tmp_path / "installed"
-            if (model, precision)
-            == (
-                policy.parakeet_v3_model_id,
-                "f32",
-            )
-            else None
-        )
+        return (model, precision) == (policy.parakeet_v3_model_id, "f32")
 
-    monkeypatch.setattr(speech_step_module, "active_managed_parakeet_dir", exact_active)
+    _LOADS.answer = exact_active
     wizard = _wizard()
     step = _step(wizard=wizard)
     step._acted_this_run = True
@@ -1231,6 +1250,7 @@ async def test_commit_requires_and_persists_the_exact_v3_f32_artifact(
         await _pick_language(pilot, step, language)
         step.query_one("#setup-speech-precision-f32", RadioButton).value = True
         await pilot.pause()
+        active_calls.clear()  # the step looks at each pick as it is shown
         ok, error = await step.commit()
 
     assert ok, error
@@ -1247,13 +1267,8 @@ async def test_commit_requires_and_persists_the_exact_v3_f32_artifact(
 
 @pytest.mark.asyncio
 async def test_commit_reports_failure_when_persistence_write_fails(monkeypatch):
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    monkeypatch.setattr(
-        speech_step_module,
-        "active_managed_parakeet_dir",
-        _active_lookup(Path("/fake/active")),
-    )
+    _LOADS.answer = True
     wizard = _wizard(commit_config=AsyncMock(return_value=False))
     step = _step(wizard=wizard)
     step._acted_this_run = True
@@ -1271,13 +1286,8 @@ async def test_commit_never_persists_when_the_runtime_extra_is_missing(monkeypat
     the write (the UI-side gate is the primary defense; this is the second
     independent check, mirroring RagStep's own commit() re-check of
     deps_installed())."""
-    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
 
-    monkeypatch.setattr(
-        speech_step_module,
-        "active_managed_parakeet_dir",
-        _active_lookup(Path("/fake/active")),
-    )
+    _LOADS.answer = True
     wizard = _wizard()
     step = _step(wizard=wizard, runtime_installed=lambda: False)
     step._acted_this_run = True
@@ -1321,7 +1331,7 @@ async def test_no_prefill_line_when_nothing_is_persisted():
     app = _StepHost(step)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        assert not step.query("#setup-speech-prefill")
+        assert not step.query_one("#setup-speech-prefill", Static).display
 
 
 # ---------------------------------------------------------------------------
@@ -2246,6 +2256,42 @@ async def test_external_next_commits_defaults_and_source_once_then_accepts():
             }
         },
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external", [False, True])
+async def test_choosing_parakeet_clears_a_dictation_engine_saved_before(
+    tmp_path, monkeypatch, external
+):
+    """TASK-45163: `[dictation] provider` would outrank the choice just made."""
+    from tldw_chatbook.Utils import local_stt_providers
+
+    monkeypatch.setattr(
+        local_stt_providers,
+        "installed_local_providers",
+        lambda: ("parakeet-onnx", "faster-whisper"),
+    )
+
+    _LOADS.answer = True
+    source_service = MagicMock()
+    source_service.prepare_config_commit.return_value = SimpleNamespace(
+        section_values={"transcription": {"parakeet_external_sources": {}}}
+    )
+    wizard = _wizard_with_source(source_service)
+    wizard.app_instance.app_config = {"dictation": {"provider": "faster-whisper"}}
+    step = _step(wizard=wizard)
+    step._acted_this_run = True
+    if external:
+        step._pending_external_selection = SimpleNamespace(
+            key=ParakeetSourceKey.V2_INT8
+        )
+
+    ok, error = await step.commit()
+
+    assert ok, error
+    committed = wizard.commit_config.call_args.args[0]
+    assert committed["dictation"] == {"provider": "auto"}
+    assert committed["transcription"]["default_provider"] == "parakeet-onnx"
 
 
 @pytest.mark.asyncio

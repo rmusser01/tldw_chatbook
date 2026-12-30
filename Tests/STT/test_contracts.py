@@ -1214,3 +1214,25 @@ def test_device_retry_policy_cannot_represent_unsafe_retry(
 ) -> None:
     with pytest.raises((TypeError, ValueError)):
         DeviceRetryPolicy(**values)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("configured", "code", "whisper"),
+    [
+        ("en", "en", "en"),
+        ("en_US.UTF-8", "en", "en"),
+        ("zh-Hant-TW", "zh", "zh"),
+        ("nb_NO", "nb", "no"),
+        ("German", "de", "de"),
+        ("auto", "auto", None),
+        ("", "", None),
+        (None, "", None),
+    ],
+)
+def test_a_configured_language_becomes_the_code_an_engine_takes(
+    configured, code, whisper
+):
+    from tldw_chatbook.STT.contracts import language_code, whisper_language
+
+    assert language_code(configured) == code
+    assert whisper_language(configured) == whisper

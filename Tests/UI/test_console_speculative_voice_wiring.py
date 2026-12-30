@@ -66,7 +66,7 @@ async def test_visible_default_factory_selects_attested_private_process(
     monkeypatch.setattr(hands_free_module, "speculative_voice_qualified", lambda: True)
     monkeypatch.setattr(
         console_voice_input,
-        "resolve",
+        "resolve_configured",
         lambda: SimpleNamespace(provider="faster-whisper", model=None, language="en"),
     )
     app, host = _ready_host()

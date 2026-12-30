@@ -16,6 +16,7 @@ from textual.widgets import Button, Static
 
 from ...TTS import TTSPlaygroundSelectionPreset
 from ...TTS.provider_ids import BUILT_IN_TTS_PROVIDER_IDS
+from ..Dictation_Window_Improved import ImprovedDictationWindow
 from ..Lab_Modules.lab_speech_status import (
     SPEECH_CAPABILITY_SELECTOR,
     speech_capability_detail,
@@ -214,6 +215,11 @@ class STTSScreen(LabScreen):
         if any(binding.action == action for binding in self.BINDINGS):
             return self._playground() is not None
         return super().check_action(action, parameters)
+
+    def on_screen_resume(self) -> None:
+        """Pick up an engine saved by a dialog over this screen (TASK-45163)."""
+        for view in self.query(ImprovedDictationWindow):
+            view.adopt_saved_provider()
 
     @on(STTSWindow.ContentChanged)
     def _speech_content_changed(self, event: STTSWindow.ContentChanged) -> None:

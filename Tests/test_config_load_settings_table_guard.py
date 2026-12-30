@@ -752,7 +752,11 @@ def test_propagation_follows_imports_not_names():
 # TASK-659 (5fc6d32b77, 2026-12-24) added the two helper limits and a two-line
 # workspace-budget comment under the agent run budget. Removing just those four
 # lines restores the prior pin; re-pinned on purpose.
-_TEMPLATE_SHA256 = "d5d410419d6c56ccdc88a68c3dfcea3407354a8bf07350333d739b385b734224"
+# TASK-45163 (2026-12-28): one comment changed. [meetings] provider "auto" no
+# longer means the Console dictation choice, which may now be Parakeet; it means
+# [transcription] default_provider. Restoring that line restores the prior pin;
+# re-pinned on purpose.
+_TEMPLATE_SHA256 = "688a9e8147d84237c231937a442f64046f41a56bf35151fbcca9a92a2833d6d4"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 

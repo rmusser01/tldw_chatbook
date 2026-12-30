@@ -150,7 +150,7 @@ you exactly what is missing.
 | Piece | Install | Notes |
 |---|---|---|
 | Mic capture + VAD | `pip install 'tldw_chatbook[speech_recording]'` | Includes `sounddevice` (mic + playback) and `webrtcvad`. On Linux, building `pyaudio` (also included) needs `dnf install portaudio-devel gcc` — `sounddevice` alone is enough to capture |
-| Speech-to-text | `pip install 'tldw_chatbook[transcription_faster_whisper]'` | First run downloads the model (several minutes) |
+| Speech-to-text | `pip install 'tldw_chatbook[transcription_faster_whisper]'`, or Parakeet: `pip install 'tldw_chatbook[transcription_parakeet_onnx]'` plus its model from Lab ▸ Models | faster-whisper downloads its model on the first run (several minutes); Parakeet never downloads during dictation |
 | Reply audio output | Built in for WAV/PCM via `sounddevice`; compressed formats (MP3/Opus/AAC/FLAC) need a player binary | Linux: `dnf install mpv` (or `apt install mpv`). `pw-play`/`paplay` cover WAV/FLAC |
 
 If a machine cannot play the configured format at all, Console speech
@@ -158,6 +158,66 @@ automatically requests **WAV** instead — you can also set Settings ▸
 Speech & TTS ▸ Output format to WAV to make it explicit. When nothing can
 play audio, hands-free warns once on entry ("replies will be silent") and
 each fully-silent reply says so.
+
+### Which speech-to-text engine dictation uses
+
+Pick an engine under **Provider** in Lab ▸ Speech ▸ **Speech Recognition**, or
+set `[dictation] provider` in `config.toml`; they are the same setting.
+Settings ▸ Speech & TTS has no control for it. Console dictation then uses
+the first of these that applies:
+
+1. `[dictation] provider`, when it names an engine that is installed on
+   this computer (`faster-whisper`, `parakeet-onnx`, …). `auto` or blank
+   means no choice; a cloud engine or one that is not installed is ignored.
+2. Parakeet, when its package (`onnx-asr`), a Parakeet model that reads your
+   language, and its voice-activity detector are all installed, and
+   `[transcription] default_provider` is still the shipped `faster-whisper`
+   (or unset).
+3. `[transcription] default_provider`.
+4. The first installed engine — and the app tells you it substituted one.
+
+Which Parakeet model reads your language depends on
+`[transcription] default_language`:
+
+| Language | Parakeet model used |
+|---|---|
+| English (`en`) | v2, or v3 when only v3 is installed |
+| Another language v3 supports (`de`, `es`, `fr`, `it`, `pl`, `pt`, `ru`, `uk` and others) | v3 |
+| `auto`, or any other language | None — dictation stays on faster-whisper |
+
+A regional spelling (`en-US`, `en_US`, `en_US.UTF-8`) or an English name
+(`German`) counts as its language.
+
+The model must also be installed at `[transcription] default_precision`
+(`int8` unless you changed it): with only an F32 model, set
+`default_precision = "f32"`.
+
+So for those languages, installing a Parakeet model from Lab ▸ Models or the
+Library import rail is enough for dictation to use it; the voice-activity
+detector comes with it. A model folder of your own counts too, as long as all
+its files are there and the detector is installed. To keep faster-whisper
+anyway, choose **Faster Whisper** under **Provider**, or "Already available —
+faster-whisper" in the setup wizard.
+
+The Speech Recognition view has its own **Language**, saved as
+`[dictation] language`, for dictating there; Console dictation keeps to
+`[transcription] default_language`. With **Provider** on Auto, or on a cloud
+engine while the local-only switch is on, the view runs the engine the rules
+above give for its own language, skipping the first.
+
+`[dictation] model` picks the model for that engine. A Whisper model name
+there keeps dictation on faster-whisper, unless `[dictation] provider` names
+another engine: a model that belongs to a different engine is ignored.
+
+If you pick **Parakeet ONNX** yourself and no installed model reads your
+language (`auto` included), dictation uses an installed one anyway: v3 if you
+have it, else v2, which writes everything as English.
+
+A model folder counts only by its real path: one reached through a shortcut
+link, a junction or `..` is refused, as it is when you pick it in Lab ▸ Models.
+Buddy's **Dictate** button uses the same engine as the Console.
+
+[Meetings](../meetings.md) follow only steps 3 and 4.
 
 ### Linux notes (Fedora and friends)
 
@@ -196,7 +256,8 @@ each fully-silent reply says so.
 - **"Dictation failed: The '…' speech model could not be downloaded or
   loaded."** — nothing was recorded and Hands-free turns Off. Check the
   network and turn Hands-free on (or press **Dictate**) to try again, or
-  choose another model in Settings ▸ Speech & TTS; the app log names the
+  pick another engine (see "Which
+  speech-to-text engine dictation uses" above); the app log names the
   underlying error. Current speech adapters have no exact download observer,
   so quiet native loading is not reported as a stalled download. **Cancel**
   leaves the attempt while background preparation finishes. Retry waits for

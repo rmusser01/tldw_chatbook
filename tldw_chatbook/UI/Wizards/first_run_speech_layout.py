@@ -123,6 +123,14 @@ def show_engine_choice(step: "SpeechSetupStep") -> None:
         line.update(detail)
     for block in step.query("#setup-speech-parakeet"):
         block.display = step._engine == engines.ENGINE_PARAKEET
+    # Read again each time: Next may have saved another engine since (Back), and
+    # picking Parakeet is itself the switch (``SpeechSetupStep._acted``).
+    prefill_text = step._prefill_status_text()
+    for line in step.query("#setup-speech-prefill").results(Static):
+        line.update(prefill_text)
+        line.display = bool(prefill_text)
+    for button in step.query("#setup-speech-use-as-default"):
+        button.display = step._use_as_default_offer()
 
 
 def _engine_block(step: "SpeechSetupStep") -> Iterator[Widget]:
@@ -250,14 +258,15 @@ def compose_speech_step(step: "SpeechSetupStep") -> Iterator[Widget]:
                     variant="default",
                 )
             prefill_text = step._prefill_status_text()
-            if prefill_text:
-                # NEW-1: persisted values may contain literal "[...]".
-                yield Static(
-                    prefill_text,
-                    id="setup-speech-prefill",
-                    classes="setup-subtitle",
-                    markup=False,
-                )
+            # NEW-1: persisted values may contain literal "[...]".
+            prefill = Static(
+                prefill_text,
+                id="setup-speech-prefill",
+                classes="setup-subtitle",
+                markup=False,
+            )
+            prefill.display = bool(prefill_text)
+            yield prefill
             yield Label("Language", classes="setup-field-label")
             yield _language_select(step)
             status_text, action_widget = step._status_and_action()
@@ -286,7 +295,11 @@ def compose_speech_step(step: "SpeechSetupStep") -> Iterator[Widget]:
             if step._use_as_default_offer():
                 # Review NEW-2: installed + active + configured elsewhere.
                 yield Button(
-                    f"Use {escape_markup(step._model_label())} as my default",
+                    escape_markup(
+                        speech_state.use_as_default_label(
+                            step._model_label(), step._outranked_by()
+                        )
+                    ),
                     id="setup-speech-use-as-default",
                     variant="primary",
                 )

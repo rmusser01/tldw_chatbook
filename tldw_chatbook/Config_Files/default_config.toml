@@ -2226,7 +2226,7 @@ temp_dir = ""  # Empty means use system temp
 
 [meetings]
 # Meetings screen: record a call (mic + system audio) or a room (mic only).
-# STT provider for the live transcript; "auto" = the Console dictation choice.
+# STT provider for the live transcript; "auto" = [transcription] default_provider.
 provider = "auto"
 # Model override for that provider; empty = the provider's default.
 model = ""

@@ -32,6 +32,7 @@ from .contracts import (
     TranscriptionTask,
     TranscriptionTimings,
     TranscriptionWarningCode,
+    canonical_language_tag,
 )
 
 from .persistence import (
@@ -338,7 +339,7 @@ class ParakeetOnnxRuntime:
         """
         started = time.monotonic()
         model_load_seconds = self._take_model_load_seconds()
-        normalized_language = (language or "en").strip().lower()
+        normalized_language = canonical_language_tag(language or "en")
         effective_language = "auto" if self.model_id == PARAKEET_V3_MODEL else "en"
         with _prepared_wav(Path(audio_path), ffmpeg_path) as wav_path:
             with _stage(STTFailureStage.AUDIO_DECODE):
@@ -420,7 +421,7 @@ class ParakeetOnnxRuntime:
         """
 
         if source.sample_width != 2:
-            normalized_language = (language or "en").strip().lower()
+            normalized_language = canonical_language_tag(language or "en")
             raise ParakeetOnnxFailure(
                 TranscriptionFailureCode.UNSUPPORTED_CAPABILITY,
                 "Parakeet ONNX buffer transcription requires 16-bit PCM audio.",
@@ -464,7 +465,7 @@ class ParakeetOnnxRuntime:
             and self._vad is None
             and self.model_id != PARAKEET_V2_MODEL
         ):
-            normalized_language = (language or "en").strip().lower()
+            normalized_language = canonical_language_tag(language or "en")
             raise ParakeetOnnxFailure(
                 TranscriptionFailureCode.ARTIFACT_INCOMPATIBLE,
                 "Long-form Parakeet v3 requires the managed VAD dependency. "
@@ -509,7 +510,7 @@ class ParakeetOnnxRuntime:
             job_id=job_id,
             retry_of_attempt_id=None,
             retry_of_job_id=None,
-            language=(language or "en").strip().lower(),
+            language=canonical_language_tag(language or "en"),
             timestamps=False,
             used_vad=use_vad,
             model_load_seconds=model_load_seconds,

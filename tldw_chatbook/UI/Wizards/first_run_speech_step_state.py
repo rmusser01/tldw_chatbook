@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from tldw_chatbook.STT.contracts import language_code
 from tldw_chatbook.STT.routing import (
     RoutingPolicy,
     build_builtin_registry,
@@ -343,6 +344,14 @@ class SpeechPrefill:
     language: str = ""
     precision: str = ""
 
+    def is_exactly(self, selection: SpeechSelection) -> bool:
+        """Whether the saved default is this pick (a blank precision matches any)."""
+        return (self.provider_id, self.model_id, self.language) == (
+            selection.provider_id,
+            selection.model_id,
+            selection.language,
+        ) and self.precision in ("", selection.precision)
+
 
 def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
     """Read the persisted transcription defaults straight from config.
@@ -359,7 +368,8 @@ def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
 
     Returns:
         The persisted provider/model/language/precision, or a blank prefill when the
-        section is absent or malformed.
+        section is absent or malformed. The language is its bare code: a config
+        file may spell German ``de_DE``, which this step's list does not.
     """
     section = app_config.get(TRANSCRIPTION_SECTION)
     if not isinstance(section, Mapping):
@@ -367,9 +377,52 @@ def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
     return SpeechPrefill(
         provider_id=str(section.get("default_provider") or ""),
         model_id=str(section.get("default_model") or ""),
-        language=str(section.get("default_language") or ""),
+        language=language_code(str(section.get("default_language") or "")),
         precision=str(section.get("default_precision") or ""),
     )
+
+
+def starting_selection(
+    prefill: SpeechPrefill, curated_selections: frozenset[tuple[str, str]]
+) -> SpeechSelection:
+    """The pick the step opens on: the saved language, and the saved model.
+
+    The language is read whatever the saved engine is: opening on English
+    turned a French faster-whisper setup into the English-only model
+    (TASK-45163).
+
+    Args:
+        prefill: The saved transcription defaults.
+        curated_selections: Exact model/precision pairs with curated roots.
+
+    Returns:
+        The pick; the recommended one for a language Parakeet has no model for.
+    """
+    recommended = recommended_speech_selection()
+    language = prefill.language or recommended.language
+    if prefill.provider_id == recommended.provider_id and prefill.precision:
+        saved = resolve_speech_selection(
+            selected_language=language,
+            selected_precision=prefill.precision,
+            curated_selections=curated_selections,
+        )
+        if saved is not None and saved.model_id == prefill.model_id:
+            return saved
+    return (
+        resolve_speech_selection(
+            selected_language=language,
+            selected_precision=recommended.precision,
+            curated_selections=curated_selections,
+        )
+        or recommended
+    )
+
+
+def use_as_default_label(selected_label: str, dictation_engine: str = "") -> str:
+    """The "use as default" button's words, which the status line also quotes."""
+    if dictation_engine:
+        return f"Use {selected_label} for Console dictation"
+    return f"Use {selected_label} as my default"
 
 
 def speech_prefill_status(
@@ -380,6 +433,7 @@ def speech_prefill_status(
     runtime_installed: bool = True,
     selected_label: str = "Parakeet v2",
     selection_differs: bool = False,
+    dictation_engine: str = "",
 ) -> str:
     """Human copy describing what is currently persisted, or "" for nothing.
 
@@ -418,6 +472,10 @@ def speech_prefill_status(
         selection_differs: Whether that selection differs from a saved
             Parakeet default, so installing or activating it would replace
             the default (TASK-34100.10 AC#11).
+        dictation_engine: The engine ``[dictation] provider`` names, when it
+            keeps Console dictation off a saved Parakeet default
+            (TASK-45163); ``installed_active`` then also covers a saved
+            model folder.
 
     Returns:
         Empty when nothing is persisted at all; otherwise a sentence
@@ -432,7 +490,21 @@ def speech_prefill_status(
         # ("German, F32" -> "German, INT8") reads as no change at all.
         saved = parakeet_label(prefill.model_id, prefill.language, prefill.precision)
         if not selection_differs:
-            return f"Already your default: {saved}."
+            if not dictation_engine:
+                return f"Already your default: {saved}."
+            outranked = f"but Console dictation is set to {dictation_engine}"
+            if not (runtime_installed and installed_active):
+                return f"Your default is {saved}, {outranked}."
+            if acted_this_run:
+                return (
+                    f"Console dictation will use {saved} when you continue "
+                    f"(currently: {dictation_engine})."
+                )
+            return (
+                f"Your default is {saved}, {outranked} — choose "
+                f'"{use_as_default_label(selected_label, dictation_engine)}" '
+                "below to switch."
+            )
         if acted_this_run:
             return (
                 f"{selected_label} will become your default when you continue "
@@ -595,10 +667,12 @@ __all__ = [
     "build_speech_transcription_commit",
     "read_speech_prefill",
     "speech_config_patch",
+    "starting_selection",
     "should_persist_speech_config",
     "speech_install_status",
     "speech_not_installed_status",
     "speech_prefill_status",
+    "use_as_default_label",
     "recommended_speech_selection",
     "resolve_speech_selection",
     "routing_policy",

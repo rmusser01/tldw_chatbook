@@ -37,7 +37,7 @@ def _factory(monkeypatch, store, owner, gateway, *, admit_audio=None):
 
     monkeypatch.setattr(
         console_voice_input,
-        "resolve",
+        "resolve_configured",
         lambda: SimpleNamespace(provider="fixture", model="fixture", language="en"),
     )
     monkeypatch.setattr(

@@ -9,6 +9,7 @@ from datetime import datetime
 import asyncio
 import threading
 import time
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, ScrollableContainer, Container
 from textual.widgets import (
@@ -47,6 +48,24 @@ from ..Utils.prune_safe_select import PruneSafeMountMixin
 # pending write so an edit immediately followed by navigating away or
 # quitting is not lost.
 DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS = 0.6
+
+#: A setting whose value in the config file is not known; it differs from any value.
+_UNKNOWN = object()
+
+
+#: The languages the view offers.
+LANGUAGE_OPTIONS = (
+    ("English", "en"),
+    ("Spanish", "es"),
+    ("French", "fr"),
+    ("German", "de"),
+    ("Italian", "it"),
+    ("Portuguese", "pt"),
+    ("Russian", "ru"),
+    ("Chinese", "zh"),
+    ("Japanese", "ja"),
+    ("Korean", "ko"),
+)
 
 
 def dictation_export_directory() -> Path:
@@ -223,12 +242,19 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
 
         # Settings
         self.settings = self._load_settings()
+        # What the config file holds as far as this view knows: only a setting
+        # that differs from it is written (TASK-45163).
+        self._saved_settings: Dict[tuple[str, str], Any] = self._flat_settings()
 
         # task-15470: debounce state for `_persist_settings` -- see
         # `DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS`.
         self._settings_save_timer = None
         self._settings_dirty = False
         self._settings_persist_worker = None
+        # The snapshot the running save is writing; empty when none is.
+        self._settings_in_flight: Dict[str, Any] = {}
+        # The provider, model and language `dictation_service` was built for.
+        self._service_engine: tuple[str, str | None, str] | None = None
         # Textual posts `Changed` when a Switch or Input is created with a
         # value, and every one of those handlers persists settings -- so
         # merely opening this view wrote a [dictation] section, privacy
@@ -328,20 +354,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                             # Language selection
                             yield Label("Language:")
                             yield Select(
-                                options=[
-                                    ("English", "en"),
-                                    ("Spanish", "es"),
-                                    ("French", "fr"),
-                                    ("German", "de"),
-                                    ("Italian", "it"),
-                                    ("Portuguese", "pt"),
-                                    ("Russian", "ru"),
-                                    ("Chinese", "zh"),
-                                    ("Japanese", "ja"),
-                                    ("Korean", "ko"),
-                                ],
-                                value=self.settings.get("language")
-                                or "en",  # Ensure never None
+                                options=self._get_language_options(),
+                                value=self._shown_language(),
                                 id="language-select",
                             )
 
@@ -349,8 +363,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                             yield Label("Provider:")
                             yield Select(
                                 options=self._get_provider_options(),
-                                value=self.settings.get("provider")
-                                or "auto",  # Ensure never None
+                                value=self._shown_provider(),
                                 id="provider-select",
                             )
 
@@ -423,6 +436,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             # Only local providers in privacy mode
             return [
                 ("Auto (Local)", "auto"),
+                ("Parakeet ONNX", "parakeet-onnx"),
                 ("Parakeet MLX", "parakeet-mlx"),
                 ("Faster Whisper", "faster-whisper"),
                 ("Lightning Whisper", "lightning-whisper-mlx"),
@@ -431,6 +445,7 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             # All providers available
             return [
                 ("Auto", "auto"),
+                ("Parakeet ONNX", "parakeet-onnx"),
                 ("Parakeet MLX", "parakeet-mlx"),
                 ("Faster Whisper", "faster-whisper"),
                 ("Lightning Whisper", "lightning-whisper-mlx"),
@@ -438,31 +453,134 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                 ("Google Speech", "google-speech"),
             ]
 
+    def _shown_provider(self) -> str:
+        """The provider the selector can show for the saved setting.
+
+        `dictation.provider` may hold a value this list does not offer: an
+        engine set by hand in config.toml, or a cloud one while local-only is
+        on. `Select` raises on such a value, which took the whole view down
+        (TASK-45163), so the selector shows Auto instead. Display only: the
+        saved setting is left alone until the user picks something.
+        """
+        saved = self.settings.get("provider") or "auto"
+        offered = {value for _label, value in self._get_provider_options()}
+        return saved if saved in offered else "auto"
+
+    def _shown_language(self) -> str:
+        """The value the language selector shows for the saved setting.
+
+        `dictation.language` is free text in config.toml: `en_US` shows as
+        English, and a value the list lacks (`pl`, `auto`) as itself. `Select`
+        raises on a value it does not offer (TASK-45163). Display only, as in
+        `_shown_provider`.
+        """
+        from tldw_chatbook.STT.contracts import language_code  # noqa: PLC0415
+
+        saved = str(self.settings.get("language") or "en")
+        code = language_code(saved)
+        return code if any(code == value for _, value in LANGUAGE_OPTIONS) else saved
+
+    def _get_language_options(self) -> List[tuple]:
+        """The offered languages, and the saved one when it is not among them."""
+        options: List[tuple] = list(LANGUAGE_OPTIONS)
+        shown = self._shown_language()
+        if all(shown != value for _, value in options):
+            options.append((Text(shown), shown))  # Text: a str is read as markup
+        return options
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        """Save a newly picked provider (Console dictation reads it) or language."""
+        if event.select.id == "provider-select":
+            key, shown = "provider", self._shown_provider()
+        elif event.select.id == "language-select":
+            key, shown = "language", self._shown_language()
+        else:
+            return
+        # Blank is `set_options` clearing the list, and the shown value is the
+        # selector being filled in: neither is the user choosing something.
+        if event.value is Select.NULL or event.value == shown:
+            return
+        self.settings[key] = event.value
+        self._persist_settings()
+
+    def _build_dictation_service(self, **kwargs: Any) -> Any:
+        """Build the service, on the app's shared executor for Parakeet ONNX.
+
+        That engine refuses to transcribe without the executor, which only
+        the app can hand out; the other engines need nothing from it.
+        """
+        if kwargs["transcription_provider"] == "parakeet-onnx":
+            app: Any = self.app
+            return app._create_console_dictation_service(**kwargs)
+        return LazyLiveDictationService(**kwargs)
+
+    def _engine_to_run(self) -> tuple[str, str | None, str]:
+        """The provider, model and language the next capture should use.
+
+        Auto is what Console dictation would choose, and so is an engine that
+        privacy mode refuses. The service's own fallback for those is the
+        first installed engine: Parakeet ONNX, without the app's executor and
+        maybe without a model, so every segment failed (TASK-45163).
+        """
+        # Deferred, TASK-22504 follow-up (PR #3089): see `_load_settings`.
+        from tldw_chatbook.Chat.console_voice_input import (  # noqa: PLC0415
+            parakeet_model_override,
+            resolve_automatic,
+        )
+        from tldw_chatbook.Utils.local_stt_providers import (  # noqa: PLC0415
+            model_fits_provider,
+            provider_is_local,
+        )
+
+        provider = self.settings.get("provider") or "auto"
+        language = str(self.settings.get("language") or "en")
+        if not provider_is_local(provider):
+            # The service reads the file too, which may be newer than the view.
+            local_only = self._privacy_to_apply().get(
+                "local_only", get_cli_setting("dictation.privacy.local_only", True)
+            )
+            if provider == "auto" or local_only:
+                effective = resolve_automatic(language)
+                if effective is not None:
+                    return effective.provider, effective.model, language
+        model = self.settings.get("model")
+        if model and not model_fits_provider(provider, model):
+            model = None
+        if provider == "parakeet-onnx" and not model:
+            model = parakeet_model_override(language)
+        return provider, model, language
+
     def _initialize_service(self) -> bool:
-        """Initialize dictation service lazily."""
-        if self.dictation_service is not None:
+        """Build the service on first use, and again when its engine changes."""
+        if self.dictation_service is not None and self._service_engine is None:
             return True
 
         try:
+            engine = self._engine_to_run()
+            if self.dictation_service is not None and engine == self._service_engine:
+                return True
+
             # Show initialization status
             self._show_status("Initializing dictation service...", "info")
 
             # Create service with current settings
-            self.dictation_service = LazyLiveDictationService(
-                transcription_provider=self.settings.get("provider", "auto"),
-                transcription_model=self.settings.get("model"),
-                language=self.settings.get("language", "en"),
+            provider, model, language = engine
+            self.dictation_service = self._build_dictation_service(
+                transcription_provider=provider,
+                transcription_model=model,
+                language=language,
                 enable_punctuation=self.settings.get("punctuation", True),
                 enable_commands=self.settings.get("commands", True),
             )
 
-            # Apply privacy settings
-            self.dictation_service.update_privacy_settings(self.settings["privacy"])
+            # The service has read the file, which may be newer than this view.
+            self.dictation_service.update_privacy_settings(self._privacy_to_apply())
 
             # Set buffer duration
             buffer_ms = self.settings.get("buffer_duration_ms", 500)
             self.dictation_service.set_buffer_duration(buffer_ms)
 
+            self._service_engine = engine
             self.is_initialized = True
             self._show_status("Dictation service ready", "success")
             return True
@@ -568,10 +686,30 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         Clearing right here instead means the dirty flag always answers
         "is there an edit newer than the snapshot this worker is holding",
         which a mid-flight edit correctly flips back to True.
+
+        A newer save cancels this one. While its write still waits for a free
+        thread, that drops the write, so its settings go back to unsaved for
+        the newer save to take; a write that has begun runs to its end.
         """
         snapshot = self._settings_snapshot()
         self._settings_dirty = False
-        await asyncio.to_thread(self._write_settings_snapshot, snapshot)
+        self._settings_in_flight = snapshot
+        begun = threading.Event()
+
+        def write() -> None:
+            begun.set()
+            self._write_settings_snapshot(snapshot)
+
+        try:
+            await asyncio.to_thread(write)
+        except asyncio.CancelledError:
+            if not begun.is_set():
+                self._forget_saved(snapshot)
+                self._settings_dirty = True
+            raise
+        finally:
+            if self._settings_in_flight is snapshot:
+                self._settings_in_flight = {}
 
     def cleanup(self) -> None:
         """Retire this foreground capture without waiting for transcription."""
@@ -638,15 +776,22 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         if event.switch.id == "local-only-switch":
             self.settings["privacy"]["local_only"] = event.value
             self._persist_settings()
+            if self.dictation_service:
+                self.dictation_service.update_privacy_settings(
+                    {"local_only": event.value}
+                )
             self._update_privacy_ui()
             # Update provider options
             provider_select = self.query_one("#provider-select", Select)
             provider_select.set_options(self._get_provider_options())
+            provider_select.value = self._shown_provider()
         elif event.switch.id == "auto-clear-switch":
             self.settings["privacy"]["auto_clear_buffer"] = event.value
             self._persist_settings()
             if self.dictation_service:
-                self.dictation_service.update_privacy_settings(self.settings["privacy"])
+                self.dictation_service.update_privacy_settings(
+                    {"auto_clear_buffer": event.value}
+                )
         elif event.switch.id == "punctuation-switch":
             self.settings["punctuation"] = event.value
             self._persist_settings()
@@ -836,10 +981,10 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
     def _on_troubleshooting_complete(self, result: bool):
         """Handle troubleshooting dialog completion."""
         if result:
-            # Reload settings in case device preference changed
-            self.settings = self._load_settings()
-
-            # Reset service to pick up new settings
+            # The dialog saves only the device, which is none of this view's
+            # settings. Reading them again here changed what runs behind the
+            # controls on screen, and lost an edit not saved yet (TASK-45163).
+            # Reset service to pick up the new device
             if self.dictation_service:
                 if self.is_dictating:
                     self._stop_dictation()
@@ -968,7 +1113,12 @@ Performance Tips:
         return settings
 
     def _settings_snapshot(self) -> Dict[str, Any]:
-        """Copy the persisted fields off `self.settings`.
+        """Take the settings changed here since they were loaded or last taken.
+
+        Only those: writing every field put this view's older values back over
+        a newer choice made elsewhere, such as the setup wizard's engine
+        (TASK-45163). They count as saved from here on, so an edit undone while
+        the write is in flight is written too; a failed write un-counts them.
 
         `self.settings` is a plain mutable dict; taking this copy on the
         caller's thread (always the main/event-loop thread -- see
@@ -977,23 +1127,80 @@ Performance Tips:
         further keystroke/switch arriving while that write is in flight
         cannot race it.
         """
-        return {
-            "dictation": {
-                "provider": self.settings["provider"],
-                "model": self.settings.get("model"),
-                "language": self.settings["language"],
-                "punctuation": self.settings["punctuation"],
-                "commands": self.settings["commands"],
-                "buffer_duration_ms": self.settings["buffer_duration_ms"],
-            },
-            "dictation.privacy": dict(self.settings["privacy"]),
+        snapshot: Dict[str, Any] = {}
+        for (section, key), value in self._flat_settings().items():
+            if self._saved_settings.get((section, key), _UNKNOWN) != value:
+                snapshot.setdefault(section, {})[key] = value
+                self._saved_settings[section, key] = value
+        return snapshot
+
+    def _forget_saved(self, snapshot: Dict[str, Any]) -> None:
+        """Count a snapshot that was not written as unsaved again."""
+        for section, values in snapshot.items():
+            for key in values:
+                self._saved_settings.pop((section, key), None)
+
+    def _privacy_to_apply(self) -> Dict[str, Any]:
+        """The switches a new service must follow over the config file.
+
+        Those flipped here that the file may not hold yet, and every one shown
+        as on: the user must get the protection the screen promises.
+        """
+        chosen = dict(self._settings_in_flight.get("dictation.privacy", {}))
+        for key, value in self.settings["privacy"].items():
+            saved = self._saved_settings.get(("dictation.privacy", key), _UNKNOWN)
+            if value or saved != value:
+                chosen[key] = value
+        return chosen
+
+    def _flat_settings(self) -> Dict[tuple[str, str], Any]:
+        """The persisted fields of `self.settings`, by config section and key."""
+        flat = {
+            ("dictation", key): self.settings.get(key)
+            for key in (
+                "provider",
+                "model",
+                "language",
+                "punctuation",
+                "commands",
+                "buffer_duration_ms",
+            )
         }
+        for key, value in self.settings["privacy"].items():
+            flat["dictation.privacy", key] = value
+        return flat
+
+    def adopt_saved_provider(self) -> None:
+        """Show an engine saved elsewhere while this view was covered.
+
+        The setup wizard can open over this view from the command palette. A
+        pick made here and not saved yet wins over the file.
+        """
+        worker = self._settings_persist_worker
+        if self._settings_are_mounting or (
+            worker is not None and not worker.is_finished
+        ):
+            # Just opened, so already current; or the file is about to change,
+            # maybe to this view's own pick. At worst the selector stays old:
+            # a save here writes only what was changed here.
+            return
+        known = self._saved_settings.get(("dictation", "provider"), _UNKNOWN)
+        if self.settings["provider"] != known:
+            return
+        saved = self._load_settings()["provider"]
+        if saved == known:
+            return
+        self._saved_settings["dictation", "provider"] = saved
+        self.settings["provider"] = saved
+        for select in self.query("#provider-select").results(Select):
+            select.value = self._shown_provider()
 
     def _write_settings_snapshot(self, snapshot: Dict[str, Any]) -> None:
         """Persist a pre-captured settings snapshot with one atomic write.
 
         Safe to call from a worker thread: touches only the passed-in
-        `snapshot`, never `self.settings`. `save_settings_to_cli_config`
+        `snapshot`, never `self.settings` (and, when the write fails, single
+        keys of `self._saved_settings`). `save_settings_to_cli_config`
         applies every section/key in `snapshot` under a single config-file
         lock, atomic replace, and cache reload -- the 6-9 sequential
         `save_setting_to_cli_config` calls this replaced each did all three
@@ -1003,10 +1210,15 @@ Performance Tips:
         (`exit_on_error=True`) -- a config-write hiccup must not crash the
         session.
         """
+        if not snapshot:
+            return
         try:
-            save_settings_to_cli_config(snapshot)
+            failed = save_settings_to_cli_config(snapshot) is False
         except Exception:
+            failed = True
+        if failed:
             logger.error("Failed to persist dictation settings")
+            self._forget_saved(snapshot)
 
     def _save_settings(self):
         """Save dictation settings, synchronously, on this thread.

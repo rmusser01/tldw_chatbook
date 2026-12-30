@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import inspect
+import itertools
+import sys
 import threading
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import get_type_hints
 from unittest.mock import patch
 
@@ -313,6 +315,99 @@ def test_retained_faster_whisper_buffer_honors_explicit_local_only_without_chang
     )
 
     assert constructor_calls[0]["local_files_only"] is expected_local_only
+
+
+@pytest.mark.parametrize(
+    ("configured", "sent"),
+    [("en", "en"), ("en_US", "en"), ("de-DE", "de"), ("auto", None), ("nb_NO", "no")],
+)
+def test_faster_whisper_gets_a_language_it_accepts(
+    monkeypatch: pytest.MonkeyPatch, configured: str, sent: str | None
+) -> None:
+    """Its library refuses "auto" and any region, so every segment failed."""
+    languages: list[object] = []
+
+    class _WhisperModel:
+        def __init__(self, _model: str, **_kwargs: object) -> None: ...
+
+        def transcribe(self, _audio: object, **kwargs: object) -> object:
+            languages.append(kwargs["language"])
+            return iter(()), SimpleNamespace(language="en")
+
+    monkeypatch.setattr(service_module, "WhisperModel", _WhisperModel)
+    backend = object.__new__(_LegacyTranscriptionBackend)
+    backend.config = {"device": "cpu", "compute_type": "int8"}
+    backend._model_cache = {}
+    backend._model_cache_lock = threading.Lock()
+
+    backend._transcribe_buffer_with_faster_whisper(
+        b"\x00\x00" * 16,
+        sample_rate=16_000,
+        channels=1,
+        sample_width=2,
+        model="base",
+        language=configured,
+    )
+
+    assert languages == [sent]
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "task", "sent"),
+    [
+        ("de_DE", None, "asr", ("de", "de")),
+        ("German", None, "asr", ("de", "de")),
+        ("en_US", "en", "asr", ("en", "en")),
+        ("fr-FR", "en-GB", "s2t_translation", ("fr", "en")),
+        ("pl", None, "asr", ("en", "en")),
+    ],
+)
+def test_canary_reads_a_regional_spelling_as_its_language(
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    target: str | None,
+    task: str,
+    sent: tuple[str, str],
+) -> None:
+    """``de_DE`` was not in its table, so German speech was read as English."""
+    calls: list[dict[str, object]] = []
+    for name in (
+        "nemo",
+        "nemo.collections",
+        "nemo.collections.asr",
+        "nemo.collections.asr.models",
+        "nemo.collections.asr.parts",
+        "nemo.collections.asr.parts.utils",
+        "nemo.collections.asr.parts.utils.transcribe_utils",
+    ):
+        module = ModuleType(name)
+        module.EncDecMultiTaskModel = object  # type: ignore[attr-defined]
+        module.transcribe_partial_audio = None  # type: ignore[attr-defined]
+        module.get_buffered_pred_feat_multitaskAED = None  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(service_module, "NEMO_AVAILABLE", True)
+    monkeypatch.setattr(service_module, "_ensure_torch_import", lambda: None)
+    monkeypatch.setattr(
+        service_module,
+        "sf",
+        SimpleNamespace(info=lambda _path: SimpleNamespace(duration=1.0)),
+    )
+    backend = object.__new__(_LegacyTranscriptionBackend)
+    backend.config = {"chunk_length_seconds": 40.0, "device": "cpu"}
+    clock = itertools.count(1.0)  # an instant fake would divide by zero
+    monkeypatch.setattr(
+        service_module, "time", SimpleNamespace(time=lambda: next(clock))
+    )
+    backend._canary_model = SimpleNamespace(
+        transcribe=lambda **kwargs: calls.append(kwargs) or ["text"]
+    )
+
+    backend._transcribe_with_canary(
+        "speech.wav", source_lang=source, target_lang=target
+    )
+
+    assert calls[0]["task"] == task
+    assert (calls[0]["source_lang"], calls[0]["target_lang"]) == sent
 
 
 class _Dispatcher:

@@ -330,7 +330,7 @@ flat keys only — a dotted lookup into a nested table does not work here):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `provider` | `"auto"` | Speech-to-text provider; `"auto"` resolves the same way Console dictation does. |
+| `provider` | `"auto"` | Speech-to-text provider; `"auto"` uses `[transcription] default_provider` when it is installed, otherwise the first installed engine. The Console's own dictation choices (`[dictation] provider`, and preferring an installed Parakeet) do not apply to meetings. |
 | `model` | `""` | Provider model override. |
 | `system_source` | `"auto"` | `"auto"` runs the native-tap probe; any other value is an input-device name (for a virtual-cable setup). |
 | `mic_device` | `""` | Input device name for your own voice; empty uses the system default. |

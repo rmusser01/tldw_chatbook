@@ -514,9 +514,15 @@ class BuddyConversationCoordinator:
                     self._show_voice_preparation, owner, session, event.message
                 )
 
-        session = (self.voice_factory or ConsoleStreamingDictationSession)(
-            on_event=on_event,
-        )
+        if self.voice_factory is not None:
+            session = self.voice_factory(on_event=on_event)
+        else:
+            # Parakeet ONNX transcribes only on the app's shared executor,
+            # which the app's own factory hands out (TASK-45163).
+            session = ConsoleStreamingDictationSession(
+                on_event=on_event,
+                service_factory=self.app._create_console_dictation_service,
+            )
         speech = ensure_buddy_speech(self.app)
         capture = _VoiceCapture(
             binding, target, session, self.drafts.get(binding, ""), speech

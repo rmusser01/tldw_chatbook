@@ -27,6 +27,7 @@ exactly what privacy mode exists to prevent. Do not "complete the set".
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 
 # Provider id -> required import name(s), ALL of which must resolve for the
@@ -126,6 +127,69 @@ def installed_local_providers() -> tuple[str, ...]:
     return tuple(
         provider for provider in LOCAL_PROVIDER_MODULES if provider_installed(provider)
     )
+
+
+#: Model-name families each engine can load. An engine that is not listed
+#: accepts any name.
+_PROVIDER_MODEL_FAMILY: dict[str, str] = {
+    "parakeet-onnx": "parakeet-onnx",
+    "parakeet-mlx": "parakeet-mlx",
+    "lightning-whisper-mlx": "whisper",
+    "faster-whisper": "whisper",
+    "qwen2audio": "qwen2audio",
+    "parakeet": "parakeet",
+    "canary": "canary",
+}
+_WHISPER_SIZE_NAME = re.compile(r"(distil-)?(tiny|base|small|medium|large|turbo)\b")
+
+
+def _model_family(model: str) -> str | None:
+    """Return the engine family a model name belongs to, or None if unclear.
+
+    Only recognisable published names are classified. A filesystem path is
+    never classified: its folder names say nothing reliable.
+    """
+    name = model.strip().lower()
+    if "\\" in name or name.startswith(("/", ".", "~")) or name.count("/") > 1:
+        return None
+    if name.startswith("nemo-parakeet-"):
+        return "parakeet-onnx"
+    if name.startswith("mlx-community/parakeet"):
+        return "parakeet-mlx"
+    if name.startswith("nvidia/parakeet"):
+        return "parakeet"
+    if name.startswith("nvidia/canary"):
+        return "canary"
+    if "qwen2-audio" in name:
+        return "qwen2audio"
+    if "whisper" in name or _WHISPER_SIZE_NAME.match(name):
+        return "whisper"
+    return None
+
+
+def model_fits_provider(provider: str, model: str) -> bool:
+    """Whether `model` could be one of `provider`'s own models.
+
+    `dictation.model` is not tied to an engine, so changing the engine can
+    leave it naming another engine's model, which then fails on every load
+    (TASK-45163).
+
+    Args:
+        provider: A transcription provider id.
+        model: The configured model name.
+
+    Returns:
+        False when the name clearly belongs to another engine. `parakeet-onnx`
+        loads only its own two published ids, so any other name is False for
+        it; for the other engines an unrecognised name is trusted.
+    """
+    expected = _PROVIDER_MODEL_FAMILY.get(provider)
+    if expected is None:
+        return True
+    family = _model_family(model)
+    if family is None:
+        return provider != "parakeet-onnx"
+    return family == expected
 
 
 #: Provider ids persisted by the retired and retained dictation

@@ -398,7 +398,7 @@ If you set your own analysis model, it names that model instead.
 | Provider | API key or local server endpoint | Settings ▸ Providers & Models |
 | Model | Default chat model | Settings ▸ Providers & Models |
 | Search (full track) | When you chat: search your Library only when you ask (default) or automatically (by keyword without the optional search extras). Shows the embedding model RAG uses, read-only | Settings ▸ Domain Defaults ▸ RAG |
-| Speech (full track) | Dictation engine: none for now, one already installed, Parakeet on this computer, or OpenAI Whisper in the cloud | `[transcription]` in config.toml — no Settings category owns it yet; Parakeet models in Lab ▸ Models |
+| Speech (full track) | Dictation engine: none for now, one already installed, Parakeet on this computer, or OpenAI Whisper in the cloud | `[transcription]` in config.toml, and `[dictation] provider` where Console dictation would not follow it — no Settings category owns them yet; Parakeet models in Lab ▸ Models |
 | Tools (full track) | Tools beyond chat's light set: **Full agent tools** and the eight file, note and document tool switches (all off by default) | Settings ▸ Tools & MCP (Ctrl+9) ▸ Servers ▸ built-in row ▸ **Tool gates**, or `[tools]` in config.toml |
 | Appearance (full track) | Theme, startup animation (Off / Short / Full), Reduce motion, plain ASCII status marks | Settings ▸ Theme (themes), Settings ▸ Splash Screen (splash card and startup animation), Settings ▸ Appearance (motion, glyphs) |
 | Voice | Spoken replies — "No voice for now" (the default), PocketTTS (its own local server), OpenAI (your OpenAI key), a Custom endpoint, or OmniVoice (local, installs its model here); sample + "Test and Hear" (endpoint, model, voice and format under Advanced) | Settings ▸ Speech & TTS |
@@ -493,7 +493,8 @@ search still needs the extras.
 The Speech step opens with the dictation engine: **No dictation for now**
 (chosen on a first run, writes nothing), **Already available — <engine>** when
 an engine such as Parakeet MLX or faster-whisper is installed (nothing to
-download now; it fetches its speech model the first time you dictate),
+download now; it fetches its speech model the first time you dictate, and
+Console dictation stays on it even if you have a Parakeet model installed),
 **On this computer — Parakeet (633 MiB download)**, and, when an OpenAI key is
 set up, **Cloud — OpenAI Whisper (audio is sent to OpenAI)**. Cloud Whisper is
 used when you transcribe audio and video files and reuses your OpenAI provider
@@ -515,9 +516,17 @@ with precision, "Use model from disk…" and the transcribe.cpp GGUF option.
 Nothing is written to `[transcription]` unless you chose something in this run.
 On a re-run, even after a restart, the step starts from what config.toml
 saved: a saved Parakeet model has its language and precision preselected and
-reads "Already your default: …", a configured transcribe.cpp GGUF says so, and
-picking a different model or precision warns that installing or activating it
-will replace your default. On a first run the step names the dictation engine
+reads "Already your default: …" (or, when Console dictation is set to another
+installed engine, says so and offers **Use … for Console dictation**). Picking
+**On this computer — Parakeet** in the list yourself, for instance after going
+back from another engine, makes an installed Parakeet model, or a model folder
+you set up before, your default when you continue, as long as Console dictation
+could load it now. A model that is active but cannot be loaded says so and
+offers **Activate** again. Your saved language is kept; if the step has no
+model for it (`auto`, Chinese), nothing changes until you press **Use … as my
+default** or pick a language. A configured transcribe.cpp
+GGUF says so, and picking a different model or precision warns that installing
+or activating it will replace your default. On a first run the step names the dictation engine
 your new config.toml already uses (picked for this computer: parakeet-mlx or
 lightning-whisper-mlx on a Mac that has them, otherwise faster-whisper), since
 installing Parakeet here replaces it.

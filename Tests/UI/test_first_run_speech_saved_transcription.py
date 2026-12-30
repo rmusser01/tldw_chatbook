@@ -74,14 +74,14 @@ def restarted_settings(monkeypatch, tmp_path) -> dict:
     gguf = tmp_path / "whisper-de.gguf"
     gguf.write_bytes(b"GGUF")
     config_path = tmp_path / "config.toml"
-    config_path.write_text(_SAVED.format(gguf=gguf), encoding="utf-8")
+    config_path.write_text(_SAVED.format(gguf=gguf.as_posix()), encoding="utf-8")
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     fresh = install_config_source(monkeypatch)
     return fresh.load_settings(force_reload=True)
 
 
 def _step(wizard, *, runtime: bool = True) -> SpeechSetupStep:
-    return SpeechSetupStep(
+    step = SpeechSetupStep(
         wizard=wizard,
         config=WizardStepConfig(id="speech", title="Speech", step_number=6),
         service_factory=_FakeService,
@@ -89,6 +89,8 @@ def _step(wizard, *, runtime: bool = True) -> SpeechSetupStep:
         engine=engines.ENGINE_PARAKEET,
         engine_facts=engines.EngineFacts(parakeet_mib=633),
     )
+    step._engine_chosen = False  # where a re-run starts, not a pick made in it
+    return step
 
 
 def _wizard(cls, app_config, *, rerun: bool = True) -> object:
@@ -234,7 +236,7 @@ def test_parakeet_to_parakeet_switch_offers_use_as_default_when_artifact_already
 ) -> None:
     step = _step(_wizard(SimpleNamespace, restarted_settings), runtime=True)
     step._selected_language = "fr"
-    step._installed_active = lambda: True  # type: ignore[method-assign]
+    step._source_ready = True
 
     assert step._use_as_default_offer() is True
     assert step._prefill_status_text() == (

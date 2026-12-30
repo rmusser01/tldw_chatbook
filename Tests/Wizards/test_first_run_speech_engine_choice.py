@@ -200,8 +200,9 @@ def test_a_rerun_with_cloud_saved_starts_on_cloud_and_writes_nothing_unchanged()
 def test_faster_whisper_writes_the_shipped_template_model() -> None:
     """Dev's TASK-32755.4 made ``base`` the shipped ``[transcription]`` model
     (it is also TranscriptionService's own faster-whisper fallback). Picking
-    "Already available -- faster-whisper" on a fresh profile changes nothing,
-    and from another engine writes that same model, never the larger
+    "Already available -- faster-whisper" on a fresh profile leaves
+    [transcription] alone (TASK-45163: it names the engine for dictation,
+    which an installed Parakeet would otherwise replace), and from another engine writes that same model, never the larger
     ``distil-large-v3`` the old template named."""
     import tomllib
 
@@ -214,7 +215,7 @@ def test_faster_whisper_writes_the_shipped_template_model() -> None:
         engines.build_engine_commit(
             engines.ENGINE_INSTALLED, facts=facts, transcription=fresh
         )
-        == {}
+        == {"dictation": {"provider": "faster-whisper"}}
     )
     assert engines.build_engine_commit(
         engines.ENGINE_INSTALLED,
@@ -224,7 +225,8 @@ def test_faster_whisper_writes_the_shipped_template_model() -> None:
         "transcription": {
             "default_provider": "faster-whisper",
             "default_model": shipped["default_model"],
-        }
+        },
+        "dictation": {"provider": "faster-whisper"},
     }
 
 
@@ -444,6 +446,8 @@ async def test_parakeet_path_reads_choice_then_action(monkeypatch, size) -> None
         step = wizard.query_one(SpeechSetupStep)
         await pilot.pause(0.2)
         step._runtime_installed = lambda: True
+        step.refresh(recompose=True)  # it was built for a missing runtime
+        await pilot.pause(0.2)
         await _parakeet_step(pilot, step)
         card = str(step.query_one("#setup-speech-recommendation", Static).render())
         language = step.query_one("#setup-speech-language", Select)
@@ -968,9 +972,331 @@ def test_already_available_keeps_a_model_the_user_chose_for_that_engine() -> Non
             engines.ENGINE_INSTALLED,
             facts=facts,
             transcription={"default_provider": "faster-whisper", "default_model": "large-v3"},
+            dictation={"provider": "faster-whisper"},
         )
         == {}
     )
+
+
+# -- TASK-45163: Console dictation follows the engine picked here ---------------
+
+
+@pytest.mark.parametrize(
+    ("target", "saved", "expected"),
+    [
+        # The shipped default yields to an installed Parakeet, so it is named.
+        ("faster-whisper", "", "faster-whisper"),
+        ("faster-whisper", "auto", "faster-whisper"),
+        ("faster-whisper", "parakeet-onnx", "faster-whisper"),
+        ("faster-whisper", "faster-whisper", None),
+        # Any other default_provider wins by itself; only a leftover choice
+        # in [dictation] would outrank it.
+        ("parakeet-onnx", "", None),
+        ("parakeet-onnx", "auto", None),
+        ("parakeet-onnx", "parakeet-onnx", None),
+        ("parakeet-onnx", "faster-whisper", "auto"),
+        ("parakeet-mlx", "faster-whisper", "auto"),
+        # A legacy id is read as the engine it means.
+        ("parakeet-onnx", "lightning-whisper", "auto"),
+        # Console ignores a cloud engine and one that is not installed, so
+        # they outrank nothing and are the user's to keep.
+        ("parakeet-onnx", "openai-whisper", None),
+        ("parakeet-onnx", "canary", None),
+        ("faster-whisper", "openai-whisper", "faster-whisper"),
+    ],
+)
+def test_dictation_provider_commit(target, saved, expected) -> None:
+    commit = engines.dictation_provider_commit(
+        target, {"provider": saved}, ("faster-whisper", "lightning-whisper-mlx")
+    )
+    assert commit == ({} if expected is None else {"dictation": {"provider": expected}})
+    assert wizard_state.commit_sections_allowed(commit)
+
+
+@pytest.mark.parametrize("start", ["faster-whisper", "parakeet-onnx"])
+def test_picking_faster_whisper_beats_an_installed_parakeet(monkeypatch, start) -> None:
+    """The saved commit, read back by Console dictation's own resolver."""
+    from tldw_chatbook.Chat import console_voice_input as cvi
+
+    config = {"transcription": {"default_provider": start, "default_model": "base"}}
+    monkeypatch.setattr(
+        cvi, "installed_local_providers", lambda: ("parakeet-onnx", "faster-whisper")
+    )
+    monkeypatch.setattr(cvi, "_parakeet_source_ready", lambda model: True)
+    monkeypatch.setattr(
+        cvi,
+        "get_cli_setting",
+        lambda section, key, default=None: config.get(section, {}).get(key, default),
+    )
+    assert cvi.resolve().provider == "parakeet-onnx"
+
+    commit = engines.build_engine_commit(
+        engines.ENGINE_INSTALLED,
+        facts=engines.EngineFacts(installed_engine="faster-whisper"),
+        transcription=config["transcription"],
+        dictation={},
+    )
+    for section, values in commit.items():
+        config.setdefault(section, {}).update(values)
+
+    assert cvi.resolve().provider == "faster-whisper"
+
+
+def _outranked_step(
+    monkeypatch,
+    *,
+    active=False,
+    folder=False,
+    loads=None,
+    runtime=True,
+    dictation="faster-whisper",
+    **saved,
+):
+    """A re-run: Parakeet v2 is the default, but dictation names faster-whisper.
+
+    ``loads`` is Console's own check for a model it can load: an answer, or a
+    function of the model id; by default whether there is any source at all.
+    """
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V2_MODEL
+    from tldw_chatbook.Utils import local_stt_providers
+
+    monkeypatch.setattr(
+        local_stt_providers,
+        "installed_local_providers",
+        lambda: ("parakeet-onnx", "faster-whisper"),
+    )
+    if loads is None:
+        loads = active or folder
+    monkeypatch.setattr(
+        engines,
+        "parakeet_source_ready",
+        lambda model, _precision: loads(model) if callable(loads) else loads,
+    )
+    wizard, step = _step(
+        facts=engines.EngineFacts(installed_engine="faster-whisper", parakeet_mib=633),
+        runtime=runtime,
+        app_config={
+            "transcription": {
+                "default_provider": "parakeet-onnx",
+                "default_model": PARAKEET_V2_MODEL,
+                "default_language": "en",
+                "default_precision": "int8",
+                **saved,
+            },
+            "dictation": {"provider": dictation} if dictation else {},
+        },
+    )
+    if active:
+        installed = SimpleNamespace(
+            descriptor=SimpleNamespace(reference=step._reference),
+            active=True,
+            ready=True,
+            error=None,
+        )
+        step._service_factory = lambda: SimpleNamespace(
+            list_installed=lambda: [installed]
+        )
+    return wizard, step
+
+
+def _status(step) -> str:
+    return str(step.query_one("#setup-speech-prefill", Static).render())
+
+
+async def _loaded(pilot, step) -> None:
+    await pilot.pause()
+    step.on_show()
+    for _ in range(100):
+        await pilot.pause(0.02)
+        if step._loaded and step.query("#setup-speech-prefill"):
+            break
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["active", "folder"])
+async def test_parakeet_is_offered_when_only_dictation_names_another_engine(
+    monkeypatch, source
+) -> None:
+    wizard, step = _outranked_step(monkeypatch, **{source: True})
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert "Console dictation is set to faster-whisper" in _status(step)
+        button = step.query_one("#setup-speech-use-as-default", Button)
+        assert f'"{button.label}"' in _status(step)
+
+        ok, error = await step.commit()
+        assert (ok, error) == (True, "")
+        wizard.commit_config.assert_not_awaited()  # an untouched re-run
+
+        button.press()
+        await pilot.pause(0.1)
+        assert "will use Parakeet v2" in _status(step)
+        assert not step.query("#setup-speech-use-as-default")
+        assert (await step.commit())[0]
+    assert wizard.commit_config.await_args.args[0]["dictation"] == {"provider": "auto"}
+
+
+@pytest.mark.asyncio
+async def test_picking_parakeet_again_moves_dictation_back_to_it(monkeypatch) -> None:
+    wizard, step = _outranked_step(monkeypatch, active=True)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            step.query_one(f"#setup-speech-engine-{choice}", RadioButton).value = True
+            await pilot.pause(0.1)
+        assert "will use Parakeet v2" in _status(step)
+        assert not any(b.display for b in step.query("#setup-speech-use-as-default"))
+        assert (await step.commit())[0]
+    assert wizard.commit_config.await_args.args[0]["dictation"] == {"provider": "auto"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [{}, {"active": True, "runtime": False}])
+async def test_dictation_keeps_its_engine_when_parakeet_cannot_load(
+    monkeypatch, state
+) -> None:
+    wizard, step = _outranked_step(monkeypatch, **state)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            step.query_one(f"#setup-speech-engine-{choice}", RadioButton).value = True
+            await pilot.pause(0.1)
+        assert not step.query("#setup-speech-use-as-default")
+        assert _status(step).endswith("but Console dictation is set to faster-whisper.")
+        assert (await step.commit())[0]
+    wizard.commit_config.assert_not_awaited()
+
+
+def _saving(wizard) -> dict:
+    """Let the wizard's Next change the config the step reads; returns it."""
+    config = wizard.app_instance.app_config
+
+    async def commit(mutation) -> bool:
+        for section, values in mutation.items():
+            config.setdefault(section, {}).update(values)
+        return True
+
+    wizard.commit_config = AsyncMock(side_effect=commit)
+    return config
+
+
+async def _pick(pilot, step, choice: str) -> None:
+    step.query_one(f"#setup-speech-engine-{choice}", RadioButton).value = True
+    for _ in range(200):
+        await pilot.pause(0.02)
+        if step._engine == choice:
+            return
+    raise AssertionError(f"the step never took the pick {choice!r}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["active", "folder"])
+async def test_going_back_to_parakeet_after_another_engine_was_saved(
+    monkeypatch, source
+) -> None:
+    """It said "Already your default" from before Next, and saved nothing."""
+    wizard, step = _outranked_step(monkeypatch, dictation="", **{source: True})
+    config = _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert _status(step).startswith("Already your default: Parakeet v2")
+
+        await _pick(pilot, step, "installed")
+        assert (await step.commit())[0]
+        assert config["transcription"]["default_provider"] == "faster-whisper"
+        assert config["dictation"]["provider"] == "faster-whisper"
+
+        step.on_show()  # Back
+        await _pick(pilot, step, "parakeet")
+        assert _status(step) == (
+            "Parakeet v2 (English, INT8) will become your default when you "
+            "continue (currently: faster-whisper)."
+        )
+        assert not any(b.display for b in step.query("#setup-speech-use-as-default"))
+        assert (await step.commit())[0]
+        assert config["transcription"]["default_provider"] == "parakeet-onnx"
+        assert config["dictation"]["provider"] == "auto"
+
+        step.on_show()  # Back once more: it is saved, and says so
+        await pilot.pause(0.1)
+        assert _status(step).startswith("Already your default: Parakeet v2")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [{}, {"active": True, "runtime": False}])
+async def test_picking_a_parakeet_that_cannot_load_promises_and_saves_nothing(
+    monkeypatch, state
+) -> None:
+    wizard, step = _outranked_step(monkeypatch, dictation="", **state)
+    config = _saving(wizard)
+    config["transcription"].update(default_provider="faster-whisper", default_model="base")
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        assert "will become your default" not in _status(step)
+        assert (await step.commit())[0]
+    wizard.commit_config.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_next_right_after_picking_parakeet_saves_it(monkeypatch) -> None:
+    """The step's own check for the model may still be running then."""
+    wizard, step = _outranked_step(monkeypatch, dictation="", active=True)
+    config = _saving(wizard)
+    config["transcription"].update(default_provider="faster-whisper", default_model="base")
+    monkeypatch.setattr(step, "_load_installed_state", lambda: None)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        assert step._loading
+        assert (await step.commit())[0]
+    assert config["transcription"]["default_provider"] == "parakeet-onnx"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ignored", ["openai-whisper", "canary"])
+async def test_an_engine_console_ignores_is_not_named_or_erased(
+    monkeypatch, ignored
+) -> None:
+    from tldw_chatbook.Chat import console_voice_input as cvi
+
+    wizard, step = _outranked_step(monkeypatch, active=True, dictation=ignored)
+    config = _saving(wizard)
+    monkeypatch.setattr(
+        cvi, "installed_local_providers", lambda: ("parakeet-onnx", "faster-whisper")
+    )
+    monkeypatch.setattr(cvi, "_parakeet_source_ready", lambda model: True)
+    monkeypatch.setattr(
+        cvi,
+        "get_cli_setting",
+        lambda section, key, default=None: config.get(section, {}).get(key, default),
+    )
+    assert cvi.resolve().provider == "parakeet-onnx"
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert _status(step).startswith("Already your default: Parakeet v2")
+        assert not step.query("#setup-speech-use-as-default")
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        assert (await step.commit())[0]
+    assert config["dictation"] == {"provider": ignored}
+
+
+def test_parakeet_source_ready_never_raises(monkeypatch) -> None:
+    from tldw_chatbook.STT import parakeet_sources
+
+    asked = []
+    monkeypatch.setattr(
+        parakeet_sources,
+        "parakeet_source_available",
+        lambda key, **_kwargs: asked.append(key) or True,
+    )
+    key = parakeet_sources.ParakeetSourceKey.V3_INT8
+    assert engines.parakeet_source_ready(key.model_id, key.precision)
+    assert asked == [key]
+    assert not engines.parakeet_source_ready("no-such-model", "int8")
 
 
 @pytest.mark.parametrize("model", ["base", "distil-large-v3", ""])
@@ -1420,3 +1746,187 @@ async def test_the_language_select_survives_being_pruned_mid_mount() -> None:
         select._pruning = True
         current._pruning = True
         select._on_mount(events.Mount())
+
+
+# -- fourth review of TASK-45163 -------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opted_in", ["picked", "acted"])
+async def test_an_active_model_console_cannot_load_is_not_promised_or_saved(
+    monkeypatch, opted_in
+) -> None:
+    """Active, but its preferred folder is gone or the voice detection is."""
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        active=True,
+        loads=False,
+        default_provider="faster-whisper",
+        default_model="base",
+    )
+    _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        for choice in ("none", "parakeet"):
+            await _pick(pilot, step, choice)
+        if opted_in == "acted":  # its activation could not save the preference
+            step._acted_this_run, step._engine_chosen = True, False
+            step.refresh(recompose=True)
+            await pilot.pause(0.1)
+        assert "will become your default" not in _status(step)
+        assert "cannot be loaded now" in str(
+            step.query_one("#setup-speech-status", Static).render()
+        )
+        activate = [b for b in step.query(Button) if str(b.label) == "Activate"]
+        assert [b.disabled for b in activate] == [False], "the way out"
+        assert (await step.commit())[0]
+    wizard.commit_config.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["fr", "fr_FR.UTF-8"])
+@pytest.mark.parametrize("v3", [True, False])
+async def test_picking_parakeet_keeps_the_saved_language(
+    monkeypatch, language, v3
+) -> None:
+    """It opened on English, so French became the English-only model."""
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V3_MODEL
+
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=lambda model: v3 or model != PARAKEET_V3_MODEL,
+        default_provider="faster-whisper",
+        default_model="small",
+        default_language=language,
+    )
+    config = _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        assert (await step.commit())[0]
+    if v3:
+        assert config["transcription"]["default_model"] == PARAKEET_V3_MODEL
+        assert config["transcription"]["default_language"] == "fr"
+    else:
+        wizard.commit_config.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_locale_spelling_is_the_same_saved_default(monkeypatch) -> None:
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V3_MODEL
+
+    _wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=True,
+        default_model=PARAKEET_V3_MODEL,
+        default_language="de_DE",
+        default_precision="f32",
+    )
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert _status(step) == "Already your default: Parakeet v3 (German, F32)."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["next", "button", "language"])
+@pytest.mark.parametrize("saved", ["auto", "zh"])
+async def test_a_language_the_step_has_no_row_for_is_replaced_only_on_purpose(
+    monkeypatch, saved, how
+) -> None:
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=True,
+        default_provider="faster-whisper",
+        default_model="small",
+        default_language=saved,
+    )
+    config = _saving(wizard)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        assert "Use Parakeet v2 (English, INT8) as my default" in _status(step)
+        button = step.query_one("#setup-speech-use-as-default", Button)
+        assert button.display
+        if how == "button":
+            button.press()
+        elif how == "language":
+            step.query_one("#setup-speech-language", Select).value = "de"
+        for _ in range(200):
+            await pilot.pause(0.02)
+            if how == "next" or (step._acted() and not step._loading):
+                break
+        assert (await step.commit())[0]
+    language = config["transcription"]["default_language"]
+    assert language == {"next": saved, "button": "en", "language": "de"}[how]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_saved_here_counts_after_back(monkeypatch) -> None:
+    """The line still answered for the time before the folder was saved."""
+    from tldw_chatbook.STT.parakeet_sources import ParakeetSourceKey
+
+    folder: list[bool] = []
+    wizard, step = _outranked_step(
+        monkeypatch,
+        dictation="",
+        loads=lambda _model: bool(folder),
+        default_provider="faster-whisper",
+        default_model="base",
+    )
+    _saving(wizard)
+    save = wizard.commit_config.side_effect
+
+    async def commit(mutation, *, after_write=None) -> bool:
+        if after_write is not None:
+            folder.append(True)
+        return await save(mutation)
+
+    wizard.commit_config = AsyncMock(side_effect=commit)
+    source_service = wizard.app_instance._ensure_parakeet_source_service.return_value
+    source_service.prepare_config_commit.return_value = SimpleNamespace(
+        section_values={"transcription": {"parakeet_external_sources": {}}}
+    )
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        step._pending_external_selection = SimpleNamespace(
+            key=ParakeetSourceKey.V2_INT8
+        )
+        assert (await step.commit())[0]
+
+        await _loaded(pilot, step)  # Back
+        await _pick(pilot, step, "installed")
+        assert (await step.commit())[0]
+        await _loaded(pilot, step)  # Back
+        await _pick(pilot, step, "parakeet")
+        assert "will become your default" in _status(step)
+
+
+@pytest.mark.parametrize("store", [True, False])
+def test_the_source_check_creates_no_model_store(monkeypatch, tmp_path, store) -> None:
+    """Asking the managed store makes its folders (review Minor 12)."""
+    from tldw_chatbook.Model_Artifacts import store as store_module
+    from tldw_chatbook.STT import parakeet_sources
+
+    root = tmp_path / "models"
+    if store:
+        root.mkdir()
+    monkeypatch.setattr(store_module, "managed_model_artifact_root", lambda: root)
+    asked: list[dict] = []
+    monkeypatch.setattr(
+        parakeet_sources,
+        "parakeet_source_available",
+        lambda _key, **kwargs: asked.append(kwargs) or True,
+    )
+    key = parakeet_sources.ParakeetSourceKey.V2_INT8
+    assert engines.parakeet_source_ready(key.model_id, key.precision)
+    if store:
+        assert asked == [{}]
+    else:
+        assert asked[0]["active_managed"](key.model_id, key.precision) is None
+        assert asked[0]["vad_ready"]() is False
+    assert root.exists() is store

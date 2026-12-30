@@ -107,8 +107,10 @@ async def test_burst_of_edits_collapses_into_one_batched_write():
         assert calls == [], "a write landed before the debounce fired"
 
         await pilot.pause(DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS + 0.3)
-        for _ in range(20):
-            if not window._settings_dirty:
+        # Not "no longer dirty": that is so from the moment the write starts.
+        for _ in range(200):
+            worker = window._settings_persist_worker
+            if worker is not None and worker.is_finished:
                 break
             await pilot.pause(0.05)
 

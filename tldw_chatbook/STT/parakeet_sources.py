@@ -17,6 +17,10 @@ from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
     parakeet_v2_managed_service,
     parakeet_vad_reference,
 )
+from tldw_chatbook.Local_Ingestion.parakeet_v2_installer import (
+    parakeet_v2_bundle_present,
+    parakeet_v2_install_dir,
+)
 from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
     PARAKEET_V2_MODEL,
     PARAKEET_V3_MODEL,
@@ -38,7 +42,11 @@ from .executor import (
     validate_local_source_snapshot,
 )
 from .parakeet_dispatch import ParakeetDispatch, resolve_parakeet_dispatch
-from .parakeet_external import ExternalParakeetVerifier, VerifiedExternalParakeet
+from .parakeet_external import (
+    ExternalParakeetVerifier,
+    VerifiedExternalParakeet,
+    external_files_present,
+)
 
 
 class ParakeetSourceKey(str, Enum):
@@ -592,19 +600,7 @@ class ParakeetSourceService:
         )
 
     def _default_vad_ready(self) -> bool:
-        service = (
-            self._managed_service
-            if self._managed_service is not None
-            else parakeet_v2_managed_service()
-        )
-        try:
-            service._verify_installed(  # noqa: SLF001 - Task 3 replaces this with the public dependency lease.
-                parakeet_vad_reference(),
-                ArtifactRole.DEPENDENCY,
-            )
-        except (ArtifactError, OSError, TypeError, ValueError):
-            return False
-        return True
+        return _managed_vad_ready(self._managed_service)
 
     def _require_vad_ready(self) -> None:
         try:
@@ -731,6 +727,97 @@ class ParakeetSourceService:
             raise TypeError("key must be a ParakeetSourceKey")
 
 
+def _managed_vad_ready(service: ModelArtifactService | None = None) -> bool:
+    """Whether the managed VAD every Parakeet source but one needs is intact."""
+
+    try:
+        store = service if service is not None else parakeet_v2_managed_service()
+        store._verify_installed(  # noqa: SLF001 - Task 3 replaces this with the public dependency lease.
+            parakeet_vad_reference(),
+            ArtifactRole.DEPENDENCY,
+        )
+    except (ArtifactError, OSError, TypeError, ValueError):
+        return False
+    return True
+
+
+def _has_declared_files(directory: Path, key: ParakeetSourceKey) -> bool:
+    """Whether the loader would accept this folder, digests aside."""
+
+    return external_files_present(
+        parakeet_descriptor(key.model_id, key.precision), directory
+    )
+
+
+def parakeet_source_available(
+    key: ParakeetSourceKey,
+    *,
+    read_setting: _ReadSetting = get_cli_setting,
+    active_managed: _ActiveManaged = active_managed_parakeet_dir,
+    vad_ready: Callable[[], bool] | None = None,
+    has_files: Callable[[Path, ParakeetSourceKey], bool] = _has_declared_files,
+    installed_bundle: Callable[[], bool] | None = None,
+) -> bool:
+    """Whether `ParakeetSourceService.resolve(key)` has a local source to load.
+
+    For callers that only choose a provider (Console dictation): it walks
+    `resolve()`'s source order -- a saved preference, then an active managed
+    install, then the legacy v2 INT8 folder, then the bundle the first
+    installer left in the user data folder. A folder counts only with every
+    declared file at its exact size, and every source but that bundle also
+    needs the managed VAD, as it does when loaded.
+
+    It writes nothing, does not migrate the legacy setting and does not hash
+    the model, so a corrupt file of the right size is still found only by
+    `resolve()`, when the model is loaded.
+
+    Args:
+        key: The exact Parakeet root to look for.
+        read_setting: Config reader, ``get_cli_setting``'s signature.
+        active_managed: Managed-store lookup, ``active_managed_parakeet_dir``'s
+            signature.
+        vad_ready: Whether the managed VAD dependency is intact; ``None``
+            asks the managed store.
+        has_files: Whether a folder holds the files a key declares.
+        installed_bundle: Whether the first installer's v2 INT8 bundle is
+            present; ``None`` looks in the user data folder.
+
+    Returns:
+        True when `resolve(key)` would find a source to verify and load.
+    """
+
+    if vad_ready is None:
+        vad_ready = _managed_vad_ready
+    ParakeetSourceService._require_key(key)  # noqa: SLF001 - same module
+    try:
+        record = ParakeetSourceService._parse_records(  # noqa: SLF001
+            read_setting("transcription", "parakeet_external_sources", {})
+        ).get(key)
+        if record is not None and record.preferred_source is not None:
+            if record.preferred_source is ParakeetSourcePreference.EXTERNAL:
+                return (
+                    record.directory is not None
+                    and has_files(record.directory, key)
+                    and vad_ready()
+                )
+            return (
+                active_managed(key.model_id, key.precision) is not None and vad_ready()
+            )
+        if active_managed(key.model_id, key.precision) is not None:
+            return vad_ready()
+        if key is not ParakeetSourceKey.V2_INT8:
+            return False
+        legacy = read_setting("transcription", "parakeet_onnx_model_dir", "")
+        if type(legacy) is str and legacy.strip():
+            # resolve() stops here too: a bad folder fails, it is not skipped.
+            return has_files(Path(legacy), key) and vad_ready()
+        if installed_bundle is not None:
+            return installed_bundle()
+        return parakeet_v2_bundle_present(parakeet_v2_install_dir())
+    except OSError:
+        return False
+
+
 __all__ = [
     "ExternalSourceConfigCommit",
     "ManagedCopyConsent",
@@ -742,4 +829,5 @@ __all__ = [
     "ParakeetSourceRecord",
     "ParakeetSourceService",
     "PreparedExternalSelection",
+    "parakeet_source_available",
 ]
