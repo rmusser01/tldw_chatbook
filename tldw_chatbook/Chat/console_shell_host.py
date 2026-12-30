@@ -66,6 +66,8 @@ from tldw_chatbook.Logs.shell_host_bridge import (
     LogsShellHostBridge,
     _build_demo_logs_service,
 )
+from tldw_chatbook.Plugins.plugins_view_service import PluginsViewService
+from tldw_chatbook.Plugins.protocol import PluginsChangedEvent, PluginsProtocolHandler
 
 
 class _DemoConsoleCommands(ConsoleRemoteCommands):
@@ -362,7 +364,9 @@ class DemoConsoleHost:
             self._db.close()
 
 
-_SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"home", "chat", "logs", "acp"})
+_SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
+    {"home", "chat", "logs", "acp", "plugins"}
+)
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
 _SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
     "CHATBOOK_SHELL_PID",
@@ -431,9 +435,9 @@ def capture_external_shell_launch(
 class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
-    Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``) are
-    currently owned by the parent ``tldw-shell`` process. When a route is
-    flipped to the shell:
+    Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``,
+    ``plugins``) are currently owned by the parent ``tldw-shell`` process. When
+    a route is flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay
       paused so a flipped Console route does not pay both hidden Textual poll
@@ -680,6 +684,137 @@ def _build_demo_acp_service(
     return service, handler, state_box
 
 
+def _build_demo_plugins_service(
+    *, seed_demo: bool
+) -> tuple[PluginsViewService, PluginsProtocolHandler, dict[str, Any]]:
+    """Build an in-memory profile-free PluginsViewService for standalone loopback runs."""
+    state_lock = threading.Lock()
+    if seed_demo:
+        installed = [
+            SimpleNamespace(
+                installation_id="inst-review-001",
+                alias="Code Review Helper",
+                effective_active=True,
+                override="workspace enabled",
+                activation_default=True,
+                trusted=True,
+                selected_components=("skill.review",),
+                ready_components=("skill.review",),
+                revision_digest="sha256:rev001",
+                dialect="chatbook-native",
+                source_id="src-official",
+                origin="https://plugins.example.test/review.git",
+                ref="v1.2.0",
+                commit="abc123def456",
+                components=(
+                    SimpleNamespace(
+                        component_id="skill.review",
+                        support="supported",
+                        evidence=(),
+                        dependencies=(),
+                        blockers=(),
+                    ),
+                ),
+            )
+        ]
+        sources = [
+            SimpleNamespace(
+                source_id="src-official",
+                locator=SimpleNamespace(
+                    url="https://plugins.example.test/catalog.git",
+                    ref="main",
+                ),
+                catalog_path=".agents/plugins/marketplace.json",
+                fetched_at="2026-12-30T08:05:00+00:00",
+                cached=True,
+                refresh_error=None,
+            )
+        ]
+        entries = [
+            SimpleNamespace(
+                name="Remote Diff Guard",
+                source_id="src-official",
+                identity="src-official:remote-diff-guard",
+                support="supported",
+                local_path=None,
+                package_locator="https://plugins.example.test/diff-guard.git",
+                digest="sha256:entry001",
+                diagnostics=(),
+            )
+        ]
+    else:
+        installed = []
+        sources = []
+        entries = []
+
+    state_box: dict[str, Any] = {
+        "lock": state_lock,
+        "workspace": (
+            ("workspace-a", "Workspace Alpha") if seed_demo else (None, "Global default")
+        ),
+        "installed": installed,
+        "sources": sources,
+        "entries": entries,
+        "authority": "ready",
+    }
+
+    def _read_workspace() -> tuple[str | None, str]:
+        with state_lock:
+            return state_box["workspace"]
+
+    def _read_installed(
+        _ws: str | None, query: str, offset: int, limit: int
+    ) -> tuple[Any, ...]:
+        with state_lock:
+            rows = [
+                r
+                for r in state_box["installed"]
+                if query.casefold() in r.alias.casefold()
+            ]
+        return tuple(rows[offset : offset + limit])
+
+    def _search_entries(query: str, offset: int, limit: int) -> tuple[Any, ...]:
+        with state_lock:
+            rows = [
+                e
+                for e in state_box["entries"]
+                if query.casefold() in e.name.casefold()
+            ]
+        return tuple(rows[offset : offset + limit])
+
+    def _list_sources() -> tuple[Any, ...]:
+        with state_lock:
+            return tuple(state_box["sources"])
+
+    def _refresh_source(source_id: str) -> Any:
+        with state_lock:
+            for src in state_box["sources"]:
+                if src.source_id == source_id:
+                    src.refresh_error = None
+                    src.cached = True
+        return SimpleNamespace(source_id=source_id, refresh_error=None)
+
+    def _read_readme(inst_id: str, rev: str, _ws: str | None) -> str:
+        return f"# {inst_id}\nRetained revision {rev} verified."
+
+    def _read_authority() -> str:
+        with state_lock:
+            return str(state_box["authority"])
+
+    service = PluginsViewService(
+        read_active_workspace=_read_workspace,
+        read_installed=_read_installed,
+        load_cached=lambda: None,
+        search_entries=_search_entries,
+        list_sources=_list_sources,
+        refresh_source=_refresh_source if seed_demo else None,
+        read_readme=_read_readme if seed_demo else None,
+        read_authority_status=_read_authority,
+    )
+    handler = PluginsProtocolHandler(service)
+    return service, handler, state_box
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
@@ -687,6 +822,7 @@ async def _run_standalone_console_host(
     emit_log_after_ms: int | None = None,
     emit_home_after_ms: int | None = None,
     emit_acp_after_ms: int | None = None,
+    emit_plugins_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
@@ -694,6 +830,9 @@ async def _run_standalone_console_host(
         seed_demo=seed_demo
     )
     acp_service, acp_protocol, _acp_state_box = _build_demo_acp_service(
+        seed_demo=seed_demo
+    )
+    plugins_service, plugins_protocol, plugins_state_box = _build_demo_plugins_service(
         seed_demo=seed_demo
     )
     snapshot_id = hashlib.sha256(
@@ -746,6 +885,7 @@ async def _run_standalone_console_host(
         console_handler=_console_handler,
         home_handler=home_protocol.handle_message_async,
         acp_handler=acp_protocol.handle_message_async,
+        plugins_handler=plugins_protocol.handle_message_async,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -867,6 +1007,37 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_acp_later()))
 
+        if emit_plugins_after_ms is not None and emit_plugins_after_ms >= 0:
+
+            async def _emit_plugins_later() -> None:
+                await asyncio.sleep(emit_plugins_after_ms / 1000.0)
+                with plugins_state_box["lock"]:
+                    plugins_state_box["installed"].append(
+                        SimpleNamespace(
+                            installation_id="inst-live-002",
+                            alias="Live Audit Skill",
+                            effective_active=True,
+                            override="workspace enabled",
+                            activation_default=True,
+                            trusted=True,
+                            selected_components=("skill.audit",),
+                            ready_components=("skill.audit",),
+                            revision_digest="sha256:rev002",
+                            dialect="chatbook-native",
+                            source_id="src-official",
+                            origin="https://plugins.example.test/audit.git",
+                            ref="v2.0.0",
+                            commit="feedface",
+                            components=(),
+                        )
+                    )
+                refreshed = await plugins_service.snapshot(refresh=True)
+                bridge.publish_plugins_changed(
+                    PluginsChangedEvent.from_service_snapshot(refreshed)
+                )
+
+            emitter_tasks.append(asyncio.create_task(_emit_plugins_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -918,6 +1089,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: start a live ACP session and emit acp.changed after N milliseconds.",
     )
     parser.add_argument(
+        "--emit-plugins-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: append a live installed plugin and emit plugins.changed after N ms.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -932,6 +1109,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_log_after_ms=args.emit_log_after_ms,
                 emit_home_after_ms=args.emit_home_after_ms,
                 emit_acp_after_ms=args.emit_acp_after_ms,
+                emit_plugins_after_ms=args.emit_plugins_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )

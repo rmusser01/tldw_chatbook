@@ -40,6 +40,10 @@ use crate::logs_view::{
     render_logs_view_with_attention, sanitize_display_line, LogsUiIntent, LogsViewState,
     TransientNotice,
 };
+use crate::plugins_protocol::{
+    PluginsChangedEvent, PluginsCommandRequest, PluginsCommandResponse, PluginsSnapshotResponse,
+};
+use crate::plugins_view::{render_plugins_view_with_attention, PluginsUiIntent, PluginsViewState};
 use crate::protocol::{
     validate_handoff_destination, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse,
     LogsSnapshotResponse, ShellHandoffReturnedEvent,
@@ -52,6 +56,7 @@ pub enum NativeDestination {
     Console,
     Logs,
     Acp,
+    Plugins,
 }
 
 impl NativeDestination {
@@ -61,6 +66,7 @@ impl NativeDestination {
             Self::Console => "console",
             Self::Logs => "logs",
             Self::Acp => "acp",
+            Self::Plugins => "plugins",
         }
     }
 
@@ -70,6 +76,7 @@ impl NativeDestination {
             "console" | "chat" | "coding" => Some(Self::Console),
             "logs" => Some(Self::Logs),
             "acp" => Some(Self::Acp),
+            "plugins" => Some(Self::Plugins),
             _ => None,
         }
     }
@@ -98,12 +105,16 @@ pub enum ShellUiIntent {
         refresh: bool,
     },
     AcpCommand(AcpCommandRequest),
+    PluginsSnapshot {
+        refresh: bool,
+    },
+    PluginsCommand(PluginsCommandRequest),
     /// User requested a destination not yet migrated to Ratatui (Textual handoff boundary).
     UnmigratedDestination(String),
     Quit,
 }
 
-/// Multi-destination Ratatui shell state spanning Home + Console + Logs + ACP over one host session.
+/// Multi-destination Ratatui shell state spanning Home + Console + Logs + ACP + Plugins over one host session.
 #[derive(Debug, Clone)]
 pub struct ShellAppState {
     pub active: NativeDestination,
@@ -111,6 +122,7 @@ pub struct ShellAppState {
     pub console: ConsoleViewState,
     pub logs: LogsViewState,
     pub acp: AcpViewState,
+    pub plugins: PluginsViewState,
     /// Whether the connected host serves `home.*` natively. When `false` (for example
     /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
     /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
@@ -118,6 +130,9 @@ pub struct ShellAppState {
     /// Whether the connected host serves `acp.*` natively. When `false`, `Ctrl+0` routes
     /// `"acp"` through `UnmigratedDestination("acp")` for terminal handoff.
     pub acp_available: bool,
+    /// Whether the connected host serves `plugins.*` natively. When `false`, `F8` routes
+    /// `"plugins"` through `UnmigratedDestination("plugins")` for terminal handoff.
+    pub plugins_available: bool,
     /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
     /// (preserves deep-link `screen_context` for callers/handoff inspection).
     pub last_navigation_context: Option<HomeNavigationPayload>,
@@ -145,8 +160,10 @@ impl ShellAppState {
             console: ConsoleViewState::new(),
             logs: LogsViewState::new(),
             acp: AcpViewState::new(),
+            plugins: PluginsViewState::new(),
             home_available: true,
             acp_available: true,
+            plugins_available: true,
             last_navigation_context: None,
             last_acp_follow_intent: None,
             pending_console_resume_conversation_id: None,
@@ -178,14 +195,17 @@ impl ShellAppState {
         let had_console = self.console.notice.is_some();
         let had_logs = self.logs.notice.is_some();
         let had_acp = self.acp.notice.is_some();
+        let had_plugins = self.plugins.notice.is_some();
         self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
         self.acp.expire_notice_if_needed(now);
+        self.plugins.expire_notice_if_needed(now);
         (had_home && self.home.notice.is_none())
             || (had_console && self.console.notice.is_none())
             || (had_logs && self.logs.notice.is_none())
             || (had_acp && self.acp.notice.is_none())
+            || (had_plugins && self.plugins.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -221,6 +241,28 @@ impl ShellAppState {
     /// Record an `acp.changed` push event even when another destination is active.
     pub fn note_acp_changed(&mut self, event: &AcpChangedEvent) -> bool {
         self.acp.note_changed_event(event)
+    }
+
+    /// Record a `plugins.changed` push event even when another destination is active.
+    pub fn note_plugins_changed(&mut self, event: &PluginsChangedEvent) -> bool {
+        self.plugins.note_changed_event(event)
+    }
+
+    pub fn apply_plugins_snapshot(&mut self, snapshot: PluginsSnapshotResponse) {
+        self.plugins.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_plugins_snapshot_with_refresh(
+        &mut self,
+        snapshot: PluginsSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.plugins
+            .apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    pub fn apply_plugins_command_response(&mut self, response: PluginsCommandResponse) {
+        self.plugins.apply_command_response(response);
     }
 
     pub fn apply_acp_snapshot(&mut self, snapshot: AcpSnapshotResponse) {
@@ -461,6 +503,15 @@ impl ShellAppState {
                     ShellUiIntent::None
                 }
             }
+            NativeDestination::Plugins => {
+                if self.plugins.snapshot.is_none() || self.plugins.needs_host_refresh {
+                    ShellUiIntent::PluginsSnapshot { refresh: true }
+                } else if self.plugins.pending_reconcile {
+                    ShellUiIntent::PluginsSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
         }
     }
 
@@ -502,12 +553,18 @@ impl ShellAppState {
         self.active == NativeDestination::Acp && self.acp.pending_reconcile
     }
 
+    /// Whether Plugins has immediate reconcile work runnable now.
+    pub fn has_runnable_plugins_work(&self) -> bool {
+        self.active == NativeDestination::Plugins && self.plugins.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
         self.has_runnable_home_work()
             || self.has_runnable_console_work()
             || self.has_runnable_logs_work()
             || self.has_runnable_acp_work()
+            || self.has_runnable_plugins_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -518,6 +575,7 @@ impl ShellAppState {
             NativeDestination::Console => self.console.notice = Some(notice),
             NativeDestination::Logs => self.logs.notice = Some(notice),
             NativeDestination::Acp => self.acp.notice = Some(notice),
+            NativeDestination::Plugins => self.plugins.notice = Some(notice),
         }
     }
 
@@ -529,6 +587,7 @@ impl ShellAppState {
             NativeDestination::Console => self.console.notice = Some(notice),
             NativeDestination::Logs => self.logs.notice = Some(notice),
             NativeDestination::Acp => self.acp.notice = Some(notice),
+            NativeDestination::Plugins => self.plugins.notice = Some(notice),
         }
     }
 
@@ -582,6 +641,17 @@ impl ShellAppState {
                     self.route_destination_id(&dest_id, contract)
                 }
             },
+            NativeDestination::Plugins => match self.plugins.handle_key_event(key, contract) {
+                PluginsUiIntent::None => ShellUiIntent::None,
+                PluginsUiIntent::Quit => ShellUiIntent::Quit,
+                PluginsUiIntent::RequestSnapshot { refresh } => {
+                    ShellUiIntent::PluginsSnapshot { refresh }
+                }
+                PluginsUiIntent::SendCommand(cmd) => ShellUiIntent::PluginsCommand(cmd),
+                PluginsUiIntent::SwitchDestination(dest_id) => {
+                    self.route_destination_id(&dest_id, contract)
+                }
+            },
         }
     }
 
@@ -591,6 +661,7 @@ impl ShellAppState {
             let available = match native {
                 NativeDestination::Home => self.home_available,
                 NativeDestination::Acp => self.acp_available,
+                NativeDestination::Plugins => self.plugins_available,
                 NativeDestination::Console | NativeDestination::Logs => true,
             };
             if available {
@@ -648,6 +719,8 @@ impl ShellAppState {
         self.logs.pending_reconcile = true;
         self.acp.pending_reconcile = true;
         self.acp.needs_host_refresh = true;
+        self.plugins.pending_reconcile = true;
+        self.plugins.needs_host_refresh = true;
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
@@ -655,6 +728,7 @@ impl ShellAppState {
                 let native_available = match native {
                     NativeDestination::Home => self.home_available,
                     NativeDestination::Acp => self.acp_available,
+                    NativeDestination::Plugins => self.plugins_available,
                     NativeDestination::Console | NativeDestination::Logs => true,
                 };
                 if !native_available {
@@ -688,6 +762,9 @@ impl ShellAppState {
                 }
                 NativeDestination::Acp => {
                     intents.push(ShellUiIntent::AcpSnapshot { refresh: true });
+                }
+                NativeDestination::Plugins => {
+                    intents.push(ShellUiIntent::PluginsSnapshot { refresh: true });
                 }
             }
         }
@@ -843,6 +920,15 @@ pub fn render_shell_app(
         NativeDestination::Acp => {
             render_acp_view_with_attention(
                 &mut state.acp,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
+        NativeDestination::Plugins => {
+            render_plugins_view_with_attention(
+                &mut state.plugins,
                 global_badge.as_deref(),
                 contract,
                 palette,
