@@ -278,6 +278,59 @@ def test_send_rollback_restores_the_title_of_a_chat_still_unsaved(
     assert session.persisted_conversation_id is None
 
 
+@pytest.mark.parametrize("ending", ["preparation", "optimistic", "closed"])
+def test_a_rollback_keeps_a_question_that_continue_already_sent(
+    ending: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-55873: the held row was saved with a reply; only the send ends.
+
+    Args:
+        ending: Card cancellation, optimistic-send rollback or closing the tab.
+        monkeypatch: Watches for a delete.
+    """
+    from Tests.Chat.test_console_turn_preparation import _preparation_values
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparation
+
+    store = ConsoleChatStore()
+    session = store.create_session(title="Chat 1")
+    question = store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="held", persist=False
+    )
+    reply = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="reply", persist=False
+    )
+    store._message_or_raise(question.id).persisted_message_id = "saved-question"
+    deleted: list[str] = []
+    delete = store.delete_message
+    monkeypatch.setattr(
+        store,
+        "delete_message",
+        lambda message_id, **kwargs: (
+            deleted.append(message_id) or delete(message_id, **kwargs)
+        ),
+    )
+    if ending == "optimistic":
+        store.rollback_transient_send(
+            session.id, question.id, title="Chat 1", persisted_conversation_id=None
+        )
+    else:
+        values = _preparation_values(session_id=session.id)
+        values.update(transient_user_message_id=question.id)
+        preparation = ConsoleTurnPreparation(**values)
+        store.begin_preparation(preparation)
+        if ending == "closed":
+            store.close_session(session.id)
+        else:
+            assert store.cancel_preparation(
+                session.id, preparation.preparation_id, expected_state=preparation.state
+            )
+    assert deleted == []
+    if ending != "closed":
+        rows = store.messages_for_session(session.id)
+        assert [row.id for row in rows] == [question.id, reply.id]
+
+
 def test_title_publication_callback_expires_with_its_admission_scope() -> None:
     """An escaped callback cannot bypass later voice-promotion ownership."""
     store = ConsoleChatStore()

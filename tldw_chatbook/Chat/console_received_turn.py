@@ -61,7 +61,8 @@ def _received_turn_matches_session_locked(
         and claim._session_ref() is session
         and session.incarnation_id == claim._session_incarnation
         and session.conversation_binding_revision == claim._binding_revision
-        and session.ephemeral is claim._ephemeral
+        # TASK-55873: a save keeps the chat; only saved -> temporary is another one.
+        and (claim._ephemeral or not session.ephemeral)
     )
 
 
@@ -270,7 +271,7 @@ class ConsoleReceivedTurnAdmissionMixin:
             if (
                 not _received_turn_is_current_locked(self, claim)
                 or preparation.session_id != claim.session_id
-                or preparation.ephemeral is not claim._ephemeral
+                or (preparation.ephemeral and not claim._ephemeral)
                 or preparation.preparation_id in self._preparations_by_id
                 or preparation.preparation_id in self._durable_tombstones
             ):
