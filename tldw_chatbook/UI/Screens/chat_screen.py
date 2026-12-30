@@ -4933,6 +4933,11 @@ class ChatScreen(BaseAppScreen):
             self._apply_console_setup_block(True)
             return
         self._ensure_console_workbench_targets_focusable()
+        if self.app.focused is None and any(
+            browser.focus_restore_pending
+            for browser in self.query("#console-character-context")
+        ):
+            return  # TASK-70081: focus is not lost, a list redraw holds it.
         if self._console_terminal_open:
             # TASK-33622.5: activation returns to Terminal, never the collapsed
             # composer; existing visible Terminal or rail focus stays put.
