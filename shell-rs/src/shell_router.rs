@@ -1,16 +1,16 @@
 //! Unified multi-destination Ratatui shell router (ADR-385 Rule 5 Step 4).
 //!
-//! Owns both migrated Ratatui destinations (`Console` / `"console"` and `Logs` /
-//! `"logs"`) over a single authenticated `ShellControlSession`:
+//! Owns all migrated Ratatui destinations (`Home`, `Console`, `Logs`, `ACP`,
+//! `Plugins`, and `Kanban`) over a single authenticated `ShellControlSession`:
 //! - Switches active views cleanly via generated `ShellContract` shortcuts
-//!   (`Ctrl+2` Console, `F3` Logs, compatibility shortcuts) while preserving each
-//!   view's transient client state (scroll, draft, selection, filter).
-//! - Keeps background `console.changed` and `logs.changed` push events coalesced
-//!   and reconciles Console discovery in the background while viewing Logs so
-//!   pending approvals (even mid-stream or on another live chat) immediately
-//!   surface in the global nav bar (ADR-385 Rule 3).
+//!   (`Ctrl+1` Home, `Ctrl+2` Console, `F3` Logs, `Ctrl+0` ACP, `F8` Plugins,
+//!   `F9` Kanban, plus compatibility shortcuts) while preserving each view's
+//!   transient client state (scroll, draft, selection, filter).
+//! - Keeps background `*.changed` push events coalesced and reconciles Console
+//!   discovery in the background so pending approvals immediately surface in
+//!   the global nav bar (ADR-385 Rule 3).
 //! - Surfaces global attention badges (pending Console approvals take priority
-//!   even while viewing Logs; live Logs error counts surface when no approvals wait).
+//!   across all views; live Logs error counts surface when no approvals wait).
 
 use std::time::Instant;
 
@@ -125,7 +125,7 @@ pub enum ShellUiIntent {
     Quit,
 }
 
-/// Multi-destination Ratatui shell state spanning Home + Console + Logs + ACP + Plugins over one host session.
+/// Multi-destination Ratatui shell state spanning Home, Console, Logs, ACP, Plugins, and Kanban over one host session.
 #[derive(Debug, Clone)]
 pub struct ShellAppState {
     pub active: NativeDestination,

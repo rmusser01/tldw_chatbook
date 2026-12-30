@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use ratatui::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
@@ -24,7 +24,7 @@ use crate::kanban_protocol::{
     KanbanCardDetailPayload, KanbanChangedEvent, KanbanColumnPayload, KanbanCommandRequest,
     KanbanCommandResponse, KanbanSnapshotResponse, MAX_KANBAN_QUERY_CHARS,
 };
-use crate::logs_view::{sanitize_display_line, TransientNotice};
+use crate::logs_view::{matches_binding_key, sanitize_display_line, TransientNotice};
 
 /// Minimum terminal width to show side-by-side Board + Inspector.
 const WIDE_BOARD_MIN_WIDTH: u16 = 100;
@@ -100,7 +100,7 @@ pub enum KanbanUiIntent {
 #[derive(Debug, Clone)]
 pub struct KanbanViewState {
     pub snapshot: Option<KanbanSnapshotResponse>,
-    pub last_revision: u64,
+    pub latest_known_revision: u64,
     pub pending_reconcile: bool,
     pub needs_host_refresh: bool,
     pub focus: KanbanPaneFocus,
@@ -124,7 +124,7 @@ impl KanbanViewState {
     pub fn new() -> Self {
         Self {
             snapshot: None,
-            last_revision: 0,
+            latest_known_revision: 0,
             pending_reconcile: false,
             needs_host_refresh: false,
             focus: KanbanPaneFocus::Board,
@@ -152,11 +152,15 @@ impl KanbanViewState {
 
     /// Record a content-free `kanban.changed` push event.
     pub fn note_changed_event(&mut self, event: &KanbanChangedEvent) -> bool {
-        if event.revision <= self.last_revision {
-            return false;
+        let prev_known = self.latest_known_revision;
+        self.latest_known_revision = self.latest_known_revision.max(event.revision);
+        let rendered_rev = self.snapshot.as_ref().map_or(0, |s| s.revision);
+        if event.revision > prev_known || event.revision > rendered_rev {
+            self.pending_reconcile = true;
+            true
+        } else {
+            false
         }
-        self.pending_reconcile = true;
-        true
     }
 
     pub fn apply_snapshot(&mut self, snapshot: KanbanSnapshotResponse) {
@@ -168,8 +172,13 @@ impl KanbanViewState {
         snapshot: KanbanSnapshotResponse,
         was_refresh: bool,
     ) {
-        if self.snapshot.is_some() && snapshot.revision < self.last_revision {
-            return;
+        self.latest_known_revision = self.latest_known_revision.max(snapshot.revision);
+        if let Some(current) = &self.snapshot {
+            if snapshot.revision < current.revision {
+                self.pending_reconcile =
+                    self.latest_known_revision > current.revision || self.needs_host_refresh;
+                return;
+            }
         }
         let (prev_board, prev_card, prev_filter) = match &self.snapshot {
             Some(prev) => (
@@ -212,6 +221,45 @@ impl KanbanViewState {
                 self.inspector_scroll = 0;
                 self.selected_checklist_index = 0;
             }
+            // Reconcile active inline modes against background snapshot changes.
+            match &self.mode {
+                KanbanInputMode::BoardSwitch { selected_index } => {
+                    if snapshot.boards.is_empty() {
+                        self.mode = KanbanInputMode::Normal;
+                    } else {
+                        let clamped = (*selected_index).min(snapshot.boards.len() - 1);
+                        self.mode = KanbanInputMode::BoardSwitch {
+                            selected_index: clamped,
+                        };
+                    }
+                }
+                KanbanInputMode::NewCard { .. } => {
+                    if !snapshot.has_board
+                        || snapshot.capabilities.read_only
+                        || snapshot.columns.is_empty()
+                    {
+                        self.mode = KanbanInputMode::Normal;
+                    }
+                }
+                KanbanInputMode::ConfirmArchive { card_id, .. } => {
+                    if !snapshot.has_board
+                        || snapshot.capabilities.read_only
+                        || !snapshot_contains_card(&snapshot, card_id)
+                    {
+                        self.mode = KanbanInputMode::Normal;
+                    }
+                }
+                KanbanInputMode::ConfirmDelete { card_id, .. } => {
+                    if !snapshot.has_board
+                        || snapshot.capabilities.read_only
+                        || !snapshot.capabilities.can_delete_cards
+                        || !snapshot_contains_card(&snapshot, card_id)
+                    {
+                        self.mode = KanbanInputMode::Normal;
+                    }
+                }
+                KanbanInputMode::Normal | KanbanInputMode::FilterEdit => {}
+            }
         }
 
         if let Some(detail) = &snapshot.selected_card {
@@ -228,27 +276,44 @@ impl KanbanViewState {
             self.filter_draft = snapshot.filter_text.clone();
         }
 
-        self.last_revision = snapshot.revision;
-        self.snapshot = Some(snapshot);
-        self.pending_reconcile = false;
         if was_refresh {
             self.needs_host_refresh = false;
         }
+        let applied_rev = snapshot.revision;
+        self.snapshot = Some(snapshot);
+        self.pending_reconcile =
+            self.latest_known_revision > applied_rev || self.needs_host_refresh;
     }
 
     pub fn apply_command_response(&mut self, response: KanbanCommandResponse) {
+        self.latest_known_revision = self.latest_known_revision.max(response.revision);
+        let satisfies_refresh =
+            response.action == "refresh" || response.action == "apply_nav_context";
         if let Some(snap) = response.snapshot {
-            self.apply_snapshot_with_refresh(snap, response.action == "refresh");
-        } else if response.revision > self.last_revision {
-            self.last_revision = response.revision;
+            self.apply_snapshot_with_refresh(snap, satisfies_refresh);
+        } else if self
+            .snapshot
+            .as_ref()
+            .is_none_or(|s| self.latest_known_revision > s.revision)
+        {
+            self.pending_reconcile = true;
         }
         let clean = sanitize_display_line(&response.message);
         if !clean.is_empty() {
-            self.notice = Some(match response.severity.as_str() {
-                "error" => TransientNotice::error(clean),
-                "warning" => TransientNotice::info(clean),
-                _ => TransientNotice::info(clean),
+            let is_err = !response.accepted || response.severity != "information";
+            self.notice = Some(if is_err {
+                TransientNotice::error(clean)
+            } else {
+                TransientNotice::info(clean)
             });
+        } else if !response.accepted {
+            let fallback = response
+                .reason
+                .as_deref()
+                .map(sanitize_display_line)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{} refused by host.", response.action));
+            self.notice = Some(TransientNotice::error(fallback));
         }
     }
 
@@ -285,17 +350,33 @@ impl KanbanViewState {
     }
 
     pub fn handle_key_event(&mut self, key: KeyEvent, contract: &ShellContract) -> KanbanUiIntent {
-        // ADR-299: global shell destination shortcuts ALWAYS win — even during
+        if key.kind == KeyEventKind::Release {
+            return KanbanUiIntent::None;
+        }
+
+        // 1. Global quit binding from contract + Ctrl+C.
+        let quit_key = contract
+            .keybindings
+            .global
+            .iter()
+            .find(|b| b.action == "quit")
+            .map_or("ctrl+q", |b| b.key.as_str());
+        if matches_binding_key(&key, quit_key)
+            || (matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+                && key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT))
+        {
+            return KanbanUiIntent::Quit;
+        }
+
+        // 2. ADR-299: global shell destination shortcuts ALWAYS win — even during
         // inline `/` filter editing or `n` quick-create — matching Logs & Plugins.
         if let Some(dest) = resolve_destination_shortcut(key, contract) {
             self.mode = KanbanInputMode::Normal;
+            if dest == "kanban" {
+                return KanbanUiIntent::None;
+            }
             return KanbanUiIntent::SwitchDestination(dest.to_string());
-        }
-
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q'))
-        {
-            return KanbanUiIntent::Quit;
         }
 
         // Dispatch inline input modes first.
@@ -314,18 +395,21 @@ impl KanbanViewState {
             KanbanInputMode::Normal => {}
         }
 
+        let no_ctrl_alt = !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+
         // Normal-mode bindings.
         match key.code {
             KeyCode::Char('q') if key.modifiers.is_empty() => KanbanUiIntent::Quit,
-            KeyCode::Tab => {
+            KeyCode::Tab if no_ctrl_alt => {
                 self.cycle_focus(false);
                 KanbanUiIntent::None
             }
-            KeyCode::BackTab => {
+            KeyCode::BackTab if no_ctrl_alt => {
                 self.cycle_focus(true);
                 KanbanUiIntent::None
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if no_ctrl_alt => {
                 if self.focus == KanbanPaneFocus::Board
                     && self.last_layout_mode != KanbanLayoutMode::BoardOnly
                 {
@@ -333,7 +417,7 @@ impl KanbanViewState {
                 }
                 KanbanUiIntent::None
             }
-            KeyCode::Esc => {
+            KeyCode::Esc if no_ctrl_alt => {
                 if self.focus == KanbanPaneFocus::Inspector {
                     self.focus = KanbanPaneFocus::Board;
                 }
@@ -411,30 +495,32 @@ impl KanbanViewState {
                     )))
                 }
             }
-            KeyCode::PageUp => {
+            KeyCode::PageUp if no_ctrl_alt => {
                 if self.focus == KanbanPaneFocus::Inspector {
                     self.inspector_scroll = self.inspector_scroll.saturating_sub(8);
                 }
                 KanbanUiIntent::None
             }
-            KeyCode::PageDown => {
+            KeyCode::PageDown if no_ctrl_alt => {
                 if self.focus == KanbanPaneFocus::Inspector {
                     self.inspector_scroll = self.inspector_scroll.saturating_add(8);
                 }
                 KanbanUiIntent::None
             }
             // Card column move (`Shift+H` / `Shift+L`) and in-column reorder (`Shift+K` / `Shift+J`)
-            KeyCode::Char('H') => self.move_selected_card_relative(-1),
-            KeyCode::Char('L') => self.move_selected_card_relative(1),
-            KeyCode::Char('K') => self.reorder_selected_card(-1),
-            KeyCode::Char('J') => self.reorder_selected_card(1),
+            KeyCode::Char('H') if no_ctrl_alt => self.move_selected_card_relative(-1),
+            KeyCode::Char('L') if no_ctrl_alt => self.move_selected_card_relative(1),
+            KeyCode::Char('K') if no_ctrl_alt => self.reorder_selected_card(-1),
+            KeyCode::Char('J') if no_ctrl_alt => self.reorder_selected_card(1),
             _ => KanbanUiIntent::None,
         }
     }
 
     fn handle_filter_edit_key(&mut self, key: KeyEvent) -> KanbanUiIntent {
+        let no_ctrl_alt = !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
-            KeyCode::Esc => {
+            KeyCode::Esc if no_ctrl_alt => {
                 self.mode = KanbanInputMode::Normal;
                 self.filter_draft = self
                     .snapshot
@@ -443,7 +529,7 @@ impl KanbanViewState {
                     .unwrap_or_default();
                 KanbanUiIntent::None
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if no_ctrl_alt => {
                 let text = self.filter_draft.clone();
                 self.mode = KanbanInputMode::Normal;
                 KanbanUiIntent::SendCommand(Box::new(KanbanCommandRequest::set_filter(
@@ -452,15 +538,11 @@ impl KanbanViewState {
                     None,
                 )))
             }
-            KeyCode::Backspace => {
+            KeyCode::Backspace if no_ctrl_alt => {
                 self.filter_draft.pop();
                 KanbanUiIntent::None
             }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT)
-                    && !ch.is_control() =>
-            {
+            KeyCode::Char(ch) if no_ctrl_alt && !ch.is_control() => {
                 if self.filter_draft.chars().count() < MAX_KANBAN_QUERY_CHARS {
                     self.filter_draft.push(ch);
                 }
@@ -474,6 +556,12 @@ impl KanbanViewState {
         let board_count = self.snapshot.as_ref().map_or(0, |s| s.boards.len());
         if board_count == 0 {
             self.mode = KanbanInputMode::Normal;
+            return KanbanUiIntent::None;
+        }
+        let selected_index = selected_index.min(board_count - 1);
+        let no_ctrl_alt = !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if !no_ctrl_alt {
             return KanbanUiIntent::None;
         }
         match key.code {
@@ -519,12 +607,14 @@ impl KanbanViewState {
     }
 
     fn handle_new_card_key(&mut self, key: KeyEvent, mut draft: String) -> KanbanUiIntent {
+        let no_ctrl_alt = !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
-            KeyCode::Esc => {
+            KeyCode::Esc if no_ctrl_alt => {
                 self.mode = KanbanInputMode::Normal;
                 KanbanUiIntent::None
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if no_ctrl_alt => {
                 let trimmed = draft.trim().to_string();
                 self.mode = KanbanInputMode::Normal;
                 if trimmed.is_empty() {
@@ -542,16 +632,12 @@ impl KanbanViewState {
                     trimmed, status,
                 )))
             }
-            KeyCode::Backspace => {
+            KeyCode::Backspace if no_ctrl_alt => {
                 draft.pop();
                 self.mode = KanbanInputMode::NewCard { draft };
                 KanbanUiIntent::None
             }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT)
-                    && !ch.is_control() =>
-            {
+            KeyCode::Char(ch) if no_ctrl_alt && !ch.is_control() => {
                 if draft.chars().count() < MAX_QUICK_CREATE_TITLE_CHARS {
                     draft.push(ch);
                 }
@@ -568,23 +654,23 @@ impl KanbanViewState {
         card_id: String,
         is_delete: bool,
     ) -> KanbanUiIntent {
+        let no_ctrl_alt = !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
         self.mode = KanbanInputMode::Normal;
-        match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
-                if is_delete {
-                    KanbanUiIntent::SendCommand(Box::new(KanbanCommandRequest::delete_card(
-                        card_id,
-                    )))
-                } else {
-                    KanbanUiIntent::SendCommand(Box::new(KanbanCommandRequest::archive_card(
-                        card_id,
-                    )))
-                }
+        if no_ctrl_alt
+            && matches!(
+                key.code,
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter
+            )
+        {
+            if is_delete {
+                KanbanUiIntent::SendCommand(Box::new(KanbanCommandRequest::delete_card(card_id)))
+            } else {
+                KanbanUiIntent::SendCommand(Box::new(KanbanCommandRequest::archive_card(card_id)))
             }
-            _ => {
-                self.notice = Some(TransientNotice::info("Cancelled."));
-                KanbanUiIntent::None
-            }
+        } else {
+            self.notice = Some(TransientNotice::info("Cancelled."));
+            KanbanUiIntent::None
         }
     }
 
@@ -922,14 +1008,48 @@ fn render_kanban_toolbar(
                 ),
             ]),
             KanbanInputMode::BoardSwitch { selected_index } => {
-                let mut spans = vec![Span::styled(
-                    " Boards: ",
+                let total = snap.boards.len();
+                let clamped = (*selected_index).min(total.saturating_sub(1));
+                let prefix = Span::styled(
+                    format!(" Boards ({}/{}): ", clamped + 1, total.max(1)),
                     Style::default()
                         .fg(palette.focus_accent)
                         .add_modifier(Modifier::BOLD),
-                )];
-                for (idx, b) in snap.boards.iter().enumerate() {
-                    let style = if idx == *selected_index {
+                );
+                let mut spans = vec![prefix];
+                let budget = area.width as usize;
+                let mut used = spans[0].width();
+                // Window starting from the selected board so active selection never clips.
+                let start = if total <= 1 {
+                    0
+                } else {
+                    let selected_width = snap.boards.get(clamped).map_or(0, |b| {
+                        Span::raw(format!(" {} ", sanitize_display_line(&b.name))).width() + 1
+                    });
+                    let mut s = clamped;
+                    let mut acc = used + selected_width;
+                    while s > 0 {
+                        let w = Span::raw(format!(
+                            " {} ",
+                            sanitize_display_line(&snap.boards[s - 1].name)
+                        ))
+                        .width()
+                            + 1;
+                        if acc + w + 2 > budget {
+                            break;
+                        }
+                        acc += w;
+                        s -= 1;
+                    }
+                    s
+                };
+                if start > 0 {
+                    let left = Span::styled("◀ ", Style::default().fg(palette.text_muted));
+                    used += left.width();
+                    spans.push(left);
+                }
+                for (idx, b) in snap.boards.iter().enumerate().skip(start) {
+                    let style = if idx == clamped {
                         Style::default()
                             .fg(palette.focus_fg)
                             .bg(palette.focus_bg)
@@ -937,17 +1057,21 @@ fn render_kanban_toolbar(
                     } else {
                         Style::default().fg(palette.text_muted)
                     };
-                    spans.push(Span::styled(
-                        format!(" {} ", sanitize_display_line(&b.name)),
-                        style,
-                    ));
+                    let item = Span::styled(format!(" {} ", sanitize_display_line(&b.name)), style);
+                    let item_w = item.width() + 1;
+                    if idx > clamped && used + item_w + 2 > budget {
+                        spans.push(Span::styled("▶", Style::default().fg(palette.text_muted)));
+                        break;
+                    }
+                    used += item_w;
+                    spans.push(item);
                     spans.push(Span::raw(" "));
                 }
                 Line::from(spans)
             }
             KanbanInputMode::ConfirmArchive { display_id, .. } => Line::from(vec![Span::styled(
                 format!(
-                    " Archive {}? Press y/Enter to confirm, any other key to cancel.",
+                    " Archive {}? [y/Enter confirm, Esc cancel]",
                     sanitize_display_line(display_id)
                 ),
                 Style::default()
@@ -956,7 +1080,7 @@ fn render_kanban_toolbar(
             )]),
             KanbanInputMode::ConfirmDelete { display_id, .. } => Line::from(vec![Span::styled(
                 format!(
-                    " Delete {} permanently? Press y/Enter to confirm, any other key to cancel.",
+                    " Delete {} permanently? [y/Enter confirm, Esc cancel]",
                     sanitize_display_line(display_id)
                 ),
                 Style::default()
@@ -1222,7 +1346,7 @@ fn render_single_column(
     let max_scroll = running_visual_lines.saturating_sub(inner_height);
     let scroll_entry = column_scroll.entry(col.status.clone()).or_insert(0);
     if let Some((sel_start, sel_end)) = selected_span {
-        if sel_start < *scroll_entry {
+        if sel_end.saturating_sub(sel_start) >= inner_height || sel_start < *scroll_entry {
             *scroll_entry = sel_start;
         } else if sel_end > *scroll_entry + inner_height {
             *scroll_entry = sel_end.saturating_sub(inner_height);
@@ -1271,11 +1395,32 @@ fn render_inspector_pane(
         return;
     };
 
-    let lines = build_inspector_lines(&detail, state.selected_checklist_index, focused, palette);
+    let (lines, selected_checklist_line_idx) =
+        build_inspector_lines(&detail, state.selected_checklist_index, focused, palette);
     let inner_width = inner.width.max(1) as usize;
     let inner_height = inner.height.max(1) as usize;
-    let total_visual = wrapped_visual_line_count(&lines, inner_width);
+    let mut total_visual = 0usize;
+    let mut checklist_span: Option<(usize, usize)> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        let start = total_visual;
+        let rows = wrapped_line_rows(line, inner_width);
+        total_visual = total_visual.saturating_add(rows);
+        if selected_checklist_line_idx == Some(idx) {
+            checklist_span = Some((start, total_visual));
+        }
+    }
     let max_scroll = total_visual.saturating_sub(inner_height);
+    if focused {
+        if let Some((sel_start, sel_end)) = checklist_span {
+            if sel_end.saturating_sub(sel_start) >= inner_height
+                || sel_start < state.inspector_scroll
+            {
+                state.inspector_scroll = sel_start;
+            } else if sel_end > state.inspector_scroll + inner_height {
+                state.inspector_scroll = sel_end.saturating_sub(inner_height);
+            }
+        }
+    }
     state.inspector_scroll = state.inspector_scroll.min(max_scroll);
     let scroll_u16 = state.inspector_scroll.min(u16::MAX as usize) as u16;
 
@@ -1291,8 +1436,9 @@ fn build_inspector_lines(
     selected_checklist_index: usize,
     focused: bool,
     palette: &ResolvedPalette,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, Option<usize>) {
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut selected_checklist_line_idx: Option<usize> = None;
     lines.push(Line::from(vec![
         Span::styled(
             format!("{} ", sanitize_display_line(&detail.display_id)),
@@ -1392,6 +1538,9 @@ fn build_inspector_lines(
             } else {
                 Style::default().fg(palette.text_primary)
             };
+            if is_sel {
+                selected_checklist_line_idx = Some(lines.len());
+            }
             lines.push(Line::from(Span::styled(
                 format!("{marker}{box_glyph} {}", sanitize_display_line(&item.text)),
                 style,
@@ -1399,7 +1548,14 @@ fn build_inspector_lines(
         }
     }
 
-    lines
+    (lines, selected_checklist_line_idx)
+}
+
+fn snapshot_contains_card(snapshot: &KanbanSnapshotResponse, card_id: &str) -> bool {
+    snapshot
+        .columns
+        .iter()
+        .any(|col| col.cards.iter().any(|card| card.card_id == card_id))
 }
 
 fn build_footer_actions(state: &KanbanViewState) -> Vec<(&'static str, &'static str)> {
@@ -1413,39 +1569,87 @@ fn build_footer_actions(state: &KanbanViewState) -> Vec<(&'static str, &'static 
             vec![("y/Enter", "Confirm"), ("Esc", "Cancel")]
         }
         KanbanInputMode::Normal => {
+            let has_board = state.snapshot.as_ref().is_some_and(|s| s.has_board);
+            let read_only = state
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.capabilities.read_only);
+            let can_reorder = state
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.capabilities.can_reorder_cards);
+            let has_checklist = state
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.selected_card.as_ref())
+                .is_some_and(|d| !d.checklists.is_empty());
+
             if state.focus == KanbanPaneFocus::Inspector {
+                let mut hints = vec![("j/k", "Scroll")];
+                if !read_only && has_checklist {
+                    hints.push(("x", "Toggle AC"));
+                }
+                hints.push(("Esc", "Board"));
+                hints.push(("r", "Refresh"));
+                hints
+            } else if !has_board {
+                vec![("n", "Bootstrap"), ("b", "Board"), ("r", "Refresh")]
+            } else if read_only {
                 vec![
-                    ("j/k", "Scroll"),
-                    ("x", "Toggle AC"),
-                    ("Esc", "Board"),
+                    ("h/l/j/k", "Nav"),
+                    ("/", "Filter"),
+                    ("b", "Board"),
                     ("r", "Refresh"),
                 ]
             } else {
-                vec![
-                    ("h/l/j/k", "Nav"),
-                    ("H/L", "Move"),
-                    ("K/J", "Order"),
-                    ("n", "New"),
-                    ("/", "Filter"),
-                    ("b", "Board"),
-                ]
+                let mut hints = vec![("h/l/j/k", "Nav"), ("H/L", "Move")];
+                if can_reorder {
+                    hints.push(("K/J", "Order"));
+                }
+                hints.push(("n", "New"));
+                hints.push(("/", "Filter"));
+                hints.push(("b", "Board"));
+                hints
             }
         }
     }
 }
 
+/// Word-aware wrapped row count matching `Paragraph::wrap(Wrap { trim: false })`.
+fn wrapped_line_rows(line: &Line<'_>, width: usize) -> usize {
+    let w = width.max(1);
+    let mut text = String::new();
+    for span in &line.spans {
+        text.push_str(span.content.as_ref());
+    }
+    if text.is_empty() {
+        return 1;
+    }
+    let mut rows = 1usize;
+    let mut col = 0usize;
+    for token in text.split_inclusive(char::is_whitespace) {
+        let tw = Span::raw(token).width();
+        if tw == 0 {
+            continue;
+        }
+        if col > 0 && col + tw > w {
+            rows += 1;
+            col = 0;
+        }
+        if tw > w {
+            rows += (tw - 1) / w;
+            col = ((tw - 1) % w) + 1;
+        } else {
+            col += tw;
+        }
+    }
+    rows
+}
+
 /// Compute wrapped visual line count for `Paragraph::wrap(Wrap { trim: false })`.
 fn wrapped_visual_line_count(lines: &[Line<'_>], width: usize) -> usize {
-    let w = width.max(1);
     lines
         .iter()
-        .map(|line| {
-            let line_width = line.width();
-            if line_width == 0 {
-                1
-            } else {
-                line_width.div_ceil(w)
-            }
-        })
+        .map(|line| wrapped_line_rows(line, width))
         .sum()
 }

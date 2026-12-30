@@ -3,19 +3,21 @@ use std::path::PathBuf;
 
 use ratatui::{
     backend::TestBackend,
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers},
     Terminal,
 };
 use serde_json::{json, Map};
 use tldw_shell::contract::ShellContract;
 use tldw_shell::home_protocol::{HomeCommandResponse, HomeNavigationPayload};
 use tldw_shell::kanban_protocol::{
-    KanbanCardSummaryPayload, KanbanChangedEvent, KanbanCommandRequest, KanbanSnapshotResponse,
+    KanbanCardSummaryPayload, KanbanChangedEvent, KanbanChecklistItemPayload, KanbanCommandRequest,
+    KanbanCommandResponse, KanbanSnapshotResponse,
 };
 use tldw_shell::kanban_view::{
     kanban_layout_mode, render_kanban_view, KanbanInputMode, KanbanLayoutMode, KanbanPaneFocus,
     KanbanUiIntent, KanbanViewState,
 };
+use tldw_shell::logs_view::TransientNotice;
 use tldw_shell::protocol::{ControlMessage, ShellHandoffReturnedEvent};
 use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
 
@@ -59,7 +61,7 @@ fn kanban_view_navigation_filter_board_switch_create_checklist_and_monotonicity(
     let snap = load_kanban_fixture();
     let base_rev = snap.revision;
     state.apply_snapshot(snap.clone());
-    assert_eq!(state.last_revision, base_rev);
+    assert_eq!(state.latest_known_revision, base_rev);
 
     // Stale snapshot is ignored
     let mut stale = snap.clone();
@@ -231,7 +233,12 @@ fn kanban_view_renders_across_sizes_sanitizes_ansi_and_tracks_column_scroll() {
             details_loaded: true,
         });
     }
+    // Inject real CSI, OSC 52, and C1 escape payloads into every rendered text surface.
+    snap.board_name = "Personal\x1b[31mRED\x1b[0m".into();
+    snap.status_line = "Ready \x1b]52;c;ZGF0YQ==\x07 status".into();
     snap.columns[1].cards = doing_cards;
+    snap.columns[1].cards[24].title = "Card 24 \x1b[31mCSI\x1b[0m \u{009b}32mC1".into();
+    snap.columns[1].cards[24].labels = vec!["ratatui\x1b[1m".into()];
     snap.columns[1].visible_count = 25;
     snap.columns[1].total_count = 25;
     snap.selected_column = "Doing".into();
@@ -239,12 +246,24 @@ fn kanban_view_renders_across_sizes_sanitizes_ansi_and_tracks_column_scroll() {
     if let Some(detail) = snap.selected_card.as_mut() {
         detail.card_id = "c-24".into();
         detail.display_id = "#24".into();
-        detail.title = "Card 24 title".into();
-        detail.description = "Safe line 1\nSafe line 2".into();
+        detail.title = "Card 24 \x1b[31mCSI\x1b[0m".into();
+        detail.labels = vec!["lbl\x1b]52;c;YWJj\x07ok".into()];
+        detail.description =
+            "Safe line 1 \x1b[33mWARN\x1b[0m\nSafe line 2 \x1b]0;pwn\x07\n\u{009b}31mC1Desc".into();
+        detail.checklists = vec![KanbanChecklistItemPayload {
+            checklist_id: "cl-1".into(),
+            checklist_name: "AC".into(),
+            item_id: "it-1".into(),
+            text: "Check \x1b[32mOK\x1b[0m".into(),
+            checked: false,
+        }];
+        detail.checklist_total = 1;
+        detail.checklist_done = 0;
     }
 
     let mut state = KanbanViewState::new();
     state.apply_snapshot(snap);
+    state.notice = Some(TransientNotice::info("Notice \x1b[31mALERT\x1b[0m"));
     // Unapplied filter_draft must NOT appear in toolbar when not editing
     state.filter_draft = "UNAPPLIED_DRAFT".into();
 
@@ -260,11 +279,17 @@ fn kanban_view_renders_across_sizes_sanitizes_ansi_and_tracks_column_scroll() {
             .expect("draw");
         let rendered = buffer_text(&terminal);
         assert!(!rendered.contains('\x1b'), "no raw ESC at {w}x{h}");
+        assert!(!rendered.contains('\x07'), "no raw BEL at {w}x{h}");
+        assert!(!rendered.contains('\u{009b}'), "no raw C1 CSI at {w}x{h}");
         if w >= 60 {
             assert_eq!(state.last_layout_mode, expected_mode);
             assert!(
                 !rendered.contains("UNAPPLIED_DRAFT"),
                 "toolbar must show authoritative snapshot.filter_text when not editing"
+            );
+            assert!(
+                rendered.contains("PersonalRED"),
+                "sanitized printable board_name must survive at {w}x{h}:\n{rendered}"
             );
             assert!(
                 rendered.contains("#24"),
@@ -356,4 +381,124 @@ fn shell_router_switches_kanban_via_f9_routes_home_deep_link_and_handles_availab
     assert!(outcome
         .intents
         .contains(&ShellUiIntent::KanbanSnapshot { refresh: true }));
+}
+
+#[test]
+fn kanban_view_handles_release_ctrl_c_reconcile_monotonicity_and_stale_modes() {
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut state = KanbanViewState::new();
+    let snap = load_kanban_fixture();
+    let base_rev = snap.revision;
+    state.apply_snapshot(snap.clone());
+
+    // 1. KeyEventKind::Release is ignored even in ConfirmDelete mode.
+    state.handle_key_event(key(KeyCode::Char('d')), &contract);
+    assert!(matches!(state.mode, KanbanInputMode::ConfirmDelete { .. }));
+    let release_d = KeyEvent {
+        code: KeyCode::Char('d'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::NONE,
+    };
+    assert_eq!(
+        state.handle_key_event(release_d, &contract),
+        KanbanUiIntent::None
+    );
+    assert!(
+        matches!(state.mode, KanbanInputMode::ConfirmDelete { .. }),
+        "KeyEventKind::Release must not cancel confirmation"
+    );
+
+    // 2. Ctrl+Y does NOT confirm permanent deletion.
+    assert_eq!(
+        state.handle_key_event(ctrl_key('y'), &contract),
+        KanbanUiIntent::None
+    );
+    assert_eq!(state.mode, KanbanInputMode::Normal);
+
+    // 3. Ctrl+C quits; F9 while already on Kanban returns None (no redundant SwitchDestination).
+    assert_eq!(
+        state.handle_key_event(ctrl_key('c'), &contract),
+        KanbanUiIntent::Quit
+    );
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::F(9)), &contract),
+        KanbanUiIntent::None
+    );
+
+    // 4. Higher-revision kanban.changed survives an in-flight older snapshot.
+    assert!(state.note_changed_event(&KanbanChangedEvent {
+        revision: base_rev + 2,
+        active_board_key: "local:1".into(),
+        board_count: 2,
+        column_count: 3,
+        visible_card_count: 3,
+        read_only: false,
+    }));
+    let mut mid_snap = snap.clone();
+    mid_snap.revision = base_rev + 1;
+    state.apply_snapshot(mid_snap);
+    assert!(
+        state.pending_reconcile,
+        "older in-flight snapshot must not clear pending_reconcile for rev+2"
+    );
+
+    // 5. needs_host_refresh survives a non-refresh snapshot and clears on refresh=true.
+    state.needs_host_refresh = true;
+    let mut rev2_snap = snap.clone();
+    rev2_snap.revision = base_rev + 2;
+    state.apply_snapshot_with_refresh(rev2_snap.clone(), false);
+    assert!(state.needs_host_refresh);
+    assert!(state.pending_reconcile);
+    state.apply_snapshot_with_refresh(rev2_snap.clone(), true);
+    assert!(!state.needs_host_refresh);
+    assert!(!state.pending_reconcile);
+
+    // 6. Snapshot-less higher-revision command response sets pending_reconcile;
+    // declined command response surfaces reason as an error notice.
+    state.apply_command_response(KanbanCommandResponse {
+        action: "move_card_relative".into(),
+        status: "declined".into(),
+        accepted: false,
+        revision: base_rev + 3,
+        message: String::new(),
+        severity: "warning".into(),
+        reason: Some("board_read_only".into()),
+        snapshot: None,
+    });
+    assert!(state.pending_reconcile);
+    assert!(state
+        .notice
+        .as_ref()
+        .is_some_and(|n| n.is_error && n.text == "board_read_only"));
+
+    // 7. Background snapshot shrinking boards / flipping read_only clamps & resets modes,
+    // and read-only footer omits mutation hints (ADR-299).
+    state.mode = KanbanInputMode::BoardSwitch { selected_index: 5 };
+    let mut ro_snap = snap.clone();
+    ro_snap.revision = base_rev + 4;
+    ro_snap.boards.truncate(1);
+    ro_snap.capabilities.read_only = true;
+    state.apply_snapshot(ro_snap.clone());
+    assert_eq!(
+        state.mode,
+        KanbanInputMode::BoardSwitch { selected_index: 0 }
+    );
+    state.mode = KanbanInputMode::ConfirmArchive {
+        card_id: "101".into(),
+        display_id: "#101".into(),
+    };
+    state.apply_snapshot(ro_snap);
+    assert_eq!(state.mode, KanbanInputMode::Normal);
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 24)).expect("terminal");
+    terminal
+        .draw(|frame| render_kanban_view(&mut state, &contract, &palette, frame))
+        .expect("draw read-only");
+    let ro_rendered = buffer_text(&terminal);
+    assert!(
+        !ro_rendered.contains("H/L Move") && !ro_rendered.contains("n New"),
+        "read-only footer must not advertise disabled mutations:\n{ro_rendered}"
+    );
 }

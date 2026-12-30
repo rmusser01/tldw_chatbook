@@ -26,8 +26,14 @@ from tldw_chatbook.Chat.console_shell_host import (
 )
 from tldw_chatbook.Home.home_view_service import HomeViewService
 from tldw_chatbook.Home.protocol import HomeProtocolHandler
-from tldw_chatbook.Kanban_Interop.kanban_view_service import KanbanViewService
-from tldw_chatbook.Kanban_Interop.protocol import KanbanProtocolHostHandler
+from tldw_chatbook.Kanban_Interop.kanban_view_service import (
+    KanbanViewService,
+    KanbanViewSnapshot,
+)
+from tldw_chatbook.Kanban_Interop.protocol import (
+    KanbanChangedEvent,
+    KanbanProtocolHostHandler,
+)
 from tldw_chatbook.Logs.shell_host_bridge import (
     LogsShellHostBridge,
     suspend_textual_host_for_shell,
@@ -80,6 +86,7 @@ class AppConsoleShellBridge:
         self._started = False
         self._previous_route_guard: Any = _MISSING
         self._installed_route_guard = False
+        self._kanban_unsubscribe: Callable[[], None] | None = None
 
     @classmethod
     def from_environment(
@@ -255,6 +262,27 @@ class AppConsoleShellBridge:
             if self._buffer_handler is not None:
                 self._bridge.bind_buffer_handler(self._buffer_handler)
 
+            if self._kanban_protocol is not None and self._kanban_unsubscribe is None:
+                kanban_proto = self._kanban_protocol
+
+                def _on_kanban_changed(snapshot: KanbanViewSnapshot) -> None:
+                    with contextlib.suppress(Exception):
+                        payload = kanban_proto.changed_event_from_snapshot(snapshot)
+                        self._bridge.publish_kanban_changed(
+                            KanbanChangedEvent(
+                                revision=payload["revision"],
+                                active_board_key=payload["active_board_key"],
+                                board_count=payload["board_count"],
+                                column_count=payload["column_count"],
+                                visible_card_count=payload["visible_card_count"],
+                                read_only=payload["read_only"],
+                            )
+                        )
+
+                self._kanban_unsubscribe = kanban_proto.service.subscribe(
+                    _on_kanban_changed
+                )
+
             def _projection_source() -> Any:
                 runtime = getattr(self._app, "console_runtime", None)
                 if runtime is None:
@@ -273,6 +301,11 @@ class AppConsoleShellBridge:
     async def close(self) -> None:
         """Detach Q6 relay publishing, restore app state, release flipped routes, and close."""
         self._started = False
+        unsub_kanban = self._kanban_unsubscribe
+        self._kanban_unsubscribe = None
+        if callable(unsub_kanban):
+            with contextlib.suppress(Exception):
+                unsub_kanban()
         try:
             self._route_guard.release_all()
             if self._installed_route_guard:

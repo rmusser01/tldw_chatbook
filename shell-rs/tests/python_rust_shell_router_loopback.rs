@@ -1084,7 +1084,7 @@ fn real_python_host_and_rust_shell_router_drive_live_kanban() {
         "expected moved + toggled seeded Kanban card in rendered buffer:\n{rendered}"
     );
 
-    // 6. Switch Kanban -> Console (Ctrl+2) cleanly and shut down.
+    // 5. Switch Kanban -> Console (Ctrl+2) cleanly and shut down.
     let _ = app.handle_key_event(
         KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
         &contract,
