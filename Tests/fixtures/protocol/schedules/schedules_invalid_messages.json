@@ -1,0 +1,115 @@
+[
+  {
+    "case": "unknown_schedules_action",
+    "expected_code": "invalid_schedules_action",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-001",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": "nuke_everything"
+      }
+    }
+  },
+  {
+    "case": "invalid_view_mode",
+    "expected_code": "invalid_schedules_view",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-002",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": "set_view",
+        "view": "calendar"
+      }
+    }
+  },
+  {
+    "case": "invalid_chip",
+    "expected_code": "invalid_schedules_chip",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-003",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": "set_chip",
+        "chip": "archived_forever"
+      }
+    }
+  },
+  {
+    "case": "control_char_in_filter",
+    "expected_code": "invalid_schedules_filter",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-004",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": "set_filter",
+        "filter_text": "bad\u001b[31m"
+      }
+    }
+  },
+  {
+    "case": "explicit_null_optional_field",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.snapshot.request",
+      "request_id": "bad-005",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "refresh": null
+      }
+    }
+  },
+  {
+    "case": "unknown_payload_field",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-006",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": "refresh",
+        "extra": true
+      }
+    }
+  },
+  {
+    "case": "missing_required_field_on_apply_nav_context",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-007",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": "apply_nav_context"
+      }
+    }
+  },
+  {
+    "case": "changed_event_invalid_liveness",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.changed",
+      "request_id": "bad-008",
+      "deadline_ms": null,
+      "payload": {
+        "revision": 7,
+        "view": "queue",
+        "active_count": 1,
+        "unread_results_count": 0,
+        "open_conflicts_count": 0,
+        "liveness_state": "exploded"
+      }
+    }
+  }
+]
