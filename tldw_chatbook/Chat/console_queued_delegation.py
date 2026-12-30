@@ -583,8 +583,9 @@ async def submit_queued_agent(
         return QueuedChildLaunchResult("refused", reason="agent_runtime_off")
     if not session.ephemeral and session.persisted_conversation_id is None:
         return QueuedChildLaunchResult("refused", reason="chat_not_saved")
+    temporary = session.ephemeral  # Read first: a save changes the id below.
     conversation_id = controller._agent_conversation_id(session_id)
-    stops, temporary = bridge.starting_launches.stops(conversation_id), session.ephemeral
+    stops = bridge.starting_launches.stops(conversation_id)
     # The start-up audit claims the saved store for this app run. After a failed
     # one no result is delivered until the next start, in any chat.
     if not await controller._fleet_wake.wait_for_recovery():

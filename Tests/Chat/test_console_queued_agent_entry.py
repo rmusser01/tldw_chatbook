@@ -548,6 +548,25 @@ async def test_a_chat_saved_just_before_the_hold_is_refused_as_being_saved(
 
 
 @temporary
+async def test_a_chat_saved_as_the_launch_reads_its_id_is_refused_as_being_saved(
+    rig, monkeypatch
+):
+    """Trying again is enough, so the user is not told to reopen the chat."""
+    claimed, read = _claim(rig), rig.controller._agent_conversation_id
+
+    def saved_after(session_id):
+        conversation_id = read(session_id)
+        if rig.session.ephemeral:
+            rig.store.promote_ephemeral_session(session_id)
+        return conversation_id
+
+    monkeypatch.setattr(rig.controller, "_agent_conversation_id", saved_after)
+    result = await rig.controller.submit_queued_agent(**claimed)
+    assert (result.status, result.reason) == ("refused", "chat_saving")
+    assert rig.gateway.child_requests == []
+
+
+@temporary
 async def test_refused_second_save_hold_releases_the_first(rig, monkeypatch):
     claimed, fence = _claim(rig), rig.store.temporary_save_fence
     hold, taken = fence.hold, []
