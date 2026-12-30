@@ -1,0 +1,119 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "active_work_count": 2,
+    "canvas": {
+      "actions": [
+        {
+          "applies_to": "approval",
+          "control_id": "home-approve",
+          "label": "Approve",
+          "target_id": "run-approval-1",
+          "target_route": "chat"
+        },
+        {
+          "applies_to": "approval",
+          "control_id": "home-reject",
+          "label": "Reject",
+          "target_id": "run-approval-1",
+          "target_route": "chat"
+        },
+        {
+          "applies_to": "running_work",
+          "control_id": "home-pause",
+          "label": "Pause",
+          "target_id": "run-active-2",
+          "target_route": "chat"
+        },
+        {
+          "applies_to": "work_details",
+          "control_id": "home-open-details",
+          "label": "Open details",
+          "target_id": "run-approval-1",
+          "target_route": "chat"
+        }
+      ],
+      "lines": [
+        "\u25cf approval_required \u00b7 Console \u00b7 since 2m",
+        "Opens: Console"
+      ],
+      "next_action": {
+        "action_id": "review_approvals",
+        "label": "Review pending approvals",
+        "reason": "Agent work is waiting for a decision.",
+        "target_route": "chat"
+      },
+      "next_action_is_canvas": false,
+      "primary_control_id": "home-approve",
+      "title": "Approve repo patch"
+    },
+    "details_lines": [
+      "Model: Ready | ACP: Ready | Mode: Local | Server: Not configured (local mode) | Active: 2 | Approvals: 1",
+      "Runtime: Local",
+      "Server sync: Not configured (local mode)",
+      "Local mode is active. Server sync is optional.",
+      "Agent readiness: Model ready, ACP ready",
+      "Server events: Unavailable",
+      "Work: 2 active, 1 approvals"
+    ],
+    "header_line": "Home | Ready \u00b7 Local",
+    "pending_approvals": 1,
+    "rail_preferences": {
+      "attention_open": true,
+      "details_open": false,
+      "recent_open": true,
+      "running_open": true
+    },
+    "rail_sections": [
+      {
+        "count": 1,
+        "empty_copy": "No approvals or failures pending.",
+        "rows": [
+          {
+            "age_label": "2m",
+            "detail_route": "chat",
+            "glyph": "\u25cf",
+            "row_id": "run-approval-1",
+            "section_id": "attention",
+            "source": "Console",
+            "status_category": "approval",
+            "title": "Approve repo patch"
+          }
+        ],
+        "section_id": "attention",
+        "title": "Needs Attention"
+      },
+      {
+        "count": 1,
+        "empty_copy": "Nothing running right now.",
+        "rows": [
+          {
+            "age_label": "5m",
+            "detail_route": "library",
+            "glyph": "\u25cf",
+            "row_id": "run-active-2",
+            "section_id": "running",
+            "source": "Library",
+            "status_category": "running",
+            "title": "Index documentation"
+          }
+        ],
+        "section_id": "running",
+        "title": "Running"
+      },
+      {
+        "count": 0,
+        "empty_copy": "Conversations, notes, media, runs, chatbooks, and imports will appear here.",
+        "rows": [],
+        "section_id": "recent",
+        "title": "Recent"
+      }
+    ],
+    "revision": 1,
+    "schema_version": 1,
+    "selected_row_id": "run-approval-1"
+  },
+  "request_id": "home-snap-1",
+  "type": "home.snapshot.response",
+  "version": 3
+}

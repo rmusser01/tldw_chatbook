@@ -19,27 +19,72 @@ from tldw_chatbook.Constants import (  # noqa: E402
     TAB_STUDY,
     get_tab_display_label,
 )
-from tldw_chatbook.UI.Navigation.shell_destinations import (  # noqa: E402
-    get_shell_destination,
-    resolve_shell_route,
-)
 from tldw_chatbook.Workspaces.conversation_browser_state import (  # noqa: E402
     format_console_relative_age,
 )
 
 
 # C1: human-readable labels for the Home canvas "Opens: <label>" line.
-# `shell_destinations` is a leaf module (no imports back into `Home` or
-# `UI.Screens`), so this stays a pure, cycle-free lookup. Overrides win over
-# the generic shell-destination resolution for routes whose canonical
-# destination label would otherwise be misleading (e.g. "study" resolves to
-# the Library destination via its legacy-route alias, which would read as
-# "Opens: Library" instead of the more specific "Opens: Study").
+# Overrides win over the generic shell-destination label for routes whose
+# canonical destination label would otherwise be misleading (e.g. "study"
+# resolves to the Library destination via its legacy-route alias, which would
+# read as "Opens: Library" instead of the more specific "Opens: Study").
 HOME_ROUTE_LABEL_OVERRIDES = {
     "llm": get_tab_display_label(TAB_LLM),
     TAB_LLM: get_tab_display_label(TAB_LLM),
     "search-rag": "Search/RAG",
     "study": get_tab_display_label(TAB_STUDY),
+}
+
+# Pure Textual-free route -> accessible_label table mirroring
+# ``UI/Navigation/shell_destinations.py`` (pinned by
+# ``Tests/Home/test_home_view_service_and_protocol.py`` so Home stays
+# Textual-free under ADR-250 / ADR-385 without pulling in ``UI.__init__``).
+_HOME_SHELL_ROUTE_LABELS: dict[str, str] = {
+    "home": "Home",
+    "console": "Console",
+    "chat": "Console",
+    "coding": "Console",
+    "library": "Library",
+    "notes": "Library",
+    "media": "Library",
+    "ingest": "Library",
+    "search": "Library",
+    "conversation": "Library",
+    "study": "Library",
+    "chunking_lab": "Library",
+    "prompts": "Library",
+    "skills": "Library",
+    "artifacts": "Library",
+    "chatbooks": "Library",
+    "personas": "Roleplay",
+    "ccp": "Roleplay",
+    "conversations_characters_prompts": "Roleplay",
+    "characters": "Roleplay",
+    "roleplay": "Roleplay",
+    "watchlists_collections": "Watchlists",
+    "subscriptions": "Watchlists",
+    "subscription": "Watchlists",
+    "schedules": "Schedules",
+    "workflows": "Workflows",
+    "acp": "ACP",
+    "lab": "Lab",
+    "llm": "Lab",
+    "llm_management": "Lab",
+    "stts": "Lab",
+    "evals": "Lab",
+    "logs": "Logs",
+    "settings": "Settings",
+    "stats": "Settings",
+    "mcp": "Settings",
+    "tools_settings": "Settings",
+    "research": "Research",
+    "research_workspace": "Research",
+    "meetings": "Meetings",
+    "plugins": "Plugins",
+    "kanban": "Kanban",
+    "writing": "Writing",
+    "calendar": "Calendar",
 }
 
 # M1: cap on the failed-item canvas's status-detail (failure reason) line,
@@ -60,12 +105,9 @@ def _home_route_label(route: str) -> str:
     route = route.strip()
     if route in HOME_ROUTE_LABEL_OVERRIDES:
         return HOME_ROUTE_LABEL_OVERRIDES[route]
-
-    resolved = resolve_shell_route(route)
-    try:
-        return get_shell_destination(resolved.destination_id).accessible_label
-    except KeyError:
-        return route.replace("_", " ").replace("-", " ").title()
+    if route in _HOME_SHELL_ROUTE_LABELS:
+        return _HOME_SHELL_ROUTE_LABELS[route]
+    return route.replace("_", " ").replace("-", " ").title()
 
 
 def _truncate_status_detail(text: str, *, limit: int = _STATUS_DETAIL_MAX_CHARS) -> str:

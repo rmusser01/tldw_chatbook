@@ -523,6 +523,7 @@ impl ShellControlSession {
                         if matches!(
                             msg.message_type.as_str(),
                             "canvas.events"
+                                | "home.changed"
                                 | "relay.approval.raised"
                                 | "relay.approval.cleared"
                                 | "relay.run.status"

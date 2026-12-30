@@ -2,9 +2,8 @@
 
 import asyncio
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -25,23 +24,11 @@ from tldw_chatbook.config import (
     save_setting_to_cli_config,
 )
 from tldw_chatbook.Constants import (
-    CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
     KANBAN_NAV_CONTEXT_BOARD_KEY,
     KANBAN_NAV_CONTEXT_CARD_ID,
     KANBAN_NAV_CONTEXT_COLUMN,
-    LIBRARY_NAV_CONTEXT_INGEST,
-    LIBRARY_NAV_CONTEXT_NOTE_ID,
-    LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
-    LIBRARY_NAV_CONTEXT_OPEN_SOURCE_TYPE,
-    MEDIA_BROWSE_SUBVIEW_READ_IT_LATER,
-    MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW,
     TAB_CHAT,
     TAB_KANBAN,
-    TAB_LIBRARY,
-    TAB_WATCHLISTS_COLLECTIONS,
-    WATCHLISTS_NAV_CONTEXT_SECTION,
-    WATCHLISTS_SECTION_NOTIFICATIONS,
-    WATCHLISTS_SECTION_RUNS,
 )
 from tldw_chatbook.Home.active_work_adapter import ACTIVE_WORK_CACHE_TTL_SECONDS
 from tldw_chatbook.Home.dashboard_state import (
@@ -64,8 +51,17 @@ from tldw_chatbook.Home.dashboard_state import (
     apply_home_content_snapshot,
     build_home_triage_state,
     choose_home_selected_item,
-    content_item_kind,
     summarize_home_dashboard,
+)
+from tldw_chatbook.Home.home_view_service import (
+    HOME_CONTROL_METHODS,
+    HOME_CONTROL_METHODS_WITH_TARGET_ROUTE,
+    home_content_records as _home_content_records,
+    home_content_resume_fields as _home_content_resume_fields,
+    home_primary_action_context as _home_primary_action_context,
+    home_record_timestamp as _home_record_timestamp,
+    home_response_total as _home_response_total,
+    resolve_home_content_item_navigation,
 )
 from tldw_chatbook.Home.home_rail_state import (
     HOME_RAIL_SECTION_IDS,
@@ -94,79 +90,7 @@ if TYPE_CHECKING:
 from ..Navigation.base_app_screen import BaseAppScreen, repaint_static
 from ..Navigation.main_navigation import NavigateToScreen
 from ..Navigation.screen_state_store import RuntimeIdentity
-from ...state.settings_config_models import SettingsCategoryId
 
-
-HOME_CONTROL_METHODS = {
-    "home-approve": "approve_active_home_item",
-    "home-reject": "reject_active_home_item",
-    "home-pause": "pause_active_home_item",
-    "home-resume": "resume_active_home_item",
-    "home-retry": "retry_active_home_item",
-    "home-open-details": "open_active_home_item_details",
-    "home-open-in-console": "open_active_home_item_in_console",
-    "home-open-chatbook-details": "open_active_home_item_details",
-    "home-open-chatbook-in-console": "open_active_home_item_in_console",
-    "home-review-flashcards": "open_home_flashcards_review",
-}
-
-HOME_CONTROL_METHODS_WITH_TARGET_ROUTE = {
-    "home-open-details",
-    "home-open-in-console",
-    "home-open-chatbook-details",
-    "home-open-chatbook-in-console",
-}
-
-
-def _home_runtime_status_label(state: HomeDashboardInput) -> str:
-    source = str(state.runtime_source or "local").strip().lower()
-    if source != "server":
-        return "Local"
-    server_label = str(state.server_label or "").strip()
-    return f"Server: {server_label}" if server_label else "Server"
-
-
-def _home_primary_action_context(
-    action: object,
-    dashboard_input: HomeDashboardInput | None = None,
-) -> dict[str, object]:
-    action_id = getattr(action, "action_id", None)
-    if action_id == "fix_model_setup":
-        return {"category": SettingsCategoryId.PROVIDERS_MODELS.value}
-    if action_id == "import_sources":
-        # The suggestion promises an importer ("Import Library sources") --
-        # land Library on its ingest canvas, the same navigation-context
-        # contract as app.py's ingest deep link (TASK-2765).
-        return {LIBRARY_NAV_CONTEXT_INGEST: True}
-    if action_id == "resume_last_conversation":
-        # The terminal suggestion deep-links the newest conversation into
-        # Console via the resume-navigation seam (spec §4; the contract
-        # shipped upstream as CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID).
-        resume_id = str(getattr(dashboard_input, "resume_id", "") or "")
-        if resume_id:
-            return {CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID: resume_id}
-    if action_id == "review_read_later":
-        # Land Media on the saved-reading queue, not the generic list.
-        return {MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW: MEDIA_BROWSE_SUBVIEW_READ_IT_LATER}
-    if action_id == "review_notifications" and getattr(
-        action, "target_route", None
-    ) in {
-        "subscriptions",
-        TAB_WATCHLISTS_COLLECTIONS,
-    }:
-        return {WATCHLISTS_NAV_CONTEXT_SECTION: WATCHLISTS_SECTION_NOTIFICATIONS}
-    if action_id == "review_failed_work" and getattr(action, "target_route", None) in {
-        "subscriptions",
-        TAB_WATCHLISTS_COLLECTIONS,
-    }:
-        return {WATCHLISTS_NAV_CONTEXT_SECTION: WATCHLISTS_SECTION_RUNS}
-    return {}
-
-
-# T190: max characters of a raw resume-candidate title kept on the resume
-# control's Button label (truncated BEFORE markup-escaping so the escape
-# backslashes can never be cut mid-sequence).
-_HOME_RESUME_TITLE_MAX_CHARS = 40
 
 # TASK-2763: Home's auto-refresh poll cadence. Keyed to the active-work
 # adapter's cache TTL (not faster: a tick inside a fresh cache window can
@@ -202,116 +126,7 @@ async def _await_home_seam_result(awaitable: Any) -> Any:
     return await awaitable
 
 
-def _home_response_total(result: Any) -> int | None:
-    """Extract a total count from a scope-service list response.
-
-    Mirrors the shapes Library's rail counts consume: the local
-    conversation service returns ``{"items", "pagination": {"total"}}``,
-    the local media service ``{"items", "pagination": {"total_items"}}``.
-
-    Args:
-        result: The raw service response.
-
-    Returns:
-        The non-negative total, or ``None`` when the response carries no
-        authoritative total (never falls back to a page-sample length --
-        Home fetches limit-1 pages, so a sample count would be a lie).
-    """
-    if not isinstance(result, Mapping):
-        return None
-    pagination = result.get("pagination")
-    candidates = []
-    if isinstance(pagination, Mapping):
-        candidates.extend((pagination.get("total"), pagination.get("total_items")))
-    candidates.append(result.get("total"))
-    for candidate in candidates:
-        if isinstance(candidate, bool):
-            continue
-        try:
-            if candidate is not None:
-                return max(int(candidate), 0)
-        except (TypeError, ValueError):
-            continue
-    return None
-
-
-def _home_record_timestamp(record: Mapping[str, Any] | None) -> datetime:
-    """Parse a record's freshest timestamp for newest-wins comparison."""
-    fallback = datetime.min.replace(tzinfo=timezone.utc)
-    if not isinstance(record, Mapping):
-        return fallback
-    for key in ("last_modified", "updated_at", "created_at"):
-        raw = record.get(key)
-        if raw in (None, ""):
-            continue
-        if isinstance(raw, datetime):
-            # DB layers may hand back datetimes directly; no str round-trip
-            # (PR #608 review).
-            return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
-        text = str(raw).strip().replace("Z", "+00:00")
-        try:
-            parsed = datetime.fromisoformat(text)
-        except ValueError:
-            continue
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed
-    return fallback
-
-
 _HOME_CONTENT_FETCH_LIMIT = 8
-
-
-def _home_content_records(
-    notes_result: Any,
-    conversations_result: Any,
-    media_result: Any,
-) -> list[tuple[str, Mapping[str, Any]]]:
-    """Merge the three content seams into (kind, raw record) newest-first.
-
-    Shapes mirror ``_home_first_record``: a seam result is either a bare
-    list of records or a mapping carrying ``items``. Records without a
-    usable id are dropped.
-    """
-    merged: list[tuple[str, Mapping[str, Any]]] = []
-    for kind, result in (
-        (HOME_RESUME_KIND_CONVERSATION, conversations_result),
-        (HOME_RESUME_KIND_NOTE, notes_result),
-        (HOME_RESUME_KIND_MEDIA, media_result),
-    ):
-        records = result.get("items") if isinstance(result, Mapping) else result
-        if not isinstance(records, Sequence) or isinstance(
-            records, (str, bytes, bytearray)
-        ):
-            continue
-        for record in records:
-            if isinstance(record, Mapping) and record.get("id") not in (None, ""):
-                merged.append((kind, record))
-    merged.sort(key=lambda pair: _home_record_timestamp(pair[1]), reverse=True)
-    return merged
-
-
-def _home_content_resume_fields(
-    merged: list[tuple[str, Mapping[str, Any]]],
-) -> tuple[str, str, str, str]:
-    """(resume_kind, resume_id, raw truncated title, updated_at) of the top.
-
-    The title stays RAW here (truncated before escaping so escape
-    backslashes can never be cut mid-sequence); it is escaped exactly
-    once, in ``build_home_resume_control``.
-    """
-    if not merged:
-        return "", "", "", ""
-    kind, record = merged[0]
-    title = " ".join(str(record.get("title") or "").split())
-    if len(title) > _HOME_RESUME_TITLE_MAX_CHARS:
-        title = title[: _HOME_RESUME_TITLE_MAX_CHARS - 1].rstrip() + "…"
-    return (
-        kind,
-        str(record.get("id")),
-        title,
-        _home_record_timestamp(record).isoformat(),
-    )
 
 
 # (source label, detail route) per content kind for rail rows.
@@ -1575,45 +1390,8 @@ class HomeScreen(BaseAppScreen):
         self._open_content_item(control.target_id)
 
     def _open_content_item(self, target_id: str) -> None:
-        """Deep-link a prefixed content item id to its surface.
-
-        Conversations land in Console on that conversation; notes in the
-        Library notes editor; media in the Library item view. Unknown
-        prefixes are a silent no-op (defensive: dispatch only ever builds
-        content ids via ``_home_content_recent_items``).
-        """
-        kind = content_item_kind(target_id)
-        if kind == HOME_RESUME_KIND_CONVERSATION:
-            self.post_message(
-                NavigateToScreen(
-                    TAB_CHAT,
-                    {
-                        CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID: (
-                            target_id.removeprefix(LOCAL_CONVERSATION_ITEM_ID_PREFIX)
-                        )
-                    },
-                )
-            )
-        elif kind == HOME_RESUME_KIND_NOTE:
-            self.post_message(
-                NavigateToScreen(
-                    TAB_LIBRARY,
-                    {
-                        LIBRARY_NAV_CONTEXT_NOTE_ID: target_id.removeprefix(
-                            LOCAL_NOTE_ITEM_ID_PREFIX
-                        )
-                    },
-                )
-            )
-        elif kind == HOME_RESUME_KIND_MEDIA:
-            self.post_message(
-                NavigateToScreen(
-                    TAB_LIBRARY,
-                    {
-                        LIBRARY_NAV_CONTEXT_OPEN_SOURCE_TYPE: "media",
-                        LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID: (
-                            target_id.removeprefix(LOCAL_MEDIA_ITEM_ID_PREFIX)
-                        ),
-                    },
-                )
-            )
+        """Deep-link a prefixed content item id to its surface via ``HomeViewService``."""
+        intent = resolve_home_content_item_navigation(target_id)
+        if intent is None:
+            return
+        self.post_message(NavigateToScreen(intent.target_route, intent.screen_context))

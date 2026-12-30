@@ -67,6 +67,8 @@ _REQUEST_REPLY = {
     "console.receipt.request": "console.receipt.response",
     "logs.snapshot.request": "logs.snapshot.response",
     "logs.command.request": "logs.command.response",
+    "home.snapshot.request": "home.snapshot.response",
+    "home.command.request": "home.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -219,6 +221,43 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "home.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "home.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "header_line",
+                "selected_row_id",
+                "rail_preferences",
+                "rail_sections",
+                "details_lines",
+                "canvas",
+                "pending_approvals",
+                "active_work_count",
+            }
+        ),
+        frozenset(),
+    ),
+    "home.command.request": (
+        frozenset({"action"}),
+        frozenset({"row_id", "section_id", "open", "control_id", "persist"}),
+    ),
+    "home.command.response": (
+        frozenset({"action", "accepted", "revision"}),
+        frozenset({"snapshot", "navigation", "persisted", "reason"}),
+    ),
+    "home.changed": (
+        frozenset(
+            {
+                "revision",
+                "pending_approvals",
+                "active_work_count",
+                "selected_row_id",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -248,6 +287,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "relay.approval.cleared",
         "relay.run.status",
         "logs.changed",
+        "home.changed",
         "shell.handoff.returned",
     }
 )
@@ -256,7 +296,7 @@ _CHILD_EVENT_TYPES = frozenset(
 _LIFECYCLE_EVENT_TYPES = frozenset({"shell.handoff.returned"})
 # Coalescable content-free push events (ADR-385 Rule 4: overflow is not a fault;
 # a newer event supersedes any older queued copy of the same type).
-_COALESCABLE_EVENT_TYPES = frozenset({"logs.changed"})
+_COALESCABLE_EVENT_TYPES = frozenset({"logs.changed", "home.changed"})
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
 # (ADR-236). `canvas.events` stays on `send_event`, which derives its request
 # id from the payload's own `event_id`.
@@ -445,6 +485,11 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "reason",
         "destination",
         "handoff_id",
+        "header_line",
+        "selected_row_id",
+        "row_id",
+        "section_id",
+        "control_id",
     }
     nullable_string_fields = {
         "selected_canvas_id",
@@ -462,6 +507,9 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "snapshot",
         "tail",
         "copy",
+        "rail_preferences",
+        "canvas",
+        "navigation",
     }
     bool_fields = {
         "following",
@@ -475,6 +523,8 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "accepted",
         "persisted",
         "handoff_supported",
+        "refresh",
+        "open",
     }
     non_negative_int_fields = {
         "source_bytes",
@@ -490,6 +540,8 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "max_records",
         "pending_while_paused",
         "error_count",
+        "pending_approvals",
+        "active_work_count",
     }
     for key, value in payload.items():
         if key == "runtime_snapshot_id":
@@ -536,6 +588,16 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         if key == "rendered" and (
             not isinstance(value, list)
             or any(not isinstance(item, Mapping) for item in value)
+        ):
+            raise ControlProtocolError("invalid_payload_field")
+        if key == "rail_sections" and (
+            not isinstance(value, list)
+            or any(not isinstance(item, Mapping) for item in value)
+        ):
+            raise ControlProtocolError("invalid_payload_field")
+        if key == "details_lines" and (
+            not isinstance(value, list)
+            or any(not isinstance(item, str) for item in value)
         ):
             raise ControlProtocolError("invalid_payload_field")
         if key == "error_row_indices" and (
@@ -1368,6 +1430,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "logs.changed",
                 f"logs-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_home_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``home.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "home.changed",
+                f"home-{uuid4().hex}",
                 None,
                 payload,
             ),
