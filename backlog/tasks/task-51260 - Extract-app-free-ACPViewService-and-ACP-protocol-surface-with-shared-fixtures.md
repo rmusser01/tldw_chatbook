@@ -1,7 +1,7 @@
 ---
 id: task-51260
 title: Extract app-free ACPViewService and ACP protocol surface with shared fixtures
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-29 23:36'
@@ -32,9 +32,9 @@ Reason: Direct implementation of ADR-385 Rule 5 Steps 1–2 for the ACP destinat
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] `tldw_chatbook/ACP_Interop/acp_view_service.py` and `tldw_chatbook/ACP_Interop/protocol.py` import cleanly with zero `textual`, `tldw_chatbook.UI.*`, or `tldw_chatbook.Widgets.*` imports and hold no reference to `app`.
-- [ ] `tldw_chatbook/UI/Screens/acp_screen.py` delegates snapshot resolution and runtime/handoff commands to `ACPViewService` with full behavioral parity and all existing ACP UI tests passing.
-- [ ] `tldw_chatbook/Canvas/control_protocol.py` and `shell-rs/src/protocol.rs` register `acp.snapshot.{request,response}`, `acp.command.{request,response}`, and `acp.changed` on v3 framing.
-- [ ] `shell-rs/src/acp_protocol.rs` and `shell-rs/tests/acp_protocol_fixtures.rs` enforce 1:1 validation parity against deterministic golden fixtures in `Tests/fixtures/protocol/acp/*.json`.
-- [ ] Python tests (`Tests/ACP/test_acp_view_service_and_protocol.py`, `Tests/UI/test_destination_shells.py`, `Tests/Architecture/test_layer_direction.py`), Rust (`cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`), `ruff`, diagnostic inventory diff, `./scripts/preflight.sh`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
+- [x] `tldw_chatbook/ACP_Interop/acp_view_service.py` and `tldw_chatbook/ACP_Interop/protocol.py` import cleanly with zero `textual`, `tldw_chatbook.UI.*`, or `tldw_chatbook.Widgets.*` imports and hold no reference to `app`.
+- [x] `tldw_chatbook/UI/Screens/acp_screen.py` delegates snapshot resolution and runtime/handoff commands to `ACPViewService` with full behavioral parity and all existing ACP UI tests passing.
+- [x] `tldw_chatbook/Canvas/control_protocol.py` and `shell-rs/src/protocol.rs` register `acp.snapshot.{request,response}`, `acp.command.{request,response}`, and `acp.changed` on v3 framing.
+- [x] `shell-rs/src/acp_protocol.rs` and `shell-rs/tests/acp_protocol_fixtures.rs` enforce 1:1 validation parity against deterministic golden fixtures in `Tests/fixtures/protocol/acp/*.json`.
+- [x] Python tests (`Tests/ACP/test_acp_view_service_and_protocol.py`, `Tests/UI/test_destination_shells.py`, `Tests/Architecture/test_layer_direction.py`), Rust (`cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`), `ruff`, diagnostic inventory diff, `./scripts/preflight.sh`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
 <!-- AC:END -->

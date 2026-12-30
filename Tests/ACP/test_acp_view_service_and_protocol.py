@@ -579,7 +579,12 @@ def test_acp_changed_coalesces_independently_and_roundtrips_in_control_broker() 
                             }
                         )
 
-                await asyncio.sleep(0.05)
+                # FIFO barrier: by the time the broker processes this snapshot reply,
+                # every preceding child->parent push event has been queued and coalesced.
+                barrier_reply = await broker.request(
+                    "acp-child-1", "acp.snapshot.request", {}, timeout=5.0
+                )
+                assert barrier_reply.message_type == "acp.snapshot.response"
                 seen: dict[str, ControlMessage] = {}
                 for _ in range(3):
                     evt = await broker.next_event("acp-child-1", timeout=2.0)

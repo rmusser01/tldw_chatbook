@@ -575,8 +575,10 @@ class ACPViewService:
 
     def follow_in_console(self) -> ACPCommandResult:
         """Validate and trigger Console follow for the active ACP session payload."""
-        with self._lifecycle_lock:
-            snap = self.snapshot()
+        # Do not acquire _lifecycle_lock here: snapshot() already performs one coherent
+        # read, and taking _lifecycle_lock from the UI thread or asyncio event loop
+        # would stall/deadlock against off-thread start/stop marshaling via call_from_thread.
+        snap = self.snapshot()
         launch = snap.pending_launch
         if launch is None:
             return ACPCommandResult(

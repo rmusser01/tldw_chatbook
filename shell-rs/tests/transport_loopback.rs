@@ -638,6 +638,18 @@ fn broker_roundtrips_acp_snapshot_command_and_coalesces_acp_changed_highest_revi
             .expect("evt");
             write_control_frame(&mut stream, &evt).expect("write evt");
         }
+        // Answer a FIFO health.request barrier so the parent knows both events have been
+        // read and coalesced by the reader thread before draining the slot.
+        let barrier = read_control_frame(&mut stream).expect("read barrier");
+        assert_eq!(barrier.message_type, "health.request");
+        let barrier_rep = ControlMessage::new(
+            "health.response",
+            barrier.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("barrier reply");
+        write_control_frame(&mut stream, &barrier_rep).expect("write barrier reply");
         // Keep socket alive until parent finishes draining.
         let _ = read_control_frame(&mut stream);
     });
@@ -662,8 +674,11 @@ fn broker_roundtrips_acp_snapshot_command_and_coalesces_acp_changed_highest_revi
     assert!(cmd.accepted);
     assert_eq!(cmd.status, "running");
 
-    // Wait briefly so both out-of-order acp.changed frames land in the coalesced slot.
-    thread::sleep(Duration::from_millis(40));
+    // FIFO barrier ensures both out-of-order acp.changed frames have been processed by
+    // the background reader thread before draining the coalesced slot.
+    session
+        .send_health_check(Duration::from_secs(2))
+        .expect("fifo barrier");
     let evt = session
         .wait_acp_changed(Duration::from_secs(2))
         .expect("coalesced acp.changed");
