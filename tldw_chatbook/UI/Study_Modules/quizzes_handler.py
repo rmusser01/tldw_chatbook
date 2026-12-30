@@ -379,14 +379,14 @@ class StudyQuizzesController:
             )
             self.reset_quiz_panel("Study quizzes UI is still loading.")
             return False
-        await self.refresh_quizzes(
+        opened = await self.refresh_quizzes(
             preferred_selection=research_owner_id or None,
             exact_selection=bool(research_owner_id),
             research_current=research_current,
         )
         if research_current is not None and not research_current():
             return False
-        return bool(research_owner_id and self._selected_quiz_id() == research_owner_id)
+        return bool(research_owner_id) and opened
 
     async def refresh_quizzes(
         self,
@@ -395,14 +395,20 @@ class StudyQuizzesController:
         preferred_selection: Optional[str] = None,
         exact_selection: bool = False,
         research_current: Callable[[], bool] | None = None,
-    ) -> None:
+    ) -> bool:
+        """Refill the quiz picker, then list the chosen quiz's questions and attempts.
+
+        Returns:
+            Whether `preferred_selection` was found and chosen. The user may pick
+            another quiz while its questions load.
+        """
         service = self._scope_service()
         if service is None:
             self.reset_quiz_panel("Study quizzes backend is unavailable.")
-            return
+            return False
         if not self._scope_is_available():
             self.reset_quiz_panel(self._scope_unavailable_message())
-            return
+            return False
 
         selected_before = self._selected_quiz_id() if preserve_selection else None
         mode = self._current_mode()
@@ -415,7 +421,7 @@ class StudyQuizzesController:
         )
         requested = preferred_selection if exact_selection else selected_before
         if research_current is not None and not research_current():
-            return
+            return False
         lookup = getattr(service, "get_local_quiz", None)
         if (
             requested
@@ -441,7 +447,7 @@ class StudyQuizzesController:
             mode != self._current_mode()
             or (research_current is not None and not research_current())
         ):
-            return
+            return False
 
         quiz_select = self.window.query_one("#quiz-select", Select)
         options = [
@@ -453,7 +459,7 @@ class StudyQuizzesController:
         if not options:
             if self._scope_type() == StudyScopeType.WORKSPACE.value:
                 self.reset_quiz_panel(self._scope_empty_message())
-                return
+                return False
             options = [("No quizzes available", Select.BLANK)]
         available_values = [option[1] for option in options]
         # End a running attempt: the picker may leave its quiz, and a new panel
@@ -477,6 +483,7 @@ class StudyQuizzesController:
         await self.refresh_attempt_history()
         self._sync_quiz_controls()
         self._notify_shell_state_changed()
+        return preferred_selection in available_values
 
     async def refresh_questions(self) -> None:
         """Rebuild `#quiz-question-list`; concurrent rebuilds run one by one.

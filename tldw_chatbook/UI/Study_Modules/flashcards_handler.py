@@ -632,8 +632,12 @@ class StudyFlashcardsController:
         )
         if research_current is not None and not research_current():
             return False
+        # Before the cards load: the user may pick another deck meanwhile.
+        opened = bool(
+            research_owner_id and self._selected_deck_id() == research_owner_id
+        )
         await self.refresh_cards()
-        return bool(research_owner_id and self._selected_deck_id() == research_owner_id)
+        return opened
 
     async def refresh_decks(
         self,

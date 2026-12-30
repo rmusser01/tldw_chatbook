@@ -22923,7 +22923,8 @@ class ChatScreen(BaseAppScreen):
         self._console_sync_suspended = True
         self._dismiss_console_conversation_action_menus()
         self._console_attach_visit_generation += 1
-        self._pending_research_console_workspace = None
+        if self not in self.app.screen_stack:  # left, not under a dialog
+            self._pending_research_console_workspace = None
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950
         self._console_discovery_rearm_pending = True

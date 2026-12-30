@@ -15,14 +15,25 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from textual.css.query import NoMatches
 from textual.widgets import Button, Label, Select, Static
 
 from Tests.UI.test_study_flashcards_real_service_contract import _wait_until
+from Tests.UI.test_study_flashcards_screen import FakeStudyScopeService
 from Tests.UI.test_study_quizzes_screen import (  # noqa: F401
     FakeQuizScopeService,
     _build_full_study_app,
     _disable_full_app_splash,
 )
+from tldw_chatbook.Research_Workspace.contracts import (
+    QualifiedWorkspaceRef,
+    WorkspaceDataSource,
+)
+from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+    HandoffChannel,
+    ResearchStudyOutputTarget,
+)
+from tldw_chatbook.UI.Study_Modules.flashcards_handler import _quiet_when_swapped_out
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -201,3 +212,96 @@ async def test_returning_to_quizzes_starts_without_the_unfinished_attempt():
         )
         await pilot.pause()
         assert not app.screen.query_one("#quiz-select", Select).disabled
+
+
+def _asked_from_research(app, channel, owner_id: str) -> list[str]:
+    """Stage a Research "open this item" request; return the notices shown."""
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "study")
+    app.pending_handoffs.stage(channel, ResearchStudyOutputTarget(ref, owner_id))
+    return notices
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("section", "channel"),
+    [
+        ("quizzes", HandoffChannel.RESEARCH_QUIZ_TARGET),
+        ("flashcards", HandoffChannel.RESEARCH_STUDY_DECK_TARGET),
+    ],
+)
+async def test_a_research_item_waits_when_its_panel_closes_first(section, channel):
+    """A closed panel says nothing about the item: it opens on the next visit."""
+    app, _ = _app_with_two_quizzes()
+    async with app.run_test(size=(160, 45)) as pilot:
+        await _wait_until(
+            pilot, lambda: bool(app.screen.query("#view-quizzes-btn")), what="Study"
+        )
+        notices = _asked_from_research(app, channel, "item-2")
+        app.screen.current_section = section
+
+        @_quiet_when_swapped_out
+        async def closed(controller, **kwargs):
+            raise NoMatches("the panel is gone")
+
+        window = SimpleNamespace(is_attached=False)
+        controller = SimpleNamespace(window=window, SUB_VIEW=section)
+        handled = await app.screen.initialize_research_output(
+            section, lambda **kwargs: closed(controller, **kwargs)
+        )
+        assert handled
+        assert notices == []
+        assert app.pending_handoffs.has_pending(channel)
+
+
+@pytest.mark.asyncio
+async def test_picking_another_quiz_does_not_call_the_research_one_unavailable():
+    app, scope = _app_with_two_quizzes()
+    async with app.run_test(size=(160, 45)) as pilot:
+        await _wait_until(
+            pilot, lambda: bool(app.screen.query("#view-quizzes-btn")), what="Study"
+        )
+        channel = HandoffChannel.RESEARCH_QUIZ_TARGET
+        notices = _asked_from_research(app, channel, "quiz-local-2")
+        held = _hold(scope, "list_questions")
+        await _open_quizzes(app, pilot)
+        await _reached(held.reached)
+        picker = app.screen.query_one("#quiz-select", Select)
+        assert picker.value == "quiz-local-2"
+        picker.value = "quiz-local-1"
+        await asyncio.sleep(0.2)  # the pick's own refresh waits its turn
+        held.release.set()
+        await _wait_until(pilot, lambda: _ready(app), what="the picked quiz")
+        await pilot.pause()
+        assert notices == []
+        assert not app.pending_handoffs.has_pending(channel)
+
+
+@pytest.mark.asyncio
+async def test_picking_another_deck_does_not_call_the_research_one_unavailable():
+    app, _ = _app_with_two_quizzes()
+    scope = app.study_scope_service = FakeStudyScopeService()
+    async with app.run_test(size=(160, 45)) as pilot:
+        await _wait_until(
+            pilot, lambda: bool(app.screen.query("#view-flashcards-btn")), what="Study"
+        )
+        channel = HandoffChannel.RESEARCH_STUDY_DECK_TARGET
+        notices = _asked_from_research(app, channel, "deck-local-2")
+        held = _hold(scope, "list_flashcards")
+        app.screen.query_one("#view-flashcards-btn", Button).press()
+        await _reached(held.reached)
+        picker = app.screen.query_one("#deck-select", Select)
+        assert picker.value == "deck-local-2"
+        picker.value = "deck-local-1"
+        await asyncio.sleep(0.2)  # the pick's own refresh waits its turn
+        held.release.set()
+        await _wait_until(
+            pilot,
+            lambda: not app.pending_handoffs.has_pending(channel)
+            and bool(app.screen.query("#card-list Label")),
+            what="the picked deck",
+        )
+        await pilot.pause()
+        assert notices == []
+        assert picker.value == "deck-local-1"

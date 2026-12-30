@@ -1408,9 +1408,12 @@ class StudyScreen(BaseAppScreen):
                     severity="warning",
                 )
                 return False
-            if not await initialize(
+            opened = await initialize(
                 research_owner_id=target.owner_id, research_current=current
-            ):
+            )
+            if opened is None:
+                return True  # the panel closed first; the next visit opens the item
+            if not opened:
                 if current():
                     store.acknowledge_current(claim)
                     self.notify(
