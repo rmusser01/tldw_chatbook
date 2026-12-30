@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from tldw_chatbook.STT.routing import VALIDATED_V3_LANGUAGES
 
@@ -19,6 +20,7 @@ _FASTER_WHISPER_PROVIDER = "faster-whisper"
 _PARAKEET_PROVIDER = "parakeet-onnx"
 _PARAKEET_MLX_PROVIDER = "parakeet-mlx"
 _TRANSCRIBE_CPP_PROVIDER = "transcribe-cpp"
+_REMOTE_WHISPER_PROVIDER = "remote-whisper"
 _AUTO_LANGUAGE = "auto"
 _OTHER_ENGINE_MODELS = ("parakeet", "nemo-parakeet", "canary", "qwen2-audio")
 # Qodo review (task-1301 PR #1184): this set used to be a hand-duplicated
@@ -51,6 +53,12 @@ class BatchSTTRoute:
     reason: str
 
 
+def _is_openai_model(model: str) -> bool:
+    """Whether a name is OpenAI's own: setup's Cloud choice saves these."""
+    name = model.strip().lower()
+    return name == "whisper-1" or name.startswith(("gpt-4o-", "gpt-transcribe"))
+
+
 def whisper_model_or_base(configured: object) -> str:
     """Return the configured default model if Faster Whisper can load it.
 
@@ -65,9 +73,19 @@ def whisper_model_or_base(configured: object) -> str:
     """
     if not isinstance(configured, str) or not configured.strip():
         return "base"
-    if Path(configured).name.lower().startswith(_OTHER_ENGINE_MODELS):
+    if _is_openai_model(configured) or Path(configured).name.lower().startswith(
+        _OTHER_ENGINE_MODELS
+    ):
         return "base"
     return configured.strip()
+
+
+def remote_whisper_host(endpoint: object) -> str:
+    """Return only the host of a transcription server, never a path or credentials."""
+    try:
+        return urlsplit(str(endpoint or "")).hostname or "an unnamed server"
+    except ValueError:
+        return "an unnamed server"
 
 
 def resolve_batch_stt_model(
@@ -91,7 +109,10 @@ def resolve_batch_stt_model(
     if route.provider != _FASTER_WHISPER_PROVIDER:
         return None
     if route.requested_provider == _FASTER_WHISPER_PROVIDER:
-        return selected_model or "base"
+        # Jobs saved before TASK-64963 can name OpenAI's model here.
+        if not selected_model or _is_openai_model(selected_model):
+            return "base"
+        return selected_model
     return default_model
 
 
@@ -106,8 +127,10 @@ def resolve_batch_stt_route(
     parakeet_mlx_model: str | None = None,
     parakeet_mlx_ready: bool = True,
     vad_filter: bool = False,
+    remote_whisper: Mapping[str, str] | None = None,
+    diarize: bool = False,
 ) -> BatchSTTRoute:
-    """Resolve a batch STT request to its permitted local implementation.
+    """Resolve a batch STT request to its permitted implementation.
 
     Args:
         provider: Requested provider, or ``None`` for the semantic default.
@@ -116,13 +139,19 @@ def resolve_batch_stt_route(
         precision: Optional Parakeet precision (``int8`` or ``f32``).
         parakeet_defaults_enabled: Whether the Parakeet default promotion gate is open.
         default_provider: The configured ``transcription.default_provider``. A
-            Parakeet engine named here serves the semantic default whenever it
-            can do the work; any other value leaves the default unchanged.
+            Parakeet engine or ``remote-whisper`` named here serves the
+            semantic default whenever it can do the work; any other value leaves
+            the default unchanged.
         parakeet_mlx_model: The configured Parakeet MLX model name.
         parakeet_mlx_ready: Whether Parakeet MLX and its model are installed.
             When false, the semantic default uses faster-whisper instead.
         vad_filter: Whether the request needs the voice activity filter, which
-            Parakeet MLX lacks. Only the semantic default changes engine for it.
+            Parakeet MLX and a transcription server lack. Only the semantic
+            default changes engine for it.
+        remote_whisper: The configured transcription server, or ``None`` when
+            it is turned off: the semantic default then uses faster-whisper.
+        diarize: Whether the request needs speaker labels, which a server's
+            untimed text cannot carry. Only the semantic default changes engine.
 
     Returns:
         The immutable routing decision.
@@ -175,9 +204,31 @@ def resolve_batch_stt_route(
             reason="explicit_transcribe_cpp",
         )
 
+    if requested_provider == _REMOTE_WHISPER_PROVIDER:
+        if normalized_target is not None:
+            raise BatchSTTRoutingError(
+                "A transcription server does not support translation in Library "
+                "imports. Retry with faster-whisper only for target en."
+            )
+        return _remote_whisper_route(requested_provider, requested_language)
+
     if requested_provider != _DEFAULT_PROVIDER:
         raise BatchSTTRoutingError(
             f"Unsupported batch STT provider: {requested_provider}"
+        )
+
+    if default_provider == _REMOTE_WHISPER_PROVIDER and remote_whisper:
+        if normalized_target is None and not vad_filter and not diarize:
+            return _remote_whisper_route(requested_provider, requested_language)
+        return _faster_whisper_route(
+            requested_provider,
+            requested_language,
+            normalized_target,
+            "translation_requires_faster_whisper"
+            if normalized_target is not None
+            else "vad_requires_faster_whisper"
+            if vad_filter
+            else "diarization_requires_faster_whisper",
         )
 
     uses_mlx = default_provider == _PARAKEET_MLX_PROVIDER
@@ -238,6 +289,7 @@ def freeze_batch_stt_options(
     default_provider: object | None = None,
     parakeet_mlx_model: str | None = None,
     parakeet_mlx_ready: bool = True,
+    remote_whisper: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Replace Auto with the engine it resolves to, and capture its model.
 
@@ -250,6 +302,9 @@ def freeze_batch_stt_options(
         default_provider: The configured ``transcription.default_provider``.
         parakeet_mlx_model: The configured Parakeet MLX model name.
         parakeet_mlx_ready: Whether Parakeet MLX and its model are installed.
+        remote_whisper: The configured transcription server, or ``None``. Its
+            address and model are not captured: they are read when the job
+            starts, so that a retry uses a corrected setting.
 
     Returns:
         A copy naming an exact provider and, where it applies, its model.
@@ -273,6 +328,8 @@ def freeze_batch_stt_options(
             parakeet_mlx_model=parakeet_mlx_model,
             parakeet_mlx_ready=parakeet_mlx_ready,
             vad_filter=bool(options.get("vad_filter")),
+            remote_whisper=remote_whisper,
+            diarize=bool(options.get("diarization")),
         ).provider
         if provider == _FASTER_WHISPER_PROVIDER:
             frozen["transcription_model"] = frozen["model"] = default_model
@@ -415,6 +472,21 @@ def _parakeet_mlx_route(
         precision="native",
         local_files_only=True,
         reason="parakeet_mlx",
+    )
+
+
+def _remote_whisper_route(
+    requested_provider: str, requested_language: str
+) -> BatchSTTRoute:
+    return BatchSTTRoute(
+        requested_provider=requested_provider,
+        provider=_REMOTE_WHISPER_PROVIDER,
+        model=None,
+        requested_language=requested_language,
+        target_language=None,
+        precision="native",
+        local_files_only=False,
+        reason="remote_whisper",
     )
 
 

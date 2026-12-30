@@ -2321,7 +2321,7 @@ default_provider = "__DEFAULT_TRANSCRIPTION_PROVIDER__"
 #               nvidia/parakeet-tdt-0.6b-v2
 # For canary: nvidia/canary-1b-flash, nvidia/canary-1b
 #   Note: Canary supports multilingual ASR and translation between en, de, es, fr
-# For remote-whisper: Depends on your server (e.g., "whisper-1" for OpenAI)
+# For remote-whisper: set model under [transcription.remote_whisper] below
 # Fresh installs use the smaller base model. Existing configured choices win.
 default_model = "base"
 
@@ -2410,7 +2410,7 @@ api_endpoint = "http://localhost:8000/v1/audio/transcriptions"
 api_key_env_var = "REMOTE_WHISPER_API_KEY"  # Environment variable name
 # api_key = ""  # Direct API key (less secure - use env var instead)
 
-# Model to use (e.g., "whisper-1" for OpenAI, or your custom model name)
+# Model to use ("gpt-transcribe" for OpenAI, or the name your own server uses)
 model = "whisper-1"
 
 # Request timeout in seconds

@@ -685,7 +685,7 @@ class LocalAudioProcessor:
             try:
                 logger.info("[AUDIO] Calling _transcribe_audio()")
                 context = kwargs.get("transcription_context") or {}
-                provenance_kwargs = (
+                provider_kwargs = (
                     {
                         "model_path": context.get("model_path"),
                         "attempt_id": context.get("attempt_id"),
@@ -705,6 +705,8 @@ class LocalAudioProcessor:
                         "parakeet-onnx",
                         "transcribe-cpp",
                     }
+                    else {"remote_credential": context.get("remote_credential")}
+                    if provider == "remote-whisper"
                     else {}
                 )
                 transcription_result = self._transcribe_audio(
@@ -724,7 +726,7 @@ class LocalAudioProcessor:
                     vad_filter=kwargs.get("vad_use", False),
                     diarize=kwargs.get("diarize", False),
                     progress_callback=transcription_progress_callback,
-                    **provenance_kwargs,
+                    **provider_kwargs,
                 )
                 logger.info("[AUDIO] _transcribe_audio() returned successfully")
             except Exception as e:
@@ -738,7 +740,10 @@ class LocalAudioProcessor:
                     logger.opt(exception=True).error(
                         f"[AUDIO] Transcription failed: {type(e).__name__}: {str(e)}"
                     )
-                    if provider == "parakeet-mlx" and not self.is_cancelled():
+                    if (
+                        provider in {"parakeet-mlx", "remote-whisper"}
+                        and not self.is_cancelled()
+                    ):
                         # A plain retry runs the same engine again, so offer the
                         # other one as well.
                         e.error_detail = {
