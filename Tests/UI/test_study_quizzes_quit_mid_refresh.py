@@ -214,13 +214,15 @@ async def test_returning_to_quizzes_starts_without_the_unfinished_attempt():
         assert not app.screen.query_one("#quiz-select", Select).disabled
 
 
-def _asked_from_research(app, channel, owner_id: str) -> list[str]:
-    """Stage a Research "open this item" request; return the notices shown."""
+def _asked_from_research(app, channel, owner_id: str):
+    """Stage a Research "open this item" request; return the notices shown and
+    a check that the request was used up, not merely claimed."""
     notices: list[str] = []
     app.notify = lambda message, **kwargs: notices.append(str(message))
     ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "study")
-    app.pending_handoffs.stage(channel, ResearchStudyOutputTarget(ref, owner_id))
-    return notices
+    store = app.pending_handoffs
+    revision = store.stage(channel, ResearchStudyOutputTarget(ref, owner_id))
+    return notices, lambda: store.exact_revision_status(channel, revision) == "settled"
 
 
 @pytest.mark.asyncio
@@ -238,7 +240,7 @@ async def test_a_research_item_waits_when_its_panel_closes_first(section, channe
         await _wait_until(
             pilot, lambda: bool(app.screen.query("#view-quizzes-btn")), what="Study"
         )
-        notices = _asked_from_research(app, channel, "item-2")
+        notices, _ = _asked_from_research(app, channel, "item-2")
         app.screen.current_section = section
 
         @_quiet_when_swapped_out
@@ -263,7 +265,7 @@ async def test_picking_another_quiz_does_not_call_the_research_one_unavailable()
             pilot, lambda: bool(app.screen.query("#view-quizzes-btn")), what="Study"
         )
         channel = HandoffChannel.RESEARCH_QUIZ_TARGET
-        notices = _asked_from_research(app, channel, "quiz-local-2")
+        notices, used_up = _asked_from_research(app, channel, "quiz-local-2")
         held = _hold(scope, "list_questions")
         await _open_quizzes(app, pilot)
         await _reached(held.reached)
@@ -272,10 +274,11 @@ async def test_picking_another_quiz_does_not_call_the_research_one_unavailable()
         picker.value = "quiz-local-1"
         await asyncio.sleep(0.2)  # the pick's own refresh waits its turn
         held.release.set()
-        await _wait_until(pilot, lambda: _ready(app), what="the picked quiz")
+        await _wait_until(
+            pilot, lambda: _ready(app) and used_up(), what="the picked quiz"
+        )
         await pilot.pause()
         assert notices == []
-        assert not app.pending_handoffs.has_pending(channel)
 
 
 @pytest.mark.asyncio
@@ -287,7 +290,7 @@ async def test_picking_another_deck_does_not_call_the_research_one_unavailable()
             pilot, lambda: bool(app.screen.query("#view-flashcards-btn")), what="Study"
         )
         channel = HandoffChannel.RESEARCH_STUDY_DECK_TARGET
-        notices = _asked_from_research(app, channel, "deck-local-2")
+        notices, used_up = _asked_from_research(app, channel, "deck-local-2")
         held = _hold(scope, "list_flashcards")
         app.screen.query_one("#view-flashcards-btn", Button).press()
         await _reached(held.reached)
@@ -298,10 +301,63 @@ async def test_picking_another_deck_does_not_call_the_research_one_unavailable()
         held.release.set()
         await _wait_until(
             pilot,
-            lambda: not app.pending_handoffs.has_pending(channel)
-            and bool(app.screen.query("#card-list Label")),
+            lambda: used_up() and bool(app.screen.query("#card-list Label")),
             what="the picked deck",
         )
         await pilot.pause()
         assert notices == []
         assert picker.value == "deck-local-1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("section", "channel"),
+    [
+        ("quizzes", HandoffChannel.RESEARCH_QUIZ_TARGET),
+        ("flashcards", HandoffChannel.RESEARCH_STUDY_DECK_TARGET),
+    ],
+)
+async def test_a_missing_research_item_is_reported_once(section, channel):
+    app, _ = _app_with_two_quizzes()
+    app.study_scope_service = FakeStudyScopeService()
+    async with app.run_test(size=(160, 45)) as pilot:
+        button = f"#view-{section}-btn"
+        await _wait_until(pilot, lambda: bool(app.screen.query(button)), what="Study")
+        notices, used_up = _asked_from_research(app, channel, "deleted-item")
+        app.screen.query_one(button, Button).press()
+        await _wait_until(pilot, used_up, what="the answer about the missing item")
+        await pilot.pause()
+        assert notices == [
+            "The saved Research item is unavailable in this Study scope."
+        ]
+
+
+@pytest.mark.asyncio
+async def test_leaving_study_while_a_research_decks_cards_load_keeps_the_request():
+    app, _ = _app_with_two_quizzes()
+    scope = app.study_scope_service = FakeStudyScopeService()
+    async with app.run_test(size=(160, 45)) as pilot:
+        await _wait_until(
+            pilot, lambda: bool(app.screen.query("#view-flashcards-btn")), what="Study"
+        )
+        channel = HandoffChannel.RESEARCH_STUDY_DECK_TARGET
+        notices, used_up = _asked_from_research(app, channel, "deck-local-2")
+        held = _hold(scope, "list_flashcards")
+        app.screen.query_one("#view-flashcards-btn", Button).press()
+        await _reached(held.reached)
+        # A tab switch hides the window and takes its panel first; the window's
+        # workers end only with the window itself.
+        window = app.screen.query_one("StudyWindow")
+        window.display = False
+        window.query_one("#study-view-container").remove_children()
+        async with asyncio.timeout(15):
+            while app.screen.query("#deck-select"):  # noqa: ASYNC110 - no event
+                await asyncio.sleep(0.01)
+        held.release.set()
+        await _wait_until(
+            pilot,
+            lambda: used_up() or app.pending_handoffs.has_pending(channel),
+            what="the request let go",
+        )
+        assert app.pending_handoffs.has_pending(channel)
+        assert notices == []

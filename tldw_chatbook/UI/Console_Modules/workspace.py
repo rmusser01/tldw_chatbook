@@ -2199,6 +2199,7 @@ class ConsoleWorkspaceController:
             if callable(notify):
                 notify("Workspace could not be selected.", severity="error")
             return False
+        self._screen._pending_research_console_workspace = None  # a newer choice
         self._sync_console_chat_core_state()
         self._activate_console_session_for_workspace(target)
         self._sync_console_workspace_context()
@@ -5588,6 +5589,7 @@ class ConsoleWorkspaceController:
                     self.app_instance, result.project_skills
                 )
             return
+        self._screen._pending_research_console_workspace = None  # a newer choice
         self._sync_console_chat_core_state()
         self._activate_console_session_for_workspace(result.workspace_id)
         self._sync_console_workspace_context()

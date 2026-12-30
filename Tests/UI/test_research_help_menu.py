@@ -153,9 +153,6 @@ async def test_a_dialog_over_console_does_not_drop_the_asked_workspace(
     """The request waits for the dialog to close; leaving Console drops it."""
     from textual.screen import ModalScreen
 
-    from tldw_chatbook.UI.Console_Modules.research_workspace_handoff import (
-        queue_workspace_handoff,
-    )
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
     app, _, provider = build_research_app(tmp_path, monkeypatch)
@@ -174,17 +171,16 @@ async def test_a_dialog_over_console_does_not_drop_the_asked_workspace(
 
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
         async with app.run_test(size=(110, 32)) as pilot:
-            screen, _ = await open_chat(app, pilot)
-            ref = screen.controller.selected_ref
+            await open_chat(app, pilot)
             app.workspace_registry_service.set_active_workspace("other")
             app.post_message(NavigateToScreen("chat"))
             await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console")
             console = app.screen
             await _until(pilot, lambda: console._console_attach_reconciled, "Console ready")
 
-            # Asked for as a dialog opens: Console cannot act on it yet.
+            # Not acted on yet when a dialog opens over Console.
+            console._pending_research_console_workspace = ("study", action == "agent-task")
             await app.push_screen(ModalScreen())
-            queue_workspace_handoff(console, ref, create_chat=action == "agent-task")
             await pilot.pause()
             assert created == [] and not study_active()
             await app.pop_screen()
@@ -229,6 +225,88 @@ async def test_a_dialog_during_console_attach_keeps_the_asked_workspace(
             await pilot.pause()
             assert console._pending_research_console_workspace == ("study", False)
             await app.pop_screen()
+            await _until(
+                pilot,
+                lambda: app.workspace_registry_service.get_workspace("study").active,
+                "The asked workspace once the dialog closed",
+            )
+
+
+@pytest.mark.parametrize("choice", ["switch", "create"])
+async def test_a_workspace_chosen_in_the_dialog_wins_over_the_asked_one(
+    tmp_path, monkeypatch, choice
+):
+    from textual.screen import ModalScreen
+
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.workspace_create_modal import WorkspaceCreateResult
+
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    provider.cached_context_window = lambda settings: None
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="other", name="Other")
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(110, 32)) as pilot:
+            await open_chat(app, pilot)
+            app.post_message(NavigateToScreen("chat"))
+            await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console")
+            console = app.screen
+
+            def chosen(_result):
+                if choice == "switch":
+                    console._workspace._switch_console_workspace("other")
+                else:
+                    console._workspace._handle_workspace_create_result(
+                        WorkspaceCreateResult(workspace_id="other", name="Other")
+                    )
+
+            console._pending_research_console_workspace = ("study", False)
+            dialog = ModalScreen()
+            await app.push_screen(dialog, chosen)
+            await pilot.pause()
+            dialog.dismiss(None)
+            await _until(
+                pilot,
+                lambda: app.screen is console
+                and console._console_attach_reconciled
+                and console._pending_research_console_workspace is None,
+                "Console ready again",
+            )
+            await pilot.pause()
+            assert registry.get_workspace("other").active
+
+
+async def test_a_dialog_opened_as_console_arrives_keeps_the_asked_workspace(
+    tmp_path, monkeypatch
+):
+    from textual.screen import ModalScreen
+
+    from tldw_chatbook.UI.Research_Workspace_Modules import owner_navigation
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    provider.cached_context_window = lambda settings: None
+    app.workspace_registry_service.create_workspace(workspace_id="other", name="Other")
+    dialog = ModalScreen()
+
+    def navigate(route, *, on_completion):
+        def arrived(ok):
+            app.push_screen(dialog)
+            on_completion(ok)
+
+        return NavigateToScreen(route, on_completion=arrived)
+
+    monkeypatch.setattr(owner_navigation, "NavigateToScreen", navigate)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(110, 32)) as pilot:
+            screen, _ = await open_chat(app, pilot)
+            ref = screen.controller.selected_ref
+            app.workspace_registry_service.set_active_workspace("other")
+            owner_navigation.navigate_to_research_owner(screen, "console", ref)
+            await _until(pilot, lambda: app.screen is dialog, "The dialog")
+            await pilot.pause()
+            dialog.dismiss(None)
+            await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console")
             await _until(
                 pilot,
                 lambda: app.workspace_registry_service.get_workspace("study").active,

@@ -13,6 +13,7 @@ class _Stub:
     def __init__(self, registry):
         self.notifications = []
         self.calls = []
+        self._screen = SimpleNamespace()
         self.app_instance = SimpleNamespace(
             workspace_registry_service=registry,
             notify=lambda message, **kw: self.notifications.append(message),

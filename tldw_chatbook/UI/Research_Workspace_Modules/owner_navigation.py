@@ -28,21 +28,20 @@ def navigate_to_research_owner(screen, action, ref) -> None:
     def settled(ok):
         if not ok or not screen.controller.is_current_request(capture):
             return
-        target = app.screen
 
         def open_context():
             from ..Screens.chat_screen import ChatScreen
 
-            if app.screen is not target:
-                return
             create_chat = action == "agent-task"
-            if isinstance(target, ChatScreen):
-                queue_workspace_handoff(target, ref, create_chat=create_chat)
-            elif getattr(target, "console_unavailable", False) is True:
-                # Another window has Console: Retry then opens this workspace.
-                target.apply_navigation_context(
-                    {CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE: (ref, create_chat)}
-                )
+            # The whole stack: a dialog may already cover Console.
+            for target in app.screen_stack:
+                if isinstance(target, ChatScreen):
+                    queue_workspace_handoff(target, ref, create_chat=create_chat)
+                elif getattr(target, "console_unavailable", False) is True:
+                    # Another window has Console: Retry then opens this workspace.
+                    target.apply_navigation_context(
+                        {CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE: (ref, create_chat)}
+                    )
 
         app.call_after_refresh(open_context)
 
