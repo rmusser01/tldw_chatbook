@@ -14401,6 +14401,10 @@ SplashScreen, .splash-screen {
     dock: top;
 }
 
+SplashScreen:focus {
+    outline: none;
+}
+
 #splash-center {
     width: $ds-width-full;
     height: $ds-height-full;
@@ -14455,7 +14459,7 @@ SplashScreen, .splash-screen {
     align: center middle;
 }
 
-#splash-progress Bar {
+#splash-progress .bar--bar {
     color: $success;
 }
 
