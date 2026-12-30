@@ -79,6 +79,7 @@ class LogsShellHostBridge:
         self._pending_console_changed: tuple[int, bool] | None = None
         self._console_flush_task: asyncio.Task[None] | None = None
         self._pending_home_changed: HomeChangedEvent | None = None
+        self._last_sent_home_revision: int | None = None
         self._home_flush_task: asyncio.Task[None] | None = None
         self._bound_buffer_handler: Any | None = None
 
@@ -205,6 +206,7 @@ class LogsShellHostBridge:
         self._pending_console_changed = None
         self._home_flush_task = None
         self._pending_home_changed = None
+        self._last_sent_home_revision = None
         await self._client.aclose()
 
     def publish_record(
@@ -351,6 +353,11 @@ class LogsShellHostBridge:
         if self._loop is None or self._loop.is_closed():
             return
         if (
+            self._last_sent_home_revision is not None
+            and event.revision < self._last_sent_home_revision
+        ):
+            return
+        if (
             self._pending_home_changed is not None
             and event.revision < self._pending_home_changed.revision
         ):
@@ -365,6 +372,12 @@ class LogsShellHostBridge:
         while self._pending_home_changed is not None:
             event = self._pending_home_changed
             self._pending_home_changed = None
+            if (
+                self._last_sent_home_revision is not None
+                and event.revision < self._last_sent_home_revision
+            ):
+                continue
+            self._last_sent_home_revision = event.revision
             try:
                 await self._client.send_home_changed_event(event.to_payload())
             except ControlProtocolError:

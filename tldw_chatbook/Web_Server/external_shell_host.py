@@ -104,6 +104,10 @@ class AppConsoleShellBridge:
         home_handler = (
             home_protocol.handle_message_async if home_protocol is not None else None
         )
+        if home_service is None:
+            # Never claim shell ownership of "home" unless a real HomeViewService is wired
+            # so Textual HomeScreen stays authoritative and handoff to "home" succeeds.
+            resolved_guard.rollback_route("home")
 
         bridge = LogsShellHostBridge.from_environment(
             environment,

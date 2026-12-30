@@ -461,8 +461,9 @@ pub fn sanitize_display_line(raw: &str) -> String {
                         }
                     }
                 }
-                Some(']') => {
-                    // OSC sequence: ESC ] ... BEL (\x07) or ST (ESC \)
+                Some(']' | 'P' | '_' | '^' | 'X') => {
+                    // String-terminated sequences (OSC, DCS, APC, PM, SOS):
+                    // consume through BEL (\x07) or ST (ESC \).
                     chars.next();
                     while let Some(c) = chars.next() {
                         if c == '\x07' {

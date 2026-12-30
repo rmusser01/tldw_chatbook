@@ -619,7 +619,7 @@ async def _run_standalone_console_host(
             destination: str,
             _late_keys: list[str],
         ) -> tuple[bool, str | None]:
-            if destination in {"home", "console", "chat", "logs"}:
+            if _canonicalize_route(destination) in _SUPPORTED_FLIPPED_ROUTES:
                 return False, "already_owned_by_shell"
 
             async def _return_later() -> None:

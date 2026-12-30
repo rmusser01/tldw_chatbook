@@ -95,18 +95,47 @@ fn home_view_renders_populated_fixture_wide_and_narrow() {
             text.contains("Tab pane"),
             "missing ADR-299 footer hints:\n{text}"
         );
+        assert!(
+            text.contains("ctrl+q quit"),
+            "global quit hint clipped at {width}x{height}:\n{text}"
+        );
     }
 
-    // On narrow stacked layout, scrolling the canvas down reveals the Next [p] card.
+    // Verify 80x24 fits EVERY Home footer hint plus ctrl+q quit with zero clipping.
+    let backend80 = TestBackend::new(80, 24);
+    let mut terminal80 = Terminal::new(backend80).expect("80x24 terminal");
+    terminal80
+        .draw(|frame| render_home_view(&mut state, &contract, &palette, frame))
+        .expect("render 80x24 home");
+    let text80 = buffer_to_text(&terminal80);
+    for expected in [
+        "Tab pane",
+        "j/k move",
+        "1-4 sec",
+        "Enter run",
+        "p next",
+        "r refresh",
+        "ctrl+q quit",
+    ] {
+        assert!(
+            text80.contains(expected),
+            "missing '{expected}' at 80x24:\n{text80}"
+        );
+    }
+
+    // On narrow stacked layout, scrolling the canvas down reveals wrapped bottom lines.
+    if let Some(snap) = state.snapshot.as_mut() {
+        snap.canvas.next_action.reason =
+            "Agent work is waiting for a human decision across multiple wrapped lines in narrow view."
+                .to_string();
+    }
     state.focus = HomeFocusPane::Canvas;
-    let _ = state.handle_key_event(
-        KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
-        &contract,
-    );
-    let _ = state.handle_key_event(
-        KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
-        &contract,
-    );
+    for _ in 0..4 {
+        let _ = state.handle_key_event(
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+            &contract,
+        );
+    }
     let backend = TestBackend::new(54, 24);
     let mut terminal = Terminal::new(backend).expect("narrow terminal");
     terminal
@@ -114,8 +143,32 @@ fn home_view_renders_populated_fixture_wide_and_narrow() {
         .expect("render scrolled narrow home view");
     let scrolled_text = buffer_to_text(&terminal);
     assert!(
-        scrolled_text.contains("Review pending approvals"),
-        "expected next action after scrolling narrow canvas:\n{scrolled_text}"
+        scrolled_text.contains("narrow view."),
+        "expected wrapped bottom line after scrolling narrow canvas:\n{scrolled_text}"
+    );
+
+    // Rail PageDown stays scrolled (does NOT snap back to top selected row) to reach System Details.
+    if let Some(snap) = state.snapshot.as_mut() {
+        snap.rail_preferences.details_open = true;
+    }
+    state.focus = HomeFocusPane::Rail;
+    state.rail_scroll = 0;
+    for _ in 0..3 {
+        let _ = state.handle_key_event(
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let rail_backend = TestBackend::new(54, 24);
+    let mut rail_term = Terminal::new(rail_backend).expect("rail terminal");
+    rail_term
+        .draw(|frame| render_home_view(&mut state, &contract, &palette, frame))
+        .expect("render scrolled rail");
+    let rail_text = buffer_to_text(&rail_term);
+    assert!(
+        state.rail_scroll > 0 && rail_text.contains("Work: 2 active"),
+        "expected rail PageDown to stay scrolled to System Details (scroll={}):\n{rail_text}",
+        state.rail_scroll
     );
 }
 
@@ -124,14 +177,26 @@ fn home_view_sanitizes_ansi_and_osc_escape_sequences_on_render() {
     let contract = ShellContract::load_embedded().expect("embedded contract");
     let palette = contract.resolved_palette().expect("palette");
     let mut snap = load_home_snapshot_fixture();
-    snap.header_line = "Home \x1b[31mRED\x1b[0m \x1b]52;c;QUJD\x07Safe".to_string();
-    snap.rail_sections[0].rows[0].title = "\x1b[2JEvil\x07Title".to_string();
+    snap.header_line = "Home \x1b[31mRED\x1b[0m \x1b]52;c;QUJD\x07\x1bP1+q\x1b\\Safe".to_string();
+    snap.rail_sections[0].rows[0].title =
+        "\x1b[2JEvil\x07\x1b_kitty_payload\x1b\\Title".to_string();
+    snap.rail_sections[0].rows[0].source = "Src\x1b^pm\x1b\\OK".to_string();
     snap.canvas.title = "Canvas\x1b[1mBold\x1b[0m".to_string();
+    snap.canvas.lines = vec!["Line\x1bXsos\x1b\\Clean".to_string()];
     snap.rail_preferences.details_open = true;
     snap.details_lines = vec!["Detail\x1b]0;pwn\x07OK".to_string()];
 
     let mut state = HomeViewState::new();
     state.apply_snapshot(snap);
+    let _ = state.apply_command_response(HomeCommandResponse {
+        action: "select_row".to_string(),
+        accepted: false,
+        revision: 1,
+        snapshot: None,
+        navigation: None,
+        persisted: None,
+        reason: Some("bad\x1b[31m_row".to_string()),
+    });
 
     let backend = TestBackend::new(110, 28);
     let mut terminal = Terminal::new(backend).expect("terminal");
@@ -142,12 +207,25 @@ fn home_view_sanitizes_ansi_and_osc_escape_sequences_on_render() {
     assert!(!text.contains('\x1b'), "ESC leaked into buffer:\n{text}");
     assert!(!text.contains('\x07'), "BEL leaked into buffer:\n{text}");
     assert!(
+        !text.contains("kitty_payload"),
+        "APC payload leaked:\n{text}"
+    );
+    assert!(!text.contains("1+q"), "DCS payload leaked:\n{text}");
+    assert!(
         text.contains("EvilTitle"),
         "sanitized row title missing:\n{text}"
     );
     assert!(
+        text.contains("LineClean"),
+        "sanitized canvas line missing:\n{text}"
+    );
+    assert!(
         text.contains("DetailOK"),
         "sanitized details line missing:\n{text}"
+    );
+    assert!(
+        text.contains("bad_row"),
+        "sanitized error notice missing:\n{text}"
     );
 }
 
@@ -317,6 +395,46 @@ fn home_view_enforces_revision_monotonicity_and_changed_coalescing() {
     assert!(state.pending_reconcile);
     assert_eq!(state.latest_pending_approvals, 3);
     assert_eq!(state.latest_active_work_count, 5);
+
+    // Out-of-order initial snapshot (rev=4) arriving AFTER home.changed(rev=5)
+    // must NOT regress latest_pending_approvals / latest_active_work_count.
+    let mut fresh = HomeViewState::new();
+    assert!(fresh.note_changed_event(&HomeChangedEvent {
+        revision: 5,
+        pending_approvals: 3,
+        active_work_count: 4,
+        selected_row_id: "run-approval-1".to_string(),
+    }));
+    let mut snap_v4 = load_home_snapshot_fixture();
+    snap_v4.revision = 4;
+    snap_v4.pending_approvals = 1;
+    snap_v4.active_work_count = 1;
+    fresh.apply_snapshot(snap_v4);
+    assert_eq!(fresh.latest_known_revision, 5);
+    assert_eq!(fresh.latest_pending_approvals, 3);
+    assert_eq!(fresh.latest_active_work_count, 4);
+    assert!(fresh.pending_reconcile);
+
+    // Non-navigation activate_control sets needs_host_refresh=true so reconcile uses refresh=true.
+    let _ = fresh.apply_command_response(HomeCommandResponse {
+        action: "activate_control".to_string(),
+        accepted: true,
+        revision: 5,
+        snapshot: None,
+        navigation: None,
+        persisted: None,
+        reason: None,
+    });
+    assert!(fresh.needs_host_refresh);
+    assert!(fresh.pending_reconcile);
+    let mut snap_v5 = load_home_snapshot_fixture();
+    snap_v5.revision = 5;
+    fresh.apply_snapshot_with_refresh(snap_v5.clone(), false);
+    assert!(fresh.needs_host_refresh);
+    assert!(fresh.pending_reconcile);
+    fresh.apply_snapshot_with_refresh(snap_v5, true);
+    assert!(!fresh.needs_host_refresh);
+    assert!(!fresh.pending_reconcile);
 }
 
 #[test]
@@ -348,10 +466,11 @@ fn shell_router_switches_home_console_logs_routes_navigation_and_badges() {
     });
     assert_eq!(app.global_attention_badge().as_deref(), Some("1 attn"));
 
-    // Navigation payload targeting native "chat" switches to Console and requests ConsoleSnapshot.
+    // Navigation payload targeting native "chat" with resume_local_conversation_id preserves
+    // screen_context and stages pending_console_resume_conversation_id before Console hydrates.
     let mut ctx = Map::new();
     ctx.insert(
-        "resume_id".to_string(),
+        "resume_local_conversation_id".to_string(),
         Value::String("conv-42".to_string()),
     );
     let nav_to_chat = HomeCommandResponse {
@@ -369,13 +488,42 @@ fn shell_router_switches_home_console_logs_routes_navigation_and_badges() {
     let intent = app.apply_home_command_response(nav_to_chat, &contract);
     assert_eq!(app.active, NativeDestination::Console);
     assert!(matches!(intent, ShellUiIntent::ConsoleSnapshot(_)));
+    assert_eq!(
+        app.pending_console_resume_conversation_id.as_deref(),
+        Some("conv-42")
+    );
+    assert_eq!(
+        app.last_navigation_context
+            .as_ref()
+            .and_then(|n| n.screen_context.get("resume_local_conversation_id"))
+            .and_then(Value::as_str),
+        Some("conv-42")
+    );
 
-    // Switch back to Home, then test unmigrated navigation target -> UnmigratedDestination("settings").
+    // Switch back to Home, test invalid target_route rejection, then unmigrated "settings".
     let _ = app.handle_key_event(
         KeyEvent::new(KeyCode::Char('1'), KeyModifiers::CONTROL),
         &contract,
     );
     assert_eq!(app.active, NativeDestination::Home);
+    let nav_invalid = HomeCommandResponse {
+        action: "activate_primary".to_string(),
+        accepted: true,
+        revision: 2,
+        snapshot: None,
+        navigation: Some(HomeNavigationPayload {
+            target_route: "library/notes!".to_string(),
+            screen_context: Map::new(),
+        }),
+        persisted: None,
+        reason: None,
+    };
+    assert_eq!(
+        app.apply_home_command_response(nav_invalid, &contract),
+        ShellUiIntent::None
+    );
+    assert!(app.home.notice.as_ref().is_some_and(|n| n.is_error));
+
     let nav_to_settings = HomeCommandResponse {
         action: "activate_primary".to_string(),
         accepted: true,
@@ -393,7 +541,8 @@ fn shell_router_switches_home_console_logs_routes_navigation_and_badges() {
         ShellUiIntent::UnmigratedDestination("settings".to_string())
     );
 
-    // Handoff return targeting Home marks Home stale and refreshes.
+    // Handoff return from Console -> Home MUST request refresh: true (not stale cached snapshot!).
+    app.active = NativeDestination::Console;
     let ret = ShellHandoffReturnedEvent {
         handoff_id: "ho-home-1".to_string(),
         return_destination: Some("home".to_string()),
@@ -402,6 +551,7 @@ fn shell_router_switches_home_console_logs_routes_navigation_and_badges() {
     };
     let outcome = app.apply_handoff_return(&ret, &contract);
     assert_eq!(app.active, NativeDestination::Home);
+    assert!(app.home.needs_host_refresh);
     assert!(outcome
         .intents
         .contains(&ShellUiIntent::HomeSnapshot { refresh: true }));
@@ -411,10 +561,31 @@ fn shell_router_switches_home_console_logs_routes_navigation_and_badges() {
             if cmd.action == "toggle_rail_section" && cmd.section_id.as_deref() == Some("details")
     )));
 
-    // Render Home through unified render_shell_app.
+    // Render Home through unified render_shell_app and assert rendered content.
     let backend = TestBackend::new(110, 26);
     let mut terminal = Terminal::new(backend).expect("terminal");
     terminal
         .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
         .expect("render shell app on home");
+    let rendered = buffer_to_text(&terminal);
+    assert!(
+        rendered.contains("Approve repo patch"),
+        "missing Home content:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("1 attn"),
+        "missing global attention badge:\n{rendered}"
+    );
+
+    // When home_available=false (host has no HomeViewService), Ctrl+1 falls back to Textual handoff.
+    app.active = NativeDestination::Console;
+    app.home_available = false;
+    assert_eq!(
+        app.handle_key_event(
+            KeyEvent::new(KeyCode::Char('1'), KeyModifiers::CONTROL),
+            &contract,
+        ),
+        ShellUiIntent::UnmigratedDestination("home".to_string())
+    );
+    assert_eq!(app.active, NativeDestination::Console);
 }

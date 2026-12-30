@@ -28,7 +28,9 @@ use tldw_shell::logs_view::{
     encode_osc52_clipboard, matches_binding_key, render_logs_view, LogsUiIntent, LogsViewState,
     TransientNotice,
 };
-use tldw_shell::protocol::{ControlMessage, LogsSnapshotResponse, ShellHandoffRequest};
+use tldw_shell::protocol::{
+    validate_handoff_destination, ControlMessage, LogsSnapshotResponse, ShellHandoffRequest,
+};
 use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
 use tldw_shell::transport::ShellControlBroker;
 
@@ -1113,6 +1115,9 @@ fn run_demo_home(contract: &ShellContract) -> Result<i32, String> {
             };
             match ev {
                 Event::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
                     dirty = true;
                     match state.handle_key_event(key, contract) {
                         HomeUiIntent::Quit => break,
@@ -1122,12 +1127,17 @@ fn run_demo_home(contract: &ShellContract) -> Result<i32, String> {
                                 cmd.action
                             )));
                         }
+                        HomeUiIntent::RequestSnapshot { .. } => {
+                            state.notice = Some(TransientNotice::info(
+                                "Demo mode: refresh requires live host",
+                            ));
+                        }
                         HomeUiIntent::SwitchDestination(dest) => {
                             state.notice = Some(TransientNotice::info(format!(
                                 "Demo mode: use --demo-shell to switch to '{dest}'"
                             )));
                         }
-                        HomeUiIntent::RequestSnapshot { .. } | HomeUiIntent::None => {}
+                        HomeUiIntent::None => {}
                     }
                 }
                 Event::Resize(_, _) => dirty = true,
@@ -1197,6 +1207,9 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
             };
             match ev {
                 Event::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
                     dirty = true;
                     match state.handle_key_event(key, contract) {
                         ShellUiIntent::Quit => break,
@@ -1205,6 +1218,9 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                                 "Demo mode: Home command '{}' requires live host",
                                 cmd.action
                             ));
+                        }
+                        ShellUiIntent::HomeSnapshot { refresh: true } => {
+                            state.set_active_info("Demo mode: Home refresh requires live host");
                         }
                         ShellUiIntent::ConsoleCommand { action, .. } => {
                             state.set_active_info(format!(
@@ -1217,7 +1233,7 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                                 cmd.action
                             ));
                         }
-                        ShellUiIntent::HomeSnapshot { .. }
+                        ShellUiIntent::HomeSnapshot { refresh: false }
                         | ShellUiIntent::ConsoleSnapshot(_)
                         | ShellUiIntent::ConsoleReplyTail(_)
                         | ShellUiIntent::LogsSnapshot { .. }
@@ -1259,12 +1275,10 @@ fn execute_shell_intent(
             return ShellLoopAction::Handoff(dest_id);
         }
         ShellUiIntent::HomeSnapshot { refresh } => {
-            let prev_rev = state.home.snapshot.as_ref().map_or(0, |s| s.revision);
             match session.request_home_snapshot(refresh, HOST_RPC_TIMEOUT) {
                 Ok(snap) => {
-                    let new_rev = snap.revision;
-                    state.apply_home_snapshot(snap);
-                    if state.home.pending_reconcile && new_rev <= prev_rev {
+                    state.apply_home_snapshot_with_refresh(snap, refresh);
+                    if state.home.pending_reconcile {
                         *next_home_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
                     }
                 }
@@ -1420,7 +1434,12 @@ fn run_live_shell(
         }
         cmd.env("CHATBOOK_SHELL_PID", std::process::id().to_string());
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
-        cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "home,chat,logs");
+        let flipped_routes = if start == NativeDestination::Home {
+            "home,chat,logs"
+        } else {
+            "chat,logs"
+        };
+        cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", flipped_routes);
         cmd.spawn()
     };
 
@@ -1597,17 +1616,17 @@ fn run_live_shell(
         Ok(())
     };
 
-    let hydrate_home = |state: &mut ShellAppState| -> Result<(), String> {
-        let snap = session
-            .request_home_snapshot(true, HOST_RPC_TIMEOUT)
-            .map_err(|err| format!("initial home snapshot failed: {err}"))?;
-        state.apply_home_snapshot(snap);
-        Ok(())
-    };
+    let hydrate_home =
+        |state: &mut ShellAppState| -> Result<(), tldw_shell::protocol::ProtocolError> {
+            let snap = session.request_home_snapshot(true, HOST_RPC_TIMEOUT)?;
+            state.apply_home_snapshot_with_refresh(snap, true);
+            Ok(())
+        };
 
     let primary_err = match start {
         NativeDestination::Home => {
-            let res = hydrate_home(&mut state);
+            let res = hydrate_home(&mut state)
+                .map_err(|err| format!("initial home snapshot failed: {err}"));
             if res.is_ok() {
                 let _ = hydrate_console(&mut state, false);
                 let _ = hydrate_logs(&mut state);
@@ -1617,7 +1636,11 @@ fn run_live_shell(
         NativeDestination::Console => {
             let res = hydrate_console(&mut state, true);
             if res.is_ok() {
-                let _ = hydrate_home(&mut state);
+                if let Err(err) = hydrate_home(&mut state) {
+                    if err.code == "host_control_error" && err.detail == "authority_unavailable" {
+                        state.home_available = false;
+                    }
+                }
                 let _ = hydrate_logs(&mut state);
             }
             res.err()
@@ -1626,7 +1649,11 @@ fn run_live_shell(
             let res = hydrate_logs(&mut state);
             if res.is_ok() {
                 let _ = hydrate_console(&mut state, false);
-                let _ = hydrate_home(&mut state);
+                if let Err(err) = hydrate_home(&mut state) {
+                    if err.code == "host_control_error" && err.detail == "authority_unavailable" {
+                        state.home_available = false;
+                    }
+                }
             }
             res.err()
         }
@@ -1667,8 +1694,7 @@ fn run_live_shell(
             }
 
             if let Some(evt) = session.take_home_changed() {
-                if state.note_home_changed(&evt) && state.active != NativeDestination::Home {
-                    // Live Home approval badge updates immediately on nav bar.
+                if state.note_home_changed(&evt) {
                     dirty = true;
                 }
             }
@@ -1683,12 +1709,11 @@ fn run_live_shell(
             }
 
             if state.has_runnable_home_work() && now >= next_home_reconcile {
-                let prev_rev = state.home.snapshot.as_ref().map_or(0, |s| s.revision);
-                match session.request_home_snapshot(false, HOST_RPC_TIMEOUT) {
+                let do_refresh = state.home.needs_host_refresh;
+                match session.request_home_snapshot(do_refresh, HOST_RPC_TIMEOUT) {
                     Ok(snap) => {
-                        let new_rev = snap.revision;
-                        state.apply_home_snapshot(snap);
-                        if state.home.pending_reconcile && new_rev <= prev_rev {
+                        state.apply_home_snapshot_with_refresh(snap, do_refresh);
+                        if state.home.pending_reconcile {
                             next_home_reconcile = Instant::now() + RECONCILE_ERROR_BACKOFF;
                         }
                         dirty = true;
@@ -1832,6 +1857,18 @@ fn run_live_shell(
                         let mut handoff_hops = 0u8;
                         let mut terminal_released = false;
                         while let Some((dest_id, forwarded_keys)) = pending_handoff.take() {
+                            if validate_handoff_destination(&dest_id).is_err() {
+                                if terminal_released {
+                                    terminal =
+                                        ratatui::try_init().map_err(|err| err.to_string())?;
+                                    let _ = terminal.clear();
+                                }
+                                state.set_active_error(format!(
+                                    "Invalid handoff destination '{}'",
+                                    tldw_shell::logs_view::sanitize_display_line(&dest_id)
+                                ));
+                                break;
+                            }
                             if !handoff_supported {
                                 let label = contract
                                     .destination(&dest_id)
@@ -1912,7 +1949,7 @@ fn run_live_shell(
                                     if immediate_quit {
                                         return Ok(());
                                     }
-                                    if let Some(next_dest) = immediate_re_handoff {
+                                    if let Some(mut next_dest) = immediate_re_handoff {
                                         for ret_intent in outcome.intents {
                                             if matches!(
                                                 ret_intent,
@@ -1923,19 +1960,21 @@ fn run_live_shell(
                                             ) {
                                                 continue;
                                             }
-                                            if matches!(
-                                                execute_shell_intent(
-                                                    ret_intent,
-                                                    &mut state,
-                                                    contract,
-                                                    &session,
-                                                    &mut next_home_reconcile,
-                                                    &mut next_console_reconcile,
-                                                    &mut next_logs_reconcile,
-                                                ),
-                                                ShellLoopAction::Quit
+                                            match execute_shell_intent(
+                                                ret_intent,
+                                                &mut state,
+                                                contract,
+                                                &session,
+                                                &mut next_home_reconcile,
+                                                &mut next_console_reconcile,
+                                                &mut next_logs_reconcile,
                                             ) {
-                                                return Ok(());
+                                                ShellLoopAction::Continue => {}
+                                                ShellLoopAction::Quit => return Ok(()),
+                                                ShellLoopAction::Handoff(cmd_dest) => {
+                                                    next_dest = cmd_dest;
+                                                    break;
+                                                }
                                             }
                                         }
                                         pending_handoff =

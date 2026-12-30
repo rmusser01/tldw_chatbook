@@ -514,12 +514,24 @@ fn real_python_host_and_rust_shell_router_drive_live_home_console_and_logs() {
         .any(|row| row.title.contains("Approve live shell deploy"))));
     assert!(app.home.latest_pending_approvals >= 2);
 
-    // Render Home through unified router.
+    // Render Home through unified router and assert the live pushed approval is drawn.
     let backend = TestBackend::new(110, 28);
     let mut terminal = Terminal::new(backend).expect("test terminal");
     terminal
         .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
         .expect("render home view");
+    let rendered_home: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered_home.contains("Approve live shell deploy"),
+        "expected pushed Home row in rendered buffer:\n{rendered_home}"
+    );
 
     // 5. Press 'p' -> activate_primary returns navigation target "chat" -> switches to Console!
     let prim_intent = app.handle_key_event(

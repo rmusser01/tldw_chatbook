@@ -27,12 +27,13 @@ use crate::home_protocol::{
 use crate::logs_view::{matches_binding_key, sanitize_display_line, TransientNotice};
 
 /// Honest ADR-299 footer hints advertising only implemented Home actions.
+/// Compact so all hints + `ctrl+q quit` fit cleanly inside 80 columns.
 pub const HOME_FOOTER_HINTS: &[(&str, &str)] = &[
     ("Tab", "pane"),
-    ("j/k", "select"),
-    ("1-4", "sections"),
+    ("j/k", "move"),
+    ("1-4", "sec"),
     ("Enter", "run"),
-    ("p", "primary"),
+    ("p", "next"),
     ("r", "refresh"),
 ];
 
@@ -61,12 +62,17 @@ pub struct HomeViewState {
     pub selected_action_index: usize,
     pub rail_scroll: usize,
     pub canvas_scroll: usize,
+    pub rail_follow_selection: bool,
+    pub canvas_follow_action: bool,
     pub rail_viewport_height: usize,
     pub canvas_viewport_height: usize,
     pub latest_known_revision: u64,
     pub latest_pending_approvals: usize,
     pub latest_active_work_count: usize,
     pub pending_reconcile: bool,
+    /// When `true`, the next reconcile snapshot must send `refresh: true` so the
+    /// host re-reads live dashboard state (e.g. after handoff return or control activation).
+    pub needs_host_refresh: bool,
     pub notice: Option<TransientNotice>,
     pub pending_navigation: Option<HomeNavigationPayload>,
 }
@@ -79,12 +85,15 @@ impl Default for HomeViewState {
             selected_action_index: 0,
             rail_scroll: 0,
             canvas_scroll: 0,
+            rail_follow_selection: true,
+            canvas_follow_action: false,
             rail_viewport_height: 16,
             canvas_viewport_height: 16,
             latest_known_revision: 0,
             latest_pending_approvals: 0,
             latest_active_work_count: 0,
             pending_reconcile: false,
+            needs_host_refresh: false,
             notice: None,
             pending_navigation: None,
         }
@@ -124,6 +133,16 @@ impl HomeViewState {
 
     /// Apply a host `home.snapshot.response` with revision-monotonic protection.
     pub fn apply_snapshot(&mut self, snapshot: HomeSnapshotResponse) {
+        self.apply_snapshot_with_refresh(snapshot, false);
+    }
+
+    /// Apply a host `home.snapshot.response`, clearing `needs_host_refresh` when
+    /// `was_refresh` is `true` and the snapshot is at or above `latest_known_revision`.
+    pub fn apply_snapshot_with_refresh(
+        &mut self,
+        snapshot: HomeSnapshotResponse,
+        was_refresh: bool,
+    ) {
         if let Some(current) = &self.snapshot {
             if snapshot.revision < current.revision {
                 return;
@@ -139,10 +158,12 @@ impl HomeViewState {
             self.latest_known_revision = rev;
             self.latest_pending_approvals = snapshot.pending_approvals;
             self.latest_active_work_count = snapshot.active_work_count;
-            self.pending_reconcile = false;
-        } else if self.snapshot.is_none() {
-            self.latest_pending_approvals = snapshot.pending_approvals;
-            self.latest_active_work_count = snapshot.active_work_count;
+            if was_refresh {
+                self.needs_host_refresh = false;
+            }
+            if !self.needs_host_refresh {
+                self.pending_reconcile = false;
+            }
         }
 
         let action_count = snapshot.canvas.actions.len();
@@ -160,7 +181,9 @@ impl HomeViewState {
         }
 
         if snapshot.selected_row_id != prev_selected {
+            self.rail_follow_selection = true;
             self.canvas_scroll = 0;
+            self.canvas_follow_action = false;
         }
         self.snapshot = Some(snapshot);
     }
@@ -227,6 +250,7 @@ impl HomeViewState {
             response.action.as_str(),
             "activate_control" | "activate_primary"
         ) {
+            self.needs_host_refresh = true;
             self.pending_reconcile = true;
             self.notice = Some(TransientNotice::info(format!(
                 "Home '{}' completed",
@@ -252,7 +276,7 @@ impl HomeViewState {
             && !key.modifiers.contains(KeyModifiers::ALT);
 
         match key.code {
-            KeyCode::Tab | KeyCode::BackTab => {
+            KeyCode::Tab | KeyCode::BackTab if no_mod => {
                 self.focus = match self.focus {
                     HomeFocusPane::Rail => HomeFocusPane::Canvas,
                     HomeFocusPane::Canvas => HomeFocusPane::Rail,
@@ -313,12 +337,14 @@ impl HomeViewState {
             KeyCode::Up if no_mod => self.step_rail_selection(-1),
             KeyCode::Char('k') if no_mod => self.step_rail_selection(-1),
             KeyCode::PageDown if no_mod => {
+                self.rail_follow_selection = false;
                 self.rail_scroll = self
                     .rail_scroll
                     .saturating_add(self.rail_viewport_height.max(1) / 2);
                 HomeUiIntent::None
             }
             KeyCode::PageUp if no_mod => {
+                self.rail_follow_selection = false;
                 self.rail_scroll = self
                     .rail_scroll
                     .saturating_sub(self.rail_viewport_height.max(1) / 2);
@@ -395,6 +421,7 @@ impl HomeViewState {
                 if action_count > 0 {
                     self.selected_action_index =
                         (self.selected_action_index + 1).min(action_count - 1);
+                    self.canvas_follow_action = true;
                 }
                 HomeUiIntent::None
             }
@@ -402,24 +429,29 @@ impl HomeViewState {
                 if action_count > 0 {
                     self.selected_action_index =
                         (self.selected_action_index + 1).min(action_count - 1);
+                    self.canvas_follow_action = true;
                 }
                 HomeUiIntent::None
             }
             KeyCode::Up if no_mod => {
                 self.selected_action_index = self.selected_action_index.saturating_sub(1);
+                self.canvas_follow_action = true;
                 HomeUiIntent::None
             }
             KeyCode::Char('k') if no_mod => {
                 self.selected_action_index = self.selected_action_index.saturating_sub(1);
+                self.canvas_follow_action = true;
                 HomeUiIntent::None
             }
             KeyCode::PageDown if no_mod => {
+                self.canvas_follow_action = false;
                 self.canvas_scroll = self
                     .canvas_scroll
                     .saturating_add(self.canvas_viewport_height.max(1) / 2);
                 HomeUiIntent::None
             }
             KeyCode::PageUp if no_mod => {
+                self.canvas_follow_action = false;
                 self.canvas_scroll = self
                     .canvas_scroll
                     .saturating_sub(self.canvas_viewport_height.max(1) / 2);
@@ -755,12 +787,15 @@ fn render_rail(
     }
 
     let max_scroll = lines.len().saturating_sub(inner_h);
-    if let Some(sel_idx) = selected_line_idx {
-        if sel_idx < state.rail_scroll {
-            state.rail_scroll = sel_idx;
-        } else if sel_idx >= state.rail_scroll + inner_h {
-            state.rail_scroll = sel_idx + 1 - inner_h;
+    if state.rail_follow_selection {
+        if let Some(sel_idx) = selected_line_idx {
+            if sel_idx < state.rail_scroll {
+                state.rail_scroll = sel_idx;
+            } else if sel_idx >= state.rail_scroll + inner_h {
+                state.rail_scroll = sel_idx + 1 - inner_h;
+            }
         }
+        state.rail_follow_selection = false;
     }
     if state.rail_scroll > max_scroll {
         state.rail_scroll = max_scroll;
@@ -772,6 +807,43 @@ fn render_rail(
         .take(inner_h)
         .collect();
     frame.render_widget(Paragraph::new(visible).block(block), area);
+}
+
+fn wrapped_line_rows(line: &Line<'_>, width: usize) -> usize {
+    let w = width.max(1);
+    let mut text = String::new();
+    for span in &line.spans {
+        text.push_str(span.content.as_ref());
+    }
+    if text.is_empty() {
+        return 1;
+    }
+    let mut rows = 1usize;
+    let mut col = 0usize;
+    for token in text.split_inclusive(char::is_whitespace) {
+        let tw = Span::raw(token).width();
+        if tw == 0 {
+            continue;
+        }
+        if col > 0 && col + tw > w {
+            rows += 1;
+            col = 0;
+        }
+        if tw > w {
+            rows += (tw - 1) / w;
+            col = ((tw - 1) % w) + 1;
+        } else {
+            col += tw;
+        }
+    }
+    rows
+}
+
+fn wrapped_visual_rows(lines: &[Line<'_>], width: usize) -> usize {
+    lines
+        .iter()
+        .map(|line| wrapped_line_rows(line, width))
+        .sum()
 }
 
 fn render_canvas(
@@ -809,6 +881,8 @@ fn render_canvas(
         return;
     };
 
+    let inner_w = area.width.saturating_sub(2).max(1);
+    let mut selected_action_line_idx: Option<usize> = None;
     let canvas = &snap.canvas;
     let mut lines: Vec<Line<'_>> = Vec::new();
     lines.push(Line::from(Span::styled(
@@ -836,6 +910,9 @@ fn render_canvas(
         for (idx, ctrl) in canvas.actions.iter().enumerate() {
             let is_primary = ctrl.control_id == canvas.primary_control_id;
             let is_selected = idx == state.selected_action_index;
+            if is_selected {
+                selected_action_line_idx = Some(lines.len());
+            }
             let label = sanitize_display_line(&ctrl.label);
             let route = sanitize_display_line(&ctrl.target_route);
             let marker = if is_selected && focused {
@@ -908,7 +985,19 @@ fn render_canvas(
         }
     }
 
-    let max_scroll = lines.len().saturating_sub(inner_h);
+    let wrapped_line_count = wrapped_visual_rows(&lines, inner_w as usize);
+    if state.canvas_follow_action {
+        if let Some(action_idx) = selected_action_line_idx {
+            let visual_row = wrapped_visual_rows(&lines[..action_idx], inner_w as usize);
+            if visual_row < state.canvas_scroll {
+                state.canvas_scroll = visual_row;
+            } else if visual_row >= state.canvas_scroll + inner_h {
+                state.canvas_scroll = visual_row + 1 - inner_h;
+            }
+        }
+        state.canvas_follow_action = false;
+    }
+    let max_scroll = wrapped_line_count.saturating_sub(inner_h);
     if state.canvas_scroll > max_scroll {
         state.canvas_scroll = max_scroll;
     }

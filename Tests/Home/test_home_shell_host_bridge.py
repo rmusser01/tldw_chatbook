@@ -143,8 +143,17 @@ async def test_logs_shell_host_bridge_serves_home_protocol_and_coalesces_pushes(
             assert cmd_resp.snapshot is not None
             assert cmd_resp.snapshot.selected_row_id == "run-active-2"
 
-            # Coalesced pushes: stale lower revision after higher revision is ignored,
-            # and cross-thread publish_home_changed marshals safely onto the loop.
+            # Coalesced pushes: higher revision supersedes lower queued revision,
+            # stale lower revision after higher revision is ignored, and an in-flight
+            # send blocks stale lower revisions arriving while the write is awaited.
+            bridge.publish_home_changed(
+                HomeChangedEvent(
+                    revision=8,
+                    pending_approvals=1,
+                    active_work_count=1,
+                    selected_row_id="run-active-2",
+                )
+            )
             bridge.publish_home_changed(
                 HomeChangedEvent(
                     revision=10,
@@ -166,6 +175,16 @@ async def test_logs_shell_host_bridge_serves_home_protocol_and_coalesces_pushes(
             assert evt.revision == 10
             assert evt.pending_approvals == 2
 
+            # After rev=10 has already been flushed (pending is None), a late rev=9
+            # must still be dropped by _last_sent_home_revision.
+            bridge.publish_home_changed(
+                HomeChangedEvent(
+                    revision=9,
+                    pending_approvals=0,
+                    active_work_count=0,
+                    selected_row_id="",
+                )
+            )
             def _emit_off_thread() -> None:
                 bridge.publish_home_changed(
                     HomeChangedEvent(
@@ -189,6 +208,16 @@ async def test_logs_shell_host_bridge_serves_home_protocol_and_coalesces_pushes(
                 bridge.publish_home_changed({"revision": 12})  # type: ignore[arg-type]
         finally:
             await bridge.close()
+
+        # Post-close publish_home_changed is a safe no-op.
+        bridge.publish_home_changed(
+            HomeChangedEvent(
+                revision=12,
+                pending_approvals=0,
+                active_work_count=0,
+                selected_row_id="",
+            )
+        )
     finally:
         await broker.aclose()
 
@@ -196,7 +225,7 @@ async def test_logs_shell_host_bridge_serves_home_protocol_and_coalesces_pushes(
 @pytest.mark.loopback_network
 @pytest.mark.asyncio
 async def test_app_console_shell_bridge_wires_home_service() -> None:
-    """AppConsoleShellBridge exposes home.* alongside logs.* when home_service is supplied."""
+    """AppConsoleShellBridge exposes home.* when wired and rolls back 'home' when unset."""
     now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
     home_input = HomeDashboardInput(
         runtime_source="local",
@@ -230,6 +259,25 @@ async def test_app_console_shell_bridge_wires_home_service() -> None:
     broker = CanvasControlBroker(runtime_snapshot_id=snapshot_id)
     await broker.start()
     try:
+        # 1. With home_service=None, "home" is rolled back out of route_guard so Textual
+        #    keeps Home ownership and handoff to "home" is never refused.
+        launch_unset = broker.issue_child("app-home-unset-1")
+        env_unset = dict(launch_unset.environment)
+        env_unset["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "home,console,logs"
+        adapter_unset = AppConsoleShellBridge.from_environment(
+            fake_app,
+            env_unset,
+            logs_service=logs_service,
+            runtime_snapshot_id=snapshot_id,
+            home_service=None,
+        )
+        assert adapter_unset is not None
+        assert adapter_unset.home_protocol is None
+        assert adapter_unset.route_guard.owns_route("home") is False
+        assert adapter_unset.route_guard.owns_route("chat") is True
+        await adapter_unset.close()
+
+        # 2. With home_service supplied, snapshot + command + home.changed push all work.
         launch = broker.issue_child("app-home-bridge-1")
         env = dict(launch.environment)
         env["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "home,console,logs"
@@ -255,6 +303,24 @@ async def test_app_console_shell_bridge_wires_home_service() -> None:
             snap = HomeSnapshotResponse.from_control_message(snap_msg)
             assert snap.selected_row_id == "app-run-1"
             assert snap.pending_approvals == 1
+
+            cmd_msg = await broker.request(
+                "app-home-bridge-1",
+                "home.command.request",
+                HomeCommandRequest(action="activate_primary").to_payload(),
+                timeout=5.0,
+            )
+            cmd_resp = HomeCommandResponse.from_control_message(cmd_msg)
+            assert cmd_resp.accepted is True
+            assert cmd_resp.navigation is not None
+            assert cmd_resp.navigation.target_route == "chat"
+
+            adapter.bridge.publish_home_changed(
+                adapter.home_protocol.changed_event_from_snapshot(home_service.snapshot())
+            )
+            pushed = await broker.next_event("app-home-bridge-1", timeout=5.0)
+            evt = HomeChangedEvent.from_control_message(pushed)
+            assert evt.pending_approvals == 1
         finally:
             await adapter.close()
     finally:
