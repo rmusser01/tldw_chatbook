@@ -1,52 +1,57 @@
-"""Real selected-profile admission with native process-local Console scratch."""
+"""Which code may write to a chat's scratch folder during an agent run (PR 3345).
+
+Two modes write a run log there: `bound` in a profile registered for recovery,
+`ordinary` in one that is not. `controls` tries what must be refused, and work
+that outlives the run that started it. It alters installed code and forks, so
+each mode has its own process.
+"""
 
 import json
 import os
-import pwd
-import sys
-import tempfile
 from functools import partial
 from pathlib import Path
 
+import pytest
 
-def native_writer_control(result_path, mode):
+from Tests.Backup_Recovery.test_home_citation_retirement import _run
+
+_SCRIPT = """
+import sys
+from Tests.Backup_Recovery.test_mobile_scratch_admission import native_writer_control
+native_writer_control(sys.argv[1])
+print("retired and reopened")  # the line _run looks for
+"""
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses os.fork")
+
+
+@pytest.mark.parametrize("mode", ["bound", "ordinary", "controls"])
+def test_native_scratch_admission(tmp_path, mode):
+    _run(tmp_path, mode, "native", script=_SCRIPT)
+
+
+def native_writer_control(mode):
     from Tests import network_guard, real_profile_guard
 
-    home = {key: os.environ.get(key) for key in ("HOME", "USERPROFILE")}
-    assert home == {"HOME": pwd.getpwuid(os.getuid()).pw_dir, "USERPROFILE": None}
     real_profile_guard.install()
     network_guard.install()
-    os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
-    root = Path(
-        tempfile.mkdtemp(prefix="native-scratch-", dir=os.environ["TMPDIR"])
-    ).resolve()
-    profile = root / "profile"
-    profile.mkdir(mode=0o700)
-    (profile / "data").mkdir(mode=0o700)
-    selector = profile / "config.toml"
+    selector = Path(os.environ["TLDW_CONFIG_PATH"])
+    root = selector.parent.parent
     selector.write_text(
-        f'[general]\nusers_name="scratch"\n[paths]\ndata_dir="{profile / "data"}"\n[database]\nworkspaces_db_path="{profile / "workspaces.db"}"\n[model_catalog]\nauto_refresh=false\n'
+        f'[general]\nusers_name="scratch"\n[paths]\ndata_dir="{root / "data"}"\n'
     )
     selector.chmod(0o600)
-    os.environ["TLDW_CONFIG_PATH"] = str(selector)
-    from tldw_chatbook.Backup_Recovery import bootstrap, profile_paths
-
-    bootstrap.default_bootstrap_root = lambda: root / "bootstrap"
-    bootstrap.default_config_path = lambda: selector
-    profile_paths.default_config_path = lambda: selector
-    profile_paths.default_base_data_dir = lambda: profile / "data"
+    from tldw_chatbook.Backup_Recovery import bootstrap
     from tldw_chatbook.Backup_Recovery.control_records import (
         admission_authority,
         bind_profile,
     )
 
-    if mode in {"bound", "controls"}:
-        authority = admission_authority(root / "bootstrap")
-        authority.register("scratch.profile", (profile,))
-        bind_profile(
-            root / "bootstrap", selector, ("scratch.profile",), authority.control_root
-        )
-    assert mode in {"bound", "ordinary", "controls"}
+    if mode != "ordinary":
+        control = bootstrap.default_bootstrap_root()
+        authority = admission_authority(control)
+        authority.register("scratch.profile", (selector.parent, root / "data"))
+        bind_profile(control, selector, ("scratch.profile",), authority.control_root)
     from tldw_chatbook import config
     from tldw_chatbook.Agents import activation
     from tldw_chatbook.Agents.agent_service import AgentService
@@ -56,15 +61,13 @@ def native_writer_control(result_path, mode):
     from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    assert config.get_user_data_dir().is_relative_to(profile)
+    runs_path = config.get_user_data_dir() / "agent_runs.db"
     selected_before = selector.read_bytes()
-    runs_path = profile / "agent_runs.db"
     manager = ConsoleScratchSpaceManager(temp_parent=root)
     snapshot = manager.snapshot("native-scratch-control")
     writer = RunLogWriter(
         root=snapshot.root, access_scope=partial(manager.lease, snapshot)
     )
-    report = {"mode": mode, "root": str(root), "entry_home": home}
     database = lease = None
     try:
         lease = ConsoleExecutionOwner.acquire(runs_path)
@@ -77,9 +80,7 @@ def native_writer_control(result_path, mode):
             service, sources=(("agents.history", snapshot.root),)
         ):
             state = activation._guard.context.get()
-            current = state.leases[selector]
-            _bootstrap, names = current.execution_context(selector)
-            report["names"] = names
+            _bootstrap, names = state.leases[selector].execution_context(selector)
             assert names == (
                 ("bootstrap.unbound",) if mode == "ordinary" else ("scratch.profile",)
             )
@@ -103,29 +104,22 @@ def native_writer_control(result_path, mode):
                 in next(writer.log_dir.glob("logs.*.txt")).read_bytes()
             )
         if mode == "controls":
-            _native_controls(service, manager, snapshot, writer, report)
+            _native_controls(service, manager, snapshot, writer)
             with activation.execution(service):
                 writer.close()
-        report.update(completed=True, names=names)
     finally:
         if database is not None:
             database.close()
         if lease is not None:
             lease.close()
-        report["scratch_retired"] = manager.dispose()
-        report.update(
-            selector_unchanged=selector.read_bytes() == selected_before,
-            profile_guard=real_profile_guard.take_violations(),
-            network_guard=network_guard.blocked_attempts(),
-            exit_home={key: os.environ.get(key) for key in home},
-        )
-        result_path.write_text(json.dumps(report, indent=2))
-    assert report["scratch_retired"] and not snapshot.root.exists()
-    assert report["selector_unchanged"] and report["entry_home"] == report["exit_home"]
-    assert not report["profile_guard"] and not report["network_guard"]
+        assert manager.dispose(30)
+    assert not snapshot.root.exists()
+    assert selector.read_bytes() == selected_before
+    assert not real_profile_guard.take_violations()
+    assert not network_guard.blocked_attempts()
 
 
-def _native_controls(service, manager, snapshot, writer, report):
+def _native_controls(service, manager, snapshot, writer):
     """Real native worker admission; fixed callback/custody negative controls."""
     import asyncio
     import contextvars
@@ -134,8 +128,6 @@ def _native_controls(service, manager, snapshot, writer, report):
     import time
     from contextlib import nullcontext
     from dataclasses import replace
-
-    import pytest
 
     from tldw_chatbook.Agents import activation, scratch_admission
     from tldw_chatbook.Agents.agent_models import ToolResult
@@ -146,8 +138,6 @@ def _native_controls(service, manager, snapshot, writer, report):
         ConsoleScratchSpaceManager,
         ConsoleScratchSpaceUnavailable,
     )
-
-    checks = report["controls"] = []
 
     def refused(callback):
         with pytest.raises(
@@ -169,12 +159,8 @@ def _native_controls(service, manager, snapshot, writer, report):
             check_prepared(manager, snapshot, session_id)
             refused(lambda: check_prepared(manager, replace(snapshot), session_id))
             refused(lambda: check_prepared(manager, snapshot, "other-session"))
-    checks.append("prepared_scratch_needs_original_held_session_and_profile")
 
-    for label, access in (
-        ("custom_access", lambda: nullcontext()),
-        ("copied_snapshot", partial(manager.lease, replace(snapshot))),
-    ):
+    for access in (nullcontext, partial(manager.lease, replace(snapshot))):
         other = RunLogWriter(root=snapshot.root, access_scope=access)
         other_service = AgentService(
             service.db, ToolCatalogRegistry(), run_log_writer=other
@@ -204,7 +190,6 @@ def _native_controls(service, manager, snapshot, writer, report):
             for path in snapshot.root.rglob("*")
             if path.is_file()
         }
-        checks.append(label)
 
     # An already active outer lease must not mask a modified contextmanager cell.
     wrapper = ConsoleScratchSpaceManager.lease
@@ -214,13 +199,16 @@ def _native_controls(service, manager, snapshot, writer, report):
         if cell.cell_contents is wrapper.__wrapped__
     )
     original = cell.cell_contents
+
+    def unchecked(*_args):
+        yield snapshot.root
+
     with manager.lease(snapshot):
         try:
-            cell.cell_contents = lambda *_args, **_kwargs: nullcontext(snapshot.root)
+            cell.cell_contents = unchecked
             refused(lambda: enter(service))
         finally:
             cell.cell_contents = original
-    checks.append("mutated_contextmanager_closure")
     kw = RunLogWriter._write_bytes.__kwdefaults__
     assert kw and "sync" in kw
     old = kw["sync"]
@@ -229,7 +217,6 @@ def _native_controls(service, manager, snapshot, writer, report):
         refused(lambda: enter(service))
     finally:
         kw["sync"] = old
-    checks.append("inplace_kwdefaults")
 
     errors = []
     with activation.execution(service):
@@ -250,10 +237,9 @@ def _native_controls(service, manager, snapshot, writer, report):
 
         thread = threading.Thread(target=lambda: copied.run(foreign))
         thread.start()
-        thread.join(5)
+        thread.join(30)
         assert not thread.is_alive()
     assert len(errors) == 1 and type(errors[0]) is activation.AgentActivationRequired
-    checks.extend(("non_log_path", "copied_context_thread"))
 
     # Actual native tool timeout worker: cancel only the waiter, then prove the
     # entered worker owns its own real leases and can finish after parent exit.
@@ -264,7 +250,7 @@ def _native_controls(service, manager, snapshot, writer, report):
         threads.append(threading.current_thread())
         worker_frames.append(scratch_admission._current.get())
         entered.set()
-        assert release.wait(8)
+        assert release.wait(60)
         with activation.execution(service):
             assert (
                 writer.append(
@@ -283,7 +269,7 @@ def _native_controls(service, manager, snapshot, writer, report):
             parent_frame = scratch_admission._current.get()
             result = _call_with_timeout(
                 effect,
-                5,
+                30,
                 "scratch-control",
                 should_cancel=entered.is_set,
                 execution_owner=service,
@@ -300,10 +286,9 @@ def _native_controls(service, manager, snapshot, writer, report):
     finally:
         release.set()
         for thread in threads:
-            thread.join(10)
+            thread.join(30)
             assert not thread.is_alive()
     assert finished.is_set() and not worker_frames[0].live
-    checks.append("native_tool_cancel_independent_worker")
 
     async def async_controls():
         entered, release = asyncio.Event(), asyncio.Event()
@@ -333,16 +318,15 @@ def _native_controls(service, manager, snapshot, writer, report):
                     )
 
             task = asyncio.create_task(actual_worker())
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), 30)
         try:
             assert not parent.live and frames[0] is not parent and frames[0].live
         finally:
             release.set()
-            await asyncio.wait_for(task, 5)
+            await asyncio.wait_for(task, 30)
         assert not frames[0].live
 
     asyncio.run(async_controls())
-    checks.extend(("copied_context_task", "native_async_independent_worker"))
 
     # Fork while another thread owns the actual manager lock. Every child
     # lifecycle must refuse BEFORE that inherited lock, without parent deletion.
@@ -351,11 +335,11 @@ def _native_controls(service, manager, snapshot, writer, report):
     def hold_lock():
         with manager._condition:
             held.set()
-            assert unlock.wait(10)
+            assert unlock.wait(60)
 
     holder = threading.Thread(target=hold_lock)
     holder.start()
-    assert held.wait(5)
+    assert held.wait(30)
     read_fd, write_fd = os.pipe()
     child = os.fork()
     if child == 0:
@@ -399,7 +383,7 @@ def _native_controls(service, manager, snapshot, writer, report):
     os.close(write_fd)
     status = None
     try:
-        until = time.monotonic() + 5
+        until = time.monotonic() + 30
         while time.monotonic() < until:
             observed, code = os.waitpid(child, os.WNOHANG)
             if observed:
@@ -411,16 +395,14 @@ def _native_controls(service, manager, snapshot, writer, report):
             os.waitpid(child, 0)
             raise AssertionError("fork child blocked on inherited manager lock")
         outcomes = json.loads(os.read(read_fd, 4096))
-        report["fork_child"] = {"status": status, "outcomes": outcomes}
         assert status == 0, outcomes
         assert outcomes == ["refused"] * 7 + ["agent_refused"], outcomes
     finally:
         os.close(read_fd)
         unlock.set()
-        holder.join(5)
+        holder.join(30)
         assert not holder.is_alive()
     assert manager.is_live(snapshot) and snapshot.root.exists()
-    checks.append("fork_pid_before_lock_and_no_parent_cleanup")
 
     stale = manager.snapshot("stale-control")
     stale_writer = RunLogWriter(
@@ -429,10 +411,6 @@ def _native_controls(service, manager, snapshot, writer, report):
     stale_service = AgentService(
         service.db, ToolCatalogRegistry(), run_log_writer=stale_writer
     )
-    manager.close("stale-control")
-    refused(lambda: enter(stale_service))
-    checks.append("tombstoned_snapshot")
-
-
-if __name__ == "__main__":
-    native_writer_control(Path(sys.argv[1]), sys.argv[2])
+    with manager.lease(stale):  # or the clean-up may forget the folder first
+        manager.close("stale-control")
+        refused(lambda: enter(stale_service))

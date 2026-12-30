@@ -111,6 +111,26 @@ SUBSYSTEM_TESTS = {
         CTRL_S_BINDING_CONTRACT,
         BARE_STORE_OFFLOAD_CENSUS,
     ],
+    # TASK-64853: who may write to a chat's scratch folder. Three fresh
+    # processes, about 7 s each.
+    "tldw_chatbook/Agents/": [
+        "Tests/Backup_Recovery/test_mobile_scratch_admission.py",
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    # TASK-64853: moved mobile stores stay closed until the move is complete,
+    # and the old history starts nothing by itself afterwards. Each test takes
+    # minutes, so here only the module that holds its rule starts it.
+    "tldw_chatbook/Backup_Recovery/mobile_consolidation_recovery.py": [
+        "Tests/Backup_Recovery/test_mobile_public_cutover.py::test_fresh_service_resumes_import_before_terminal_publication[finish]",
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    "tldw_chatbook/DB/mobile_import_authority.py": [
+        "Tests/Backup_Recovery/test_app_on_moved_mobile_history.py",
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
     # TASK-51637: a strict read added to config.py kept Console from opening
     # after config.toml was saved broken, and no PR or nightly job ran the test
     # for it. Three starts of the app, 13-16 s each on a runner (PR #4198), and
