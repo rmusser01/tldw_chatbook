@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "type": "schedules.command.request",
+  "request_id": "sched-cmd-001",
+  "deadline_ms": 1767096005000,
+  "payload": {
+    "action": "toggle_enabled",
+    "row_id": "reminder:rem-001"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "version": 3,
+  "type": "schedules.snapshot.request",
+  "request_id": "sched-snap-001",
+  "deadline_ms": 1767096000000,
+  "payload": {
+    "refresh": true
+  }
+}

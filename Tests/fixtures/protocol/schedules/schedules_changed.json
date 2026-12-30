@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "type": "schedules.changed",
+  "request_id": "sched-evt-001",
+  "deadline_ms": null,
+  "payload": {
+    "revision": 6,
+    "view": "queue",
+    "active_count": 2,
+    "unread_results_count": 2,
+    "open_conflicts_count": 0,
+    "liveness_state": "live"
+  }
+}

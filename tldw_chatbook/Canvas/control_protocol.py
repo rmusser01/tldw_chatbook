@@ -75,6 +75,8 @@ _REQUEST_REPLY = {
     "plugins.command.request": "plugins.command.response",
     "kanban.snapshot.request": "kanban.snapshot.response",
     "kanban.command.request": "kanban.command.response",
+    "schedules.snapshot.request": "schedules.snapshot.response",
+    "schedules.command.request": "schedules.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -440,6 +442,81 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "schedules.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "schedules.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "view",
+                "chip",
+                "filter_text",
+                "liveness_state",
+                "liveness_line",
+                "sync_status_line",
+                "status_line",
+                "total_queue_count",
+                "active_count",
+                "paused_count",
+                "completed_count",
+                "unread_results_count",
+                "total_results_count",
+                "open_conflicts_count",
+                "selected_row_id",
+                "queue_rows",
+                "result_rows",
+                "conflict_rows",
+                "capabilities",
+            }
+        ),
+        frozenset(
+            {
+                "selected_queue_detail",
+                "selected_result_detail",
+                "selected_conflict_detail",
+            }
+        ),
+    ),
+    "schedules.command.request": (
+        frozenset({"action"}),
+        frozenset(
+            {
+                "view",
+                "chip",
+                "filter_text",
+                "row_id",
+                "direction",
+                "task_id",
+                "title",
+                "schedule_kind",
+                "cron",
+                "run_at",
+                "body",
+                "timezone_name",
+                "result_id",
+                "review_state",
+                "review_note",
+                "incident_id",
+            }
+        ),
+    ),
+    "schedules.command.response": (
+        frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
+        frozenset({"snapshot", "reason"}),
+    ),
+    "schedules.changed": (
+        frozenset(
+            {
+                "revision",
+                "view",
+                "active_count",
+                "unread_results_count",
+                "open_conflicts_count",
+                "liveness_state",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -473,6 +550,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "acp.changed",
         "plugins.changed",
         "kanban.changed",
+        "schedules.changed",
         "shell.handoff.returned",
     }
 )
@@ -488,6 +566,7 @@ _COALESCABLE_EVENT_TYPES = frozenset(
         "acp.changed",
         "plugins.changed",
         "kanban.changed",
+        "schedules.changed",
     }
 )
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
@@ -1775,6 +1854,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "kanban.changed",
                 f"kanban-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_schedules_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``schedules.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "schedules.changed",
+                f"schedules-{uuid4().hex}",
                 None,
                 payload,
             ),

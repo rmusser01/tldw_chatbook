@@ -15,6 +15,7 @@ use tldw_shell::protocol::{
     LogsCommandResponse, LogsRenderedLine, LogsSnapshotResponse, CONTROL_PROTOCOL_VERSION,
     LOGS_PROTOCOL_SCHEMA_VERSION,
 };
+use tldw_shell::schedules_protocol::SchedulesCommandRequest;
 use tldw_shell::transport::ShellControlBroker;
 
 const VALID_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -955,6 +956,131 @@ fn broker_roundtrips_kanban_snapshot_command_and_coalesces_kanban_changed_highes
     assert_eq!(evt.revision, 9);
     assert_eq!(evt.active_board_key, "local:1");
     assert!(session.take_kanban_changed().is_none());
+
+    drop(session);
+    child.join().expect("child join");
+}
+
+#[test]
+fn broker_roundtrips_schedules_snapshot_command_and_coalesces_schedules_changed_highest_revision() {
+    let broker = ShellControlBroker::bind("schedules-child-1", VALID_SECRET, None).expect("bind");
+    let launch = broker.launch_env();
+    let addr = format!("{}:{}", launch.host, launch.port);
+    let snap_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../Tests/fixtures/protocol/schedules/schedules_snapshot_response.json"),
+        )
+        .expect("read schedules snap fixture"),
+    )
+    .expect("parse schedules snap fixture");
+    let cmd_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../Tests/fixtures/protocol/schedules/schedules_command_response.json"),
+        )
+        .expect("read schedules cmd fixture"),
+    )
+    .expect("parse schedules cmd fixture");
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect(&addr).expect("connect");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-1",
+            None,
+            json!({
+                "child_id": "schedules-child-1",
+                "secret": VALID_SECRET,
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
+            }),
+        )
+        .expect("auth");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let auth_reply = read_control_frame(&mut stream).expect("read auth reply");
+        assert_eq!(auth_reply.message_type, "auth.response");
+
+        let req1 = read_control_frame(&mut stream).expect("read snap req");
+        assert_eq!(req1.message_type, "schedules.snapshot.request");
+        let rep1 = ControlMessage::new(
+            "schedules.snapshot.response",
+            req1.request_id,
+            None,
+            snap_fixture["payload"].clone(),
+        )
+        .expect("snap reply");
+        write_control_frame(&mut stream, &rep1).expect("write snap reply");
+
+        let req2 = read_control_frame(&mut stream).expect("read cmd req");
+        assert_eq!(req2.message_type, "schedules.command.request");
+        assert_eq!(req2.payload["action"], "toggle_enabled");
+        let rep2 = ControlMessage::new(
+            "schedules.command.response",
+            req2.request_id,
+            None,
+            cmd_fixture["payload"].clone(),
+        )
+        .expect("cmd reply");
+        write_control_frame(&mut stream, &rep2).expect("write cmd reply");
+
+        // Out-of-order burst: rev 11 then stale rev 4 -> highest rev 11 wins.
+        for (idx, rev) in [(1, 11u64), (2, 4u64)] {
+            let evt = ControlMessage::new(
+                "schedules.changed",
+                format!("sched-evt-{idx}"),
+                None,
+                json!({
+                    "revision": rev,
+                    "view": "queue",
+                    "active_count": 2,
+                    "unread_results_count": 1,
+                    "open_conflicts_count": 0,
+                    "liveness_state": "live",
+                }),
+            )
+            .expect("evt");
+            write_control_frame(&mut stream, &evt).expect("write evt");
+        }
+        let barrier = read_control_frame(&mut stream).expect("read barrier");
+        assert_eq!(barrier.message_type, "health.request");
+        let barrier_rep = ControlMessage::new(
+            "health.response",
+            barrier.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("barrier reply");
+        write_control_frame(&mut stream, &barrier_rep).expect("write barrier reply");
+        let _ = read_control_frame(&mut stream);
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    let snap = session
+        .request_schedules_snapshot(true, Duration::from_secs(5))
+        .expect("request_schedules_snapshot");
+    assert_eq!(snap.view, "queue");
+    assert_eq!(snap.queue_rows.len(), 3);
+
+    let cmd = session
+        .send_schedules_command(
+            &SchedulesCommandRequest::toggle_enabled("reminder:rem-001"),
+            Duration::from_secs(5),
+        )
+        .expect("send_schedules_command");
+    assert!(cmd.accepted);
+    assert_eq!(cmd.status, "ok");
+
+    session
+        .send_health_check(Duration::from_secs(2))
+        .expect("fifo barrier");
+    let evt = session
+        .wait_schedules_changed(Duration::from_secs(2))
+        .expect("coalesced schedules.changed");
+    assert_eq!(evt.revision, 11);
+    assert_eq!(evt.view, "queue");
+    assert!(session.take_schedules_changed().is_none());
 
     drop(session);
     child.join().expect("child join");

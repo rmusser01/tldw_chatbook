@@ -1,0 +1,76 @@
+{
+  "version": 3,
+  "type": "schedules.command.response",
+  "request_id": "sched-cmd-001",
+  "deadline_ms": null,
+  "payload": {
+    "action": "toggle_enabled",
+    "accepted": true,
+    "revision": 5,
+    "status": "ok",
+    "message": "Paused reminder 'Morning briefing review'.",
+    "severity": "information",
+    "snapshot": {
+      "schema_version": 1,
+      "revision": 5,
+      "view": "queue",
+      "chip": "all",
+      "filter_text": "",
+      "liveness_state": "live",
+      "liveness_line": "Scheduler: live · last tick 15s ago",
+      "sync_status_line": "Local-only",
+      "status_line": "Schedules · 1 active · 2 paused · 1 unread results",
+      "total_queue_count": 3,
+      "active_count": 1,
+      "paused_count": 2,
+      "completed_count": 0,
+      "unread_results_count": 1,
+      "total_results_count": 1,
+      "open_conflicts_count": 0,
+      "selected_row_id": "reminder:rem-001",
+      "queue_rows": [
+        {
+          "row_id": "definition:def-001",
+          "local_id": "def-001",
+          "kind": "definition",
+          "title": "Weekly AI safety digest",
+          "schedule_summary": "Weekly on Monday at 08:00 UTC",
+          "next_run_label": "2027-01-04 08:00 UTC",
+          "owner_id": "local",
+          "owner_label": "This device",
+          "bucket": "active",
+          "glyph": "●",
+          "status_label": "configured",
+          "unread_count": 1,
+          "transfer_state": "",
+          "family": "recurring_question"
+        },
+        {
+          "row_id": "reminder:rem-001",
+          "local_id": "rem-001",
+          "kind": "reminder",
+          "title": "Morning briefing review",
+          "schedule_summary": "Daily at 09:00 UTC",
+          "next_run_label": "—",
+          "owner_id": "local",
+          "owner_label": "This device",
+          "bucket": "paused",
+          "glyph": "⏸",
+          "status_label": "paused",
+          "unread_count": 0,
+          "transfer_state": "",
+          "family": "reminder"
+        }
+      ],
+      "result_rows": [],
+      "conflict_rows": [],
+      "capabilities": {
+        "has_service": true,
+        "can_create_reminder": true,
+        "can_sync": false,
+        "has_scheduler_loop": true,
+        "has_automation_runner": true
+      }
+    }
+  }
+}
