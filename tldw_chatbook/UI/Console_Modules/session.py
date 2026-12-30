@@ -6964,6 +6964,16 @@ class ConsoleSessionController:
             action == "cancel"
             or stop_cancelled_send(result, held.session_id, preparation_id)
         )
+        refused = action != "cancel" and not (
+            cancelled or getattr(result, "accepted", False)
+        )
+        if refused and (reason := getattr(result, "visible_copy", "")):
+            # TASK-59129: a card shows a refusal only while its send is paused.
+            if getattr(now_held, "pause_kind", None) is None and any(
+                tab.id == getattr(held, "session_id", None)  # not a closed tab's
+                for tab in controller.store.sessions()
+            ):
+                self.app_instance.notify(reason, severity="warning", markup=False)
         # A send's own text, still shown, is no follow-up to protect (as in
         # `own_draft_takes_it_back`): Cancel still takes the turn back.
         typed = composer.draft_text().strip() if shown else ""

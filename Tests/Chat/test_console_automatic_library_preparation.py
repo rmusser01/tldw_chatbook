@@ -1738,6 +1738,46 @@ async def test_queued_reclaim_thinking_refusal_returns_owner_to_recoverable_head
     _assert_reclaimed_queue_released(controller, paused.session_id)
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["retry", "bypass"])
+async def test_a_queued_retry_refused_early_can_be_retried(monkeypatch, action):
+    """TASK-59129: its claim and its question go back; the next Retry sends both."""
+    (
+        controller,
+        store,
+        gateway,
+        service,
+        paused,
+        first,
+        second,
+    ) = await _paused_queued_send()
+    service.error = None
+    with monkeypatch.context() as refusing:
+        refusing.setattr(store, "capture_quiescent", lambda _session_id: True)
+        refused = (
+            await controller.retry_library_preparation(paused.preparation_id)
+            if action == "retry"
+            else await controller.bypass_library_preparation(paused.preparation_id)
+        )
+
+    assert refused.accepted is False
+    current = store.preparation_for_session(paused.session_id)
+    assert current.pause_kind is ConsolePreparationPauseKind.PERSISTENCE
+    snapshot = controller.prompt_queue_registry.snapshot(paused.session_id)
+    assert snapshot.claimed_count == 0
+    assert [entry.entry_id for entry in snapshot.entries] == [
+        first.entry_id,
+        second.entry_id,
+    ]
+
+    recovered = await controller.retry_library_preparation(paused.preparation_id)
+
+    assert recovered.accepted is True, recovered.visible_copy
+    assert gateway.provider_calls == 3
+    _assert_reclaimed_queue_released(controller, paused.session_id)
+
+
 def _assert_reclaimed_queue_released(controller, session_id: str) -> None:
     """The reclaim chain drained or finished: no live owner, no held slot."""
 
