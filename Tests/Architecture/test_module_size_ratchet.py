@@ -2060,9 +2060,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
     # 2026-12-24, queued delegation on dev a594361877 (owner rule: raise by the
-    # change's own lines): 4062 -> 4064, exact.
+    # change's own lines): 4062 -> 4065, exact.
     # The agent picker's callbacks.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4064,
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4065,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.

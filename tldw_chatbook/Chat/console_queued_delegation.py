@@ -627,6 +627,8 @@ async def submit_queued_agent(
     try:
         holds.append(fence.hold(session_id))
         holds.append(fence.hold(session_id))
+        if temporary and None in holds:  # Saved since the check above.
+            raise RuntimeError("Temporary chat was saved.")
     except RuntimeError:
         for hold in filter(None, holds):
             hold.release()

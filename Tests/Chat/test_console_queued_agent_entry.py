@@ -529,6 +529,25 @@ async def test_stop_all_before_the_launch_is_registered_still_counts(rig, monkey
 
 
 @temporary
+async def test_a_chat_saved_just_before_the_hold_is_refused_as_being_saved(
+    rig, monkeypatch
+):
+    """A saved chat needs no hold, but this launch still names the temporary one."""
+    claimed, fence = _claim(rig), rig.store.temporary_save_fence
+    hold = fence.hold
+
+    def saved_first(session_id):
+        if rig.session.ephemeral:
+            rig.store.promote_ephemeral_session(session_id)
+        return hold(session_id)
+
+    monkeypatch.setattr(fence, "hold", saved_first)
+    result = await rig.controller.submit_queued_agent(**claimed)
+    assert (result.status, result.reason) == ("refused", "chat_saving")
+    assert rig.gateway.child_requests == []
+
+
+@temporary
 async def test_refused_second_save_hold_releases_the_first(rig, monkeypatch):
     claimed, fence = _claim(rig), rig.store.temporary_save_fence
     hold, taken = fence.hold, []

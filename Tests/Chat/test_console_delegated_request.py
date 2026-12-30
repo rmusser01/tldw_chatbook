@@ -316,9 +316,10 @@ def test_neither_a_request_nor_an_unsent_question_owns_the_next_reply(rig):  # n
         for refused in (refused_first, not refused_first):
             if refused:
                 row = rig.store.append_message(
-                    rig.session.id, role=USER, content="never sent", persist=False
+                    rig.session.id, role=USER, content="never sent",
+                    persist=False, awaits_acceptance=True,
                 )
-                rig.store.mark_message_failed(row.id)
+                rig.store.mark_message_send_blocked(row.id)
             else:
                 _delegated(rig)
         rows = rig.store.messages_for_session(rig.session.id)

@@ -430,6 +430,38 @@ async def test_live_rewind_summary_is_offered_when_the_last_row_was_refused(
     assert _REFUSED not in str(gateway.summary_requests)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["summarize_up_to", "summarize_from"])
+async def test_live_rewind_summary_is_offered_below_a_request_to_an_agent(
+    tmp_path: Path, action: str
+) -> None:
+    """Main owes no reply to a request sent to a named agent (TASK-41282)."""
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    db, store, controller, gateway = _live_controller(
+        tmp_path, gateway=_RefusingGateway()
+    )
+    for index in range(2):
+        await controller.submit_draft(f"question-{index}.", session_id="session-1")
+    sent = store.messages_for_session("session-1")[-2]
+    store.append_message(
+        "session-1",
+        role=ConsoleMessageRole.USER,
+        content="count the ducks",
+        persist=True,
+        metadata=MessageMetadata(origin="queued_delegation"),
+    )
+
+    reason = ChatScreen._console_rewind_summary_disabled_reason(controller, "session-1")
+    result = await getattr(controller, action)(sent.id)
+
+    assert reason == ""
+    assert result.accepted is True, result.visible_copy
+    assert _active_memory_count(db) == 1
+    assert "count the ducks" not in str(gateway.summary_requests)
+
+
 def _system_rows(store: ConsoleChatStore) -> list[str]:
     return [
         message.content

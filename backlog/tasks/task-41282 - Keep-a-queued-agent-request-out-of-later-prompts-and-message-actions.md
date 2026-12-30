@@ -64,7 +64,9 @@ A request to a named agent is still a user row, so the transcript, Copy and expo
 
 A message deleted on another device while a delegated request hangs directly below it is still held for review here, as for any reply that has not synced, so the request is never hidden by a remote delete.
 
-Trade-off: if a delegated request is the chat's last message, summarizing by hand is refused until something follows it.
+- **Fixes after the third review (2026-12-30).**
+  - Summarizing by hand works when a delegated request is the chat's last message. It was refused with "Finish the current exchange before summarizing." although Main owed no answer.
+  - An agent is not started when its temporary chat is saved in the moment before the launch takes its hold. The launch went on under the chat's old id.
 
 Checks (2026-12-23, on `feat/queued-delegation`, merge base ea7c6ad61f):
 - 27 tests in the first commit in `Tests/Chat/test_console_delegated_request.py`. The first 25 were seen failing before the change; the retry-fence and rewind tests were added after it.

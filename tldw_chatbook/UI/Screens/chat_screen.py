@@ -19398,11 +19398,16 @@ class ChatScreen(BaseAppScreen):
         except KeyError:
             tip = None
         if tip is not None and not is_refused_echo(tip) and (
-            tip.role is ConsoleMessageRole.USER
+            is_user_turn(tip)
             or (tip.role is ConsoleMessageRole.ASSISTANT and tip.status != "complete")
         ):
             return "Finish the current exchange before summarizing."
-        snapshots = controller._durable_context_snapshots(session_id)
+        # Main owes no reply to a request sent to an agent (TASK-41282).
+        snapshots = [
+            row
+            for row in controller._durable_context_snapshots(session_id) or ()
+            if not row.delegated
+        ]
         if snapshots:
             units = complete_durable_units(snapshots)
             # A saved notice can be the newest row; it belongs to no exchange.

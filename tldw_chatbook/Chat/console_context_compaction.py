@@ -1504,7 +1504,11 @@ def _plan_manual_memory(
         or requested_output_cap <= 0
     ):
         return ManualMemoryPlanResult(None, "invalid_manual_memory_request")
-    rows = tuple(message for message in messages if message.role != "system")
+    rows = tuple(
+        message
+        for message in messages
+        if message.role != "system" and not message.delegated
+    )
     positions = {message.message_id: index for index, message in enumerate(rows)}
     anchor_index = positions.get(selected_prompt_message_id)
     if anchor_index is None or rows[anchor_index].role != "user":
@@ -1567,9 +1571,7 @@ def _plan_manual_memory(
 
     first_user_index = positions[all_units[0].messages[0].message_id]
     leading = tuple(
-        _snapshot_wire_message(message)
-        for message in rows[:first_user_index]
-        if not message.delegated
+        _snapshot_wire_message(message) for message in rows[:first_user_index]
     )
     semantic_units = tuple(
         _semantic_unit(unit, include_visuals=True) for unit in all_units
