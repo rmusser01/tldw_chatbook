@@ -3,7 +3,7 @@ id: TASK-68377
 title: >-
   Two copies started together on a new profile collide in config, scheduled
   tasks and start-up files
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: '2026-12-30 18:15'
@@ -25,14 +25,14 @@ TASK-66273 let two copies of Chatbook that start at the same moment on a new pro
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When two copies find no config file, one writes it and the other takes that file; neither exits, and neither can read a half-written file
-- [ ] #2 Two copies that create or migrate the scheduled tasks database at once both finish, and the database holds exactly one version row, the newest
-- [ ] #3 Two copies that find no runtime policy file or no server target file at once both start
-- [ ] #4 A database file that another copy created a moment earlier is opened, not refused
-- [ ] #5 A start on a profile that has these files takes no new lock and does no new write
-- [ ] #6 It is recorded, with measurements, which other databases created at start-up check their version outside the write transaction
-- [ ] #7 Two copies that open the Watchlists store at once both start, on a new profile and on a finished one
-- [ ] #8 A start with nothing to write takes no lock, and a config folder that cannot hold the lock file does not stop a start that worked before
+- [x] #1 When two copies find no config file, one writes it and the other takes that file; neither exits, and neither can read a half-written file
+- [x] #2 Two copies that create or migrate the scheduled tasks database at once both finish, and the database holds exactly one version row, the newest
+- [x] #3 Two copies that find no runtime policy file or no server target file at once both start
+- [x] #4 A database file that another copy created a moment earlier is opened, not refused
+- [x] #5 A start on a profile that has these files takes no new lock and does no new write
+- [x] #6 It is recorded, with measurements, which other databases created at start-up check their version outside the write transaction
+- [x] #7 Two copies that open the Watchlists store at once both start, on a new profile and on a finished one
+- [x] #8 A start with nothing to write takes no lock, and a config folder that cannot hold the lock file does not stop a start that worked before
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,16 +61,16 @@ All three collisions had the same shape: a start looked at the profile first and
 | Trial | Failed before | Failed now |
 |---|---|---|
 | Whole `TldwCli()`, imports done before the gate | 5 of 24 (3 `config.toml`, 2 `raw_entry_identity_changed`) | 0 of 48 |
-| Whole `TldwCli()`, imports after the gate | not run | 0 of 12 |
-| Import of `tldw_chatbook.config`, its own imports done first | 4 of 48 | 0 of 48 |
+| Whole `TldwCli()`, imports after the gate | not run | 0 of 52 |
+| Import of `tldw_chatbook.config`, its own imports done first | 4 of 48 | 0 of 80 |
 | Import of `tldw_chatbook.app` | not run | 0 of 20 |
 | Scheduled tasks database | 13 of 114 | 0 of 242 |
-| Server target file | 167 of 344 | 0 of 464 |
-| Runtime policy file | 238 of 344 | 0 of 464 |
+| Server target file | 167 of 344 | 0 of 704 |
+| Runtime policy file | 238 of 344 | 0 of 704 |
 | Watchlists store, new file | 11 of 135 | 0 of 242 |
 | Watchlists store, finished file | 21 of 600 | 0 of 1427 |
 
-One later single start after each round of the first four rows always worked. Three real windows opened together on one new profile all reached the setup wizard, and all their databases passed the integrity check at the newest versions.
+One later single start after each round of the first four rows always worked. Real windows opened together on one new profile (three, then two on the final code) all reached the setup wizard, and all their databases passed the integrity check at the newest versions.
 
 **Not changed here:** Media, Prompts, Evals, Workspace and Library ingest jobs check their version outside the write transaction in the same way (AC #6). The app catches these errors and starts without the store. The numbers are in the table below.
 
