@@ -694,3 +694,27 @@ class LogsViewService:
                 "Recognized credentials and PII are masked."
             ),
         )
+
+
+def ensure_owner_logs_session_buffer(owner: Any) -> LogsSessionBuffer:
+    """Create or return the app-free session log buffer bound to ``owner``."""
+    try:
+        buf = owner._logs_session_buffer
+    except AttributeError:
+        buf = None
+    if not isinstance(buf, LogsSessionBuffer):
+        try:
+            existing_records = owner._log_records
+        except AttributeError:
+            existing_records = None
+        try:
+            existing_lines = owner._log_buffer
+        except AttributeError:
+            existing_lines = None
+        buf = LogsSessionBuffer(records=existing_records, lines=existing_lines)
+        owner._logs_session_buffer = buf
+        owner._log_buffer = buf.lines
+        owner._log_records = buf.records
+        owner._log_records_lock = buf.lock
+        owner._log_records_seq = buf.sequence
+    return buf

@@ -1413,30 +1413,14 @@ class ServiceWiringMixin(
     def server_credential_store_unavailable_reason(self, reason: str | None) -> None:
         self._server_credential_store_unavailable_reason = reason
 
-    def _ensure_logs_session_buffer(self) -> Any:
-        """Create or return the app-free session log buffer shared with LogsViewService."""
-        from .Utils.logs_service import LogsSessionBuffer
-
-        buf = getattr(self, "_logs_session_buffer", None)
-        if not isinstance(buf, LogsSessionBuffer):
-            buf = LogsSessionBuffer(
-                records=getattr(self, "_log_records", None),
-                lines=getattr(self, "_log_buffer", None),
-            )
-            self._logs_session_buffer = buf
-            self._log_buffer = buf.lines
-            self._log_records = buf.records
-            self._log_records_lock = buf.lock
-            self._log_records_seq = buf.sequence
-        return buf
-
     def _publish_application_services(self) -> None:
         """Set ``self.services`` once, after composition (ADR-250 section 3)."""
         from .app_services import assemble_application_services
+        from .Utils.logs_service import ensure_owner_logs_session_buffer
 
         self.services = assemble_application_services(
             self,
-            logs_session_buffer=self._ensure_logs_session_buffer(),
+            logs_session_buffer=ensure_owner_logs_session_buffer(self),
         )
 
     def _wire_character_persona_services(self) -> None:
