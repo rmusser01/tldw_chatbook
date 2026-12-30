@@ -69,8 +69,11 @@ class AppConsoleShellBridge:
         )
         self._offscreen_reconciler = console_offscreen_reconciler_for_app(app)
 
+        def _read_runtime() -> Any:
+            return getattr(self._app, "console_runtime", None)
+
         def _read_store() -> Any:
-            runtime = getattr(self._app, "console_runtime", None)
+            runtime = _read_runtime()
             return getattr(runtime, "chat_store", None) if runtime is not None else None
 
         def _read_registry() -> ImageEditOperationRegistry | None:
@@ -82,6 +85,7 @@ class AppConsoleShellBridge:
             reconciler=self._offscreen_reconciler,
             read_store=_read_store,
             read_registry=_read_registry,
+            read_runtime=_read_runtime,
             filter_attachment_stash=lambda sid, aid: filter_h3_attachment_from_app_stash(
                 self._app, sid, aid
             ),

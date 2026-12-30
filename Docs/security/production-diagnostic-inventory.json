@@ -744,7 +744,7 @@
     },
     {
       "call_count": 3,
-      "diagnostic_digest": "63e44491397d5b19555f",
+      "diagnostic_digest": "098a545a8bcb40c29d39",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_offscreen_reconciler.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
