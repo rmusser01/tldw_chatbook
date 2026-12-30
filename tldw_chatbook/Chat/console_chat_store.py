@@ -5947,14 +5947,14 @@ class ConsoleChatStore(
             session = self._sessions.get(session_id)
             if session is not None:
                 if restore_draft and not answered and current.origin == "manual" and (
-                    current.input_draft_revision is None
-                    or session.draft_revision == current.input_draft_revision
+                    session.draft_revision == current.input_draft_revision
+                    # TASK-67512: speech or a phone send must not replace typed text.
+                    or (current.input_draft_revision is None and not session.draft.strip())
                 ):
                     _replace_session_draft_locked(session, current.executed_draft)
-                    if current.input_draft_revision is not None:
-                        updated = replace(
-                            updated, cancelled_draft_revision=session.draft_revision
-                        )
+                    updated = replace(
+                        updated, cancelled_draft_revision=session.draft_revision
+                    )
                 self._restore_pre_send_identity(
                     session, current.pre_send_title, current.pre_send_conversation_id
                 )

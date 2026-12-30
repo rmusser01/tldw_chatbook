@@ -18,6 +18,7 @@ from dataclasses import replace
 import pytest
 from textual.widgets import Button
 
+from Tests.Chat.console_controller_factory import bound_app
 from Tests.UI.test_console_received_intent_feedback import (
     _received_console_case,
     _send,
@@ -33,14 +34,24 @@ from tldw_chatbook import config as config_module
 from tldw_chatbook import emergency_stop
 from tldw_chatbook.Chat import Chat_Functions
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
+from tldw_chatbook.Chat.console_remote_commands import (
+    REVISION_FIELDS,
+    ConsoleRemoteCommands,
+)
+from tldw_chatbook.Chat.console_remote_models import ConsoleHostIdentity, ConsoleTarget
 from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
     ContextCompactionHold,
+)
+from tldw_chatbook.Web_Server.served_console_app import (
+    _load_console_configuration_metadata,
 )
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 FOLLOW_UP = "Typed meanwhile"
+TYPED = "Typed before speaking"
+SPOKEN = "A spoken question"
 follow_ups = pytest.mark.parametrize(
     "follow_up", [False, True], ids=["alone", "follow-up"]
 )
@@ -57,8 +68,51 @@ async def _press(case, name: str) -> None:
     button.press()
 
 
+async def _type(case, text: str) -> None:
+    case.composer.load_draft(text)
+    assert await _until(lambda: case.store.session_draft(case.session.id) == text, 5)
+
+
+async def _send_from_phone(case, typed: str = TYPED) -> None:
+    """Send from a paired phone while the composer holds ``typed``."""
+    await _type(case, typed)
+    session, case.draft = case.session, "Sent from the phone"
+    host = ConsoleHostIdentity(server_epoch="epoch", console_id="console")
+    await ConsoleRemoteCommands(
+        case.runtime,
+        host,
+        configuration_metadata_loader=_load_console_configuration_metadata,
+    ).send(
+        ConsoleTarget(
+            **host.model_dump(),
+            session_id=session.id,
+            incarnation_id=session.incarnation_id,
+        ),
+        case.draft,
+        "phone-send",
+        expected_revisions={key: getattr(session, key) for key in REVISION_FIELDS},
+    )
+
+
+async def _speak(case, typed: str = TYPED) -> None:
+    """Hand a spoken turn to the runtime while the composer holds ``typed``."""
+    await _type(case, typed)
+    session_id = case.session.id
+    # Direct worker capture requires the real lazy sources to be ready.
+    await bound_app(case.controller).ensure_local_skill_trust_service()
+    _, context = await case.controller._capture_and_resolve_turn_execution_context(
+        session_id,
+        await case.controller.capture_turn_configuration_snapshot(
+            session_id,
+            context_provider=case.console._session._build_console_turn_execution_context,
+        ),
+    )
+    case.draft = SPOKEN  # what this send carries
+    case.controller.submit_accepted_voice_turn(SPOKEN, context)
+
+
 @contextlib.asynccontextmanager
-async def _held_case(monkeypatch, name: str, follow_up: bool):
+async def _held_case(monkeypatch, name: str, follow_up: bool, *, voice: bool = False):
     """Hold a send with an image; yield ``(case, image)`` with its card shown."""
     async with _received_console_case(monkeypatch, name, durable=True) as case:
         assert config_module.save_setting_to_cli_config(
@@ -83,10 +137,15 @@ async def _held_case(monkeypatch, name: str, follow_up: bool):
             mime_type="image/png",
         )
         assert store.add_pending_attachment(session_id, image)
-        _send(case, "enter")
+        if voice:
+            await _speak(case)
+        else:
+            _send(case, "enter")
         kind = ConsolePreparationPauseKind.CONTEXT_COMPACTION
         assert await _until(lambda: _paused_for(case, kind), 20)
         assert await _until(lambda: _turn_ended(case), 15)
+        if voice:  # admitted without the composer's own repaint: draw the card
+            await case.console._sync_native_console_chat_ui()
         # The send took the image; its card, not the shelf, offers the turn.
         assert store.pending_attachments(session_id) == []
         assert case.runtime.recoveries_for_session(session_id) == ()
@@ -456,3 +515,100 @@ async def test_cancel_pressed_just_before_a_tab_switch_loses_nothing(monkeypatch
         assert store.session_draft(session_id) == case.draft
         assert store.pending_attachments(session_id) == [image]
         assert case.runtime._turn_recoveries == {}
+
+
+@pytest.mark.parametrize("composer_text", [TYPED, FOLLOW_UP], ids=["before", "after"])
+@pytest.mark.parametrize("button", ["send-uncompacted", "cancel"])
+async def test_a_held_voice_send_never_replaces_typed_text(
+    monkeypatch, button, composer_text
+):
+    """TASK-67512: speech sent over typed text owns no draft to go back to.
+
+    The refused send wrote its transcript over what the user had typed, before
+    or after speaking. The shelf offers it instead, once.
+    """
+    async with _held_case(
+        monkeypatch, f"hold-voice-{button}-{composer_text}", False, voice=True
+    ) as (case, image):
+        await _type(case, composer_text)
+        path = emergency_stop.resolved_emergency_stop_path()
+        emergency_stop.set_emergency_stop(path)
+        try:
+            await _press(case, button)
+            await _assert_on_the_shelf(case, image, composer_text)
+        finally:
+            emergency_stop.clear_emergency_stop(path)
+
+
+@pytest.mark.parametrize(
+    ("send", "typed", "left"),
+    [
+        (_speak, TYPED, TYPED),
+        (_send_from_phone, TYPED, TYPED),
+        (_speak, "", SPOKEN),
+    ],
+    ids=["voice", "phone", "voice-empty-composer"],
+)
+async def test_a_send_from_elsewhere_refused_at_once_keeps_typed_text(
+    monkeypatch, send, typed, left
+):
+    """TASK-67512: no hold needed; the stop was already on."""
+    async with _received_console_case(
+        monkeypatch, f"stopped-{send.__name__}-{typed}", durable=True
+    ) as case:
+        case.probe.release.set()
+        path = emergency_stop.resolved_emergency_stop_path()
+        emergency_stop.set_emergency_stop(path)
+        try:
+            await send(case, typed)
+            session_id = case.session.id
+            assert await _until(
+                lambda: bool(case.runtime.recoveries_for_session(session_id)), 15
+            ), case.controller.run_state_for(session_id)
+            (entry,) = case.runtime.recoveries_for_session(session_id)
+            assert entry.draft == case.draft
+            await case.console._sync_native_console_chat_ui()
+            assert case.store.session_draft(session_id) == left
+            assert case.composer.draft_text() == left
+        finally:
+            emergency_stop.clear_emergency_stop(path)
+
+
+@pytest.mark.parametrize(
+    ("send", "left"),
+    [(_speak, TYPED), (_speak, ""), (_send_from_phone, TYPED)],
+    ids=["voice", "voice-emptied", "phone"],
+)
+async def test_stop_during_a_failed_save_never_replaces_typed_text(
+    monkeypatch, send, left
+):
+    """TASK-67512: beside typed text on the shelf; else back in the composer."""
+    async with _received_console_case(
+        monkeypatch, f"stop-save-{send.__name__}-{left}", durable=True
+    ) as case:
+        assert config_module.save_setting_to_cli_config(
+            "console", "exchange_capture", False
+        )
+        case.probe.release.set()
+        store, session_id = case.store, case.session.id
+        entered, release = _hold_then_fail_commit(
+            monkeypatch, store, "inside its reservation"
+        )
+        try:
+            await send(case)
+            assert await _until(entered.is_set, 20)
+            await _type(case, left)
+            await case.console.action_stop_console_run()
+        finally:
+            release.set()
+        assert await _until(lambda: _turn_ended(case), 15)
+        await case.console._sync_native_console_chat_ui()
+        assert store.preparation_for_session(session_id) is None
+        kept = left or case.draft
+        assert await _until(lambda: case.composer.draft_text() == kept, 5)
+        assert store.session_draft(session_id) == kept
+        shelf = [
+            entry.draft for entry in case.runtime.recoveries_for_session(session_id)
+        ]
+        assert shelf == ([case.draft] if left else [])
+        assert case.provider_calls == []
