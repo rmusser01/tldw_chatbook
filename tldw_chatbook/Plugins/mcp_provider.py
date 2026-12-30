@@ -468,6 +468,22 @@ class MCPProviderGroup:
         for provider in self.providers:
             provider.apply_batch_decisions(run_id, decisions)
 
+    def hub_tool_for(self, llm_name: str) -> Any:
+        owner = self.owners.get(llm_name)
+        return None if owner is None else owner.hub_tool_for(llm_name)
+
+    def stamp_one_way_door_call(
+        self, run_id, call_id, tool_name, args, verdict, *, unanswered=False
+    ) -> None:
+        # TASK-58139: review rows pass the server's tool name, not the LLM name
+        # `owners` is keyed by, so stamp every member as apply_batch_decisions
+        # does. A stamp is single-use and bound to this call id and these args,
+        # so a member that never dispatches the call never uses it.
+        for provider in self.providers:
+            provider.stamp_one_way_door_call(
+                run_id, call_id, tool_name, args, verdict, unanswered=unanswered
+            )
+
     def record_user_denial(self, llm_name: str) -> None:
         owner = self.owners.get(llm_name)
         if owner is not None:

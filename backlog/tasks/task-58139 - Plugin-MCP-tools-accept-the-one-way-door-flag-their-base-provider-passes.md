@@ -1,20 +1,22 @@
 ---
 id: TASK-58139
 title: Plugin MCP tools accept the one-way-door flag their base provider passes
-status: Done
+status: In Progress
 created_date: 2026-12-29 18:03
 labels:
 - agents
 - plugins
 - bug
 priority: high
-updated_date: 2026-12-30 01:30
+updated_date: 2026-12-30 19:05
 ---
 
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Since the one-way-door permission floor landed (commit 8ee7139df8, 2026-12-14), MCPToolProvider.invoke passes one_way_door to _apply_verdict. PluginMCPProvider overrides _apply_verdict without that keyword, so every reviewed call to a plugin's own MCP tool raises TypeError out of invoke() instead of running, and the one-way-door verdict floor never applies to plugin tools. The Managed plugin qualification workflow has failed on every PR since (22 tests in Tests/Plugins/test_owned_hook_acceptance.py).
+
+The same commit's review hooks look up stamp_one_way_door_call and hub_tool_for on the MCP provider with getattr and skip one that has neither. MCPProviderGroup, which wraps the stock and plugin MCP providers whenever a plugin MCP component is active, has neither, so a one-way-door approval for any MCP tool (stock or plugin) is never recorded and the approved call asks again at dispatch. It fails closed, but the user is asked twice.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -23,6 +25,7 @@ Since the one-way-door permission floor landed (commit 8ee7139df8, 2026-12-14), 
 - [x] #2 The one-way-door flag reaches the base provider's verdict handling for plugin-owned tools
 - [x] #3 The plugin override's _apply_verdict parameters match MCPToolProvider._apply_verdict, checked by a test
 - [x] #4 The 22 owned-hook acceptance tests that fail on dev pass
+- [ ] #5 With a plugin MCP component active, the provider group records a one-way-door approval and answers hub_tool_for, so an approved one-way-door call (stock or plugin) runs without a second approval card
 <!-- AC:END -->
 
 ## Implementation Plan
