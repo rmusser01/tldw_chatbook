@@ -9,6 +9,7 @@ profile and dropped the connection evidence.
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -69,6 +70,7 @@ class _Pane:
 
     def __init__(self) -> None:
         self.view: VllmSetupView | None = None
+        self.announcing = threading.Event()
         self.handled: list[tuple[str | None, object]] = []
         self.edits: list[Message] = []
         self.invalidated: list[str] = []
@@ -76,8 +78,8 @@ class _Pane:
 
 
 @pytest.fixture
-def pane(monkeypatch) -> _Pane:
-    """Let the view read its controls' first values only once it has a profile."""
+def pane(monkeypatch):
+    """Load the profile once the view has a first value to read, and not before."""
     seen = _Pane()
     real_dispatch = VllmSetupView._dispatch_message
     real_post = VllmSetupView.post_message
@@ -86,6 +88,7 @@ def pane(monkeypatch) -> _Pane:
     async def dispatch(view, message):
         announced = isinstance(message, (Input.Changed, Select.Changed))
         if announced and view is not seen.view:
+            seen.announcing.set()
             await until(lambda: view._profiles_ready, timeout=60)
             seen.view = view
             seen.invalidated.clear()  # Loading a profile invalidates by design.
@@ -120,14 +123,20 @@ def pane(monkeypatch) -> _Pane:
             else _real_get_cli_setting(section, key, default)
         ),
     )
-    return seen
+    yield seen
+    seen.announcing.set()
 
 
-def _save(monkeypatch, profile) -> None:
+def _save(monkeypatch, pane: _Pane, profile) -> None:
     """Make ``profile`` the selected one in the device's profile document."""
     profiles = (DEFAULT,) if profile == DEFAULT else (DEFAULT, profile)
     document = VllmProfileDocumentV1(1, 0, profile.profile_id, profiles)
-    monkeypatch.setattr(VllmProfileRepository, "load", lambda _self: document)
+
+    def load(_repository):
+        assert pane.announcing.wait(60)
+        return document
+
+    monkeypatch.setattr(VllmProfileRepository, "load", load)
 
 
 async def _open_vllm(app, pilot, pane: _Pane) -> LLMScreen:
@@ -189,7 +198,7 @@ async def test_values_announced_on_mounting_do_not_replace_the_profile(
     monkeypatch, pane, profile
 ):
     """The default profile matters too: its port is 8000, announced as "8000"."""
-    _save(monkeypatch, profile)
+    _save(monkeypatch, pane, profile)
     app = _build_test_app()
     async with app.run_test(size=(120, 40)) as pilot:
         screen = await _open_vllm(app, pilot, pane)
@@ -210,7 +219,7 @@ async def test_rebuilding_the_pane_keeps_the_draft_and_the_connection(
     monkeypatch, pane, profile
 ):
     """A rebuilt pane announces its defaults to a screen that has the profile."""
-    _save(monkeypatch, profile)
+    _save(monkeypatch, pane, profile)
     app = _build_test_app()
     async with app.run_test(size=(120, 40)) as pilot:
         screen = await _open_vllm(app, pilot, pane)
@@ -235,7 +244,7 @@ async def test_an_edit_made_as_the_pane_appears_is_kept(monkeypatch, pane, repai
     yet. It puts the saved value back in the field, so comparing a message with
     what its field holds would drop the edit.
     """
-    _save(monkeypatch, SAVED)
+    _save(monkeypatch, pane, SAVED)
     app = _build_test_app()
 
     def edit_at_once(view):
@@ -262,7 +271,7 @@ async def test_an_edit_made_as_the_pane_appears_is_kept(monkeypatch, pane, repai
 @pytest.mark.asyncio
 async def test_other_edits_after_the_pane_appears_are_kept(monkeypatch, pane):
     """The profile drop-down and the raw arguments use the same rule."""
-    _save(monkeypatch, SAVED)
+    _save(monkeypatch, pane, SAVED)
     app = _build_test_app()
     async with app.run_test(size=(120, 40)) as pilot:
         await _open_vllm(app, pilot, pane)
