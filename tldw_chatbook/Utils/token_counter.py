@@ -346,6 +346,9 @@ MODEL_TOKEN_LIMITS = {
     "gpt-4o": 128000,
     "gpt-4o-mini": 128000,
     "gpt-4.1": 1047576,
+    "gpt-5": 400000,
+    "gpt-5.6-terra": 400000,
+    "gpt-6-luna": 400000,
     "gpt-3.5-turbo": 16385,
     "gpt-3.5-turbo-16k": 16384,
     "o1": 200000,
@@ -353,6 +356,19 @@ MODEL_TOKEN_LIMITS = {
     "o3": 200000,
     "o3-mini": 200000,
     "o4-mini": 200000,
+    # DeepSeek
+    "deepseek-v4-flash": 131072,
+    "deepseek-v4-pro": 131072,
+    "deepseek-chat": 131072,
+    "deepseek-reasoner": 131072,
+    # Moonshot
+    "kimi-k3": 262144,
+    "kimi-k2": 262144,
+    # Z.ai
+    "glm-5.2": 200000,
+    "glm-4.5": 131072,
+    # QwenCloud
+    "qwen3.8-max": 262144,
     # Anthropic
     "claude-3-opus-20240229": 200000,
     "claude-3-sonnet-20240229": 200000,

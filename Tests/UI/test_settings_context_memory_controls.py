@@ -454,7 +454,7 @@ def test_model_context_window_state_distinguishes_detection_from_override() -> N
         ("openai", "gpt-4o", 128000, None),
         # ADR-052's application fallback is a guess (TASK-33007 #12): the
         # Console budgets with 32,000, so Settings names it as assumed.
-        ("openai", "gpt-5.6-terra", None, 32000),
+        ("openai", "gpt-9-unlisted", None, 32000),
         # The provider fallbacks Settings used to ignore, direct and through
         # OpenRouter's upstream.
         ("anthropic", "claude-unlisted-9", None, 200000),

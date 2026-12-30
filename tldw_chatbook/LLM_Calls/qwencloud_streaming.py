@@ -54,6 +54,17 @@ def _raise_malformed(message: str) -> Never:
     raise _stream_error(message)
 
 
+def _max_tokens_exhausted_error() -> ChatProviderError:
+    return ChatProviderError(
+        provider="qwencloud",
+        message=(
+            "QwenCloud reached the max-tokens limit before writing a reply. "
+            "Raise Max tokens and try again."
+        ),
+        status_code=400,
+    )
+
+
 def _best_effort_close(resource: Any) -> None:
     """Attempt one close without exposing provider-controlled cleanup failures."""
     try:
@@ -254,6 +265,15 @@ class QwenResponsesStreamTranslator:
             return self._handle_arguments_done(event)
         if event_type == "response.content_part.done":
             return self._handle_content_part_done(event)
+        if event_type in {
+            "response.reasoning_summary_text.delta",
+            "response.reasoning_summary_text.done",
+            "response.reasoning_text.delta",
+            "response.reasoning_text.done",
+            "response.reasoning_summary_part.added",
+            "response.reasoning_summary_part.done",
+        }:
+            return self._handle_reasoning_event(event_type, event)
         if event_type == "response.output_item.done":
             return self._handle_output_item_done(event)
         if event_type in {
@@ -316,6 +336,29 @@ class QwenResponsesStreamTranslator:
             )
         self._reserve_output(_metadata_characters(item_id))
         self._output_items[output_index] = _OutputItemState(item_id, item_type)
+        return ()
+
+    def _handle_reasoning_event(
+        self, event_type: str, event: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], ...]:
+        output_index = _required_index(event, "output_index")
+        item_id = _required_string(event, "item_id")
+        item_state = self._output_items.get(output_index)
+        if (
+            item_state is None
+            or item_state.item_type != "reasoning"
+            or item_state.item_id != item_id
+        ):
+            _raise_malformed("QwenCloud stream reasoning event identity is inconsistent.")
+        if event_type.endswith(".delta"):
+            delta = _required_string(event, "delta", allow_empty=True)
+            self._reserve_output(len(delta))
+        elif event_type.endswith(".done") and not event_type.endswith("_part.done"):
+            _required_string(event, "text", allow_empty=True)
+        else:
+            part = event.get("part")
+            if not isinstance(part, Mapping):
+                _raise_malformed("QwenCloud stream reasoning part is malformed.")
         return ()
 
     def _message_state(
@@ -702,14 +745,18 @@ class QwenResponsesStreamTranslator:
         )
         if self._function_calls and not complete_calls:
             _raise_malformed("QwenCloud stream function call is incomplete.")
-        if not usable_text and not complete_calls:
-            _raise_malformed("QwenCloud stream returned no usable content.")
         if status == "incomplete":
             details = response.get("incomplete_details")
             reason = details.get("reason") if isinstance(details, Mapping) else None
+            if reason == "max_output_tokens" and not usable_text and not complete_calls:
+                raise _max_tokens_exhausted_error()
             if reason != "max_output_tokens" or complete_calls:
                 _raise_malformed("QwenCloud stream incomplete reason is unsupported.")
+            if not usable_text:
+                _raise_malformed("QwenCloud stream returned no usable content.")
             finish_reason = "length"
+        elif not usable_text and not complete_calls:
+            _raise_malformed("QwenCloud stream returned no usable content.")
         elif complete_calls:
             finish_reason = "tool_calls"
         else:

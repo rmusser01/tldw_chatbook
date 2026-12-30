@@ -215,7 +215,7 @@ def chat_api_kwargs_from_prepared(
         kwargs["api_base_url"] = gateway._adapter_api_base_url(resolution)
         kwargs["api_key_resolved"] = True
     elif resolution.execution_key in {"qwencloud", "deepseek"}:
-        kwargs["api_mode"] = resolution.api_mode
+        kwargs["api_mode"] = kwargs.get("api_mode") or resolution.api_mode
         kwargs["api_base_url"] = gateway._adapter_api_base_url(resolution)
     elif resolution.execution_key in (
         gateway._ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS

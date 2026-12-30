@@ -411,7 +411,7 @@ async def test_advanced_titles_follow_the_context_window_and_snapshot_drafts(req
 #: (test_console_settings_model_change.CONTEXT_WINDOW_WORDS).
 CONTEXT_WINDOW_TITLES = {
     "gpt-4o": "Context window · 128,000 tokens · detected, no override",
-    "gpt-5.6-terra": (
+    "gpt-9-unlisted": (
         "Context window · unknown, 32,000 assumed · enter the model's documented limit"
     ),
 }

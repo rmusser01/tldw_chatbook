@@ -293,6 +293,8 @@ ENGINE_PROVIDER_PARAM_MAP = {
     "maxp": "maxp",  # maps to top_p
     "model": "model",
     "max_tokens": "max_tokens",
+    "seed": "seed",
+    "n": "n",
     "tools": "tools",
     "tool_choice": "tool_choice",
     "stop": "stop",
@@ -406,6 +408,11 @@ PROVIDER_PARAM_MAP = {
         "tools": "tools",
         "tool_choice": "tool_choice",
         "max_tokens": "max_tokens",
+        "seed": "seed",
+        "stop": "stop",
+        "n": "n",
+        "logprobs": "logprobs",
+        "top_logprobs": "top_logprobs",
         "response_format": "response_format",
         "logit_bias": "logit_bias",
         "presence_penalty": "presence_penalty",
@@ -500,6 +507,9 @@ PROVIDER_PARAM_MAP = {
         "max_tokens": "max_output_tokens",
         "stop": "stop_sequences",  # List of strings
         "n": "candidate_count",
+        "reasoning_effort": "reasoning_effort",
+        "thinking_effort": "thinking_effort",
+        "thinking_budget_tokens": "thinking_budget_tokens",
     },
     "huggingface": {
         "api_key": "api_key",
@@ -711,6 +721,9 @@ PROVIDER_PARAM_MAP = {
         "temp": "temp",
         "system_message": "system_message",
         "streaming": "streaming",
+        "topp": "topp",
+        "minp": "minp",
+        "topk": "topk",
         "model": "model",
         "max_tokens": "max_tokens",
         "seed": "seed",
@@ -753,6 +766,8 @@ PROVIDER_PARAM_MAP = {
         "user_identifier": "user_identifier",
         "tools": "tools",
         "tool_choice": "tool_choice",
+        "reasoning_effort": "reasoning_effort",
+        "thinking_budget_tokens": "thinking_budget_tokens",
         # api_url is a direct kwarg to chat_with_mlx_lm, not typically mapped from these generic chat_api_call args.
         # It's usually derived from config within the function itself or passed via UI directly to server start.
     },
@@ -1363,7 +1378,10 @@ def chat_api_call(
             if isinstance(choices, list) and choices and isinstance(choices[0], dict):
                 message = choices[0].get("message")
                 content = message.get("content") if isinstance(message, dict) else None
-                if isinstance(content, str):
+                has_tool_calls = isinstance(message, dict) and bool(
+                    message.get("tool_calls")
+                )
+                if isinstance(content, str) or has_tool_calls:
                     usage = response.get("usage")
                     if not isinstance(usage, dict):
                         usage = {}  # absent usage -> estimates path, not an AttributeError
@@ -1393,7 +1411,7 @@ def chat_api_call(
                                 prompt_tokens=usage_prompt,
                                 completion_tokens=usage_completion,
                             )
-                        elif recorder is not None:
+                        elif recorder is not None and isinstance(content, str):
                             recorder.record_exchange(
                                 prompt_text=_estimate_prompt_text(
                                     messages_payload, system_message

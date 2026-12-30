@@ -45,7 +45,7 @@ MIN_MAX_TOKENS = 1
 MIN_SEED = 0
 MIN_THINKING_BUDGET_TOKENS = 1024
 REASONING_EFFORT_VALUES: frozenset[str] = frozenset(
-    {"none", "minimal", "low", "medium", "high", "xhigh"}
+    {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 )
 REASONING_SUMMARY_VALUES: frozenset[str] = frozenset(
     {"auto", "concise", "detailed", "none"}

@@ -54,7 +54,7 @@ async def test_a_fallback_window_reads_unknown_and_a_known_one_keeps_its_size(
 ) -> None:
     """TASK-33007 #12: the dense column never shows an assumed size as known."""
     assert resolve_context_window("openai", "gpt-4o").verified
-    assert not resolve_context_window("openai", "gpt-5.6-terra").verified
+    assert not resolve_context_window("openai", "gpt-9-unlisted").verified
     app = SwitcherHarness()
     async with app.run_test(size=size) as pilot:
         switcher = await open_switcher(
@@ -62,11 +62,11 @@ async def test_a_fallback_window_reads_unknown_and_a_known_one_keeps_its_size(
             pilot,
             build_switcher(
                 Recorder(ready=frozenset({"openai"})),
-                providers_models={"OpenAI": ["gpt-4o", "gpt-5.6-terra"]},
+                providers_models={"OpenAI": ["gpt-4o", "gpt-9-unlisted"]},
             ),
         )
         lines = list_lines(app, switcher)
         assert " 128k  " in line_with(lines, "gpt-4o")
-        terra = line_with(lines, "gpt-5.6-terra")
-        assert "    ?  " in terra
-        assert "~" not in terra and "32k" not in terra
+        unlisted = line_with(lines, "gpt-9-unlisted")
+        assert "    ?  " in unlisted
+        assert "~" not in unlisted and "32k" not in unlisted

@@ -808,11 +808,12 @@ def _resolve_section_sampling(
     for name, spellings in samplers:
         value = _first_present(settings, spellings)
         if value is not None:
+            upper = 2.0 if name == "temperature" else 1.0
             if (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
                 or not math.isfinite(float(value))
-                or not 0 <= float(value) <= 1
+                or not 0 <= float(value) <= upper
             ):
                 raise validators.configuration_error(
                     f"{record.display_name} {name} is invalid."
@@ -1353,11 +1354,12 @@ def _validate_sampler(record: ProviderRecord, name: str, value: object) -> None:
     validators = _validators_for(record)
     if name not in record.payload_flags:
         raise validators.bad_request(f"{record.display_name} {name} is unsupported.")
+    upper = 2.0 if name == "temperature" else 1.0
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
         or not math.isfinite(float(value))
-        or not 0 <= float(value) <= 1
+        or not 0 <= float(value) <= upper
     ):
         raise validators.bad_request(f"{record.display_name} {name} is invalid.")
 

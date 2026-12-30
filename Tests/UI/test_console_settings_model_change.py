@@ -227,7 +227,7 @@ async def test_model_row_paints_pair_source_readiness_context_and_change(size) -
 #: is said in Request estimate and the Context view, as Settings says it.
 CONTEXT_WINDOW_WORDS = {
     "gpt-4o": " · 128k context",
-    "gpt-5.6-terra": " · context unknown ",
+    "gpt-9-unlisted": " · context unknown ",
 }
 
 

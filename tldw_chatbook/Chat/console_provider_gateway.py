@@ -127,7 +127,7 @@ from tldw_chatbook.Chat.console_trace_errors import (  # ADR-097 boot ratchet
 from tldw_chatbook.Chat.local_reasoning import (
     ReasoningReplayPolicy,
     effective_replay_policy,
-    supports_local_reasoning,
+    supports_structured_local_thinking,
 )
 from tldw_chatbook.Chat.console_thinking_history import (
     ProviderThinkingSidecar,
@@ -2625,7 +2625,7 @@ def _structured_local_thinking(
     native_deepseek: bool = False,
 ) -> ProviderThinkingDelta | None:
     if not (native_deepseek and provider == "deepseek") and (
-        not supports_local_reasoning(provider, model) or "kimi" in model.lower()
+        not supports_structured_local_thinking(provider, model) or "kimi" in model.lower()
     ):
         return None
     choices = item.get("choices")
@@ -4139,7 +4139,7 @@ class ConsoleProviderGateway:
                 **self._resolution_settings(config),
             )
 
-        model = self._first_model_id(response)
+        model = self._first_model_id(response) if response.is_success else None
         if model is None:
             return ConsoleProviderResolution(
                 provider="llama_cpp",
@@ -5609,10 +5609,8 @@ class ConsoleProviderGateway:
                         accumulator.validated_native_calls()
                     if accumulator.calls():
                         result = _LocalCompletionResult(
-                            items=(
-                                *result.items,
-                                ProviderToolCalls(accumulator.calls()),
-                            )
+                            items=(*result.items, ProviderToolCalls(accumulator.calls())),
+                            capture_failed=result.capture_failed,
                         )
                 if include_thinking_events:
                     return result
@@ -8094,14 +8092,14 @@ class ConsoleProviderGateway:
     @_provider_recovery.unqualified
     async def _is_reachable(self, base_url: str, *, api_key: str | None = None) -> bool:
         try:
-            await self._active_http_client().get(
+            response = await self._active_http_client().get(
                 f"{base_url.rstrip('/')}/health",
                 headers=self._authorization_headers(api_key),
                 timeout=PROBE_TIMEOUT_SECONDS,
             )
         except httpx.HTTPError:
             return False
-        return True
+        return response.is_success
 
     @staticmethod
     def _first_model_id(response: httpx.Response) -> str | None:
@@ -8373,6 +8371,7 @@ def _content_from_provider_mapping(item: Mapping[str, Any]) -> str | object:
                         for part in parts
                         if isinstance(part, Mapping)
                         and isinstance(part.get("text"), str)
+                        and not part.get("thought")
                     ]
                     if text_parts:
                         return "".join(text_parts)

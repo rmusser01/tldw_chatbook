@@ -484,7 +484,6 @@ class DocumentGenerator:
                 non-Chat errors are wrapped as ``ChatAPIError``.
         """
         messages = [
-            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
 

@@ -19,7 +19,7 @@ CONSOLE_GENERATION_SETTINGS_VERSION = 1
 _MAX_PROVIDER_CHARS = 128
 _MAX_MODEL_CHARS = 256
 _REASONING_EFFORT_VALUES = frozenset(
-    {"none", "minimal", "low", "medium", "high", "xhigh"}
+    {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 )
 _REASONING_SUMMARY_VALUES = frozenset({"auto", "concise", "detailed", "none"})
 _VERBOSITY_VALUES = frozenset({"low", "medium", "high"})
