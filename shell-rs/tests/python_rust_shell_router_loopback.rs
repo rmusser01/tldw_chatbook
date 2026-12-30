@@ -585,3 +585,162 @@ fn real_python_host_and_rust_shell_router_drive_live_home_console_and_logs() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_acp_and_follow_in_console() {
+    let python = match env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "a".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-acp-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("acp-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-acp-after-ms",
+            "120",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "acp,home,chat,logs");
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn python unified shell host"),
+        probe_dir,
+    );
+    let session = broker
+        .accept_authenticated(Duration::from_secs(15))
+        .expect("Python host authenticates");
+    session
+        .send_health_check(Duration::from_secs(5))
+        .expect("health ok");
+
+    let contract = ShellContract::load_embedded().expect("embedded contract");
+    let palette = contract.resolved_palette().expect("resolved palette");
+    let mut app = ShellAppState::new(NativeDestination::Acp);
+
+    // 1. Hydrate ACP over the live Python bridge.
+    let acp_snap = session
+        .request_acp_snapshot(true, Duration::from_secs(5))
+        .expect("initial acp snapshot");
+    assert_eq!(acp_snap.runtime_id, "local-acp-runtime");
+    app.apply_acp_snapshot_with_refresh(acp_snap, true);
+
+    // 2. Receive live `acp.changed` push emitted by `--emit-acp-after-ms 120` and reconcile.
+    let push_evt = session
+        .wait_acp_changed(Duration::from_secs(5))
+        .expect("receive live acp.changed push event");
+    assert_eq!(push_evt.process_status, "running");
+    assert!(push_evt.has_session_payload);
+    let _ = app.note_acp_changed(&push_evt);
+    if app.acp.pending_reconcile {
+        let refreshed = session
+            .request_acp_snapshot(false, Duration::from_secs(5))
+            .expect("refresh acp snapshot after push");
+        app.apply_acp_snapshot(refreshed);
+    }
+    assert!(app
+        .acp
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.session_display_name == "Live ACP Agent"));
+
+    // 3. Render ACP through render_shell_app and verify live session appears.
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).expect("test terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render acp view");
+    let rendered_acp: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered_acp.contains("Live ACP Agent"),
+        "expected live ACP session in rendered buffer:\n{rendered_acp}"
+    );
+
+    // 4. Press 'f' -> follow_in_console round-trip -> switches natively to Console!
+    let follow_key_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::AcpCommand(follow_cmd) = follow_key_intent else {
+        panic!("expected AcpCommand(follow_in_console), got {follow_key_intent:?}");
+    };
+    let follow_resp = session
+        .send_acp_command(&follow_cmd, Duration::from_secs(5))
+        .expect("follow_in_console response");
+    assert!(follow_resp.accepted);
+    let follow_up = app.apply_acp_command_response(follow_resp, &contract);
+    assert_eq!(app.active, NativeDestination::Console);
+    assert!(matches!(follow_up, ShellUiIntent::ConsoleSnapshot(_)));
+
+    // 5. Switch Console -> ACP (Ctrl+0) -> Stop ('s') round-trip.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('0'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Acp);
+    let stop_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::AcpCommand(stop_cmd) = stop_intent else {
+        panic!("expected AcpCommand(stop), got {stop_intent:?}");
+    };
+    let stop_resp = session
+        .send_acp_command(&stop_cmd, Duration::from_secs(5))
+        .expect("stop response");
+    assert!(stop_resp.accepted);
+    assert_eq!(stop_resp.status, "stopped");
+    let _ = app.apply_acp_command_response(stop_resp, &contract);
+    assert_eq!(app.acp.snapshot.as_ref().unwrap().process_status, "stopped");
+
+    // 6. Clean shutdown.
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}
