@@ -405,7 +405,7 @@ async def test_a_non_gate_filesystem_error_on_one_file_still_refuses_the_whole_r
 
 #: Names the walk leaves out: a hidden character, and a space at the end.
 _UNUSABLE = pytest.mark.parametrize(
-    "name", ["ideas\u200d.md", "old.md ", "Icon\r", "A:B.md"]
+    "name", ["ideas\u200d.md", "old.md ", "Icon\r", "9:30.md"]
 )
 _POSIX_NAMES = pytest.mark.skipif(os.name == "nt", reason="POSIX file names")
 
@@ -572,10 +572,9 @@ async def test_a_migrated_note_whose_file_name_is_unusable_holds_activation(
     """TASK-66389: the older sync accepted such names, so a candidate can have one."""
 
     _store_, root, root_id, folders, owner = _migration_root_with_one_refused_candidate(
-        tmp_path
+        tmp_path, a_name="a\u200d.md"
     )
     (root / "b.md").write_bytes(b"a\nb\nc\n")
-    (root / "a.md").rename(root / "a\u200d.md")
     await owner.start()
     try:
         review = await owner.check_root(root_id)
@@ -586,3 +585,39 @@ async def test_a_migrated_note_whose_file_name_is_unusable_holds_activation(
     finally:
         await owner.shutdown()
     assert (result.accepted, folders.created) == (False, [])
+
+
+@_POSIX_NAMES
+@pytest.mark.parametrize("target", ["a ", "Team /a.md"])
+async def test_a_migrated_note_renamed_before_its_first_change_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """TASK-66389: the older sync's own file fingerprint stays until then."""
+
+    from tldw_chatbook.Notes.notes_sync_executor import NotesSyncExecutor
+    from tldw_chatbook.Notes.notes_sync_legacy import legacy_identity_digest
+
+    with monkeypatch.context() as older:
+        older.setattr(
+            NotesSyncExecutor,
+            "identity_digest",
+            staticmethod(legacy_identity_digest),
+        )
+        _store_, root, root_id, _, owner = _migration_root_with_one_refused_candidate(
+            tmp_path
+        )
+    (root / "b.md").write_bytes(b"a\nb\nc\n")
+    await owner.start()
+    try:
+        review = await owner.check_root(root_id)
+        result = await owner.activate_root(root_id, review.observation_token)
+        assert result.accepted
+        (root / target).parent.mkdir(exist_ok=True)
+        (root / "a.md").rename(root / target)
+        checked = await owner.check_root(root_id)
+    finally:
+        await owner.shutdown()
+    assert [(s.reason_code, s.bound) for s in checked.item_skips] == [
+        ("nested_unsafe_name", True)
+    ]
+    assert checked.attention == () and checked.deletion_groups == ()

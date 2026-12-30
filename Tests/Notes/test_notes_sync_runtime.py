@@ -3532,7 +3532,7 @@ async def _activate_two_file_vault(tmp_path: Path):
 
 
 def _migration_root_with_one_refused_candidate(
-    tmp_path: Path, *, non_candidate_refused: bool = False
+    tmp_path: Path, *, non_candidate_refused: bool = False, a_name: str = "a.md"
 ):
     """A paused ``migration_review_required`` root: a.md fine, b.md mixed newlines.
 
@@ -3549,12 +3549,12 @@ def _migration_root_with_one_refused_candidate(
     store.set_setting(NotesSyncStoreSetting("cutover_marker", "notes-sync-cutover-v1"))
     root_path = tmp_path / "legacy"
     root_path.mkdir()
-    (root_path / "a.md").write_text("alpha", encoding="utf-8")
+    (root_path / a_name).write_text("alpha", encoding="utf-8")
     (root_path / "b.md").write_bytes(b"a\r\nb\nc\n")
     if non_candidate_refused:
         (root_path / "c.md").write_bytes(b"caf\xe9\n")
     with PosixNotesSyncFilesystem(root_path) as filesystem:
-        a_file = filesystem.observe("a.md")
+        a_file = filesystem.observe(a_name)
     b_stat = os.stat(root_path / "b.md")
     root_id = "legacy-root-" + "d" * 40
     store.create_root(
@@ -3574,7 +3574,7 @@ def _migration_root_with_one_refused_candidate(
             root_id=root_id,
             note_scope_id="local_note",
             note_id="note-a",
-            normalized_relative_path="a.md",
+            normalized_relative_path=a_name,
             stable_identity_digest=NotesSyncExecutor.stable_identity_digest(a_file),
             state=NotesSyncBindingState.CANDIDATE,
             serialization=a_file.observation.serialization,
@@ -4582,6 +4582,15 @@ def test_discovery_signature_tracks_syncable_entries_only(
     assert (
         signature(discover_import_sources((root,), bounds, for_sync=True)) != ordinary
     )
+
+    # TASK-66389: a deletion below a folder that is skipped for its name counts.
+    skipped = root / "Team\u200d"
+    skipped.mkdir()
+    (skipped / "bound.md").write_text("bound", encoding="utf-8")
+    before = signature(discover_import_sources((root,), bounds, for_sync=True))
+    assert before == signature(discover_import_sources((root,), bounds, for_sync=True))
+    (skipped / "bound.md").unlink()
+    assert before != signature(discover_import_sources((root,), bounds, for_sync=True))
 
 
 @pytest.mark.parametrize("raw", ["3.10", "12:30", "0755", "2026-10-24"])

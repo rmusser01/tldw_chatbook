@@ -100,6 +100,7 @@ from tldw_chatbook.Notes.notes_sync_filesystem import (
     represented_digest,
 )
 from tldw_chatbook.Notes.notes_sync_legacy import (
+    legacy_identity_digest,
     persist_legacy_notes_sync_migration,  # noqa: F401 -- live sync-composition owner dependency
     plan_legacy_notes_sync_migration,  # noqa: F401 -- live sync-composition owner dependency
     snapshot_legacy_notes_sync,  # noqa: F401 -- live sync-composition owner dependency
@@ -1025,10 +1026,9 @@ class _ProductionRuntimeAdapter:
                 root.canonical_path
             ).as_posix()
             refused[relative_path] = _DISCOVERY_FILE_GATES[failure.reason_code]
-            for identity in failure.identities:
-                refused_identities[
-                    NotesSyncExecutor.identity_digest(identity.device, identity.inode)
-                ] = relative_path
+            for file in failure.identities:
+                for key in (NotesSyncExecutor.identity_digest, legacy_identity_digest):
+                    refused_identities[key(file.device, file.inode)] = relative_path
         # Fix round 2 (R2-2): the refused files that are a BOUND binding's own
         # file (by path, or by identity after a rename). Only these hold a
         # migration's activation; the rest are plain per-file rows.
@@ -1425,8 +1425,9 @@ class _ProductionRuntimeAdapter:
                 ).encode("utf-8", "surrogatepass")
             )
         for failure in discovery.failures:
+            files = sorted((file.device, file.inode) for file in failure.identities)
             fingerprint.update(
-                f"{failure.display_path}\0{failure.reason_code}\0".encode(
+                f"{failure.display_path}\0{failure.reason_code}\0{files}\0".encode(
                     "utf-8", "surrogatepass"
                 )
             )

@@ -10,6 +10,7 @@ from enum import StrEnum
 from math import ceil
 from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Literal
+from unicodedata import normalize
 
 from loguru import logger
 
@@ -75,7 +76,10 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
         last = len(name.rstrip())
         text = "".join(
             character
-            if first <= index < last and character.isprintable() and character != "\\"
+            if first <= index < last
+            and character.isprintable()
+            # Notes also reads a full-width slash as a slash.
+            and not {"/", "\\"} & set(normalize("NFKC", character))
             else f"<U+{ord(character):04X}>"
             for index, character in enumerate(name)
         )
@@ -114,7 +118,7 @@ _FILE_GATE_SKIP_EFFECTS: dict[str, str] = {
     ),
     "nested_unsafe_name": (
         "Its name has a character sync can't use, or a space at the start or end "
-        "— rename it to sync it"
+        "— rename it if it should sync"
     ),
 }
 _ITEM_SKIP_EFFECTS = (
@@ -1134,18 +1138,22 @@ _MIGRATION_BLOCKED_LINE_NAMES = 3
 def migration_activation_blocked_line(blockers: tuple[str, ...]) -> str:
     """The migration review's status line while Activate is held (I-2).
 
-    Names up to three files with what to do about each; the rest are counted.
+    Names up to three files with what to do about each, or as many as fit in the
+    512 characters of a status line; the rest are counted.
     """
 
     count = len(blockers)
-    named = ", ".join(blockers[:_MIGRATION_BLOCKED_LINE_NAMES])
-    more = count - _MIGRATION_BLOCKED_LINE_NAMES
-    tail = f" and {more} more" if more > 0 else ""
-    return (
+    line = (
         f"Activate is unavailable while {count} "
-        f"{'file' if count == 1 else 'files'} there can't be read — fix or remove "
-        f"{'it' if count == 1 else 'them'}, then Check again: {named}{tail}."
+        f"{'item' if count == 1 else 'items'} there can't sync — fix or remove "
+        f"{'it' if count == 1 else 'them'}, then Check again"
     )
+    for shown in range(min(count, _MIGRATION_BLOCKED_LINE_NAMES), 0, -1):
+        tail = f" and {count - shown} more" if count > shown else ""
+        named = f"{line}: {', '.join(blockers[:shown])}{tail}."
+        if len(named) <= 512:
+            return named
+    return f"{line}."
 
 
 def _apply_blocker(

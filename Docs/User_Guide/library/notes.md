@@ -810,17 +810,18 @@ subfolder cannot be listed, restore access and check again.
 A file or subfolder with a name sync cannot use is skipped too, and a skipped
 subfolder is skipped with everything in it. Sync cannot use a name with a hidden
 character or a backslash, one with a space at the start or end, or one at the top
-of the folder that starts with a single letter and a colon (Finder shows that
-colon as a slash, as in "A/B test.md"). The row shows each such character as its
-code, so you can see where it is: `Icon<U+000D> · Its name has a character sync
-can't use, or a space at the start or end — rename it to sync it`. `Icon<U+000D>`
-is the invisible file that Finder makes for a folder with a custom icon; you can
-leave it as it is. If a note already syncs and you give its file, or its
-subfolder, such a name, Chatbook does not treat the file as deleted: the note
-stays as it is, changes are not carried in either direction, and it syncs again
-once you change the name back. **Manage sync folders** does not point it out: the
-folder's row still reads "✓ Up to date", and the skipped rows show only when the
-check finds something to review.
+of the folder with a colon as its second character (Finder shows that colon as a
+slash, as in "9/30 standup.md"). A subfolder's name cannot have a full-width slash
+either. The row shows each such character as its code, so you can see where it is:
+`Icon<U+000D> · Its name has a character sync can't use, or a space at the start or
+end — rename it if it should sync`. `Icon<U+000D>` is the invisible file that Finder
+makes for a folder with a custom icon; you can leave it as it is.
+
+If a note already syncs and you give its file, or its subfolder, such a name,
+Chatbook does not treat the file as deleted: the note stays as it is, changes are
+not carried in either direction, and it syncs again once you change the name back.
+**Manage sync folders** does not point it out: the folder's row still reads "✓ Up to
+date", and the skipped rows show only when the check finds something to review.
 
 **Check changes** refuses a folder that fails its own rules and names
 which rule it was, in the setup pane's status line, with the next action — for

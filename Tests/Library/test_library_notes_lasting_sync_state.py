@@ -915,7 +915,7 @@ def test_file_gate_skips_project_as_rows_that_name_the_file_and_the_fix() -> Non
         ("caf\udce9.md", "caf<U+DCE9>.md"),
         ("A:B test.md", "A<U+003A>B test.md"),
         # Printable, but Notes reads it as a plain slash in a folder's name.
-        ("A\uff0fB", "A\uff0fB"),
+        ("A\uff0fB", "A<U+FF0F>B"),
     ],
 )
 def test_a_name_sync_cannot_use_is_shown_in_a_safe_form(name: str, shown: str) -> None:
@@ -928,7 +928,7 @@ def test_a_name_sync_cannot_use_is_shown_in_a_safe_form(name: str, shown: str) -
     assert [row.relative_path for row in review.rows] == [shown]
     assert review.activation_blockers == (
         f"{shown} · Its name has a character sync can't use, or a space at the "
-        "start or end — rename it to sync it",
+        "start or end — rename it if it should sync",
     )
 
 
@@ -1004,15 +1004,48 @@ def test_the_migration_blocked_line_names_the_files_and_the_fix_and_stays_bounde
         ("b.md · Mixed line endings — save it with one style",)
     )
     assert one == (
-        "Activate is unavailable while 1 file there can't be read — fix or remove it, "
+        "Activate is unavailable while 1 item there can't sync — fix or remove it, "
         "then Check again: b.md · Mixed line endings — save it with one style."
     )
     many = lasting_state.migration_activation_blocked_line(
         tuple(f"f{i}.md · Not UTF-8 text — convert it to UTF-8 or move it out of the folder" for i in range(5))
     )
-    assert many.startswith("Activate is unavailable while 5 files there can't be read — fix or remove them, then Check again: ")
+    assert many.startswith("Activate is unavailable while 5 items there can't sync — fix or remove them, then Check again: ")
     assert many.endswith(" and 2 more.")
     assert "f2.md" in many and "f3.md" not in many
+
+
+def test_the_migration_blocked_line_names_fewer_files_when_it_gets_too_long() -> None:
+    """TASK-66389: over 512 characters the page refused its own status line.
+
+    One name with an emoji grows by seven characters per hidden joiner, and three
+    of them went over the limit.
+    """
+    names = [
+        f"Journal/2026-12-{day} \U0001f469\u200d\U0001f4bb pairing.md"
+        for day in range(3)
+    ]
+    plan = replace(
+        _plan_with_gate_skips(),
+        item_skips=tuple(
+            ReconciliationItemSkip(
+                f"{'Projects/' * 4}{name}", "nested_unsafe_name", bound=True
+            )
+            for name in names
+        ),
+    )
+    review = build_reconciliation_review(plan, activation=True, source="migration")
+    line = lasting_state.migration_activation_blocked_line(review.activation_blockers)
+    assert len(line) <= 512
+    assert "2026-12-1 " in line and line.endswith(" and 1 more.")
+
+    long = lasting_state.migration_activation_blocked_line(
+        ("x/" * 300 + "a.md · fix it",)
+    )
+    assert long == (
+        "Activate is unavailable while 1 item there can't sync — fix or remove it, "
+        "then Check again."
+    )
 
 
 def test_a_refused_file_that_is_not_a_candidate_is_a_skip_not_an_activation_blocker() -> None:
