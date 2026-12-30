@@ -798,3 +798,112 @@ async def submission_hook_admission(
     ):
         return reason, None
     return reason, ConsoleHookAttemptRead(session_id, authority)
+
+
+def settle_unsent_question(controller, shown_question, queue_entry_id, outcome) -> None:
+    """Settle a question whose send ended without accepting or refusing it.
+
+    Every exit of a send passes here. A question that is accepted, refused or
+    removed by now is left alone, and so is one that waits on a card or whose
+    commit still runs. Any other would be stuck: shown as sent, with no running
+    send and nothing the user can press.
+
+    Args:
+        controller: The Console chat controller.
+        shown_question: The session id, message id and attempt id of the question
+            this send showed, or empty when it showed none.
+        queue_entry_id: The claimed queue entry, for a queued send.
+        outcome: The result the send returned, or the exception that ended it.
+    """
+    from loguru import logger
+
+    if not shown_question:
+        return
+    [(session_id, message_id, attempt_id)] = shown_question
+    try:
+        _settle_unsent_question(
+            controller, session_id, message_id, attempt_id, queue_entry_id, outcome
+        )
+    except Exception as exc:  # never hide how the send itself ended
+        logger.warning(f"Unsent question not settled: {type(exc).__name__}")
+
+
+def _settle_unsent_question(
+    controller, session_id, message_id, attempt_id, queue_entry_id, outcome
+) -> None:
+    from .console_chat_models import (
+        FEEDBACK_ACTIVE_RUN_STATUSES,
+        ConsoleRunState,
+        ConsoleRunStatus,
+    )
+    from .console_message_actions import is_pending_echo
+    from .console_turn_preparation import ConsoleTurnPreparationState
+
+    store = controller.store
+    try:
+        question = store.get_message(message_id)
+    except KeyError:  # taken back, or its chat was closed
+        return
+    preparation = store.preparation_for_session(session_id)
+    owned = (
+        preparation is not None and preparation.transient_user_message_id == message_id
+    )
+    # A stored question was answered by Continue while its own send was held: it
+    # stays, but that send must still end. An accepted send cannot be cancelled.
+    if not is_pending_echo(question) and not (
+        owned and question.persisted_message_id is not None
+    ):
+        return
+    if owned:
+        if (
+            preparation.state is ConsoleTurnPreparationState.PAUSED
+            or preparation.attempt_id != attempt_id  # a newer attempt owns it
+        ):
+            return
+        before = store.conversation_context_epoch(session_id)
+        # Takes the question back, and returns its text to the composer.
+        controller._abandon_preparation(preparation.preparation_id)
+        if controller._preparation_by_id(preparation.preparation_id) is not None:
+            return  # declined: a durable commit owns it and its question
+        # Prompts queued behind a machine follow-up still run after it.
+        controller.prompt_queue_coordinator.acknowledge_machine_rollback(
+            session_id,
+            queue_entry_id,
+            before,
+            store.conversation_context_epoch(session_id),
+        )
+    controller._mark_transient_echo_blocked(message_id)
+    if controller.run_state_for(session_id).status not in FEEDBACK_ACTIVE_RUN_STATUSES:
+        return
+    if isinstance(outcome, asyncio.CancelledError):
+        state = ConsoleRunState(
+            ConsoleRunStatus.STOPPED, "Send cancelled before acceptance."
+        )
+    elif isinstance(outcome, BaseException):
+        state = ConsoleRunState.blocked("The message was not sent. Try sending again.")
+    else:
+        state = ConsoleRunState.blocked(outcome.visible_copy)
+    controller._set_run_state(state, session_id=session_id)
+
+
+def refuse_stale_continuation(controller, shown_question, queue_entry_id):
+    """Refuse a hook continuation that is no longer current.
+
+    The question is settled first: removing it later would also remove the
+    notice, which is added under it.
+
+    Args:
+        controller: The Console chat controller.
+        shown_question: As for ``settle_unsent_question``.
+        queue_entry_id: The claimed queue entry.
+
+    Returns:
+        The blocked result.
+    """
+    from .console_chat_controller import ConsoleSubmitResult
+
+    copy = "Hook continuation is no longer current."
+    settle_unsent_question(
+        controller, shown_question, queue_entry_id, ConsoleSubmitResult(False, False, copy)
+    )
+    return controller._block(shown_question[0][0], copy)

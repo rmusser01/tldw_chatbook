@@ -1742,6 +1742,8 @@ async def test_native_project_decision_refuses_before_both_fences(
         selection.assert_not_called()
         consent.assert_not_called()
         assert target.draft == "original" and target.agent_handoff_state == "pending"
+        # Else the user's own send there is refused as "still preparing".
+        assert store.preparation_for_session(target.id) is None
         assert runs.automatic_work.snapshot(chain).used["generation"] == 0
         assert not store.persistence.db.get_messages_for_conversation(
             request.conversation_id
@@ -2425,6 +2427,7 @@ async def test_destination_availability_is_rechecked_before_native_acceptance(
             assert outcome.reason == "destination_unavailable"
             assert controller.provider_gateway.calls == 0
             assert target.draft == "original"
+            assert store.preparation_for_session(target.id) is None
             assert target.agent_handoff_state == "pending"
             assert runs.automatic_work.snapshot(chain).used["generation"] == 0
             assert not store.persistence.db.get_messages_for_conversation(

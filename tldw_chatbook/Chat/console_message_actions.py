@@ -21,6 +21,7 @@ from tldw_chatbook.Chat.console_ephemeral import blocked_reason
 
 if TYPE_CHECKING:
     from tldw_chatbook.Canvas.compiler import CanvasCompileError
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_message_delete import ConsoleDeleteScope
 
 
@@ -41,6 +42,18 @@ def is_refused_echo(message: ConsoleChatMessage) -> bool:
     )
 
 
+def is_pending_echo(message: ConsoleChatMessage) -> bool:
+    """Whether ``message`` is a question whose send is not accepted or refused yet.
+
+    Args:
+        message: A transcript row.
+
+    Returns:
+        True while its send is being checked, or is held for the user's choice.
+    """
+    return message.awaits_acceptance and message.persisted_message_id is None
+
+
 def _reply_text(message: ConsoleChatMessage) -> str:
     """Read reply text while excluding the authored dispatch-discard marker.
 
@@ -57,6 +70,33 @@ def _reply_text(message: ConsoleChatMessage) -> str:
     ):
         return ""
     return text
+
+
+def left_out_notice(store: ConsoleChatStore, session_id: str) -> str:
+    """Say that saving a temporary chat left its unsent questions out.
+
+    Args:
+        store: The store that was asked to save it.
+        session_id: The chat's session, which may be closed by now.
+
+    Returns:
+        The notice, or "" when nothing was left out or the chat is not saved.
+    """
+    session = next((s for s in store.sessions() if s.id == session_id), None)
+    if session is None or session.ephemeral:
+        return ""
+    messages = store.all_messages_for_session(session_id)
+    if any(map(is_refused_echo, messages)):
+        return (
+            "Chat saved, without the messages that were not sent. "
+            "Those are lost when you close the chat."
+        )
+    if any(map(is_pending_echo, messages)):
+        return (
+            "Chat saved, without the message that is not sent yet. "
+            "It is saved once its send is accepted."
+        )
+    return ""
 
 
 def resend_target_id(messages: Sequence[ConsoleChatMessage]) -> str | None:

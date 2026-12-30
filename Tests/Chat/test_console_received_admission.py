@@ -176,16 +176,17 @@ def test_preparation_cleanup_and_cas_do_not_remove_received_owner(received_store
 @pytest.mark.parametrize("displacement", ["binding", "ephemeral", "incarnation"])
 def test_promotion_refuses_changed_session_witness(received_store, displacement):
     store, session = received_store
+    session.ephemeral = displacement != "ephemeral"
     claim = store.claim_received_turn(session.id, "request-one")
-    preparation = _complete(session)
     assert claim is not None
     if displacement == "binding":
         session.conversation_binding_revision += 1
     elif displacement == "ephemeral":
-        session.ephemeral = False
+        session.ephemeral = True
     else:
         store.close_session(session.id)
         store.create_session(session_id=session.id, ephemeral=True)
+    preparation = _complete(session)
 
     assert store.received_turn_matches_session(claim) is False
     assert store.promote_received_turn(claim, preparation) is None
@@ -197,6 +198,17 @@ def test_promotion_refuses_changed_session_witness(received_store, displacement)
         assert store.received_turn_for_session(session.id) is successor
     else:
         assert store.received_turn_for_session(session.id) is claim
+
+
+def test_a_save_of_the_temporary_chat_keeps_the_received_turn(received_store):
+    """TASK-55873: the chat is the same one after its save."""
+    store, session = received_store
+    claim = store.claim_received_turn(session.id, "request-one")
+    session.ephemeral = False
+    preparation = _complete(session)
+
+    assert store.received_turn_is_current(claim)
+    assert store.promote_received_turn(claim, preparation) is preparation
 
 
 def test_foreign_store_or_session_cannot_consume_claim(received_store):

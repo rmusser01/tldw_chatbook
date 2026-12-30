@@ -52,6 +52,18 @@ one-time **Next send** choice is kept when you save and decides that one send,
 so when it differs the hint says so instead: "once saved, only your next send
 is traced", or "once saved, traces start after your next send".
 
+A message whose send was refused before it was accepted is not saved with the
+chat, because it was never sent. It is lost when you close the chat, and a
+notice after **Save chat** or **Save & Send** says so. The note that says why it
+was refused is saved. To keep the message, send it again.
+
+A message whose send is still being checked ("Validating provider"), or is held on
+a card for your choice, is not saved with the chat either, because it is not sent
+yet. It is saved as soon as its send is accepted, and a notice after **Save chat**
+says so. If you close the chat first, or the send is refused, it is not saved.
+Notes that appeared under it while it was waiting, such as a command's answer, are
+not saved.
+
 If you turn Capture On for a chat that is still temporary, a send pauses
 before the provider, because a Capture On call needs a durable owner: every
 send while **This conversation** is On, or only the next one when you chose

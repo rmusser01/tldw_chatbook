@@ -3415,7 +3415,9 @@ class ConsoleChatStore(
     ) -> None:
         """Remove one optimistic echo and restore its pre-send identity."""
 
-        self.delete_message(message_id)
+        # TASK-55873: a saved one was sent by Continue, and holds its reply.
+        if self._message_or_raise(message_id).persisted_message_id is None:
+            self.delete_message(message_id)
         self._restore_pre_send_identity(
             self._session_or_raise(session_id), title, persisted_conversation_id
         )
@@ -5904,6 +5906,17 @@ class ConsoleChatStore(
             if (
                 transient_id is not None
                 and self._message_session_index.get(transient_id) == session_id
+                # TASK-55873: a question saved before this send's own commit was
+                # sent by Continue; deleting it would take its reply along. A
+                # trace pause comes after that commit, whose rows Cancel discards.
+                and (
+                    self._message_or_raise(transient_id).persisted_message_id is None
+                    or current.pause_kind
+                    in {
+                        ConsolePreparationPauseKind.TRACE_PROVENANCE,
+                        ConsolePreparationPauseKind.TRACE_CALL,
+                    }
+                )
             ):
                 self.delete_message(transient_id)
             session = self._sessions.get(session_id)
@@ -11072,6 +11085,7 @@ class ConsoleChatStore(
         raw_cli_presentation: RawCliPresentation | None = None,
         record_trajectory: bool = True,
         message_id: str | None = None,
+        awaits_acceptance: bool = False,
     ) -> ConsoleChatMessage:
         """Append one source node within an atomic fork-transition window."""
 
@@ -11097,6 +11111,7 @@ class ConsoleChatStore(
                 raw_cli_presentation=raw_cli_presentation,
                 record_trajectory=record_trajectory,
                 message_id=message_id,
+                awaits_acceptance=awaits_acceptance,
             )
 
     def _append_message(
@@ -11121,6 +11136,7 @@ class ConsoleChatStore(
         raw_cli_presentation: RawCliPresentation | None = None,
         record_trajectory: bool = True,
         message_id: str | None = None,
+        awaits_acceptance: bool = False,
     ) -> ConsoleChatMessage:
         """Append a message; scalar image kwargs become a one-item tuple.
 
@@ -11218,6 +11234,7 @@ class ConsoleChatStore(
             role=role,
             content=content,
             status=self._initial_status(role=role, content=content),
+            awaits_acceptance=awaits_acceptance,
             tool_output_full=tool_output_full,
             tool_diff=tool_diff,
             change_review_run_id=change_review_run_id,
@@ -17400,6 +17417,7 @@ class ConsoleChatStore(
                     "mark_message_send_blocked requires a never-persisted USER echo."
                 )
             message.status = "failed"
+            message.awaits_acceptance = False
             self._bump_message_speech_revision(message.id)
             self._bump_payload_revision(self._message_session_index[message.id])
             return self._snapshot(message)
@@ -17424,10 +17442,16 @@ class ConsoleChatStore(
         """
         with self._generation_owner_scope(message_id):
             message = self._message_or_raise(message_id)
+            # Cleared before the write: a chat save on another thread reads it.
+            awaited, message.awaits_acceptance = message.awaits_acceptance, False
             if self.persistence is None or message.persisted_message_id is not None:
                 return self._snapshot(message)
             session_id = self._message_session_index[message.id]
-            self._persist_new_message_or_defer(session_id=session_id, message=message)
+            try:
+                self._persist_new_message_or_defer(session_id=session_id, message=message)
+            except BaseException:
+                message.awaits_acceptance = awaited
+                raise
             return self._snapshot(message)
 
     def prepare_provider_continuation_resume(
@@ -18926,19 +18950,44 @@ class ConsoleChatStore(
                 )
             ):
                 raise RuntimeError("Only the unsent active USER leaf may be excluded.")
-            messages = tuple(
-                message
-                for message in all_messages
-                if message.id != excluded_transient_message_id
-            )
-            promoted_active_leaf = self._native_parent_by_message.get(
-                excluded_transient_message_id
-            )
-        else:
-            messages = all_messages
-            promoted_active_leaf = self._active_leaf_by_session.get(session_id)
+        from .console_message_actions import is_pending_echo, is_refused_echo
+        # A refused question stays on screen, unsaved: a restore loads every
+        # saved row as sent (TASK-485). One refused only after its turn was
+        # accepted has a recorded attempt, and is saved as in a saved chat.
+        accepted = {
+            batch.user_message_id for batch in session.prompt_mixin_attempts.values()
+        }
+        # A question still being checked is saved once its send is accepted. The
+        # notes under it stay unsaved: a saved one would become the reply's
+        # parent, and cut the question off after a restore.
+        pending = {
+            message.id
+            for message in all_messages
+            if is_pending_echo(message) and message.id not in accepted
+        }
+        left_out = set(pending)
+        for message in all_messages:  # parents come first
+            if (
+                message.role is ConsoleMessageRole.SYSTEM
+                and self._native_parent_by_message.get(message.id) in left_out
+            ):
+                left_out.add(message.id)
+        messages = tuple(
+            message
+            for message in all_messages
+            if message.id != excluded_transient_message_id
+            and (message.id in accepted or not is_refused_echo(message))
+            and message.id not in left_out
+        )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}
+
+        def staged_id(native_id: str | None) -> str | None:
+            """Return the staged id of a row, or of its nearest saved ancestor."""
+            while native_id is not None and native_id not in staged_message_ids:
+                native_id = self._native_parent_by_message.get(native_id)
+            return None if native_id is None else staged_message_ids[native_id]
+
         prepared_messages: list[dict[str, object]] = []
         remapped_message_metadata: dict[str, MessageMetadata] = {}
         for message in messages:
@@ -18947,11 +18996,7 @@ class ConsoleChatStore(
                 "sender": message.role.value,
                 "content": message.content,
                 "message_id": staged_message_ids[message.id],
-                "parent_message_id": (
-                    staged_message_ids[native_parent]
-                    if native_parent is not None
-                    else None
-                ),
+                "parent_message_id": staged_id(native_parent),
                 "feedback": message.feedback,
             }
             if message.role is ConsoleMessageRole.ASSISTANT:
@@ -19132,17 +19177,11 @@ class ConsoleChatStore(
             ),
             conversation_kwargs=conversation_kwargs,
             messages=prepared_messages,
-            active_leaf_message_id=(
-                staged_message_ids[promoted_active_leaf]
-                if promoted_active_leaf is not None
-                else None
+            active_leaf_message_id=staged_id(
+                self._active_leaf_by_session.get(session_id)
             ),
             context_summary=summary,
-            context_summary_boundary_message_id=(
-                staged_message_ids[boundary_native_id]
-                if boundary_native_id is not None
-                else None
-            ),
+            context_summary_boundary_message_id=staged_id(boundary_native_id),
             project_context_json=encode_project_context_json(
                 session.project_instruction_state
             ),
@@ -19185,11 +19224,7 @@ class ConsoleChatStore(
                 if remapped_metadata is not None:
                     message.metadata = remapped_metadata
                 native_parent = self._native_parent_by_message.get(message.id)
-                message.parent_message_id = (
-                    staged_message_ids[native_parent]
-                    if native_parent is not None
-                    else None
-                )
+                message.parent_message_id = staged_id(native_parent)
 
             if (
                 canvas_contribution is not None
@@ -19211,6 +19246,16 @@ class ConsoleChatStore(
                         reservation,
                         canvas_contribution,
                     )
+
+        for message in all_messages:
+            # Accepted while the save was writing, when it could not be saved.
+            if message.id in pending and not (
+                is_pending_echo(message) or is_refused_echo(message)
+            ):
+                try:
+                    self.persist_message_if_needed(message.id)
+                except Exception as exc:  # the chat itself is saved by now
+                    logger.warning(f"Accepted question not saved: {type(exc).__name__}")
 
         if activity_contribution is not None:
             self._library_activity_buffer.confirm_contribution(

@@ -3725,6 +3725,8 @@ class ConsoleChatController:
         self._reasoning_prefill_retry_contexts: dict[str, ConsoleTurnExecutionContext] = {}
         self.store.on_message_subtree_deleted = self._retire_deleted_prefill_owners
         self._prepared_send_continuations: dict[str, _PreparedSendContinuation] = {}
+        # A send resumed from its card can be READY, not PAUSED, while it runs.
+        self._sends_run_from_card: set[str] = set()
         # TASK-34350: sends held at the compaction threshold (Ask), and the
         # held sends the user already answered (Compact and send / Send
         # without compacting), which must not be asked about again.
@@ -8035,12 +8037,13 @@ class ConsoleChatController:
             try:
                 capture[2]()
             except (MixinPreferenceConflictError, MixinSourceChangedError):
-                if preparation.transient_user_message_id is not None:
-                    self._mark_transient_echo_blocked(preparation.transient_user_message_id)
-                if preparation.state is ConsoleTurnPreparationState.COMMITTING:
-                    self._rollback_committing_preparation(preparation_id)
-                else:
-                    self._abandon_preparation(preparation_id)
+                # Committing, a send whose question stays goes back to its card.
+                self._transition_preparation(
+                    preparation_id,
+                    ConsoleTurnPreparationState.READY,
+                    ConsoleTurnPreparationState.COMMITTING,
+                )
+                self._end_refused_send(None, preparation)
                 return False
             return True
 
@@ -8149,7 +8152,12 @@ class ConsoleChatController:
                 ),
             )
         current = self._preparation_by_id(preparation_id)
-        if current is not None and current.state is ConsoleTurnPreparationState.PAUSED:
+        if current is None or current.state not in {
+            ConsoleTurnPreparationState.PAUSED,
+            ConsoleTurnPreparationState.READY,
+        }:  # A second press: the first one owns the send.
+            return self._prepared_action_refusal(current)
+        if current.state is ConsoleTurnPreparationState.PAUSED:
             current = self.store.compare_and_set_preparation(
                 current.session_id,
                 ConsolePreparationTransition(
@@ -8199,6 +8207,7 @@ class ConsoleChatController:
                     "Queued preparation could not reclaim its entry.",
                 )
         result: ConsoleSubmitResult | None = None
+        self._sends_run_from_card.add(preparation_id)
         try:
             result = await self.submit_draft(
                 preparation.executed_draft,
@@ -8247,6 +8256,17 @@ class ConsoleChatController:
                 "Prepared send could not continue.",
             )
         finally:
+            self._sends_run_from_card.discard(preparation_id)
+            # Refused before the send started: back to its card. Neither step moves
+            # a send that is accepted, or whose commit runs or is done.
+            self._transition_preparation(
+                preparation_id,
+                ConsoleTurnPreparationState.READY,
+                ConsoleTurnPreparationState.COMMITTING,
+            )
+            self.store.pause_unreserved_failed_commit(
+                preparation_id, preparation.attempt_id
+            )
             if queue_authorization is not None:
                 await self.prompt_queue_coordinator.finish_recovered_entry(
                     preparation.session_id,
@@ -8849,16 +8869,27 @@ class ConsoleChatController:
     ) -> None:
         """Cancel and remove one exact preaccept preparation without a wedge."""
 
-        if self._ordinary_native_commit_owner(preparation_id) is not None:
+        if self._ordinary_native_commit_owner(
+            preparation_id
+        ) is not None or self._chat_start.commit_runs(preparation_id):
             return
         preparation = self._preparation_by_id(preparation_id)
         if preparation is None:
             return
+        # A resumed send is COMMITTING until it is accepted, and only a pause can
+        # be cancelled. A turn whose commit runs or is done stays as it is.
+        if self.store.pause_unreserved_failed_commit(
+            preparation_id, preparation.attempt_id
+        ):
+            preparation = self._preparation_by_id(preparation_id)
+        sent = self._prepared_send_continuations.get(preparation_id)
         cancelled = self.store.cancel_preparation(
             preparation.session_id,
             preparation.preparation_id,
             expected_state=preparation.state,
-            restore_draft=restore_draft,
+            # A Buddy or phone reply never came from the composer.
+            restore_draft=restore_draft
+            and not getattr(sent, "preserve_composer", False),
         )
         if cancelled is not None:
             self._drop_preparation(
@@ -9128,6 +9159,8 @@ class ConsoleChatController:
         """Fail a live echo, tolerating only an exact close-time removal."""
 
         try:
+            if self.store.get_message(message_id).persisted_message_id is not None:
+                return  # TASK-55873: Continue sent it, and a save stored it.
             self.store.mark_message_send_blocked(message_id)
         except KeyError:
             try:
@@ -9135,6 +9168,30 @@ class ConsoleChatController:
             except KeyError:
                 return
             raise
+
+    def _end_refused_send(self, echoed_user, preparation) -> None:
+        """End a send refused before its acceptance and mark its question unsent.
+
+        TASK-64937: the send ends first. When its question cannot be removed (a
+        locked database), a send run from its card goes back there, and a question
+        marked as failed would be left out of the request its Retry sends. A send
+        without a card has its question marked in any case.
+        """
+        message_id = getattr(echoed_user, "id", None)
+        current = None
+        try:
+            if preparation is not None:
+                message_id = message_id or preparation.transient_user_message_id
+                self._abandon_preparation(preparation.preparation_id)
+        finally:
+            if preparation is not None:
+                current = self._preparation_by_id(preparation.preparation_id)
+            if message_id is not None and (
+                current is None
+                or current.state is not ConsoleTurnPreparationState.PAUSED
+                and current.preparation_id not in self._sends_run_from_card
+            ):
+                self._mark_transient_echo_blocked(message_id)
 
     def _release_send_cancelled_before_acceptance(
         self, session_id: str, echoed_user, preparation, origin
@@ -9149,10 +9206,7 @@ class ConsoleChatController:
         follow-up paused. Results are saved.", or FAILED), which writes it only
         while the run is still active, so it is left to that handler.
         """
-        if echoed_user is not None:
-            self._mark_transient_echo_blocked(echoed_user.id)
-        if preparation is not None:
-            self._abandon_preparation(preparation.preparation_id)
+        self._end_refused_send(echoed_user, preparation)
         if origin in (
             ConsoleSubmissionOrigin.AGENT_WAKE,
             ConsoleSubmissionOrigin.GOAL_ITERATION,
@@ -9837,13 +9891,7 @@ class ConsoleChatController:
             except (MixinPreferenceConflictError, MixinSourceChangedError):
                 if pending is not None:
                     preparation = self._preparation_by_id(pending.preparation_id)
-                    if preparation is not None:
-                        if preparation.transient_user_message_id is not None:
-                            self._mark_transient_echo_blocked(preparation.transient_user_message_id)
-                        if preparation.state is ConsoleTurnPreparationState.COMMITTING:
-                            self._rollback_committing_preparation(preparation.preparation_id)
-                        else:
-                            self._abandon_preparation(preparation.preparation_id)
+                    self._end_refused_send(None, preparation)
                 raise
         if reason is not None:
             if (
@@ -9940,12 +9988,7 @@ class ConsoleChatController:
                         preparation_id = self._active_submit_preparations.get(active_task)
                     if preparation_id is not None:
                         preparation = self._preparation_by_id(preparation_id)
-                        if preparation is not None and preparation.transient_user_message_id is not None:
-                            self._mark_transient_echo_blocked(preparation.transient_user_message_id)
-                        if preparation is not None and preparation.state is ConsoleTurnPreparationState.COMMITTING:
-                            self._rollback_committing_preparation(preparation_id)
-                        else:
-                            self._abandon_preparation(preparation_id)
+                        self._end_refused_send(None, preparation)
                     self._set_run_state(ConsoleRunState.blocked("Mix-in preparation changed; draft kept."), session_id=owner_key)
             raise
         except asyncio.CancelledError:
@@ -10041,9 +10084,10 @@ class ConsoleChatController:
         coordinator, wake_authorization = resolve_automatic_authorization(
             self, origin, session_id, wake_authorization, goal_authorization
         )
-        from .console_automatic_submission import submission_scope
+        from .console_automatic_submission import settle_unsent_question, submission_scope
 
         scope = submission_scope(self, origin, session_id)
+        shown_question: list[tuple[str, str, str]] = []
         from .console_preparation_reads import issuing_agent_sources
 
         try:
@@ -10071,8 +10115,10 @@ class ConsoleChatController:
                     _resume_resolution=_resume_resolution,
                     _hook_read=_hook_read,
                     _prompt_mixin_capture=_prompt_mixin_capture,
+                    _shown_question=shown_question,
                 )
         except BaseException as exc:
+            settle_unsent_question(self, shown_question, queue_entry_id, exc)
             # A wake may stop while preparation is still awaiting a helper,
             # before the streaming layer owns its terminal-state cleanup.
             if origin in (
@@ -10097,6 +10143,8 @@ class ConsoleChatController:
                     )
             raise
 
+        if not result.accepted:
+            settle_unsent_question(self, shown_question, queue_entry_id, result)
         if (
             origin
             in (
@@ -10176,6 +10224,7 @@ class ConsoleChatController:
         _resume_resolution: Any | None = None,
         _hook_read: Any = None,
         _prompt_mixin_capture: tuple[Any, Any, Callable[[], None]] | None = None,
+        _shown_question: list[tuple[str, str, str]],
     ) -> ConsoleSubmitResult:
         """Submit a composer draft through native Console validation and provider resolution.
 
@@ -10858,7 +10907,7 @@ class ConsoleChatController:
                         else None
                     ),
                     attachments=staged_attachments,
-                    persist=False,
+                    awaits_acceptance=True,
                 )
                 if origin
                 not in (
@@ -10868,20 +10917,12 @@ class ConsoleChatController:
                 else None
             )
         )
-        def require_mixin_current():
-            if _prompt_mixin_capture is None:
-                return
-            from .console_prompt_mixins import (
-                MixinPreferenceConflictError,
-                MixinSourceChangedError,
-            )
+        if echoed_user is not None:
+            _shown_question.append((session.id, echoed_user.id, library_authority.attempt_id))
 
-            try:
-                _prompt_mixin_capture[2]()
-            except (MixinPreferenceConflictError, MixinSourceChangedError):
-                if echoed_user is not None and self.store is _prompt_mixin_capture[1]._store_ref():
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                raise
+        def require_mixin_current():
+            if _prompt_mixin_capture is not None:
+                _prompt_mixin_capture[2]()  # the exits of this send settle its question
 
         if reference_records:
             # TASK-27021 / 26020 AC#6 (placement per Qodo #7, PR #2313): the
@@ -10929,7 +10970,7 @@ class ConsoleChatController:
                         title=pre_send_title,
                         persisted_conversation_id=pre_send_conversation_id,
                     )
-                else:
+                elif resumed_preparation is None:  # else a Retry would skip the row
                     self._mark_transient_echo_blocked(echoed_user.id)
             # Validation owns a busy slot even before a provider starts. Release
             # it on failure so retry and the view's idle polling cleanup can run.
@@ -11485,10 +11526,7 @@ class ConsoleChatController:
                 # (provider not ready, probe raise): fail the echoed row so the
                 # refused command never enters the next send's provider context.
                 # (A wake echoed nothing: None guard.)
-                if echoed_user is not None:
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                if preparation is not None:
-                    self._abandon_preparation(preparation.preparation_id)
+                self._end_refused_send(echoed_user, preparation)
                 return self._block(session.id, refuse)
             # TASK-34350: a send held AFTER this point already appended its
             # notes and retrieval events once; its resumed pass must not.
@@ -11649,10 +11687,7 @@ class ConsoleChatController:
             # fail the echoed row, or a never-sent message leaks into the next
             # send's provider context (`skip_failed` only drops "failed" rows).
             # (A wake echoed nothing: None guard.)
-            if echoed_user is not None:
-                self._mark_transient_echo_blocked(echoed_user.id)
-            if preparation is not None:
-                self._abandon_preparation(preparation.preparation_id)
+            self._end_refused_send(echoed_user, preparation)
             raise
         # The accepted-hook fires only once the turn is confirmed to
         # actually proceed (Qodo finding 3, PR #636 bot review): it used to
@@ -11672,10 +11707,7 @@ class ConsoleChatController:
             # acceptance so cancellation cannot turn that stale claim into a
             # durable user message or provider dispatch. (A wake echoed
             # nothing: None guard.)
-            if echoed_user is not None:
-                self._mark_transient_echo_blocked(echoed_user.id)
-            if preparation is not None:
-                self._abandon_preparation(preparation.preparation_id)
+            self._end_refused_send(echoed_user, preparation)
             return ConsoleSubmitResult(
                 False,
                 False,
@@ -11737,10 +11769,7 @@ class ConsoleChatController:
                     pre_send_conversation_id,
                 )
                 return self._block(session.id, held)
-            if echoed_user is not None:
-                self._mark_transient_echo_blocked(echoed_user.id)
-            if preparation is not None:
-                self._abandon_preparation(preparation.preparation_id)
+            self._end_refused_send(echoed_user, preparation)
             return self._block(session.id, held)
         hook_owner = getattr(self, "_hooks_v2_submissions", {}).get(
             asyncio.current_task()
@@ -11753,10 +11782,7 @@ class ConsoleChatController:
                 ),
             ]
         except Exception:  # noqa: BLE001 -- hook boundary
-            if echoed_user is not None:
-                self._mark_transient_echo_blocked(echoed_user.id)
-            if preparation is not None:
-                self._abandon_preparation(preparation.preparation_id)
+            self._end_refused_send(echoed_user, preparation)
             return self._block(session.id, "Required hook input failed.")
         except BaseException:
             self._release_send_cancelled_before_acceptance(
@@ -11772,10 +11798,7 @@ class ConsoleChatController:
                     clean_draft, session.id, hook_read=_hook_read
                 )
             except BaseException:
-                if echoed_user is not None:
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                if preparation is not None:
-                    self._abandon_preparation(preparation.preparation_id)
+                self._end_refused_send(echoed_user, preparation)
                 self._set_run_state(
                     ConsoleRunState(
                         ConsoleRunStatus.STOPPED, "Send cancelled before acceptance."
@@ -11790,10 +11813,7 @@ class ConsoleChatController:
 
             check_prompt_handoff()
             if outcome is not None and outcome.blocked:
-                if echoed_user is not None:
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                if preparation is not None:
-                    self._abandon_preparation(preparation.preparation_id)
+                self._end_refused_send(echoed_user, preparation)
                 self._set_run_state(
                     ConsoleRunState.blocked(f"Blocked by hook: {outcome.reason}"),
                     session_id=session.id,
@@ -11862,6 +11882,30 @@ class ConsoleChatController:
             )
             if stop is not None:
                 return stop
+        if library_authority.policy.source == "temporary" and not session.ephemeral:
+            # The chat was saved since this send began: commit it as a saved
+            # chat's send, with that chat's authority under the same attempt.
+            try:
+                saved_authority = await self._capture_turn_library_authority(
+                    session.id, configuration
+                )
+            except BaseException:
+                self._release_send_cancelled_before_acceptance(
+                    session.id, echoed_user, preparation, origin
+                )
+                raise
+            turn_context = replace(
+                turn_context,
+                library_authority=replace(
+                    saved_authority, attempt_id=library_authority.attempt_id
+                ),
+            )
+            staged_title = session.title
+            durable_turn = origin in {
+                ConsoleSubmissionOrigin.MANUAL,
+                ConsoleSubmissionOrigin.QUEUED,
+                ConsoleSubmissionOrigin.AGENT_CHAT_START,
+            }
         require_mixin_current()
         if preparation is not None:
             current_preparation = self._preparation_by_id(preparation.preparation_id)
@@ -11884,7 +11928,9 @@ class ConsoleChatController:
         if not self.prompt_queue_coordinator.continuation_current(
             session.id, queue_entry_id
         ):
-            return self._block(session.id, "Hook continuation is no longer current.")
+            from .console_automatic_submission import refuse_stale_continuation
+
+            return refuse_stale_continuation(self, _shown_question, queue_entry_id)
         committed_context_epoch = self.store.conversation_context_epoch(session.id)
         if durable_turn and preparation is not None and echoed_user is not None:
             return await self._accept_durable_turn(
@@ -11991,9 +12037,9 @@ class ConsoleChatController:
             try:
                 continuation_gate.consume()
             except PermissionError:
-                return self._block(
-                    session.id, "Hook continuation is no longer current."
-                )
+                from .console_automatic_submission import refuse_stale_continuation
+
+                return refuse_stale_continuation(self, _shown_question, queue_entry_id)
         # TASK-485: the turn is confirmed to proceed — flush the deferred USER
         # echo to durable storage now (creating the conversation), BEFORE the
         # assistant row, so a reload shows the user's prompt ahead of its reply.
@@ -12015,6 +12061,8 @@ class ConsoleChatController:
                 metadata=MessageMetadata(origin=origin.value),
             )
         else:
+            if hook_context:
+                check_prompt_handoff()  # raises while the question is still unsent
             try:
                 self.store.persist_message_if_needed(echoed_user.id)
             except BaseException:
@@ -12022,7 +12070,6 @@ class ConsoleChatController:
                     self._rollback_committing_preparation(preparation.preparation_id)
                 raise
             if hook_context:
-                check_prompt_handoff()
                 # Run hooks (spec 2026-09-11, Task 7): a UserPromptSubmit
                 # hook's captured stdout is recorded as its own hook-origin
                 # SYSTEM row -- appended only once the user echo is
@@ -24306,9 +24353,7 @@ class ConsoleChatController:
             # Compacting cannot make it fit: refuse before commit, so the
             # alert is not buried under a dispatch-recovery panel and the
             # message stays recoverable (live 2026-10-04).
-            if echoed_user is not None:
-                self._mark_transient_echo_blocked(echoed_user.id)
-            self._abandon_preparation(preparation.preparation_id)
+            self._end_refused_send(echoed_user, preparation)
             return self._block(session.id, alert)
         if hold is None:
             return None

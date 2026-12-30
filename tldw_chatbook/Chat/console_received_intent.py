@@ -123,7 +123,7 @@ def _input_session_locked(
         or session.incarnation_id != snapshot.incarnation_id
         or session.conversation_binding_revision
         != snapshot.conversation_binding_revision
-        or session.ephemeral is not snapshot.ephemeral
+        or (session.ephemeral and not snapshot.ephemeral)  # TASK-55873: a save is fine
     ):
         return None
     return session

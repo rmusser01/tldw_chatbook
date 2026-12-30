@@ -838,3 +838,70 @@ async def test_continue_over_the_ask_trigger_stops_before_commit_not_failed(
         if console is not None:
             await _dispose_runtime(console)
         database.close()
+
+
+@pytest.mark.parametrize("action", ["compact_and_send", "send_without_compacting"])
+@private_profile_test
+async def test_a_temporary_chat_saved_during_the_check_still_answers_a_held_send(
+    request, monkeypatch, tmp_path, action
+):
+    """TASK-55873: saved mid-check, then held on the card: the send commits to
+    the saved chat, not with the authority the temporary chat gave it."""
+    app, database, host, adapter, adapter_calls = await _held_console(
+        monkeypatch, tmp_path
+    )
+    console = None
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            console, controller, session, runtime, tasks = await _ask_console(
+                host, pilot, monkeypatch, adapter
+            )
+            store = controller.store
+            console.action_new_temporary_console_tab()
+            for _ in range(200):
+                await pilot.pause(0.05)
+                chat = store.active_session_id
+                if (
+                    chat != session.id
+                    and store.session_is_ephemeral(chat)
+                    and console._console_visible_draft_session_id == chat
+                ):
+                    break
+            for index in range(5):
+                await _send(console, host, tasks, f"question-{index}: explain it.")
+            calls = len(adapter_calls)
+            assert calls == 5, controller.run_state_for(chat)
+            store.set_session_context_policy_overrides(chat, _ASK)
+            resolve = controller._resolve_for_send_bounded
+
+            async def saved_meanwhile(selection):
+                resolution = await resolve(selection)
+                store.promote_ephemeral_session(chat)
+                return resolution
+
+            monkeypatch.setattr(
+                controller, "_resolve_for_send_bounded", saved_meanwhile
+            )
+
+            await _send(console, host, tasks, "held question")
+
+            held = store.preparation_for_session(chat)
+            assert held is not None and held.pause_kind is (
+                ConsolePreparationPauseKind.CONTEXT_COMPACTION
+            ), (held, controller.run_state_for(chat))
+            assert not store.session_is_ephemeral(chat)
+            assert len(adapter_calls) == calls
+
+            result = await getattr(controller, action)(held.preparation_id)
+
+            assert result.accepted, result.visible_copy
+            question, reply = store.messages_for_session(chat)[-2:]
+            assert question.content == "held question"
+            assert reply.role is ConsoleMessageRole.ASSISTANT
+            assert reply.status != "failed"
+            assert question.persisted_message_id
+            assert reply.parent_message_id == question.persisted_message_id
+    finally:
+        if console is not None:
+            await _dispose_runtime(console)
+        database.close()

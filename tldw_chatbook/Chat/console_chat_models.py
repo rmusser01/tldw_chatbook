@@ -1381,6 +1381,9 @@ class ConsoleChatMessage:
     trace_turn_id: str | None = None
     status: ConsoleMessageStatus = "complete"
     persisted_message_id: str | None = None
+    #: Set on a question when its send starts. It counts until the question is
+    #: refused or saved (see ``is_pending_echo``). Session-only, never persisted.
+    awaits_acceptance: bool = False
     #: Persisted id of this node's PARENT in the conversation tree (None for a
     #: root / not-yet-known parent). Distinct from ``persisted_message_id``
     #: (this node's own persisted id). Used to reconstruct the active path.
