@@ -1368,6 +1368,11 @@ class ConsoleFleetWakeCoordinator:
             db = self._runs_db()
             stores = [(db, bucket)]
             if private:
+                queue = self._controller.prompt_queue_coordinator
+                if queue.delegations.blocked_send(session_id):
+                    # A held question refuses this wake; do not hold up its Save.
+                    self._back_off(conversation_id)
+                    return
                 try:
                     save_hold = self._controller.store.temporary_save_fence.hold(
                         session_id

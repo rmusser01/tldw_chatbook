@@ -12,8 +12,15 @@ from Tests.Chat.console_close_helpers import close_controller_session
 from Tests.Chat.test_console_agent_bridge import _fence
 from Tests.Chat.test_console_fleet_wake import _quiet, _settle
 from Tests.Chat.test_console_queued_agent_entry import _finish, rig  # noqa: F401
-from Tests.Chat.test_console_queued_dispatch import _contents, _idle, _queue, _resume
+from Tests.Chat.test_console_queued_dispatch import (
+    _blocked_main_send,
+    _contents,
+    _idle,
+    _queue,
+    _resume,
+)
 from tldw_chatbook.Chat.console_queued_delegation import TemporarySaveBlocked
+from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 from tldw_chatbook.Chat.message_metadata import is_delegated_message
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
@@ -324,6 +331,24 @@ async def test_save_waits_for_the_wake(chat):
     assert await _settle(lambda: _delivered(chat, run_id))
     assert await _settle(lambda: _save_allowed(chat))
     assert chat.store.promote_ephemeral_session(chat.session.id)
+
+
+async def test_a_result_behind_a_held_question_does_not_block_save(chat, monkeypatch):
+    """Its wake is refused until that send is settled, and each try held Save."""
+    _autowake(monkeypatch, False)
+    chat.wake.wire()
+    run_id = await _run_agent(chat)
+    fence, holds = chat.store.temporary_save_fence, []
+    hold = fence.hold
+    monkeypatch.setattr(fence, "hold", lambda sid: holds.append(sid) or hold(sid))
+    monkeypatch.setattr(chat.wake, "RETRY_DELAY_SECONDS", 0.05)
+    with _blocked_main_send(chat, None, ConsoleTurnPreparationState.PAUSED):
+        _autowake(monkeypatch, True)
+        chat.wake.retry_soon()
+        await asyncio.sleep(0.5)
+        assert holds == []
+        assert not _delivered(chat, run_id)
+    assert await _settle(lambda: _delivered(chat, run_id))
 
 
 def _canvas(rig):
