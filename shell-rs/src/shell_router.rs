@@ -15,7 +15,8 @@
 use std::time::Instant;
 
 use ratatui::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    layout::Rect,
     Frame,
 };
 use serde_json::{json, Value};
@@ -25,6 +26,7 @@ use crate::acp_protocol::{
     AcpSnapshotResponse,
 };
 use crate::acp_view::{render_acp_view_with_attention, AcpUiIntent, AcpViewState};
+use crate::chrome::resolve_nav_bar_click;
 use crate::console_protocol::{
     ConsoleChangedEvent, ConsoleReceipt, ConsoleReplyTail, ConsoleReplyTailRequest,
     ConsoleSnapshot, ConsoleSnapshotRequest,
@@ -763,6 +765,42 @@ impl ShellAppState {
                 }
             },
         }
+    }
+
+    /// Handle a terminal mouse event against the shared top navigation bar.
+    ///
+    /// Left-clicking a rendered destination tab switches natively (or emits an
+    /// `UnmigratedDestination` handoff intent for Textual-owned routes), providing
+    /// a universal fallback on terminals where `Ctrl+<digit>` is unavailable or
+    /// intercepted by the OS.
+    pub fn handle_mouse_event(
+        &mut self,
+        mouse: MouseEvent,
+        contract: &ShellContract,
+        terminal_area: Rect,
+    ) -> ShellUiIntent {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left)
+            || terminal_area.width == 0
+            || terminal_area.height == 0
+        {
+            return ShellUiIntent::None;
+        }
+        let nav_area = Rect::new(terminal_area.x, terminal_area.y, terminal_area.width, 1);
+        let badge = self.global_attention_badge();
+        let Some(dest_id) = resolve_nav_bar_click(
+            mouse.column,
+            mouse.row,
+            self.active.destination_id(),
+            badge.as_deref(),
+            contract,
+            nav_area,
+        ) else {
+            return ShellUiIntent::None;
+        };
+        if dest_id == self.active.destination_id() {
+            return ShellUiIntent::None;
+        }
+        self.route_destination_id(&dest_id, contract)
     }
 
     fn route_destination_id(&mut self, dest_id: &str, contract: &ShellContract) -> ShellUiIntent {
