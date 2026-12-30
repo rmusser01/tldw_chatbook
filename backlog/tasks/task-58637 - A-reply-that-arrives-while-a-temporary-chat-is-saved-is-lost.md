@@ -56,4 +56,4 @@ A send cancelled during the wait was not sent: its question leaves the chat and 
 - A save that takes its snapshot in the moment between the check and the turn's first row still misses the turn (`ponytail:` comment).
 - There is no time limit: a write that hangs holds the send as well.
 
-Files: `console_store_first_persistence.py`, `console_chat_controller.py`, `console_compaction_gate.py`, `console_chat_store.py`, the diagnostic inventory, `Docs/User_Guide/console/semantic-trace-capture.md`; tests in `test_console_turn_resend.py` and `test_console_temporary_capture_flow.py`; the size rows follow the change's own lines.
+Files: `console_ephemeral.py` (loaded at start-up, so the first send imports nothing new on the UI thread), `console_chat_controller.py`, `console_compaction_gate.py`, `console_chat_store.py`, the diagnostic inventory, `Docs/User_Guide/console/semantic-trace-capture.md`; tests in `test_console_turn_resend.py` and `test_console_temporary_capture_flow.py`; the size rows follow the change's own lines.
