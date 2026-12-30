@@ -8432,17 +8432,15 @@ class ConsoleChatController:
             return self._prepared_action_refusal()
         if (
             preparation.state is ConsoleTurnPreparationState.PAUSED
-            and preparation.pause_kind is ConsolePreparationPauseKind.TEMPORARY_CAPTURE
+            and preparation.pause_kind
+            in {
+                ConsolePreparationPauseKind.TEMPORARY_CAPTURE,
+                ConsolePreparationPauseKind.CONTEXT_COMPACTION,
+            }
         ):
-            return self._cancel_temporary_capture_preparation(
+            return self._cancel_held_preparation(
                 preparation, restore_draft=restore_draft
             )
-        if (
-            preparation.state is ConsoleTurnPreparationState.PAUSED
-            and preparation.pause_kind
-            is ConsolePreparationPauseKind.CONTEXT_COMPACTION
-        ):
-            return self._cancel_context_compaction_hold(preparation)
         if (
             preparation.state is ConsoleTurnPreparationState.PAUSED
             and preparation.pause_kind
@@ -8479,12 +8477,12 @@ class ConsoleChatController:
             cancelled_draft_revision=cancelled.cancelled_draft_revision,
         )
 
-    def _cancel_temporary_capture_preparation(
+    def _cancel_held_preparation(
         self,
         preparation: ConsoleTurnPreparation,
         *, restore_draft: bool = True,
     ) -> ConsoleSubmitResult:
-        """Discard one unsent temporary Capture-On preparation and its echo."""
+        """Discard one send its capture or compaction card held, and its echo."""
 
         cancelled = self.store.cancel_preparation(
             preparation.session_id,
@@ -8501,6 +8499,13 @@ class ConsoleChatController:
             expected_states=frozenset({ConsoleTurnPreparationState.CANCELLED}),
         )
         visible_copy = "Temporary trace-captured send canceled."
+        if preparation.pause_kind is ConsolePreparationPauseKind.CONTEXT_COMPACTION:
+            visible_copy = "Held message not sent."  # TASK-34350
+            if (
+                self.store.session_draft(preparation.session_id)
+                == preparation.executed_draft
+            ):
+                visible_copy = "Held message not sent; it is back in the composer."
         self._set_run_state(
             ConsoleRunState(ConsoleRunStatus.STOPPED, visible_copy),
             session_id=preparation.session_id,
@@ -8510,42 +8515,6 @@ class ConsoleChatController:
             preparation_id=cancelled.preparation_id,
             cancelled_draft_revision=cancelled.cancelled_draft_revision,
         )
-
-    def _cancel_context_compaction_hold(
-        self,
-        preparation: ConsoleTurnPreparation,
-    ) -> ConsoleSubmitResult:
-        """Drop one held send unsent and give its text back (TASK-34350)."""
-
-        cancelled = self.store.cancel_preparation(
-            preparation.session_id,
-            preparation.preparation_id,
-            expected_state=ConsoleTurnPreparationState.PAUSED,
-        )
-        if cancelled is None:
-            return self._prepared_action_refusal(
-                self._preparation_by_id(preparation.preparation_id)
-            )
-        continuation = self._prepared_send_continuations.get(preparation.preparation_id)
-        self._drop_preparation(
-            preparation.preparation_id,
-            expected_states=frozenset({ConsoleTurnPreparationState.CANCELLED}),
-        )
-        self._compaction_hold_answered.discard(preparation.preparation_id)
-        if (
-            preparation.input_draft_revision is None
-            and not (continuation is not None and continuation.preserve_composer)
-            and not self.store.session_draft(preparation.session_id).strip()
-        ):
-            self.store.set_session_draft(
-                preparation.session_id, preparation.executed_draft
-            )
-        visible_copy = "Held message not sent; it is back in the composer."
-        self._set_run_state(
-            ConsoleRunState(ConsoleRunStatus.STOPPED, visible_copy),
-            session_id=preparation.session_id,
-        )
-        return self._prepared_action_refusal(preparation, visible_copy)
 
     def context_compaction_hold(
         self, preparation_id: str

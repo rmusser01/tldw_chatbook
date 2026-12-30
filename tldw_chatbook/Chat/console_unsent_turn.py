@@ -24,7 +24,8 @@ otherwise.
 
 Card-owned pauses (TASK-33621.18): a capture pause has no shelf entry of its
 own to offer -- only its card ends it. Its unsent turn is recorded already
-held, and the card settles it the same way.
+held, and the card settles it the same way. So does a compaction hold's: once
+its card's send is refused, that turn is all that is left of the message.
 
 Sends behind a paused one (TASK-33621.56): the paused preparation holds the
 conversation's one admission slot, so the next send is refused before it has a
