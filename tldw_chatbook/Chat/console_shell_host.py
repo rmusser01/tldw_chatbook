@@ -79,6 +79,14 @@ from tldw_chatbook.Logs.shell_host_bridge import (
 )
 from tldw_chatbook.Plugins.plugins_view_service import PluginsViewService
 from tldw_chatbook.Plugins.protocol import PluginsChangedEvent, PluginsProtocolHandler
+from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
+from tldw_chatbook.Scheduling.protocol import (
+    SchedulesChangedEvent,
+    SchedulesProtocolHostHandler,
+)
+from tldw_chatbook.Scheduling.scheduler_heartbeat import SchedulerHeartbeat
+from tldw_chatbook.Scheduling.schedules_view_service import SchedulesViewService
+from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
 
 
 class _InMemoryReceiptsDB:
@@ -395,7 +403,7 @@ class DemoConsoleHost:
 
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
-    {"home", "chat", "logs", "acp", "plugins", "kanban"}
+    {"home", "chat", "logs", "acp", "plugins", "kanban", "schedules"}
 )
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
 _SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
@@ -466,7 +474,7 @@ class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
     Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``,
-    ``plugins``, ``kanban``) are currently owned by the parent ``tldw-shell`` process. When
+    ``plugins``, ``kanban``, ``schedules``) are currently owned by the parent ``tldw-shell`` process. When
     a route is flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay
@@ -887,6 +895,65 @@ async def _build_demo_kanban_service(
         raise
 
 
+async def _build_demo_schedules_service(
+    *, seed_demo: bool
+) -> tuple[
+    SchedulesViewService,
+    SchedulesProtocolHostHandler,
+    tempfile.TemporaryDirectory[str],
+]:
+    """Build an ephemeral profile-free SchedulesViewService in a private tempdir."""
+    tmpdir = tempfile.TemporaryDirectory(prefix="tldw-schedules-demo-")
+    try:
+        db_path = Path(tmpdir.name) / "schedules_demo.sqlite"
+        db = ScheduledTasksDB(db_path=db_path)
+        sched_svc = SchedulingService(db=db, runtime_source="local")
+        now = datetime.now(timezone.utc)
+        heartbeat = SchedulerHeartbeat(
+            last_tick_at=now,
+            last_success_at=now,
+            poll_interval=30.0,
+            tick_count=4,
+        )
+        service = SchedulesViewService(
+            scheduling_service=sched_svc,
+            heartbeat_reader=lambda: heartbeat,
+        )
+        if seed_demo:
+            await service.create_reminder(
+                title="Morning standup briefing",
+                schedule_kind="recurring",
+                cron="0 9 * * *",
+                body="Review open tasks and overnight digests.",
+                timezone_name="UTC",
+            )
+            def_id = db.create_automation_definition(
+                owner_id="local",
+                family="recurring_question",
+                name="Weekly architecture digest",
+                schedule={"kind": "cron", "cron": "0 8 * * 1", "timezone": "UTC"},
+                input={"question": "Summarize architecture changes this week."},
+                lifecycle="configured",
+            )
+            db.create_automation_result(
+                owner_id="local",
+                definition_id=def_id,
+                run_id="demo-run-1",
+                kind="finding",
+                title="Weekly digest ready",
+                summary="3 ADRs updated and 2 services extracted.",
+                answer={"text": "All ADR-385 services verified cleanly."},
+                dedupe_key="demo-dk-1",
+                source_refs=[{"title": "ADR-385", "url": "https://example.test/adr-385"}],
+            )
+            await service.refresh()
+        handler = SchedulesProtocolHostHandler(service)
+        return service, handler, tmpdir
+    except BaseException:
+        tmpdir.cleanup()
+        raise
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
@@ -896,6 +963,7 @@ async def _run_standalone_console_host(
     emit_acp_after_ms: int | None = None,
     emit_plugins_after_ms: int | None = None,
     emit_kanban_after_ms: int | None = None,
+    emit_schedules_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
@@ -927,6 +995,31 @@ async def _run_standalone_console_host(
 
     async def _kanban_handler(request: ControlMessage) -> ControlMessage:
         _svc, proto = await _ensure_kanban_ready()
+        return await proto.handle_message(request)
+
+    schedules_lock = asyncio.Lock()
+    schedules_state: dict[str, Any] = {}
+
+    async def _ensure_schedules_ready() -> tuple[
+        SchedulesViewService, SchedulesProtocolHostHandler
+    ]:
+        existing = schedules_state.get("pair")
+        if existing is not None:
+            return existing
+        async with schedules_lock:
+            existing = schedules_state.get("pair")
+            if existing is not None:
+                return existing
+            svc, proto, tmpdir = await _build_demo_schedules_service(
+                seed_demo=seed_demo
+            )
+            pair = (svc, proto)
+            schedules_state["pair"] = pair
+            schedules_state["tmpdir"] = tmpdir
+            return pair
+
+    async def _schedules_handler(request: ControlMessage) -> ControlMessage:
+        _svc, proto = await _ensure_schedules_ready()
         return await proto.handle_message(request)
 
     snapshot_id = hashlib.sha256(
@@ -981,6 +1074,7 @@ async def _run_standalone_console_host(
         acp_handler=acp_protocol.handle_message_async,
         plugins_handler=plugins_protocol.handle_message_async,
         kanban_handler=_kanban_handler,
+        schedules_handler=_schedules_handler,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -1164,6 +1258,34 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_kanban_later()))
 
+        if emit_schedules_after_ms is not None and emit_schedules_after_ms >= 0:
+
+            async def _emit_schedules_later() -> None:
+                await asyncio.sleep(emit_schedules_after_ms / 1000.0)
+                schedules_service, schedules_protocol = await _ensure_schedules_ready()
+                created = await schedules_service.create_reminder(
+                    title="Live pushed scheduled check",
+                    schedule_kind="recurring",
+                    cron="30 14 * * *",
+                    timezone_name="UTC",
+                )
+                if created.snapshot is not None:
+                    evt_payload = schedules_protocol.changed_event_from_snapshot(
+                        created.snapshot
+                    )
+                    bridge.publish_schedules_changed(
+                        SchedulesChangedEvent(
+                            revision=evt_payload["revision"],
+                            view=evt_payload["view"],
+                            active_count=evt_payload["active_count"],
+                            unread_results_count=evt_payload["unread_results_count"],
+                            open_conflicts_count=evt_payload["open_conflicts_count"],
+                            liveness_state=evt_payload["liveness_state"],
+                        )
+                    )
+
+            emitter_tasks.append(asyncio.create_task(_emit_schedules_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -1178,6 +1300,10 @@ async def _run_standalone_console_host(
         if kanban_tmpdir is not None:
             with contextlib.suppress(Exception):
                 kanban_tmpdir.cleanup()
+        schedules_tmpdir = schedules_state.get("tmpdir")
+        if schedules_tmpdir is not None:
+            with contextlib.suppress(Exception):
+                schedules_tmpdir.cleanup()
     return 0
 
 
@@ -1228,6 +1354,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: create a live Kanban card and emit kanban.changed after N ms.",
     )
     parser.add_argument(
+        "--emit-schedules-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: create a live reminder and emit schedules.changed after N ms.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -1244,6 +1376,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_acp_after_ms=args.emit_acp_after_ms,
                 emit_plugins_after_ms=args.emit_plugins_after_ms,
                 emit_kanban_after_ms=args.emit_kanban_after_ms,
+                emit_schedules_after_ms=args.emit_schedules_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )
