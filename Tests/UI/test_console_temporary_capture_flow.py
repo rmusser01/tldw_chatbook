@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from textual.screen import ModalScreen
-from textual.widgets import Button
+from textual.widgets import Button, Static
 
 from Tests.Chat.test_console_automatic_library_preparation import _pending_image
 from Tests.UI.test_console_hook_review_send_freeze import _key
@@ -48,7 +48,14 @@ from Tests.UI.test_console_runtime_ownership import (
 from Tests.UI.test_destination_shells import _wait_for_selector
 from tldw_chatbook.Chat import Chat_Functions
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
-from tldw_chatbook.Chat.console_message_actions import left_out_notice
+from tldw_chatbook.Chat.console_message_actions import (
+    SAVE_AND_SEND_NOT_NEXT_COPY,
+    left_out_notice,
+)
+from tldw_chatbook.Chat.console_prompt_mixin_models import (
+    MixinSnapshotUnavailableError,
+)
+from tldw_chatbook.Chat.console_prompt_mixin_service import ConsolePromptMixinService
 from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.Chat.console_turn_preparation import (
@@ -239,6 +246,153 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         assert await _until(
             lambda: notice in [call.args[0] for call in notify.call_args_list], 10
         )
+
+
+@pytest.mark.parametrize("draft", ["Held question", "see @missing.txt"])
+async def test_save_and_send_works_with_a_note_under_the_held_question(
+    monkeypatch, draft
+):
+    """TASK-58463: a file note or a command's answer can follow the held question."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-save-send-note-{len(draft)}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, draft)
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        save = case.console.query_one("#console-trace-save-send", Button)
+        assert await _until(lambda: save.display and not save.disabled, 10)
+        if "@" not in draft:  # an "@" draft brings its own note
+            store.append_message(
+                session_id, role=ConsoleMessageRole.SYSTEM, content="Command answer"
+            )
+        question, note = store.messages_for_session(session_id)
+        store.append_message(
+            session_id, role=ConsoleMessageRole.TOOL, content="Tool marker"
+        )
+        assert (question.content, note.role) == (draft, ConsoleMessageRole.SYSTEM)
+
+        save.press()
+
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        assert len(case.provider_calls) == 1
+        saved_question = store.get_message(question.id).persisted_message_id
+        reply = store.messages_for_session(session_id)[-1]
+        assert saved_question and reply.persisted_message_id
+        row = store.persistence.db.get_message_by_id(reply.persisted_message_id)
+        assert row["parent_message_id"] == saved_question
+        assert store.get_message(note.id).persisted_message_id is None
+
+
+async def test_save_and_send_waits_while_its_question_is_not_shown(monkeypatch):
+    """TASK-58463: off the shown path, the question would miss from its request."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-send-rewound", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        save = case.console.query_one("#console-trace-save-send", Button)
+        assert await _until(lambda: save.display and not save.disabled, 10)
+        store.set_active_leaf(session_id, None)  # as /rewind to it does
+
+        save.press()
+
+        status = case.console.query_one("#console-trace-status", Static)
+        assert await _until(lambda: status.content == SAVE_AND_SEND_NOT_NEXT_COPY, 10)
+        assert store.session_is_ephemeral(session_id)
+        assert _paused_for_capture(case, session_id)
+        assert case.provider_calls == []
+        store.set_active_leaf(session_id, held.id)
+        assert await _until(lambda: not save.disabled, 10)
+        save.press()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+
+
+@pytest.mark.parametrize(
+    "before", ["shown", "off the path", "deleted", "chat saved", "saved, off the path"]
+)
+async def test_save_and_send_refuses_a_question_that_continue_answered(
+    monkeypatch, before
+):
+    """TASK-58463: sending it again would store it, and pay for it, twice."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-save-send-continued-{len(before)}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        await _turn_capture_off(case, session_id)
+        continued = await case.controller.continue_from_message(held.id)
+        assert continued.accepted, continued.visible_copy
+        assert await _until(
+            lambda: store.dispatch_recovery_for_session(session_id) is None, 10
+        )
+        rows = store.messages_for_session(session_id)
+        assert [row.content for row in rows] == ["Held question", _REPLY]
+        if "saved" in before:
+            assert store.promote_ephemeral_session(session_id)
+        if "off the path" in before:
+            store.set_active_leaf(session_id, held.id)
+        elif before == "deleted":
+            store.delete_message(rows[-1].id)
+        rows = store.messages_for_session(session_id)
+
+        result = await case.controller.save_and_send(
+            store.preparation_for_session(session_id).preparation_id
+        )
+
+        assert not result.accepted
+        assert result.visible_copy == SAVE_AND_SEND_NOT_NEXT_COPY
+        assert store.session_is_ephemeral(session_id) is ("saved" not in before)
+        assert store.messages_for_session(session_id) == rows
+        assert len(case.provider_calls) == 1
+
+
+@pytest.mark.parametrize("chat", ["temporary", "saved"])
+async def test_save_and_send_works_after_a_continue_that_sent_nothing(
+    monkeypatch, chat
+):
+    """TASK-58463: that Continue leaves a failed reply, which no request contains."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-save-send-failed-continue-{chat}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        await _turn_capture_off(case, session_id)
+        if chat == "saved":  # the held question has no row its attempt could name
+            await case.console._session._promote_console_temporary_session()
+            await case.controller.continue_from_message(held.id)
+        else:
+            refused = AsyncMock(side_effect=MixinSnapshotUnavailableError("refused"))
+            with monkeypatch.context() as patch:
+                patch.setattr(ConsolePromptMixinService, "accept_attempt", refused)
+                await case.controller.continue_from_message(held.id)
+            assert refused.await_count == 1
+        failed = store.messages_for_session(session_id)[1]
+        assert (failed.role, failed.status) == (ConsoleMessageRole.ASSISTANT, "failed")
+        assert case.provider_calls == []
+
+        await case.controller.save_and_send(
+            store.preparation_for_session(session_id).preparation_id
+        )
+
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        assert len(case.provider_calls) == 1
+        assert store.get_message(held.id).persisted_message_id
 
 
 @pytest.mark.parametrize("choice", ["save-send", "send-without", "cancel"])

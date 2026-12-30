@@ -74,7 +74,9 @@ spent (**Send without capture** spends it; **Cancel send** keeps it). The
 transcript shows
 **Save chat to capture this send** with **Save & Send**, **Send without
 capture** and **Cancel send**. **Save & Send** saves the current lineage and
-its trace ownership, then sends that message; **Send without capture** sends
+its trace ownership, then sends that message. It sends nothing, and says why, when
+that message is not the last one shown or **Continue** was already used after it.
+**Send without capture** sends
 that one message with Capture Off; **Cancel send** puts the message back in the
 composer with any attachments it carried. While the card is on screen, the
 queue shelf does not list the send as unsent. Temporary trace and fork state can stay

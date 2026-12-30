@@ -18754,7 +18754,6 @@ class ConsoleChatStore(
     def promote_ephemeral_session(
         self,
         session_id: str,
-        excluded_transient_message_id: str | None = None,
         *,
         contributions: Sequence[ConsolePromotionTransactionContribution] = (),
     ) -> str | None:
@@ -18769,8 +18768,6 @@ class ConsoleChatStore(
 
         Args:
             session_id: Id of the temporary session to save.
-            excluded_transient_message_id: Optional unsent active USER leaf to
-                leave live for the subsequent durable turn-acceptance commit.
 
         Returns:
             The new persisted conversation id, or ``None`` when the session
@@ -18844,7 +18841,6 @@ class ConsoleChatStore(
                 contributions=combined_contributions,
                 activity_contribution=activity_contribution,
                 canvas_contribution=canvas_contribution,
-                excluded_transient_message_id=excluded_transient_message_id,
             )
         finally:
             try:
@@ -18878,7 +18874,6 @@ class ConsoleChatStore(
         contributions: Sequence[ConsolePromotionTransactionContribution],
         activity_contribution: LibraryActivityContribution | None = None,
         canvas_contribution: CanvasPromotionContribution | None = None,
-        excluded_transient_message_id: str | None = None,
     ) -> str:
         """Stage the promotable transcript and publish after commit only."""
         from .console_reasoning_store import staged_reasoning_prefill_metadata
@@ -18898,27 +18893,6 @@ class ConsoleChatStore(
             raise RuntimeError("Console persistence is unavailable.")
         session_id = session.id
         all_messages = self._tree_nodes_parent_first(session_id)
-        if excluded_transient_message_id is not None:
-            if (
-                type(excluded_transient_message_id) is not str
-                or not excluded_transient_message_id
-            ):
-                raise ValueError("Excluded transient message id is invalid.")
-            excluded = self._nodes_by_session.get(session_id, {}).get(
-                excluded_transient_message_id
-            )
-            if (
-                excluded is None
-                or excluded.role is not ConsoleMessageRole.USER
-                or excluded.persisted_message_id is not None
-                or self._active_leaf_by_session.get(session_id)
-                != excluded_transient_message_id
-                or any(
-                    parent_id == excluded_transient_message_id
-                    for parent_id in self._native_parent_by_message.values()
-                )
-            ):
-                raise RuntimeError("Only the unsent active USER leaf may be excluded.")
         from .console_message_actions import is_pending_echo, is_refused_echo
         # A refused question stays on screen, unsaved: a restore loads every
         # saved row as sent (TASK-485). One refused only after its turn was
@@ -18945,9 +18919,7 @@ class ConsoleChatStore(
         messages = tuple(
             m
             for m in all_messages
-            if m.id != excluded_transient_message_id
-            and (m.id in accepted or not is_refused_echo(m))
-            and m.id not in left_out
+            if (m.id in accepted or not is_refused_echo(m)) and m.id not in left_out
         )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}

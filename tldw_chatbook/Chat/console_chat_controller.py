@@ -7903,14 +7903,23 @@ class ConsoleChatController:
             or preparation.pause_kind
             is not ConsolePreparationPauseKind.TEMPORARY_CAPTURE
             or not preparation.ephemeral
-            or not preparation.transient_user_message_id
         ):
             return self._prepared_action_refusal(preparation)
+        from .console_message_actions import (
+            SAVE_AND_SEND_NOT_NEXT_COPY,
+            held_question_is_next,
+        )
+
+        if not held_question_is_next(
+            self.store, preparation.session_id, preparation.transient_user_message_id
+        ):
+            return self._prepared_action_refusal(
+                preparation, SAVE_AND_SEND_NOT_NEXT_COPY
+            )
         try:
             await self._run_durable_db_call(
                 self.store.promote_ephemeral_session,
                 preparation.session_id,
-                preparation.transient_user_message_id,
             )
         except Exception:
             return self._prepared_action_refusal(
