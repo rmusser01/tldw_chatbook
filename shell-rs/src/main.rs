@@ -1727,6 +1727,28 @@ fn run_live_shell(
                                         return Ok(());
                                     }
                                     if let Some(next_dest) = immediate_re_handoff {
+                                        for ret_intent in outcome.intents {
+                                            if matches!(
+                                                ret_intent,
+                                                ShellUiIntent::UnmigratedDestination(_)
+                                                    | ShellUiIntent::ConsoleSnapshot(_)
+                                                    | ShellUiIntent::LogsSnapshot { .. }
+                                            ) {
+                                                continue;
+                                            }
+                                            if matches!(
+                                                execute_shell_intent(
+                                                    ret_intent,
+                                                    &mut state,
+                                                    &session,
+                                                    &mut next_console_reconcile,
+                                                    &mut next_logs_reconcile,
+                                                ),
+                                                ShellLoopAction::Quit
+                                            ) {
+                                                return Ok(());
+                                            }
+                                        }
                                         pending_handoff =
                                             Some((next_dest, outcome.forwarded_late_keys));
                                         continue;
@@ -1767,23 +1789,9 @@ fn run_live_shell(
                                     ));
                                     dirty = true;
                                 }
-                                Err(err)
-                                    if matches!(
-                                        err.code,
-                                        "request_timeout"
-                                            | "transport_io_error"
-                                            | "connection_closed"
-                                            | "out_of_order_reply"
-                                    ) =>
-                                {
-                                    // Fail closed (ADR-385 Rule 3): never reclaim stdin when
-                                    // handoff acceptance is ambiguous, preventing dual readers.
-                                    return Err(format!(
-                                        "Terminal handoff to '{dest_id}' ambiguous ({err}); shutting down fail-closed"
-                                    ));
-                                }
-                                Err(err) => {
-                                    // Explicit host control.error: host did not take terminal.
+                                Err(err) if err.code == "host_control_error" => {
+                                    // Allowlist ONLY explicit host control.error replies: the host
+                                    // definitely rejected the request and did not take the terminal.
                                     terminal =
                                         ratatui::try_init().map_err(|err| err.to_string())?;
                                     let _ = terminal.clear();
@@ -1792,6 +1800,14 @@ fn run_live_shell(
                                         "Terminal handoff to '{dest_id}' failed: {err}"
                                     ));
                                     dirty = true;
+                                }
+                                Err(err) => {
+                                    // Fail closed (ADR-385 Rule 3): any timeout, EOF, closed socket,
+                                    // or decode error after releasing the terminal leaves ownership
+                                    // ambiguous; never reclaim stdin alongside a possibly live Textual.
+                                    return Err(format!(
+                                        "Terminal handoff to '{dest_id}' ambiguous ({err}); shutting down fail-closed"
+                                    ));
                                 }
                             }
                         }

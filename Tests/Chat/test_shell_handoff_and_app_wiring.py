@@ -465,3 +465,84 @@ async def test_headless_app_omits_handoff_supported_and_partial_env_fails_closed
         await asyncio.gather(bad_app._external_shell_lifetime_task, return_exceptions=True)
     assert retired == [True]
     await stop_external_shell_host(bad_app)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_navigation_mixin_admitted_path_intercepts_return_to_shell_and_hold_error_fails_closed() -> None:
+    """Carbon R2 #1 & #2: real NavigationMixin._run_admitted_screen_navigation intercepts return; re-suspend error fails closed."""
+    from tldw_chatbook.app_navigation import NavigationMixin
+    from tldw_chatbook.Chat.console_shell_host import (
+        AppTerminalHandoffController,
+        ConsoleShellRouteGuard,
+    )
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    class _DummyNavApp(NavigationMixin):
+        def __init__(self) -> None:
+            self._driver = SimpleNamespace(can_suspend=True)
+            self._suspend_count = 0
+            self.fail_next_suspend = False
+            self.locked_nav_calls: list[str] = []
+
+        @contextlib.contextmanager
+        def batch_update(self):
+            yield
+
+        @contextlib.contextmanager
+        def suspend(self):
+            self._suspend_count += 1
+            if self.fail_next_suspend:
+                raise RuntimeError("driver suspend failed")
+            yield
+
+        async def _handle_screen_navigation_locked(self, message: NavigateToScreen) -> bool:
+            self.locked_nav_calls.append(message.screen_name)
+            return True
+
+    app = _DummyNavApp()
+    guard = ConsoleShellRouteGuard(frozenset({"chat", "logs"}))
+    controller = AppTerminalHandoffController(app, guard)
+    returned_events: list[tuple[str, str | None]] = []
+    closed_adapter: list[bool] = []
+
+    class _FakeAdapter:
+        async def return_to_shell(self, handoff_id, return_destination=None, **_kwargs):
+            returned_events.append((handoff_id, return_destination))
+
+        async def close(self):
+            closed_adapter.append(True)
+
+    controller.attach_adapter(_FakeAdapter())  # type: ignore[arg-type]
+    app._external_shell_handoff = controller
+
+    await controller.start_hidden_hold()
+    assert app._suspend_count == 1
+
+    # Hand off to "settings" -> navigates via real NavigationMixin._run_admitted_screen_navigation!
+    accepted, reason = await controller.handle_handoff("ho-nav-1", "settings", [])
+    assert (accepted, reason) == (True, None)
+    assert app.locked_nav_calls == ["settings"]
+    assert controller.is_shown is True
+
+    # Real TldwCli._dispatch_screen_navigation calls _run_admitted_screen_navigation directly:
+    # navigating to "chat" must intercept BEFORE acquiring lock, re-suspend, and emit returned!
+    completions: list[bool] = []
+    msg = NavigateToScreen("chat")
+    msg.report_completion = completions.append  # type: ignore[method-assign]
+    await app._run_admitted_screen_navigation(msg)
+    assert completions == [True]
+    assert app.locked_nav_calls == ["settings"]  # never entered Textual screen lock for "chat"
+    assert app._suspend_count == 2
+    assert returned_events == [("ho-nav-1", "console")]
+
+    # Carbon R2 #2: if re-entering suspend fails on return_to_shell, NEVER emit shell.handoff.returned;
+    # close the control adapter and raise fail-closed!
+    accepted2, _ = await controller.handle_handoff("ho-nav-2", "library", [])
+    assert accepted2 is True
+    app.fail_next_suspend = True
+    with pytest.raises(RuntimeError, match="failed to re-suspend Textual"):
+        await controller.return_to_shell("logs")
+    assert returned_events == [("ho-nav-1", "console")]  # ho-nav-2 was NEVER emitted!
+    assert closed_adapter == [True]
+    await controller.aclose()

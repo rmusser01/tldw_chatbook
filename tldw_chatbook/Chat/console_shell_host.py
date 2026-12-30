@@ -850,19 +850,35 @@ class AppTerminalHandoffController:
         self._active_handoff_id = handoff_id
         self._shown_ready.clear()
         self._show_requested.set()
-        await self._shown_ready.wait()
-        if self._hold_error is not None or not self._is_shown:
-            self._active_handoff_id = None
-            return False, "handoff_resume_failed"
-
         try:
+            await self._shown_ready.wait()
+            if self._hold_error is not None or not self._is_shown:
+                self._active_handoff_id = None
+                return False, "handoff_resume_failed"
+
             result = nav(NavigateToScreen(destination))
             if inspect.isawaitable(result):
                 await result
+        except asyncio.CancelledError:
+            self._active_handoff_id = None
+            if self._is_shown and self._hold_task is not None and not self._hold_task.done():
+                self._return_requested.set()
+            raise
         except Exception:  # noqa: BLE001 -- re-suspend Textual if navigation fails
             self._active_handoff_id = None
+            self._hidden_ready.clear()
             self._return_requested.set()
             await self._hidden_ready.wait()
+            if self._hold_error is not None:
+                err = self._hold_error
+                self._hold_error = None
+                # Textual failed to re-suspend: close control channel so parent shell
+                # exits fail-closed instead of reclaiming stdin alongside Textual.
+                if self._adapter is not None:
+                    await self._adapter.close()
+                raise RuntimeError(
+                    "failed to re-suspend Textual after navigation failure"
+                ) from err
             return False, "navigation_failed"
         return True, None
 
@@ -882,6 +898,15 @@ class AppTerminalHandoffController:
             self._hidden_ready.clear()
             self._return_requested.set()
             await self._hidden_ready.wait()
+            if self._hold_error is not None:
+                err = self._hold_error
+                self._hold_error = None
+                # Do NOT emit shell.handoff.returned while Textual failed to release terminal.
+                if self._adapter is not None:
+                    await self._adapter.close()
+                raise RuntimeError(
+                    "failed to re-suspend Textual before returning to shell"
+                ) from err
         else:
             self._is_shown = False
 

@@ -292,14 +292,14 @@ class NavigationMixin:
         if getattr(self, "_screen_navigation_paused", False) or getattr(self, "_shutting_down", False):
             message.report_completion(False)
             return
-        handoff = getattr(self, "_external_shell_handoff", None)
-        if handoff is not None and await handoff.maybe_return_for_navigation(message.screen_name):
-            message.report_completion(True)
-            return
         await self._run_admitted_screen_navigation(message)
 
     async def _run_admitted_screen_navigation(self, message: NavigateToScreen) -> None:
         """Complete an accepted route request under the existing FIFO lock."""
+        handoff = getattr(self, "_external_shell_handoff", None)
+        if handoff is not None and await handoff.maybe_return_for_navigation(message.screen_name):
+            message.report_completion(True)
+            return
         calls = getattr(self, "_screen_navigation_calls", None)
         if calls is None:
             calls = self._screen_navigation_calls = {}
