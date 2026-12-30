@@ -57,7 +57,7 @@ async def refuse_turn_action(
     Returns:
         The blocked result to return, or None to go on.
     """
-    from .console_store_first_persistence import wait_for_temporary_save
+    from .console_ephemeral import wait_for_temporary_save
 
     refusal = await _turn_action_refusal(controller, session_id, *args, **kwargs)
     if refusal is None:

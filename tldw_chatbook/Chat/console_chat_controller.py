@@ -12099,7 +12099,7 @@ class ConsoleChatController:
             )
             if stop is not None:
                 return stop
-        from .console_store_first_persistence import (
+        from .console_ephemeral import (
             temporary_save_running,
             wait_for_temporary_save,
         )
