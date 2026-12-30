@@ -236,8 +236,11 @@ async def test_unavailable_route_returns_to_originating_console_character(
         )
         if size[0] == 52:
             console._toggle_console_rail_section("character", next_open=True)
-            await pilot.pause(0.3)
             assert console._pending_character_return_focus_id is None
+            for _ in range(100):  # nothing has focus while the list redraws
+                await pilot.pause(0.05)
+                if getattr(app.focused, "id", None) == "console-character-search":
+                    break
             assert app.focused is console.query_one("#console-character-search")
         console._toggle_console_rail_section("character", next_open=False)
         assert not console._character_context.return_reveal
