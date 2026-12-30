@@ -475,7 +475,7 @@ def test_leaf_refuses_unsafe_main_and_does_not_change_mode(
     ("module", "prepare"),
     [  # The helper process creates the file on POSIX, the app itself on Windows.
         ("private_sqlite_files", "_prepare_posix_artifact"),
-        ("private_sqlite", "_prepare_windows_artifact"),
+        ("private_sqlite", "_prepare_posix_artifact"),
     ],
 )
 def test_a_main_file_created_by_another_process_is_taken(

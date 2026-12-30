@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 import threading
-from typing import TYPE_CHECKING, Any, Callable, ContextManager, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
 
-from tldw_chatbook.Utils.private_paths import lexical_path
+from tldw_chatbook.Utils.private_paths import PrivatePathError, lexical_path
 from tldw_chatbook.Utils.tls_trust import httpx_verify
 from tldw_chatbook.config import (
     DEFAULT_CONFIG_PATH,
@@ -293,6 +293,28 @@ def build_server_chatbook_service(
     return ServerChatbookService(client, policy_enforcer=policy_enforcer)
 
 
+@contextmanager
+def first_write_turn(needed: object) -> Iterator[None]:
+    """Let one start of a new profile write a file while the others wait.
+
+    A start that has nothing to write takes no lock. One that cannot create the
+    lock file goes on without it: its config folder may be read-only while the
+    file it writes is somewhere else.
+
+    Args:
+        needed: True when this start is about to write a file that is missing.
+    """
+    with ExitStack() as turn:
+        if needed:
+            try:
+                turn.enter_context(_config_write_lock(get_cli_config_path()))
+            except PrivatePathError as exc:
+                logger.warning(
+                    "Writing a start-up file without a lock: {}", exc.result.reason
+                )
+        yield
+
+
 def _prepare_runtime_policy_context(
     *,
     app_config: Mapping[str, Any] | None,
@@ -300,7 +322,7 @@ def _prepare_runtime_policy_context(
     store: RuntimeSourceStateStore | None = None,
     path: str | Path | None = None,
 ) -> RuntimePolicyContext:
-    first_write: ContextManager[None] = nullcontext()
+    first_start = False
     if store is None:
         effective_config_path = get_cli_config_path()
         selected_path = (
@@ -316,17 +338,21 @@ def _prepare_runtime_policy_context(
                 else None
             ),
         )
-        if not selected_path.exists():
-            # Two starts of a new profile: one writes the file, the other reads it.
-            first_write = _config_write_lock(effective_config_path)
+        first_start = not selected_path.exists()
     else:
         runtime_store = store
-    with first_write:
-        loaded_state = runtime_store.load()
-        synchronized_state = synchronize_runtime_source_state_with_app_config(
-            loaded_state,
-            app_config,
+
+    def read() -> tuple[RuntimeSourceState, RuntimeSourceState]:
+        loaded = runtime_store.load()
+        return loaded, synchronize_runtime_source_state_with_app_config(
+            loaded, app_config
         )
+
+    loaded_state, synchronized_state = read()
+    first_write = first_start and synchronized_state != loaded_state
+    with first_write_turn(first_write):
+        if first_write:  # Another start may have written it while this one waited.
+            loaded_state, synchronized_state = read()
         context = RuntimePolicyContext(
             state=loaded_state,
             store=runtime_store,

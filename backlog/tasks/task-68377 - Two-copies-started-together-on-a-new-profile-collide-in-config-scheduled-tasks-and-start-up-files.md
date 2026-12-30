@@ -31,6 +31,8 @@ TASK-66273 let two copies of Chatbook that start at the same moment on a new pro
 - [ ] #4 A database file that another copy created a moment earlier is opened, not refused
 - [ ] #5 A start on a profile that has these files takes no new lock and does no new write
 - [ ] #6 It is recorded, with measurements, which other databases created at start-up check their version outside the write transaction
+- [ ] #7 Two copies that open the Watchlists store at once both start, on a new profile and on a finished one
+- [ ] #8 A start with nothing to write takes no lock, and a config folder that cannot hold the lock file does not stop a start that worked before
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -40,3 +42,34 @@ TASK-66273 let two copies of Chatbook that start at the same moment on a new pro
 3. Write tests that put a rival between the look and the write, and see them fail on the old code.
 4. Fix each place at its look: take the lock first, then look.
 5. Repeat the real-process trials on the fixed code.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All three collisions had the same shape: a start looked at the profile first and took its lock, or wrote without one, afterwards. Each place now takes the lock and then looks.
+
+**Causes and fixes**
+
+- `config.toml`: the look and the exclusive creation were two steps, and the file was filled in place, so another start could also read half of it. The first write now takes the config write lock, looks again and writes the whole file at once. A start that finds the file inside the lock loads it.
+- Scheduled tasks database: every migration read the schema before it held the write lock. All steps from v1 on begin with `BEGIN IMMEDIATE`. v3 to v4 runs its index statements one by one, because `executescript` would commit first. v0 to v1 adds its version row only to an empty table; it could leave a row for version 1 beside a later one.
+- `raw_entry_identity_changed`: this did not come from `config.toml`. Two starts wrote `mcp_server_targets.json` at once, without a lock; `runtime_policy.json` had the same fault. Trying again would not have helped: after such a refusal the recovery code refuses every later attempt in that process. A start that finds one of these files missing, and has something to write, now takes the config write lock and reads again before it writes. Any other start takes no lock. When the lock file cannot be created (a read-only config folder), the start goes on without the lock, as before.
+- Watchlists store (`SubscriptionsDB`): found by the review and the measurements. It is the only other store built without a guard, so a collision there ended the start. Its schema work commits many times, so one transaction cannot hold it. A start that finds the store missing or unfinished now builds it under the config write lock; the version row is stamped last, which is how a start can tell. On a finished store, two starts could still collide while each replaced the same two search triggers; the create now accepts a trigger that is already there.
+- Database files: a store refused a main file that another process had created since its look. It now opens that file, with the same checks as any other existing file. The code exists twice, for the helper process (POSIX) and for the app itself (Windows); both are changed. The Windows path was tested on macOS only.
+
+**Not changed here:** Media, Prompts, Evals, Workspace and Library ingest jobs check their version outside the write transaction in the same way (AC #6). The app catches these errors and starts without the store. The numbers are in the table below.
+
+| Store, four processes on one new file | Failed before |
+|---|---|
+| Media | 185 of 231 |
+| Prompts | 168 of 240 |
+| Evals | 131 of 240 |
+| Workspace | 105 of 240 |
+| Library ingest jobs | 87 of 240 |
+| Watchlists (fixed here) | 11 of 135 |
+| Scheduled tasks (fixed here) | 13 of 114 |
+| Collections, Guardian, Dreams, RAG index, ChaChaNotes: file creation only (fixed here) | 1 to 4 each |
+
+Client notifications opens its file on first use, so its 0 of 240 says little. AgentRuns needs an execution owner and was not measured; by reading, it looks at its columns before it alters the table.
+
+The check whether the Watchlists store is finished opens it read-only and adds about 27 ms to a start on a busy Mac, next to 98 ms for opening the store itself.
+<!-- SECTION:NOTES:END -->

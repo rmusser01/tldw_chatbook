@@ -1709,7 +1709,8 @@ class SubscriptionsDB(BaseDB):
             # this branch picks up the fix too -- `IF NOT EXISTS` would otherwise
             # silently keep the old, unguarded trigger bodies in place. This is
             # idempotent: re-running it just drops-and-recreates the same guarded
-            # triggers again.
+            # triggers again. The create after each drop still says IF NOT EXISTS:
+            # another start may have recreated the trigger in between.
             #
             # Do not split `_au` into two separate triggers (one delete, one
             # insert): SQLite does not guarantee firing order between multiple
@@ -1717,7 +1718,7 @@ class SubscriptionsDB(BaseDB):
             # ordering would corrupt the index.
             cursor.execute("DROP TRIGGER IF EXISTS subscription_items_fts_ad")
             cursor.execute("""
-            CREATE TRIGGER subscription_items_fts_ad
+            CREATE TRIGGER IF NOT EXISTS subscription_items_fts_ad
             AFTER DELETE ON subscription_items BEGIN
                 INSERT INTO subscription_items_fts(subscription_items_fts, rowid, title, content, author)
                 SELECT 'delete', old.id, old.title, old.content, old.author
@@ -1726,7 +1727,7 @@ class SubscriptionsDB(BaseDB):
         """)
             cursor.execute("DROP TRIGGER IF EXISTS subscription_items_fts_au")
             cursor.execute("""
-            CREATE TRIGGER subscription_items_fts_au
+            CREATE TRIGGER IF NOT EXISTS subscription_items_fts_au
             AFTER UPDATE ON subscription_items BEGIN
                 INSERT INTO subscription_items_fts(subscription_items_fts, rowid, title, content, author)
                 SELECT 'delete', old.id, old.title, old.content, old.author
@@ -6960,4 +6961,21 @@ class SubscriptionsDB(BaseDB):
                 if self._connections.get(ident) is connection:
                     self._connections.pop(ident)
 
-    # End of Subscriptions_DB.py
+
+def store_is_built(db_path: Union[str, Path]) -> bool:
+    """Return whether the file holds a finished store of the current version.
+
+    The version is stamped last, so a file another process is still building,
+    or one an older build left, is not finished (TASK-68377).
+    """
+    if not Path(db_path).exists():
+        return False
+    try:
+        with closing(SubscriptionsDB(db_path, read_only=True)) as store:
+            store.assert_agent_read_ready()
+    except SubscriptionError:
+        return False
+    return True
+
+
+# End of Subscriptions_DB.py
