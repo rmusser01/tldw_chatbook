@@ -631,7 +631,9 @@ _BUDGETS: dict[str, int] = {
     # send: 28,971, exact.
     # 2026-12-29, TASK-58147 (owner rule: raise by the change's own lines): +29,
     # every exit of a send settles its question: 29,000, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29000,
+    # 2026-12-30, TASK-64937: the refusals share one helper that ends the send before
+    # its question is marked as not sent: 28,993, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28993,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
