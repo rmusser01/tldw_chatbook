@@ -632,7 +632,7 @@ _BUDGETS: dict[str, int] = {
     # closing moved to console_native_commit: 28,945, exact.
     # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +26, a
     # send whose temporary chat was saved meanwhile commits as a saved chat's
-    # send: 28,971, exact.
+    # send: 28,971, exact (after Batch 4 TOCTOU guard: 28,971, exact).
     "tldw_chatbook/Chat/console_chat_controller.py": 28971,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
@@ -763,9 +763,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-28 (TASK-49401): a message's trajectory rows are built in
     # console_native_commit: 22,401, exact.
     # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +45, a
-    # question whose send is still checked is left out of a save; the file was 5
-    # under its row: 22,441, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22441,
+    # question whose send is still checked is left out of a save; 22,439 measured.
+    "tldw_chatbook/Chat/console_chat_store.py": 22439,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

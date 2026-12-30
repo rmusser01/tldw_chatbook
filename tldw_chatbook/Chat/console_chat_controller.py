@@ -9133,6 +9133,10 @@ class ConsoleChatController:
             if self.store.get_message(message_id).persisted_message_id is not None:
                 return  # TASK-55873: Continue sent it, and a save stored it.
             self.store.mark_message_send_blocked(message_id)
+        except ValueError:
+            if self.store.get_message(message_id).persisted_message_id is not None:
+                return
+            raise
         except KeyError:
             try:
                 self.store.get_message(message_id)
