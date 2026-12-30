@@ -1,9 +1,10 @@
 ---
 id: TASK-47377
 title: Run the periodic DB-size update off the App message pump
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-14T17:55:00Z'
+updated_date: '2026-12-30'
 labels:
   - performance
   - responsiveness
@@ -274,6 +275,7 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   unchanged, checked with `git range-diff`). On that base, Windows private profile: before
   the row, the census file, `test_db_status_manager.py` and the start-up file's DB-size
   tests gave 35 passed and 1 failed (the card row); with it, 36 passed.
+- 2026-12-30: merged as #4224 (`b8060d5508`), after two more conflict-free rebases onto dev.
 
 ### Not verified
 
