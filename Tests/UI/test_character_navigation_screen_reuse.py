@@ -6,11 +6,11 @@ import asyncio
 
 import pytest
 
-from Tests.UI.test_console_screen_reuse import (
-    _boot_settled,
-    _press_until_screen,
-    _scratch_env,
+from Tests.Performance.test_ui_latency_guardrails import (
+    _scratch_env as _populate_selected_profile,
 )
+from Tests.private_profile import private_profile_test
+from Tests.UI.test_console_screen_reuse import _boot_settled, _press_until_screen
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     LocalCharacterConversationTarget,
     ResolvedLocalCharacterKey,
@@ -28,8 +28,9 @@ from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
     "route_kind,size",
     [("inspection", (52, 20)), ("inspection", (80, 24)), ("browse", (140, 42))],
 )
+@private_profile_test
 async def test_unavailable_route_returns_to_originating_console_character(
-    monkeypatch, tmp_path, route_kind, size
+    monkeypatch, tmp_path, route_kind, size, request
 ):
     from copy import deepcopy
 
@@ -54,7 +55,7 @@ async def test_unavailable_route_returns_to_originating_console_character(
         serialize_library_unavailable_inspection,
     )
 
-    _scratch_env(monkeypatch, tmp_path)
+    _populate_selected_profile(monkeypatch)
     app = TldwCli()
     _configure_native_ready_console(app)
     async with app.run_test(size=size) as pilot:
@@ -188,14 +189,15 @@ async def test_unavailable_route_returns_to_originating_console_character(
         else:
             # Refresh-on-resume may replace the first focused Input. Wait for
             # the final owned node to paint, without scrolling it from the test.
+            from textual.css.query import NoMatches
             from textual.errors import NoWidget
 
             for _ in range(60):
                 await pilot.pause(0.05)
-                search = console.query_one("#console-character-search")
                 try:
+                    search = console.query_one("#console-character-search")
                     geometry = console.find_widget(search)
-                except NoWidget:
+                except (NoMatches, NoWidget):
                     continue
                 if app.focused is search and geometry.clip.contains_region(
                     search.region
@@ -255,10 +257,11 @@ async def test_unavailable_route_returns_to_originating_console_character(
 @pytest.mark.parametrize(
     "fail_visibility,prior_resume_gate", [(False, False), (True, False), (True, True)]
 )
+@private_profile_test
 async def test_character_activation_uses_cached_console_and_preserves_rollback(
-    monkeypatch, tmp_path, fail_visibility, prior_resume_gate
+    monkeypatch, tmp_path, fail_visibility, prior_resume_gate, request
 ):
-    _scratch_env(monkeypatch, tmp_path)
+    _populate_selected_profile(monkeypatch)
     from tldw_chatbook.app import TldwCli
 
     app = TldwCli()
@@ -341,8 +344,9 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(
-    monkeypatch, tmp_path
+    monkeypatch, request
 ):
     from textual.widgets import Button, Select
 
@@ -363,7 +367,7 @@ async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(
         serialize_library_character_repair_context,
     )
 
-    _scratch_env(monkeypatch, tmp_path)
+    _populate_selected_profile(monkeypatch)
     app = TldwCli()
     async with app.run_test(size=(170, 48)) as pilot:
         await asyncio.wait_for(_boot_settled(app, pilot), timeout=30)
@@ -430,11 +434,15 @@ async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(
         await pilot.pause()
         assert str(apply.label) == "Confirm repair"
         apply.press()
+        # Current is not yet open. Ending the test here would quit the app while
+        # Roleplay is still building its panes, which raises (TASK-51233).
         for _ in range(100):
             await pilot.pause(0.05)
-            if type(app.screen).__name__ == "PersonasScreen":
+            if type(app.screen).__name__ == "PersonasScreen" and app.screen.is_mounted:
                 break
         assert type(app.screen).__name__ == "PersonasScreen"
+        assert app.screen.is_mounted
+        assert app.screen.query_one("#personas-library-pane")
         assert library._navigation_controller.pending_repair_context is None
         assert (
             database.get_conversation_by_id("reused-library-repair")[
