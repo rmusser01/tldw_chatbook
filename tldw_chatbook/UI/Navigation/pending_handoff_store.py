@@ -329,6 +329,13 @@ class PendingHandoffStore:
         with self._lock:
             return self._slot_for(channel).pending is not None
 
+    def has_pending_or_in_flight(self, channel: HandoffChannel) -> bool:
+        """Return whether a channel has a staged or claimed in-flight handoff."""
+        self._assert_owner_thread()
+        with self._lock:
+            slot = self._slot_for(channel)
+            return slot.pending is not None or slot.in_flight is not None
+
     def exact_revision_status(
         self,
         channel: HandoffChannel,

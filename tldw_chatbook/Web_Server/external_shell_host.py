@@ -15,13 +15,19 @@ import math
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from typing import Any
 
+from tldw_chatbook import config as _tldw_config
 from tldw_chatbook.Canvas.control_protocol import ControlMessage, ControlProtocolError
+from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_GLOBAL_WORKSPACE_ID,
+    ConsoleWorkspaceContext,
+)
 from tldw_chatbook.Chat.console_image_edit_operations import ImageEditOperationRegistry
 from tldw_chatbook.Chat.console_offscreen_reconciler import (
     ConsoleOffscreenPollDriver,
     console_offscreen_reconciler_for_app,
     filter_h3_attachment_from_app_stash,
 )
+from tldw_chatbook.Chat.console_session_settings import blank_console_session_settings
 from tldw_chatbook.Chat.console_shell_host import (
     _ENV_FLIPPED_ROUTES,
     _MISSING,
@@ -33,8 +39,159 @@ from tldw_chatbook.Logs.shell_host_bridge import (
     suspend_textual_host_for_shell,
 )
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
 from tldw_chatbook.Web_Server import served_console_app
 from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
+from tldw_chatbook.Workspaces import DEFAULT_WORKSPACE_ID
+
+_CONSOLE_LIVE_CONFIG_MARKER_SECTIONS: tuple[str, ...] = ("general", "logging")
+
+
+def _config_snapshot_is_disk_loaded(app_config: Any) -> bool:
+    """Return ``True`` when ``app_config`` looks like a disk-loaded ``load_settings()`` map."""
+    if not isinstance(app_config, Mapping):
+        return False
+    return all(
+        section in app_config for section in _CONSOLE_LIVE_CONFIG_MARKER_SECTIONS
+    )
+
+
+def _is_console_app_config_cold(app: Any) -> bool:
+    """Return ``True`` when a disk-loaded ``app.app_config`` needs an off-loop cache warm-up."""
+    app_config = getattr(app, "app_config", None)
+    if not _config_snapshot_is_disk_loaded(app_config):
+        return False
+    return _tldw_config._warm_config_cache_hit() is None or (
+        _tldw_config._settings_cache_hit(_tldw_config._get_effective_config_path())
+        is None
+    )
+
+
+def _warm_console_app_config() -> None:
+    """Warm both the CLI config cache and the merged settings cache off-loop."""
+    _tldw_config.load_cli_config_and_ensure_existence()
+    _tldw_config.load_settings()
+
+
+def _read_warm_console_app_config(app: Any) -> Mapping[str, Any] | None:
+    """Return the freshest Console config mapping without blocking on rebuild locks.
+
+    Test doubles with explicit in-memory ``app_config`` dicts (not disk-loaded)
+    are returned directly. Disk-loaded apps return the warm ``_settings_cache_hit``
+    mapping directly only when both config locks are free and both caches are warm,
+    guaranteeing zero synchronous disk rebuilds on the asyncio event loop.
+    """
+    app_config = getattr(app, "app_config", None)
+    if not isinstance(app_config, Mapping):
+        return None
+    if not _config_snapshot_is_disk_loaded(app_config):
+        return app_config
+    with contextlib.ExitStack() as held:
+        for lock in (
+            _tldw_config._settings_rebuild_lock(),
+            _tldw_config._config_file_lock(),
+        ):
+            if not lock.acquire(blocking=False):
+                return None
+            held.callback(lock.release)
+        if _tldw_config._warm_config_cache_hit() is None:
+            return None
+        cached = _tldw_config._settings_cache_hit(
+            _tldw_config._get_effective_config_path()
+        )
+        if isinstance(cached, Mapping) and cached:
+            return cached
+        return None
+
+
+def _read_console_default_generation(app: Any) -> int:
+    """Read the app-owned explicit new-chat default generation."""
+    generation = getattr(app, "console_new_chat_default_generation", 0)
+    return generation if type(generation) is int and generation >= 0 else 0
+
+
+def _is_console_ordered_resume_pending(app: Any) -> bool:
+    """Return ``True`` while an ordered resume, first-chat, or character target owns startup."""
+    pending_handoffs = getattr(app, "pending_handoffs", None)
+    active_probe = getattr(pending_handoffs, "has_pending_or_in_flight", None)
+    if not callable(active_probe):
+        active_probe = getattr(pending_handoffs, "has_pending", None)
+    if callable(active_probe):
+        for channel in (
+            HandoffChannel.CONSOLE_CONVERSATION_RESUME,
+            HandoffChannel.CONSOLE_FIRST_CHAT,
+        ):
+            try:
+                if bool(active_probe(channel)):
+                    return True
+            except Exception:  # noqa: BLE001 - fail safe to preserve startup scope
+                return True
+    try:
+        stack = getattr(app, "screen_stack", None)
+        if stack is not None:
+            for screen in tuple(stack):
+                probe = getattr(screen, "_console_ordered_resume_pending", None)
+                if callable(probe) and bool(probe()):
+                    return True
+                if getattr(screen, "_pending_character_conversation_target", None) is not None:
+                    return True
+    except Exception:  # noqa: BLE001 - fail safe to preserve startup scope
+        return True
+    return False
+
+
+class _AppWorkspaceContextReader:
+    """Read-only, generation-memoized Console workspace context resolver for ``app``."""
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+        self._memo: tuple[Any, int, str] | None = None
+
+    def read(self) -> ConsoleWorkspaceContext:
+        registry_service = getattr(self._app, "workspace_registry_service", None)
+        if registry_service is None:
+            return ConsoleWorkspaceContext(
+                active_workspace_id=CONSOLE_GLOBAL_WORKSPACE_ID
+            )
+        generation = getattr(registry_service, "mutation_generation", None)
+        if isinstance(generation, bool) or not isinstance(generation, int):
+            generation = None
+        if (
+            self._memo is not None
+            and generation is not None
+            and self._memo[0] is registry_service
+            and self._memo[1] == generation
+        ):
+            return ConsoleWorkspaceContext(active_workspace_id=self._memo[2])
+
+        workspace_id = CONSOLE_GLOBAL_WORKSPACE_ID
+        try:
+            get_active = getattr(registry_service, "get_active_workspace", None)
+            if callable(get_active):
+                active = get_active()
+                if active is None:
+                    workspace_id = DEFAULT_WORKSPACE_ID
+                else:
+                    candidate = getattr(active, "workspace_id", None)
+                    if candidate:
+                        workspace_id = str(candidate)
+            else:
+                ensure_default = getattr(
+                    registry_service, "ensure_default_workspace", None
+                )
+                if callable(ensure_default):
+                    active = ensure_default()
+                    candidate = getattr(active, "workspace_id", None)
+                    if candidate:
+                        workspace_id = str(candidate)
+        except Exception:  # noqa: BLE001 - fall back to global workspace on registry error
+            return ConsoleWorkspaceContext(
+                active_workspace_id=CONSOLE_GLOBAL_WORKSPACE_ID
+            )
+
+        if generation is not None:
+            self._memo = (registry_service, generation, workspace_id)
+        return ConsoleWorkspaceContext(active_workspace_id=workspace_id)
 
 
 class AppConsoleShellBridge:
@@ -80,12 +237,43 @@ class AppConsoleShellBridge:
             reg = getattr(self._app, "console_image_edit_operations", None)
             return reg if isinstance(reg, ImageEditOperationRegistry) else None
 
+        def _build_default_settings() -> Any:
+            app_config = getattr(self._app, "app_config", None)
+            if not isinstance(app_config, Mapping):
+                return None
+            return blank_console_session_settings(app_config)
+
+        def _read_agent_bridge() -> Any:
+            runtime = _read_runtime()
+            if runtime is not None and hasattr(runtime, "agent_bridge"):
+                return runtime.agent_bridge
+            ctrl = (
+                getattr(runtime, "chat_controller", None)
+                if runtime is not None
+                else None
+            )
+            return getattr(ctrl, "_agent_bridge", None) if ctrl is not None else None
+
+        workspace_reader = _AppWorkspaceContextReader(self._app)
+
         self._offscreen_poll_driver = ConsoleOffscreenPollDriver(
             route_guard=route_guard,
             reconciler=self._offscreen_reconciler,
             read_store=_read_store,
             read_registry=_read_registry,
             read_runtime=_read_runtime,
+            build_default_settings=_build_default_settings,
+            ordered_resume_pending=lambda: _is_console_ordered_resume_pending(
+                self._app
+            ),
+            read_default_generation=lambda: _read_console_default_generation(
+                self._app
+            ),
+            read_app_config=lambda: _read_warm_console_app_config(self._app),
+            read_workspace_context=workspace_reader.read,
+            read_agent_bridge=_read_agent_bridge,
+            is_app_config_cold=lambda: _is_console_app_config_cold(self._app),
+            warm_app_config=_warm_console_app_config,
             filter_attachment_stash=lambda sid, aid: filter_h3_attachment_from_app_stash(
                 self._app, sid, aid
             ),
