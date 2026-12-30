@@ -1,0 +1,667 @@
+[
+  {
+    "case": "wrong_protocol_version",
+    "expected_code": "unsupported_version",
+    "message": {
+      "version": 2,
+      "type": "workflows.snapshot.request",
+      "request_id": "bad-001",
+      "deadline_ms": 5000,
+      "payload": { "refresh": true }
+    }
+  },
+  {
+    "case": "unknown_command_action",
+    "expected_code": "invalid_workflows_action",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-002",
+      "deadline_ms": 5000,
+      "payload": { "action": "drop_database" }
+    }
+  },
+  {
+    "case": "unexpected_field_on_snapshot_request",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.request",
+      "request_id": "bad-003",
+      "deadline_ms": 5000,
+      "payload": { "refresh": true, "extra": 1 }
+    }
+  },
+  {
+    "case": "invalid_view_mode",
+    "expected_code": "invalid_workflows_view",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-004",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_view", "view": "graph_3d" }
+    }
+  },
+  {
+    "case": "non_string_view_mode",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-005",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_view", "view": 42 }
+    }
+  },
+  {
+    "case": "control_chars_in_filter_query",
+    "expected_code": "invalid_workflows_query",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-006",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_filter", "filter_text": "bad\u001b[31m" }
+    }
+  },
+  {
+    "case": "non_string_filter_query",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-007",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_filter", "filter_text": 123 }
+    }
+  },
+  {
+    "case": "apply_nav_context_missing_targets",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-008",
+      "deadline_ms": 5000,
+      "payload": { "action": "apply_nav_context" }
+    }
+  },
+  {
+    "case": "create_workflow_blank_name",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-009",
+      "deadline_ms": 5000,
+      "payload": { "action": "create_workflow", "name": "   " }
+    }
+  },
+  {
+    "case": "add_step_unauthorable_type",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-010",
+      "deadline_ms": 5000,
+      "payload": { "action": "add_step", "step_type": "sandbox_exec" }
+    }
+  },
+  {
+    "case": "edit_field_pointer_without_leading_slash",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-011",
+      "deadline_ms": 5000,
+      "payload": { "action": "edit_field", "pointer": "name", "value_text": "Foo" }
+    }
+  },
+  {
+    "case": "snapshot_schema_version_zero",
+    "expected_code": "unsupported_schema_version",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-012",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 0,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 0,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_selected_workflow_missing_from_rows",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-013",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 0,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "wf-ghost",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_nested_capabilities_unexpected_key",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-014",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 0,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"],
+          "extra_cap": true
+        }
+      }
+    }
+  },
+  {
+    "case": "workflows_changed_invalid_draft_status",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.changed",
+      "request_id": "bad-015",
+      "deadline_ms": null,
+      "payload": {
+        "revision": 2,
+        "view": "library",
+        "total_workflows_count": 1,
+        "issue_count": 0,
+        "draft_status": "corrupted",
+        "run_state": "idle"
+      }
+    }
+  },
+  {
+    "case": "snapshot_explicit_null_selected_workflow_detail",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-016",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 0,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "selected_workflow_detail": null,
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_explicit_null_selected_step_detail",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-017",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 0,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "selected_step_detail": null,
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_explicit_null_run_view",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-018",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 0,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "run_view": null,
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_total_workflows_count_less_than_rows",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-019",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 0,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "wf-1",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [
+          {
+            "workflow_id": "wf-1",
+            "head_revision_id": "rev-1",
+            "name": "One",
+            "step_count": 0,
+            "is_dirty": false,
+            "is_selected": true
+          }
+        ],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_selected_workflow_detail_id_mismatch",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-020",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "library",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 1,
+        "issue_count": 0,
+        "step_count": 0,
+        "revision_count": 0,
+        "selected_workflow_id": "wf-1",
+        "selected_step_id": "",
+        "selected_revision_id": "",
+        "workflow_rows": [
+          {
+            "workflow_id": "wf-1",
+            "head_revision_id": "rev-1",
+            "name": "One",
+            "step_count": 0,
+            "is_dirty": false,
+            "is_selected": true
+          }
+        ],
+        "step_rows": [],
+        "revision_rows": [],
+        "issues": [],
+        "selected_workflow_detail": {
+          "workflow_id": "wf-other",
+          "head_revision_id": "rev-1",
+          "name": "Other",
+          "description": "",
+          "step_count": 0,
+          "input_keys": [],
+          "is_dirty": false,
+          "is_inspecting": false,
+          "inspected_revision_id": "",
+          "draft_error": "",
+          "raw_json_excerpt": "{}",
+          "run_readiness_ok": false,
+          "run_readiness_reason": "No steps",
+          "can_save": false,
+          "can_discard": false,
+          "can_edit_steps": true
+        },
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": false,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_selected_step_detail_id_mismatch",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.snapshot.response",
+      "request_id": "bad-021",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "steps",
+        "filter_text": "",
+        "status_line": "",
+        "draft_status": "clean",
+        "total_workflows_count": 1,
+        "issue_count": 0,
+        "step_count": 1,
+        "revision_count": 0,
+        "selected_workflow_id": "wf-1",
+        "selected_step_id": "step-1",
+        "selected_revision_id": "",
+        "workflow_rows": [
+          {
+            "workflow_id": "wf-1",
+            "head_revision_id": "rev-1",
+            "name": "One",
+            "step_count": 1,
+            "is_dirty": false,
+            "is_selected": true
+          }
+        ],
+        "step_rows": [
+          {
+            "step_id": "step-1",
+            "index": 0,
+            "step_type": "prompt",
+            "type_label": "Render text",
+            "name": "S1",
+            "summary": "hi",
+            "retry": 0,
+            "timeout_seconds": 300,
+            "issue_count": 0
+          }
+        ],
+        "revision_rows": [],
+        "issues": [],
+        "selected_step_detail": {
+          "step_id": "step-wrong",
+          "index": 0,
+          "step_type": "prompt",
+          "type_label": "Render text",
+          "name": "S1",
+          "retry": 0,
+          "timeout_seconds": 300,
+          "fields": [],
+          "raw_json_excerpt": "{}",
+          "can_move_up": false,
+          "can_move_down": false,
+          "can_duplicate": true,
+          "can_delete": true
+        },
+        "capabilities": {
+          "authoring_available": true,
+          "session_available": false,
+          "can_create": true,
+          "can_save": false,
+          "can_edit": true,
+          "can_run_control": false,
+          "authorable_step_types": ["prompt"]
+        }
+      }
+    }
+  },
+  {
+    "case": "command_response_explicit_null_snapshot",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.response",
+      "request_id": "bad-022",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": 1,
+        "status": "ok",
+        "message": "ok",
+        "severity": "information",
+        "snapshot": null
+      }
+    }
+  },
+  {
+    "case": "command_response_explicit_null_reason",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.response",
+      "request_id": "bad-023",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": false,
+        "revision": 1,
+        "status": "declined",
+        "message": "nope",
+        "severity": "warning",
+        "reason": null
+      }
+    }
+  },
+  {
+    "case": "command_response_invalid_status_enum",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.response",
+      "request_id": "bad-024",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": 1,
+        "status": "maybe",
+        "message": "ok",
+        "severity": "information"
+      }
+    }
+  },
+  {
+    "case": "command_response_unknown_key",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.response",
+      "request_id": "bad-025",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": 1,
+        "status": "ok",
+        "message": "ok",
+        "severity": "information",
+        "extra_field": 1
+      }
+    }
+  },
+  {
+    "case": "answer_effect_missing_digest",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-026",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "answer_effect",
+        "run_id": "run-1",
+        "step_id": "step-1",
+        "approved": true
+      }
+    }
+  },
+  {
+    "case": "answer_effect_blank_digest",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "workflows.command.request",
+      "request_id": "bad-027",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "answer_effect",
+        "run_id": "run-1",
+        "step_id": "step-1",
+        "effect_digest": "",
+        "approved": true
+      }
+    }
+  }
+]
