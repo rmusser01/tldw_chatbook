@@ -1481,6 +1481,137 @@ async def test_actual_received_turn_with_native_killed_mcp_is_bounded_only_with_
     )
 
 
+async def _reply_with_tools(
+    snapshot_case, h, monkeypatch, *, gate=None, session=None, before_compose=None
+):
+    """Send once on the stock runtime; return its registry and offered tools."""
+    import tldw_chatbook.MCP.server  # noqa: F401 - load the original closed manifest source
+    from Tests.Chat.test_console_skill_substitution import _RecordingGateway
+    from tldw_chatbook import config
+    from tldw_chatbook.Chat import console_agent_bridge as bridge
+    from tldw_chatbook.MCP.local_control_service import _default_manifest_provider
+
+    if gate is not None:
+        assert config.save_setting_to_cli_config("tools", f"{gate}_enabled", True)
+    compose, composed = bridge._compose_first_request_catalog, []
+
+    def composing(**kwargs):
+        if before_compose is not None:
+            before_compose(kwargs)
+        composed.append(compose(**kwargs))
+        return composed[-1]
+
+    monkeypatch.setattr(bridge, "_compose_first_request_catalog", composing)
+    snapshot_case.local.policy_enforcer = None
+    snapshot_case.local.manifest_provider = _default_manifest_provider
+    h.app.unified_mcp_service = snapshot_case.service
+    gateway = h.controller.provider_gateway = h.bridge._gateway = _RecordingGateway()
+    h.controller._confirm_project_instruction_dispatch = lambda notice: "proceed"
+    session = session or h.session
+    result = await h.controller.submit_draft("Question", session_id=session.id)
+    rows = [
+        (row.role.value, row.status, row.content)
+        for row in h.store.messages_for_session(session.id)
+    ]
+    assert gateway.payloads and rows[-1] == ("assistant", "complete", "reply"), (
+        result,
+        rows,
+    )
+    registry, allowed, builtin_names, local_names, _skills = composed[0]
+    return registry, allowed, (*builtin_names, *local_names)
+
+
+@pytest.mark.parametrize("saved_during_check", [False, True])
+@pytest.mark.parametrize("tool", ["write_file", "create_note", "update_note"])
+async def test_a_temporary_chat_replies_without_the_builtin_write_tools(
+    snapshot_case, native_ordinary_host, monkeypatch, tool, saved_during_check
+):
+    """TASK-62417: a write tool switched on took every temporary reply away.
+
+    A chat saved while its send is checked keeps the tools its turn began with.
+    The save itself needs PR 4585, so only the flag it clears is cleared here.
+    """
+    h = native_ordinary_host
+    session = h.store.create_session(workspace_id="native-received", ephemeral=True)
+
+    def save(compose_kwargs):
+        session.ephemeral = compose_kwargs["ephemeral"] = False
+
+    registry, allowed, narrowing = await _reply_with_tools(
+        snapshot_case,
+        h,
+        monkeypatch,
+        gate=tool,
+        session=session,
+        before_compose=save if saved_during_check else None,
+    )
+    assert "calculator" in allowed
+    assert tool not in allowed and tool not in narrowing
+    # Nothing a temporary chat leaves out comes back with the save.
+    assert not any(name.startswith(("calendar_", "mcp__")) for name in allowed)
+    result = registry.invoke_by_name(tool, {})
+    assert not result.ok and "temporary chat" in result.error
+
+
+@pytest.mark.parametrize(
+    "gate, denied, tool",
+    [
+        ("read_file", "agent:builtin", "read_file"),
+        ("read_file", "kill switch", "read_file"),
+        (None, "local:__local__", "fs_read"),
+    ],
+)
+async def test_a_denied_tool_is_left_out_of_the_reply(
+    snapshot_case, native_ordinary_host, monkeypatch, gate, denied, tool
+):
+    """TASK-62417: one tool set to Off took every reply away, in any chat."""
+    if denied == "kill switch":
+        snapshot_case.permissions.set_kill_switch(True)
+    else:
+        snapshot_case.permissions.set_tool_state(denied, tool, "deny")
+    _registry, allowed, narrowing = await _reply_with_tools(
+        snapshot_case, native_ordinary_host, monkeypatch, gate=gate
+    )
+    assert "calculator" in allowed
+    assert tool not in allowed and tool not in narrowing
+
+
+@pytest.mark.parametrize(
+    "gate, tool, catalog",
+    [("read_file", "read_file", "builtin"), (None, "fs_read", "local")],
+)
+async def test_a_tool_outside_the_original_maximum_still_ends_the_reply(
+    snapshot_case, native_ordinary_host, monkeypatch, gate, tool, catalog
+):
+    """Only refused tools are left out; a set that grew is still an error."""
+    from tldw_chatbook.Chat.console_ordinary_tree import current_ordinary_tree
+
+    def shrink(_compose_kwargs):
+        del getattr(current_ordinary_tree(), f"{catalog}_maximum")[tool]
+
+    with pytest.raises(AssertionError, match=f"ordinary {catalog} catalog widened"):
+        await _reply_with_tools(
+            snapshot_case,
+            native_ordinary_host,
+            monkeypatch,
+            gate=gate,
+            before_compose=shrink,
+        )
+
+
+@pytest.mark.parametrize("global_default", ["ask", "deny"])
+async def test_an_allowed_gated_tool_is_still_offered(
+    snapshot_case, native_ordinary_host, monkeypatch, global_default
+):
+    """A built-in tool never follows the global default of the MCP tools."""
+    snapshot_case.permissions.set_global_default(global_default)
+    snapshot_case.permissions.set_tool_state("local:__local__", "fs_read", "ask")
+    _registry, allowed, narrowing = await _reply_with_tools(
+        snapshot_case, native_ordinary_host, monkeypatch, gate="write_file"
+    )
+    assert {"write_file", "fs_read"} <= set(allowed) & set(narrowing)
+
+
 async def test_busy_received_turn_preserves_original_draft_and_attachment(
     ordinary_host,
 ):

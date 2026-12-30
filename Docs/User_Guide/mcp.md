@@ -531,7 +531,9 @@ Four states, three of which you can store:
 - **Ask** — the call raises an approval card in Console (this is the shipped
   default: fresh permission state is Ask).
 - **Off** — the call is refused. In Tools mode a run of that tool reads
-  "Blocked · not run"; in Console it never reaches the tool at all.
+  "Blocked · not run"; in Console it never reaches the tool at all. Most
+  tools set to Off are not offered to the model either, and the chat replies
+  without them.
 - **Inherit** — nothing is stored at this level, so the row shows whatever it
   resolves to from the level below. Only server and tool rows can be Inherit;
   the global default always holds a real value.

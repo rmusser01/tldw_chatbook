@@ -21,6 +21,7 @@ from tldw_chatbook.Agents.execution_capacity import (
 )
 from tldw_chatbook.Agents.ordinary_tree import (
     OrdinaryTurn as _OrdinaryTurn,
+    builtin_tool_denied,
     capture_ordinary_local_sources,
     capture_ordinary_personal_service as _capture_personal_service,
     encode_ordinary_receipt as _json,  # noqa: F401 - original receipt encoder import
@@ -701,10 +702,6 @@ def _capture_builtin_maximum(tree, advertised, catalog_allowed):
 
     from tldw_chatbook import config
     from tldw_chatbook.Agents import tool_catalog as catalog
-    from tldw_chatbook.MCP.permission_store import (
-        BUILTIN_TOOL_SERVER_KEY,
-        resolve_effective_state_by_key,
-    )
 
     effects = {}
     for name, cls in zip(
@@ -725,15 +722,10 @@ def _capture_builtin_maximum(tree, advertised, catalog_allowed):
             not advertised(entry.tool_name)
             or not catalog_allowed("builtin", entry.tool_name)
             or payload is not None
-            and (
-                payload.get("kill_switch", False)
-                or resolve_effective_state_by_key(
-                    payload,
-                    BUILTIN_TOOL_SERVER_KEY,
-                    entry.tool_name,
-                    profile_id=tree.configuration.tool_policy_profile_id,
-                ).state
-                == "deny"
+            and builtin_tool_denied(
+                payload,
+                entry.tool_name,
+                tree.configuration.tool_policy_profile_id,
             )
             or tree.session.ephemeral
             and entry.tool_name in {"create_note", "update_note", "write_file"}
