@@ -60,6 +60,10 @@ use crate::schedules_protocol::{
     SchedulesChangedEvent, SchedulesCommandRequest, SchedulesCommandResponse,
     SchedulesSnapshotRequest, SchedulesSnapshotResponse,
 };
+use crate::workflows_protocol::{
+    WorkflowsChangedEvent, WorkflowsCommandRequest, WorkflowsCommandResponse,
+    WorkflowsSnapshotRequest, WorkflowsSnapshotResponse,
+};
 
 pub const ENV_HOST: &str = "CHATBOOK_CANVAS_CONTROL_HOST";
 pub const ENV_PORT: &str = "CHATBOOK_CANVAS_CONTROL_PORT";
@@ -441,6 +445,7 @@ pub struct ShellControlSession {
     coalesced_plugins_changed: Arc<Mutex<Option<PluginsChangedEvent>>>,
     coalesced_kanban_changed: Arc<Mutex<Option<KanbanChangedEvent>>>,
     coalesced_schedules_changed: Arc<Mutex<Option<SchedulesChangedEvent>>>,
+    coalesced_workflows_changed: Arc<Mutex<Option<WorkflowsChangedEvent>>>,
     latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>>,
     closed: Arc<AtomicBool>,
     logs_notify_rx: Receiver<()>,
@@ -450,6 +455,7 @@ pub struct ShellControlSession {
     plugins_notify_rx: Receiver<()>,
     kanban_notify_rx: Receiver<()>,
     schedules_notify_rx: Receiver<()>,
+    workflows_notify_rx: Receiver<()>,
     handoff_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
@@ -485,6 +491,8 @@ impl ShellControlSession {
             Arc::new(Mutex::new(None));
         let coalesced_schedules_changed: Arc<Mutex<Option<SchedulesChangedEvent>>> =
             Arc::new(Mutex::new(None));
+        let coalesced_workflows_changed: Arc<Mutex<Option<WorkflowsChangedEvent>>> =
+            Arc::new(Mutex::new(None));
         let latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>> =
             Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
@@ -495,6 +503,7 @@ impl ShellControlSession {
         let (plugins_notify_tx, plugins_notify_rx) = mpsc::channel::<()>();
         let (kanban_notify_tx, kanban_notify_rx) = mpsc::channel::<()>();
         let (schedules_notify_tx, schedules_notify_rx) = mpsc::channel::<()>();
+        let (workflows_notify_tx, workflows_notify_rx) = mpsc::channel::<()>();
         let (handoff_notify_tx, handoff_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
@@ -506,6 +515,7 @@ impl ShellControlSession {
         let coalesced_plugins_bg = Arc::clone(&coalesced_plugins_changed);
         let coalesced_kanban_bg = Arc::clone(&coalesced_kanban_changed);
         let coalesced_schedules_bg = Arc::clone(&coalesced_schedules_changed);
+        let coalesced_workflows_bg = Arc::clone(&coalesced_workflows_changed);
         let handoff_bg = Arc::clone(&latest_handoff_returned);
         let closed_bg = Arc::clone(&closed);
 
@@ -638,6 +648,23 @@ impl ShellControlSession {
                             }
                             continue;
                         }
+                        if msg.message_type == "workflows.changed" {
+                            match WorkflowsChangedEvent::from_control_message(&msg) {
+                                Ok(evt) => {
+                                    if let Ok(mut slot) = coalesced_workflows_bg.lock() {
+                                        // Latest-wins coalescing preserving highest revision (ADR-385 Rule 4).
+                                        let merged = match slot.take() {
+                                            Some(prev) if prev.revision > evt.revision => prev,
+                                            _ => evt,
+                                        };
+                                        *slot = Some(merged);
+                                    }
+                                    let _ = workflows_notify_tx.send(());
+                                }
+                                Err(err) => break err,
+                            }
+                            continue;
+                        }
                         if msg.message_type == "shell.handoff.returned" {
                             match ShellHandoffReturnedEvent::from_control_message(&msg) {
                                 Ok(evt) => {
@@ -734,6 +761,7 @@ impl ShellControlSession {
             let _ = plugins_notify_tx.send(());
             let _ = kanban_notify_tx.send(());
             let _ = schedules_notify_tx.send(());
+            let _ = workflows_notify_tx.send(());
             let _ = handoff_notify_tx.send(());
         });
 
@@ -750,6 +778,7 @@ impl ShellControlSession {
             coalesced_plugins_changed,
             coalesced_kanban_changed,
             coalesced_schedules_changed,
+            coalesced_workflows_changed,
             latest_handoff_returned,
             closed,
             logs_notify_rx,
@@ -759,6 +788,7 @@ impl ShellControlSession {
             plugins_notify_rx,
             kanban_notify_rx,
             schedules_notify_rx,
+            workflows_notify_rx,
             handoff_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
@@ -1266,6 +1296,64 @@ impl ShellControlSession {
         let msg = command.to_control_message(req_id, Some(deadline_ms))?;
         let reply = self.send_request(msg, timeout)?;
         SchedulesCommandResponse::from_control_message(&reply)
+    }
+
+    /// Take the latest coalesced `workflows.changed` event, if any arrived since last check.
+    pub fn take_workflows_changed(&self) -> Option<WorkflowsChangedEvent> {
+        while self.workflows_notify_rx.try_recv().is_ok() {}
+        self.coalesced_workflows_changed
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Wait up to `timeout` for a coalesced `workflows.changed` event.
+    pub fn wait_workflows_changed(&self, timeout: Duration) -> Option<WorkflowsChangedEvent> {
+        if let Some(evt) = self.take_workflows_changed() {
+            return Some(evt);
+        }
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_workflows_changed();
+            }
+            if self.workflows_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_workflows_changed();
+            }
+            if let Some(evt) = self.take_workflows_changed() {
+                return Some(evt);
+            }
+        }
+    }
+
+    /// Send one `workflows.snapshot.request` and return the validated `WorkflowsSnapshotResponse`.
+    pub fn request_workflows_snapshot(
+        &self,
+        refresh: bool,
+        timeout: Duration,
+    ) -> Result<WorkflowsSnapshotResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req = WorkflowsSnapshotRequest {
+            refresh: if refresh { Some(true) } else { None },
+        };
+        let req_id = self.next_request_id("workflows-snap");
+        let msg = req.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        WorkflowsSnapshotResponse::from_control_message(&reply)
+    }
+
+    /// Send one `workflows.command.request` and return the validated `WorkflowsCommandResponse`.
+    pub fn send_workflows_command(
+        &self,
+        command: &WorkflowsCommandRequest,
+        timeout: Duration,
+    ) -> Result<WorkflowsCommandResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("workflows-cmd");
+        let msg = command.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        WorkflowsCommandResponse::from_control_message(&reply)
     }
 
     /// Drain any queued `shell.handoff.returned` event without blocking.

@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "type": "workflows.command.request",
+  "request_id": "wf-cmd-001",
+  "deadline_ms": 5000,
+  "payload": {
+    "action": "add_step",
+    "step_type": "prompt",
+    "after_step_id": "step_prompt_1"
+  }
+}

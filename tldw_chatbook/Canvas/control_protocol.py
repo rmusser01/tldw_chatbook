@@ -77,6 +77,8 @@ _REQUEST_REPLY = {
     "kanban.command.request": "kanban.command.response",
     "schedules.snapshot.request": "schedules.snapshot.response",
     "schedules.command.request": "schedules.command.response",
+    "workflows.snapshot.request": "workflows.snapshot.response",
+    "workflows.command.request": "workflows.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -517,6 +519,78 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "workflows.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "workflows.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "view",
+                "filter_text",
+                "status_line",
+                "draft_status",
+                "total_workflows_count",
+                "issue_count",
+                "step_count",
+                "revision_count",
+                "selected_workflow_id",
+                "selected_step_id",
+                "selected_revision_id",
+                "workflow_rows",
+                "step_rows",
+                "revision_rows",
+                "issues",
+                "capabilities",
+            }
+        ),
+        frozenset(
+            {
+                "selected_workflow_detail",
+                "selected_step_detail",
+                "run_view",
+            }
+        ),
+    ),
+    "workflows.command.request": (
+        frozenset({"action"}),
+        frozenset(
+            {
+                "view",
+                "filter_text",
+                "workflow_id",
+                "step_id",
+                "after_step_id",
+                "step_type",
+                "direction",
+                "name",
+                "pointer",
+                "value_text",
+                "as_json",
+                "revision_id",
+                "run_id",
+                "accept",
+                "review_text",
+                "approved",
+            }
+        ),
+    ),
+    "workflows.command.response": (
+        frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
+        frozenset({"snapshot", "reason"}),
+    ),
+    "workflows.changed": (
+        frozenset(
+            {
+                "revision",
+                "view",
+                "total_workflows_count",
+                "issue_count",
+                "draft_status",
+                "run_state",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -551,6 +625,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "plugins.changed",
         "kanban.changed",
         "schedules.changed",
+        "workflows.changed",
         "shell.handoff.returned",
     }
 )
@@ -567,6 +642,7 @@ _COALESCABLE_EVENT_TYPES = frozenset(
         "plugins.changed",
         "kanban.changed",
         "schedules.changed",
+        "workflows.changed",
     }
 )
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
@@ -1877,6 +1953,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "schedules.changed",
                 f"schedules-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_workflows_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``workflows.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "workflows.changed",
+                f"workflows-{uuid4().hex}",
                 None,
                 payload,
             ),

@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "type": "workflows.changed",
+  "request_id": "wf-evt-001",
+  "deadline_ms": null,
+  "payload": {
+    "revision": 6,
+    "view": "steps",
+    "total_workflows_count": 2,
+    "issue_count": 1,
+    "draft_status": "dirty",
+    "run_state": "idle"
+  }
+}

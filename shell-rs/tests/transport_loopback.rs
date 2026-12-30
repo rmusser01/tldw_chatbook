@@ -1085,3 +1085,114 @@ fn broker_roundtrips_schedules_snapshot_command_and_coalesces_schedules_changed_
     drop(session);
     child.join().expect("child join");
 }
+
+#[test]
+fn broker_roundtrips_workflows_snapshot_command_and_coalesces_workflows_changed_highest_revision() {
+    use tldw_shell::workflows_protocol::WorkflowsCommandRequest;
+
+    const WF_SNAP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/workflows/workflows_snapshot_response.json");
+    const WF_CMD_RESP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/workflows/workflows_command_response.json");
+
+    let secret = "7".repeat(48);
+    let broker = ShellControlBroker::bind("workflows-loopback-child", secret.clone(), None)
+        .expect("bind broker");
+    let env_map = broker.launch_env();
+    let host = env_map.host.clone();
+    let port = env_map.port;
+    let child_id = env_map.child_id.clone();
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect((host.as_str(), port)).expect("connect");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-wf-1",
+            None,
+            json!({
+                "child_id": child_id,
+                "secret": secret,
+                "runtime_snapshot_id": "1".repeat(64),
+            }),
+        )
+        .expect("auth msg");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let auth_rep = read_control_frame(&mut stream).expect("read auth reply");
+        assert_eq!(auth_rep.message_type, "auth.response");
+
+        let snap_req = read_control_frame(&mut stream).expect("read snap req");
+        assert_eq!(snap_req.message_type, "workflows.snapshot.request");
+        let mut snap_msg: ControlMessage =
+            serde_json::from_str(WF_SNAP_JSON).expect("fixture snap");
+        snap_msg.request_id = snap_req.request_id;
+        write_control_frame(&mut stream, &snap_msg).expect("write snap");
+
+        let cmd_req = read_control_frame(&mut stream).expect("read cmd req");
+        assert_eq!(cmd_req.message_type, "workflows.command.request");
+        let mut cmd_msg: ControlMessage =
+            serde_json::from_str(WF_CMD_RESP_JSON).expect("fixture cmd resp");
+        cmd_msg.request_id = cmd_req.request_id;
+        write_control_frame(&mut stream, &cmd_msg).expect("write cmd resp");
+
+        // Out-of-order burst: rev 10, rev 17, rev 12 -> highest rev 17 must win.
+        for rev in [10u64, 17, 12] {
+            let evt = ControlMessage::new(
+                "workflows.changed",
+                format!("wf-evt-{rev}"),
+                None,
+                json!({
+                    "revision": rev,
+                    "view": "steps",
+                    "total_workflows_count": 2,
+                    "issue_count": 1,
+                    "draft_status": "dirty",
+                    "run_state": "idle",
+                }),
+            )
+            .expect("evt");
+            write_control_frame(&mut stream, &evt).expect("write evt");
+        }
+        let barrier = read_control_frame(&mut stream).expect("read barrier");
+        assert_eq!(barrier.message_type, "health.request");
+        let barrier_rep = ControlMessage::new(
+            "health.response",
+            barrier.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("barrier reply");
+        write_control_frame(&mut stream, &barrier_rep).expect("write barrier reply");
+        let _ = read_control_frame(&mut stream);
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    let snap = session
+        .request_workflows_snapshot(true, Duration::from_secs(5))
+        .expect("request_workflows_snapshot");
+    assert_eq!(snap.view, "library");
+    assert_eq!(snap.workflow_rows.len(), 2);
+
+    let cmd = session
+        .send_workflows_command(
+            &WorkflowsCommandRequest::add_step("prompt", Some("step_prompt_1".to_string())),
+            Duration::from_secs(5),
+        )
+        .expect("send_workflows_command");
+    assert!(cmd.accepted);
+    assert_eq!(cmd.status, "ok");
+
+    session
+        .send_health_check(Duration::from_secs(2))
+        .expect("fifo barrier");
+    let evt = session
+        .wait_workflows_changed(Duration::from_secs(2))
+        .expect("coalesced workflows.changed");
+    assert_eq!(evt.revision, 17);
+    assert_eq!(evt.view, "steps");
+    assert!(session.take_workflows_changed().is_none());
+
+    drop(session);
+    child.join().expect("child join");
+}

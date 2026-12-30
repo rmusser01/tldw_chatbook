@@ -1,0 +1,144 @@
+{
+  "version": 3,
+  "type": "workflows.snapshot.response",
+  "request_id": "wf-snap-001",
+  "deadline_ms": null,
+  "payload": {
+    "schema_version": 1,
+    "revision": 4,
+    "view": "library",
+    "filter_text": "",
+    "status_line": "2 workflows · 2 steps · 1 issues",
+    "draft_status": "clean",
+    "total_workflows_count": 2,
+    "issue_count": 1,
+    "step_count": 2,
+    "revision_count": 2,
+    "selected_workflow_id": "wf-001",
+    "selected_step_id": "step_prompt_1",
+    "selected_revision_id": "rev-002",
+    "workflow_rows": [
+      {
+        "workflow_id": "wf-001",
+        "head_revision_id": "rev-002",
+        "name": "Daily Paper Digest",
+        "step_count": 2,
+        "is_dirty": false,
+        "is_selected": true
+      },
+      {
+        "workflow_id": "wf-002",
+        "head_revision_id": "rev-101",
+        "name": "Meeting Notes Pipeline",
+        "step_count": 1,
+        "is_dirty": false,
+        "is_selected": false
+      }
+    ],
+    "step_rows": [
+      {
+        "step_id": "step_prompt_1",
+        "index": 0,
+        "step_type": "prompt",
+        "type_label": "Render text",
+        "name": "Format Brief",
+        "summary": "Summarize key findings from {{inputs.topic}}",
+        "retry": 0,
+        "timeout_seconds": 300,
+        "issue_count": 0
+      },
+      {
+        "step_id": "step_notes_2",
+        "index": 1,
+        "step_type": "notes",
+        "type_label": "Write note",
+        "name": "Save Digest Note",
+        "summary": "create: Daily Digest",
+        "retry": 0,
+        "timeout_seconds": 300,
+        "issue_count": 1
+      }
+    ],
+    "revision_rows": [
+      {
+        "revision_id": "rev-001",
+        "parent_count": 0,
+        "is_head": false,
+        "is_inspected": false,
+        "step_count": 1,
+        "name": "Daily Paper Digest"
+      },
+      {
+        "revision_id": "rev-002",
+        "parent_count": 1,
+        "is_head": true,
+        "is_inspected": false,
+        "step_count": 2,
+        "name": "Daily Paper Digest"
+      }
+    ],
+    "issues": [
+      {
+        "pointer": "/steps/1/config/content",
+        "code": "required",
+        "message": "Content is required"
+      }
+    ],
+    "selected_workflow_detail": {
+      "workflow_id": "wf-001",
+      "head_revision_id": "rev-002",
+      "name": "Daily Paper Digest",
+      "description": "Collects and formats daily summaries.",
+      "step_count": 2,
+      "input_keys": ["topic"],
+      "is_dirty": false,
+      "is_inspecting": false,
+      "inspected_revision_id": "",
+      "draft_error": "",
+      "raw_json_excerpt": "{\"name\":\"Daily Paper Digest\",\"steps\":[],\"inputs\":{\"topic\":{\"type\":\"string\"}}}",
+      "run_readiness_ok": false,
+      "run_readiness_reason": "Not runnable (definition_invalid).",
+      "can_save": false,
+      "can_discard": false,
+      "can_edit_steps": true
+    },
+    "selected_step_detail": {
+      "step_id": "step_prompt_1",
+      "index": 0,
+      "step_type": "prompt",
+      "type_label": "Render text",
+      "name": "Format Brief",
+      "retry": 0,
+      "timeout_seconds": 300,
+      "fields": [
+        {
+          "pointer": "/steps/0/config/template",
+          "label": "Template",
+          "value_text": "Summarize key findings from {{inputs.topic}}",
+          "required": true,
+          "editable": true
+        }
+      ],
+      "raw_json_excerpt": "{\"id\":\"step_prompt_1\",\"type\":\"prompt\"}",
+      "can_move_up": false,
+      "can_move_down": true,
+      "can_duplicate": true,
+      "can_delete": true
+    },
+    "capabilities": {
+      "authoring_available": true,
+      "session_available": false,
+      "can_create": true,
+      "can_save": false,
+      "can_edit": true,
+      "can_run_control": false,
+      "authorable_step_types": [
+        "media_ingest",
+        "prompt",
+        "llm",
+        "wait_for_human",
+        "notes"
+      ]
+    }
+  }
+}

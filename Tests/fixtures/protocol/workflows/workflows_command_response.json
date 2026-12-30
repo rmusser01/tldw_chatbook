@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "type": "workflows.command.response",
+  "request_id": "wf-cmd-001",
+  "deadline_ms": null,
+  "payload": {
+    "action": "add_step",
+    "accepted": true,
+    "revision": 5,
+    "status": "ok",
+    "message": "Added Render text step.",
+    "severity": "information"
+  }
+}

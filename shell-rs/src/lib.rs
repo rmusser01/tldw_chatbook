@@ -23,3 +23,4 @@ pub mod schedules_protocol;
 pub mod schedules_view;
 pub mod shell_router;
 pub mod transport;
+pub mod workflows_protocol;
