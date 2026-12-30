@@ -7903,17 +7903,19 @@ class ConsoleChatController:
             or preparation.pause_kind
             is not ConsolePreparationPauseKind.TEMPORARY_CAPTURE
             or not preparation.ephemeral
-            # The question must be the last row shown, but for notes: elsewhere (a
-            # swipe, /rewind) the request would lack it, and a reply under it
-            # means that Continue already sent it.
-            or [preparation.transient_user_message_id]
-            != [
-                row.id
-                for row in self.store.messages_for_session(preparation.session_id)
-                if row.role is not ConsoleMessageRole.SYSTEM
-            ][-1:]
         ):
             return self._prepared_action_refusal(preparation)
+        from .console_message_actions import (
+            SAVE_AND_SEND_NOT_NEXT_COPY,
+            held_question_is_next,
+        )
+
+        if not held_question_is_next(
+            self.store, preparation.session_id, preparation.transient_user_message_id
+        ):
+            return self._prepared_action_refusal(
+                preparation, SAVE_AND_SEND_NOT_NEXT_COPY
+            )
         try:
             await self._run_durable_db_call(
                 self.store.promote_ephemeral_session,

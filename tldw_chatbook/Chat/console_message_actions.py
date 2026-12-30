@@ -25,6 +25,13 @@ if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_message_delete import ConsoleDeleteScope
 
 
+#: Save & Send refused: see ``held_question_is_next``.
+SAVE_AND_SEND_NOT_NEXT_COPY = (
+    "Nothing was sent. The held message is not the last one shown, "
+    "or Continue was already used after it."
+)
+
+
 def is_refused_echo(message: ConsoleChatMessage) -> bool:
     """Whether ``message`` is a USER echo refused before the send was accepted.
 
@@ -75,6 +82,41 @@ def turn_user(rows: Sequence[ConsoleChatMessage]) -> ConsoleChatMessage | None:
             if row.role is ConsoleMessageRole.USER and not is_refused_echo(row)
         ),
         None,
+    )
+
+
+def held_question_is_next(
+    store: ConsoleChatStore, session_id: str, message_id: str | None
+) -> bool:
+    """Whether a question held on a card can go out as its chat's next message.
+
+    Its request is built from the rows shown, without failed ones, so elsewhere (a
+    swipe, /rewind) the question would be missing from it. A recorded attempt means
+    that Continue may have sent it already.
+
+    Args:
+        store: The store that holds the chat.
+        session_id: The chat's session.
+        message_id: The held question.
+
+    Returns:
+        True when it is the last question or reply shown, and no attempt names it.
+    """
+    last = next(
+        (
+            row.id
+            for row in store.iter_messages_newest_first(session_id)
+            if row.role in {ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT}
+            and row.status != "failed"
+        ),
+        None,
+    )
+    if last is None or last != message_id:
+        return False
+    session = next(s for s in store.sessions() if s.id == session_id)
+    return all(
+        attempt.user_message_id != message_id
+        for attempt in session.prompt_mixin_attempts.values()
     )
 
 
