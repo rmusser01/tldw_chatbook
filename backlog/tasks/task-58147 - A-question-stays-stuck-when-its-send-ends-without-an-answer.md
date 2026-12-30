@@ -27,6 +27,7 @@ A question is shown as soon as it is sent. Some ways a send can end leave it nei
 - [x] #4 A hook follow-up that is no longer current leaves no question behind, and a message queued meanwhile is still sent
 - [x] #5 A question whose own save fails is unsent, and the next message can be sent
 - [x] #6 An accepted question is never marked as unsent or removed by this
+- [x] #7 A held send goes back to its card when Retry finds Library results it cannot use
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,14 +51,15 @@ Which of the suspected exits were real, each checked on the code before this cha
 - "Prepared turn changed before provider dispatch": not a stuck question. It was only reached by cancelling the preparation, which already cleans up.
 - Found in review: abandoning a Buddy or phone reply could replace the text the user has in the composer. `_abandon_preparation` now leaves the composer alone for such a reply, for every caller. A resumed send whose provider check fails inside the send is given back too; before, its row was marked as failed and a Retry would have left it out of the request.
 - Found by CI: settling could also cancel a newer attempt that had taken over the same send. It now leaves any attempt but its own alone (`test_console_unreserved_commit_failure.py`).
+- Found in the review of the second commit: a Retry after a failed Library search left the send preparing, with no card, when the new results could not be turned into evidence. Such results now count as a failed search, for a first send too, so the send waits on its card. Checked in the real app with a fake model: without the change the card disappears after Retry and the next message cannot be sent.
 - Found on the way: a question whose own save fails stayed stuck too. `persist_message_if_needed` now keeps the "waiting" mark when the write fails.
 
 Known limits, not changed here:
 
 - A queued send that is resumed from its card and then refused by the emergency stop waits on its card again. It does not go on by itself after Clear. Nothing is lost.
-- Two presses on a card's Retry that both wait for the provider check: if the second check fails, it can still pause the first press's send. This is older than this change.
+- Two presses on a card's Retry that both wait for the provider check: if the second check fails, it can still pause the first press's send. This is older than this change. If Retry is then pressed a third time while the first press still runs, a refusal of the first can also end the third; that part is new, because a refused send no longer stays behind.
 - A send first held for compaction has no entry on the unsent shelf. If it is later refused, its attachments are lost, and its text too when something else was typed meanwhile. This is older than this change, but one more way leads there now: its save fails and the Retry is refused. Before, that chat stayed blocked.
 - After such a refusal the unsent shelf still offers the same text as the composer, because its entry holds the send's attachments.
 
-Files: `console_automatic_submission.py`, `console_chat_controller.py`, `console_chat_start.py`, `console_chat_store.py`. Tests: `test_console_unsettled_send_exits.py` and one mounted test in `test_console_temporary_capture_flow.py`. The size limits went up by this change's own lines. The diagnostic inventory gained one warning, which records only an exception's type name.
+Files: `console_automatic_submission.py`, `console_chat_controller.py`, `console_chat_start.py`, `console_chat_store.py`, `console_library_preparation.py`. Tests: `test_console_unsettled_send_exits.py` and one mounted test in `test_console_temporary_capture_flow.py`. The size limits went up by this change's own lines. The diagnostic inventory gained two warnings, which record only an exception's type name.
 <!-- SECTION:NOTES:END -->

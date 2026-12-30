@@ -15,7 +15,11 @@ from uuid import uuid4
 import pytest
 
 from Tests.Agents.test_hooks_v2_execution import command
-from Tests.Chat.console_controller_factory import bind_runtime_app
+from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app
+from Tests.Chat.test_console_automatic_library_preparation import (
+    _RagService,
+    _row,
+)
 from Tests.Chat.test_console_fleet_wake import _controller_rig
 from Tests.Chat.test_console_turn_resend import (
     REPLY,
@@ -27,8 +31,16 @@ from Tests.Chat.test_console_turn_resend import (
 from Tests.Chat.test_console_turn_resend import databases  # noqa: F401 - fixture
 from tldw_chatbook.Agents.hooks_v2.engine import HookEventOutcome
 from tldw_chatbook.Agents.hooks_v2.validation import parse_result
-from tldw_chatbook.Chat import console_automatic_submission
+from tldw_chatbook.Chat import (
+    console_automatic_submission,
+    console_library_preparation,
+)
 from tldw_chatbook.Chat.console_chat_controller import FEEDBACK_ACTIVE_RUN_STATUSES
+from tldw_chatbook.Chat.console_library_policy import (
+    ConsoleAssistantLibraryAccess,
+    ConsoleAutoRetrieve,
+    ConsoleLibraryPolicyCandidate,
+)
 from tldw_chatbook.Chat.console_message_actions import is_refused_echo
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
@@ -303,6 +315,81 @@ async def test_a_resumed_send_refused_before_it_starts_keeps_its_card(
     assert current.state is ConsoleTurnPreparationState.PAUSED
     retried = await console.controller.retry_library_preparation(held.preparation_id)
     assert retried.accepted, retried.visible_copy
+
+
+def _library_search(console):
+    """Every send searches the Library first, and finds one row."""
+    console.store.stage_session_library_policy(
+        console.session_id,
+        ConsoleLibraryPolicyCandidate(
+            auto_retrieve=ConsoleAutoRetrieve.AUTOMATIC,
+            assistant_access=ConsoleAssistantLibraryAccess.BLOCKED,
+        ),
+    )
+    service = _RagService(result={"runtime_backend": "local", "results": [_row()]})
+    bind_app(console.controller, SimpleNamespace(library_rag_search_service=service))
+    return service
+
+
+async def _held_for_library(console):
+    """A send whose Library search failed; a Retry of it starts a new attempt."""
+    service = _library_search(console)
+    service.error = RuntimeError("search failed")
+    result = await console.controller.submit_draft("stuck question")
+    assert result.visible_copy == "Library search failed"
+    service.error = None
+    held = console.store.preparation_for_session(console.session_id)
+    assert held.state is ConsoleTurnPreparationState.PAUSED
+    return held
+
+
+@pytest.mark.parametrize("press", ["first send", "retry"])
+async def test_library_results_that_cannot_be_used_leave_the_send_on_its_card(
+    tmp_path, databases, broken, press  # noqa: F811
+):
+    console = _chat(tmp_path, databases)
+    if press == "retry":
+        held = await _held_for_library(console)
+        send = console.controller.retry_library_preparation(held.preparation_id)
+    else:
+        _library_search(console)
+        send = console.controller.submit_draft("stuck question")
+
+    def unusable(*_args, **_kwargs):
+        raise ValueError("bad result row")
+
+    with broken.context() as patch:
+        patch.setattr(
+            console_library_preparation, "build_library_rag_evidence_bundle", unusable
+        )
+        [result] = await asyncio.gather(send, return_exceptions=True)
+    current = console.store.preparation_for_session(console.session_id)
+    assert current.state is ConsoleTurnPreparationState.PAUSED, result
+    assert result.visible_copy == "Library search failed"
+
+    retried = await console.controller.retry_library_preparation(current.preparation_id)
+    assert retried.accepted, retried.visible_copy
+
+
+async def test_a_send_resumed_under_a_new_attempt_is_settled(
+    tmp_path, databases, broken  # noqa: F811
+):
+    """Settling asks for the send's own attempt, which a Library Retry renews."""
+    console = _chat(tmp_path, databases)
+    held = await _held_for_library(console)
+    attempts = []
+
+    async def fails():
+        current = console.store.preparation_for_session(console.session_id)
+        attempts.append(current.attempt_id)
+        raise RuntimeError("token count failed")
+
+    _during_second_check(broken, console, fails)
+    result = await console.controller.retry_library_preparation(held.preparation_id)
+    assert not result.accepted
+    assert attempts and held.attempt_id not in attempts
+
+    await _assert_settled(console, broken, "stuck question")
 
 
 @pytest.mark.parametrize("draft", DRAFTS[1:])
