@@ -1555,6 +1555,29 @@ class CanvasControlClient:
             ),
         )
 
+    async def send_acp_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``acp.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "acp.changed",
+                f"acp-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
     async def wait_disconnected(self, *, timeout: float) -> None:
         """Wait until transport loss is observed by the authoritative child."""
 

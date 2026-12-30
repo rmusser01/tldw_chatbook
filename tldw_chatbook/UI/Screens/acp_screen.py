@@ -1,5 +1,7 @@
 """ACP destination shell for agent sessions and runtimes."""
 
+import threading
+from collections.abc import Mapping
 from typing import Any
 
 from tldw_chatbook.Utils.input_validation import escape_markup
@@ -9,6 +11,9 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Rule, Static
 
 from ...ACP_Interop.acp_view_service import (
+    ACP_CONSOLE_FOLLOW_UNAVAILABLE_TOOLTIP,
+    ACP_RUNTIME_NOT_CONFIGURED_TOOLTIP,
+    ACP_SESSION_FOLLOW_UNAVAILABLE_TOOLTIP,
     ACPCommandResult,
     ACPViewService,
     format_acp_display_status,
@@ -37,7 +42,7 @@ ACP_RUNTIME_NOT_CONFIGURED = DestinationRecoveryState(
     recovery_action="ACP",
     authority_owner="ACP runtime",
     stable_selector="acp-empty-state",
-    disabled_tooltip="Configure an ACP-compatible runtime in ACP before launching an ACP agent.",
+    disabled_tooltip=ACP_RUNTIME_NOT_CONFIGURED_TOOLTIP,
 )
 
 ACP_CONSOLE_FOLLOW_UNAVAILABLE = DestinationRecoveryState(
@@ -48,7 +53,7 @@ ACP_CONSOLE_FOLLOW_UNAVAILABLE = DestinationRecoveryState(
     recovery_action="ACP",
     authority_owner="ACP runtime",
     stable_selector="acp-console-unavailable",
-    disabled_tooltip="Configure an ACP runtime and start a session before following it in Console.",
+    disabled_tooltip=ACP_CONSOLE_FOLLOW_UNAVAILABLE_TOOLTIP,
 )
 
 ACP_SESSION_FOLLOW_UNAVAILABLE = DestinationRecoveryState(
@@ -59,7 +64,7 @@ ACP_SESSION_FOLLOW_UNAVAILABLE = DestinationRecoveryState(
     recovery_action="ACP",
     authority_owner="ACP runtime",
     stable_selector="acp-console-unavailable",
-    disabled_tooltip="Start or resume an ACP session in ACP before following it in Console.",
+    disabled_tooltip=ACP_SESSION_FOLLOW_UNAVAILABLE_TOOLTIP,
 )
 
 
@@ -68,52 +73,67 @@ class ACPScreen(BaseAppScreen):
 
     def __init__(self, app_instance, **kwargs):
         super().__init__(app_instance, "acp", **kwargs)
-        self._view_service: ACPViewService | None = None
+        self._view_service: ACPViewService = self._build_acp_view_service()
 
-    def _acp_view_service(self) -> ACPViewService:
-        """Return the screen's app-free ACPViewService backed by narrow callbacks."""
-        if self._view_service is None:
-            app_ref = self.app_instance
+    def _build_acp_view_service(self) -> ACPViewService:
+        """Build the screen's app-free ACPViewService backed by narrow callbacks."""
+        app_ref = self.app_instance
 
-            def _read_session() -> Any:
-                provider = getattr(app_ref, "get_acp_runtime_session_state", None)
-                if callable(provider):
-                    return provider()
-                return None
+        def _read_session() -> Any:
+            provider = getattr(app_ref, "get_acp_runtime_session_state", None)
+            if callable(provider):
+                return provider()
+            return None
 
-            def _read_explicit() -> Any:
-                return getattr(app_ref, "acp_runtime_session_state", None)
+        def _read_explicit() -> Any:
+            return getattr(app_ref, "acp_runtime_session_state", None)
 
-            def _write_state(state: ACPRuntimeSessionState) -> None:
+        def _write_state(state: ACPRuntimeSessionState) -> None:
+            def _assign() -> None:
                 app_ref.acp_runtime_session_state = state
 
-            def _read_proc() -> Any:
-                manager = getattr(app_ref, "acp_runtime_process_manager", None)
-                snap_fn = getattr(manager, "snapshot", None)
-                return snap_fn() if callable(snap_fn) else None
+            if self.is_attached and getattr(self.app, "_thread_id", None) != threading.get_ident():
+                self.app.call_from_thread(_assign)
+            else:
+                _assign()
 
-            def _start_session(*, title: str = "ACP agent session") -> Any:
-                manager = getattr(app_ref, "acp_runtime_process_manager", None)
-                launcher = getattr(manager, "start_session", None)
-                if not callable(launcher):
-                    raise RuntimeError("ACP runtime launch is unavailable.")
-                return launcher(title=title)
+        def _read_proc() -> Any:
+            manager = getattr(app_ref, "acp_runtime_process_manager", None)
+            snap_fn = getattr(manager, "snapshot", None)
+            return snap_fn() if callable(snap_fn) else None
 
-            def _stop_runtime() -> Any:
-                manager = getattr(app_ref, "acp_runtime_process_manager", None)
-                stopper = getattr(manager, "stop", None)
-                if not callable(stopper):
-                    raise RuntimeError("ACP runtime stop is unavailable.")
-                return stopper()
+        def _start_session(*, title: str = "ACP agent session") -> Any:
+            manager = getattr(app_ref, "acp_runtime_process_manager", None)
+            launcher = getattr(manager, "start_session", None)
+            if not callable(launcher):
+                raise RuntimeError("ACP runtime launch is unavailable.")
+            return launcher(title=title)
 
-            self._view_service = ACPViewService(
-                read_session_state=_read_session,
-                read_explicit_session_state=_read_explicit,
-                write_session_state=_write_state,
-                read_process_snapshot=_read_proc,
-                start_runtime_session=_start_session,
-                stop_runtime=_stop_runtime,
-            )
+        def _stop_runtime() -> Any:
+            manager = getattr(app_ref, "acp_runtime_process_manager", None)
+            stopper = getattr(manager, "stop", None)
+            if not callable(stopper):
+                raise RuntimeError("ACP runtime stop is unavailable.")
+            return stopper()
+
+        def _open_console_live_work(payload: Mapping[str, Any]) -> Any:
+            opener = getattr(app_ref, "open_console_for_live_work", None)
+            if not callable(opener):
+                raise LookupError("Console live-work handoff is unavailable.")
+            return opener(**payload)
+
+        return ACPViewService(
+            read_session_state=_read_session,
+            read_explicit_session_state=_read_explicit,
+            write_session_state=_write_state,
+            read_process_snapshot=_read_proc,
+            start_runtime_session=_start_session,
+            stop_runtime=_stop_runtime,
+            open_console_live_work=_open_console_live_work,
+        )
+
+    def _acp_view_service(self) -> ACPViewService:
+        """Return the screen's app-free ACPViewService."""
         return self._view_service
 
     def on_mount(self) -> None:
@@ -429,10 +449,14 @@ class ACPScreen(BaseAppScreen):
     @on(Button.Pressed, "#acp-restart-runtime")
     def launch_acp_runtime(self, event: Button.Pressed) -> None:
         event.stop()
-        self._launch_acp_runtime_worker("ACP agent session")
+        button_id = getattr(getattr(event, "button", None), "id", None)
+        if button_id == "acp-launch-agent":
+            self._launch_acp_runtime_worker("ACP agent session", restart=False)
+        else:
+            self._launch_acp_runtime_worker("ACP agent session")
 
     @work(exclusive=True, group="acp-launch-runtime", thread=True)
-    def _launch_acp_runtime_worker(self, title: str) -> None:
+    def _launch_acp_runtime_worker(self, title: str, *, restart: bool = True) -> None:
         manager = getattr(self.app_instance, "acp_runtime_process_manager", None)
         launcher = getattr(manager, "start_session", None)
         if not callable(launcher):
@@ -442,7 +466,8 @@ class ACPScreen(BaseAppScreen):
                 severity="warning",
             )
             return
-        result = self._acp_view_service().restart(title=title)
+        service = self._acp_view_service()
+        result = service.restart(title=title) if restart else service.launch(title=title)
         self.app.call_from_thread(self._apply_acp_command_result, result)
 
     def _apply_acp_command_result(self, result: ACPCommandResult) -> None:
@@ -489,16 +514,14 @@ class ACPScreen(BaseAppScreen):
     @on(Button.Pressed, "#acp-follow-in-console")
     def follow_acp_session_in_console(self, event: Button.Pressed) -> None:
         event.stop()
-        snap = self._acp_view_service().snapshot()
-        launch = snap.pending_launch
-        if launch is None:
-            self.notify(
-                ACP_SESSION_FOLLOW_UNAVAILABLE.disabled_tooltip,
-                severity="warning",
+        result = self._acp_view_service().follow_in_console()
+        if not result.accepted:
+            message = (
+                "Console live-work handoff is unavailable."
+                if result.reason == "console_handoff_failed"
+                and not callable(
+                    getattr(self.app_instance, "open_console_for_live_work", None)
+                )
+                else result.message
             )
-            return
-        opener = getattr(self.app_instance, "open_console_for_live_work", None)
-        if not callable(opener):
-            self.notify("Console live-work handoff is unavailable.", severity="warning")
-            return
-        opener(**launch.to_pending_payload())
+            self.notify(message, severity=result.severity)

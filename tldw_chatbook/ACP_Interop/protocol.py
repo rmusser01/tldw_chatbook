@@ -7,6 +7,7 @@ typed Python decoders/validators mirroring ``shell-rs/src/acp_protocol.rs`` 1:1.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Mapping
@@ -38,6 +39,9 @@ ACP_PROTOCOL_SCHEMA_VERSION = 1
 
 #: Upper bound on ACP wire identifier lengths in Unicode scalar values.
 MAX_ACP_ID_CHARS = 128
+
+#: Upper bound on ACP follow target record ids (``local:acp_session:<session_id>``).
+MAX_ACP_TARGET_ID_CHARS = 200
 
 #: Upper bound on ACP launch/restart session title length in Unicode scalar values.
 MAX_ACP_TITLE_CHARS = 128
@@ -89,6 +93,7 @@ def validate_acp_identifier(
     value: Any,
     *,
     allow_empty: bool = False,
+    max_chars: int = MAX_ACP_ID_CHARS,
     err_code: str = "invalid_payload_field",
 ) -> str:
     """Validate a bounded, control-free ACP wire identifier."""
@@ -98,16 +103,21 @@ def validate_acp_identifier(
         if allow_empty:
             return value
         raise ControlProtocolError(err_code)
-    if len(value) > MAX_ACP_ID_CHARS or _has_control_chars(value):
+    if len(value) > max_chars or _has_control_chars(value):
         raise ControlProtocolError(err_code)
     return value
 
 
-def _project_wire_id(raw_id: str, *, allow_empty: bool = True) -> str:
+def _project_wire_id(
+    raw_id: str,
+    *,
+    allow_empty: bool = True,
+    max_chars: int = MAX_ACP_ID_CHARS,
+) -> str:
     """Return ``raw_id`` unchanged when wire-safe, or a deterministic bounded hash id."""
     if not raw_id:
         return "" if allow_empty else "aid:empty"
-    if len(raw_id) <= MAX_ACP_ID_CHARS and not _has_control_chars(raw_id):
+    if len(raw_id) <= max_chars and not _has_control_chars(raw_id):
         return raw_id
     digest = hashlib.sha256(raw_id.encode("utf-8", errors="surrogatepass")).hexdigest()[
         :24
@@ -253,7 +263,11 @@ class ACPConsoleFollowIntentPayload:
         )
         if dest != "chat":
             raise ControlProtocolError("invalid_acp_destination")
-        validate_acp_identifier(self.target_id, err_code="invalid_acp_session_id")
+        validate_acp_identifier(
+            self.target_id,
+            max_chars=MAX_ACP_TARGET_ID_CHARS,
+            err_code="invalid_acp_session_id",
+        )
         validate_acp_identifier(self.session_id, err_code="invalid_acp_session_id")
         validate_acp_identifier(
             self.runtime_id, allow_empty=True, err_code="invalid_acp_runtime_id"
@@ -551,7 +565,7 @@ class ACPCommandResponse:
             if self.snapshot.revision != self.revision:
                 raise ControlProtocolError("invalid_payload_field")
         if self.follow_intent is not None:
-            if self.action != "follow_in_console":
+            if self.action != "follow_in_console" or not self.accepted:
                 raise ControlProtocolError("invalid_payload_field")
             self.follow_intent.validate()
         if self.action == "follow_in_console" and self.accepted and self.follow_intent is None:
@@ -586,23 +600,31 @@ class ACPCommandResponse:
             frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
             frozenset({"snapshot", "follow_intent", "reason"}),
         )
+        action = obj["action"]
+        if not isinstance(action, str) or action not in VALID_ACP_ACTIONS:
+            raise ControlProtocolError("invalid_acp_action")
+        accepted = _validate_bool(obj["accepted"])
+        snapshot = (
+            ACPSnapshotResponse.from_payload(obj["snapshot"])
+            if "snapshot" in obj
+            else None
+        )
+        follow_intent: ACPConsoleFollowIntentPayload | None = None
+        if "follow_intent" in obj:
+            if action != "follow_in_console" or not accepted:
+                raise ControlProtocolError("invalid_payload_field")
+            follow_intent = ACPConsoleFollowIntentPayload.from_payload(
+                obj["follow_intent"]
+            )
         parsed = cls(
-            action=obj["action"],
-            accepted=obj["accepted"],
+            action=action,
+            accepted=accepted,
             revision=obj["revision"],
             status=obj["status"],
             message=obj["message"],
             severity=obj["severity"],
-            snapshot=(
-                ACPSnapshotResponse.from_payload(obj["snapshot"])
-                if "snapshot" in obj
-                else None
-            ),
-            follow_intent=(
-                ACPConsoleFollowIntentPayload.from_payload(obj["follow_intent"])
-                if "follow_intent" in obj
-                else None
-            ),
+            snapshot=snapshot,
+            follow_intent=follow_intent,
             reason=obj.get("reason"),
         )
         parsed.validate()
@@ -718,7 +740,11 @@ def serialize_follow_intent(
         return None
     wire = ACPConsoleFollowIntentPayload(
         destination=intent.destination,
-        target_id=_project_wire_id(intent.target_id, allow_empty=False),
+        target_id=_project_wire_id(
+            intent.target_id,
+            allow_empty=False,
+            max_chars=MAX_ACP_TARGET_ID_CHARS,
+        ),
         session_id=_project_wire_id(intent.session_id, allow_empty=False),
         runtime_id=_project_wire_id(intent.runtime_id, allow_empty=True),
         runtime_label=_truncate_utf8(intent.runtime_label),
@@ -779,8 +805,16 @@ class ACPProtocolHandler:
         raise ControlProtocolError("unsupported_type")
 
     async def handle_message_async(self, message: ControlMessage) -> ControlMessage:
-        """Async adapter for ``CanvasControlClient``."""
-        return self.handle_message(message)
+        """Async adapter for ``CanvasControlClient`` offloading blocking process calls."""
+        if message.message_type == "acp.snapshot.request":
+            ACPSnapshotRequest.from_control_message(message)
+            return await asyncio.to_thread(self._handle_snapshot, message)
+        if message.message_type == "acp.command.request":
+            req = ACPCommandRequest.from_control_message(message)
+            if req.action == "follow_in_console":
+                return self._handle_command(message)
+            return await asyncio.to_thread(self._handle_command, message)
+        raise ControlProtocolError("unsupported_type")
 
     def _handle_snapshot(self, message: ControlMessage) -> ControlMessage:
         ACPSnapshotRequest.from_control_message(message)

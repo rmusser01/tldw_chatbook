@@ -173,8 +173,11 @@ class ACPViewService:
             return None
         return dict(raw) if isinstance(raw, Mapping) else None
 
-    def resolve_session_state(self) -> ACPRuntimeSessionState:
-        """Resolve normalized ``ACPRuntimeSessionState`` matching ``ACPScreen`` precedence."""
+    def _resolve_session_state_from(
+        self,
+        explicit: ACPRuntimeSessionState,
+        raw_snap: dict[str, Any] | None,
+    ) -> ACPRuntimeSessionState:
         if self._read_session_state is not None:
             try:
                 raw = self._read_session_state()
@@ -182,18 +185,18 @@ class ACPViewService:
                 raw = None
             if raw is not None:
                 return ACPRuntimeSessionState.from_any(raw)
-        explicit = self._safe_read_explicit_state()
         if explicit.runtime_configured or explicit.session_id:
             return explicit
-        raw_snap = self._safe_read_process_snapshot_raw()
         if raw_snap is not None:
             return ACPRuntimeSessionState.from_any(raw_snap)
         return explicit
 
-    def resolve_process_snapshot(self) -> ACPProcessSnapshot:
-        """Resolve normalized process snapshot matching ``ACPScreen._runtime_process_snapshot``."""
-        explicit_state = self._safe_read_explicit_state()
-        raw_snapshot = self._safe_read_process_snapshot_raw()
+    def _resolve_process_snapshot_from(
+        self,
+        explicit_state: ACPRuntimeSessionState,
+        raw_snapshot: dict[str, Any] | None,
+        resolved_state: ACPRuntimeSessionState | None = None,
+    ) -> ACPProcessSnapshot:
         if raw_snapshot is not None:
             manager_status = _normalize_process_status(
                 raw_snapshot.get("status") or "not_configured"
@@ -226,7 +229,9 @@ class ACPViewService:
         state = (
             explicit_state
             if explicit_state.runtime_configured
-            else self.resolve_session_state()
+            else resolved_state
+            if resolved_state is not None
+            else self._resolve_session_state_from(explicit_state, None)
         )
         return ACPProcessSnapshot(
             status=(
@@ -241,6 +246,18 @@ class ACPViewService:
             recovery="ACP runtime process manager is unavailable.",
             command_display="not configured",
         )
+
+    def resolve_session_state(self) -> ACPRuntimeSessionState:
+        """Resolve normalized ``ACPRuntimeSessionState`` matching ``ACPScreen`` precedence."""
+        explicit = self._safe_read_explicit_state()
+        raw_snap = self._safe_read_process_snapshot_raw()
+        return self._resolve_session_state_from(explicit, raw_snap)
+
+    def resolve_process_snapshot(self) -> ACPProcessSnapshot:
+        """Resolve normalized process snapshot matching ``ACPScreen._runtime_process_snapshot``."""
+        explicit_state = self._safe_read_explicit_state()
+        raw_snapshot = self._safe_read_process_snapshot_raw()
+        return self._resolve_process_snapshot_from(explicit_state, raw_snapshot)
 
     @staticmethod
     def _fingerprint_inputs(
@@ -293,9 +310,11 @@ class ACPViewService:
             return self._revision
 
     def snapshot(self) -> ACPViewSnapshot:
-        """Build a fresh immutable :class:`ACPViewSnapshot`."""
-        proc = self.resolve_process_snapshot()
-        state = self.resolve_session_state()
+        """Build a fresh immutable :class:`ACPViewSnapshot` from one coherent read."""
+        explicit = self._safe_read_explicit_state()
+        raw_proc = self._safe_read_process_snapshot_raw()
+        state = self._resolve_session_state_from(explicit, raw_proc)
+        proc = self._resolve_process_snapshot_from(explicit, raw_proc, state)
         runtime_configured = state.runtime_configured
         console_launch = state.to_console_live_work_launch()
         has_session_payload = console_launch is not None
@@ -478,7 +497,7 @@ class ACPViewService:
                 )
             if not allow_when_running:
                 current = self.resolve_process_snapshot()
-                if current.status == "running":
+                if current.status in {"running", "starting"}:
                     snap = self.snapshot()
                     return ACPCommandResult(
                         action=action,
@@ -556,9 +575,9 @@ class ACPViewService:
 
     def follow_in_console(self) -> ACPCommandResult:
         """Validate and trigger Console follow for the active ACP session payload."""
-        state = self.resolve_session_state()
-        launch = state.to_console_live_work_launch()
-        snap = self.snapshot()
+        with self._lifecycle_lock:
+            snap = self.snapshot()
+        launch = snap.pending_launch
         if launch is None:
             return ACPCommandResult(
                 action="follow_in_console",
@@ -567,22 +586,22 @@ class ACPViewService:
                 status=snap.process_status,
                 message=(
                     ACP_SESSION_FOLLOW_UNAVAILABLE_TOOLTIP
-                    if state.runtime_configured
+                    if snap.runtime_configured
                     else ACP_CONSOLE_FOLLOW_UNAVAILABLE_TOOLTIP
                 ),
                 severity="warning",
                 snapshot=snap,
                 reason="no_session_payload",
             )
-        target_id = acp_session_record_id(state.session_id) or ""
+        target_id = acp_session_record_id(snap.session_id) or ""
         intent = ACPConsoleFollowIntent(
             destination="chat",
             target_id=target_id,
-            session_id=state.session_id,
-            runtime_id=state.runtime_id,
-            runtime_label=state.runtime_display_name,
-            title=state.session_display_name,
-            status=state.session_status or snap.process_status,
+            session_id=snap.session_id,
+            runtime_id=snap.runtime_id,
+            runtime_label=snap.runtime_display_name,
+            title=snap.session_display_name,
+            status=snap.session_status or snap.process_status,
         )
         if self._open_console_live_work is not None:
             try:

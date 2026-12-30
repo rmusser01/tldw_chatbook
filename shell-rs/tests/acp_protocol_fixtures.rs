@@ -304,11 +304,58 @@ fn acp_protocol_rejects_invalid_requests_snapshots_and_responses() {
 
     let mut wrong_action_intent = load_fixture_message("acp_command_follow_response.json");
     wrong_action_intent.payload["action"] = json!("launch");
+    wrong_action_intent.payload["follow_intent"]["destination"] = json!("settings");
     assert_eq!(
         AcpCommandResponse::from_control_message(&wrong_action_intent)
             .unwrap_err()
             .code,
         "invalid_payload_field"
+    );
+
+    // Rejected follow_in_console must not carry follow_intent.
+    let mut rejected_with_intent = load_fixture_message("acp_command_follow_response.json");
+    rejected_with_intent.payload["accepted"] = json!(false);
+    assert_eq!(
+        AcpCommandResponse::from_control_message(&rejected_with_intent)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    // Nested snapshot missing key / unknown key and nested follow_intent unknown key preserve exact codes.
+    let mut nested_missing_snap = load_fixture_message("acp_command_follow_response.json");
+    nested_missing_snap.payload["snapshot"]
+        .as_object_mut()
+        .unwrap()
+        .remove("title_state");
+    assert_eq!(
+        AcpCommandResponse::from_control_message(&nested_missing_snap)
+            .unwrap_err()
+            .code,
+        "missing_payload_field"
+    );
+
+    let mut nested_extra_intent = load_fixture_message("acp_command_follow_response.json");
+    nested_extra_intent.payload["follow_intent"]["extra_key"] = json!("nope");
+    assert_eq!(
+        AcpCommandResponse::from_control_message(&nested_extra_intent)
+            .unwrap_err()
+            .code,
+        "unknown_payload_field"
+    );
+
+    // 128-char session_id with 146-char local:acp_session:<session_id> target_id stays valid.
+    let long_sid = "s".repeat(MAX_ACP_ID_CHARS);
+    let mut long_follow = load_fixture_message("acp_command_follow_response.json");
+    long_follow.payload["snapshot"]["session_id"] = json!(long_sid);
+    long_follow.payload["follow_intent"]["session_id"] = json!(long_sid);
+    long_follow.payload["follow_intent"]["target_id"] =
+        json!(format!("local:acp_session:{long_sid}"));
+    let parsed_long =
+        AcpCommandResponse::from_control_message(&long_follow).expect("128-char sid valid");
+    assert_eq!(
+        parsed_long.follow_intent.unwrap().target_id,
+        format!("local:acp_session:{long_sid}")
     );
 
     let missing_intent = ControlMessage::new(

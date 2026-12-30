@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -36,9 +37,14 @@ from tldw_chatbook.ACP_Interop.runtime_process import (
     ACPRuntimeProcessResult,
     ACPRuntimeProcessStatus,
 )
-from tldw_chatbook.ACP_Interop.runtime_session import ACPRuntimeSessionState
+from tldw_chatbook.ACP_Interop.runtime_session import (
+    ACPRuntimeSessionState,
+    is_current_acp_session_record,
+)
 from tldw_chatbook.Canvas.control_protocol import (
     CONTROL_PROTOCOL_VERSION,
+    CanvasControlBroker,
+    CanvasControlClient,
     ControlMessage,
     ControlProtocolError,
     decode_control_frame,
@@ -57,6 +63,7 @@ def test_acp_service_and_protocol_import_without_textual_or_ui() -> None:
         "import tldw_chatbook.ACP_Interop.protocol; "
         "bad = [m for m in sys.modules if m == 'textual' or m.startswith('textual.') "
         "or m == 'tldw_chatbook.UI' or m.startswith('tldw_chatbook.UI.') "
+        "or m == 'tldw_chatbook.Widgets' or m.startswith('tldw_chatbook.Widgets.') "
         "or m == 'tldw_chatbook.app']; "
         "assert not bad, f'forbidden imports loaded: {bad}'"
     )
@@ -340,6 +347,256 @@ def test_acp_view_service_rejects_out_of_range_process_id() -> None:
         assert svc.snapshot().process_id is None
 
 
+def test_acp_view_service_snapshot_single_read_and_starting_refusal() -> None:
+    proc_reads = 0
+    explicit_reads = 0
+
+    def _read_proc() -> dict[str, Any]:
+        nonlocal proc_reads
+        proc_reads += 1
+        return {
+            "status": "starting",
+            "launch_available": False,
+            "stop_available": True,
+            "recovery": "Starting ACP runtime...",
+            "command_display": "acp",
+        }
+
+    def _read_explicit() -> ACPRuntimeSessionState:
+        nonlocal explicit_reads
+        explicit_reads += 1
+        return ACPRuntimeSessionState(runtime_id="rt-1")
+
+    service = ACPViewService(
+        read_explicit_session_state=_read_explicit,
+        read_process_snapshot=_read_proc,
+        start_runtime_session=lambda *, title="x": pytest.fail("must not launch while starting"),
+    )
+    snap = service.snapshot()
+    assert snap.process_status == "starting"
+    assert proc_reads == 1
+    assert explicit_reads == 1
+
+    refused = service.launch(title="Again")
+    assert refused.accepted is False
+    assert refused.reason == "runtime_already_running"
+
+
+def test_acp_protocol_128_char_session_id_preserves_target_id_invariant() -> None:
+    long_sid = "s" * MAX_ACP_ID_CHARS
+    state = ACPRuntimeSessionState(
+        runtime_id="rt-1",
+        runtime_label="Local ACP",
+        runtime_version="1.0",
+        session_id=long_sid,
+        session_title="Long session",
+        session_status="running",
+        session_payload={"pid": 42},
+    )
+    service = ACPViewService(
+        read_session_state=lambda: state,
+        read_explicit_session_state=lambda: state,
+    )
+    handler = ACPProtocolHandler(service)
+    reply = handler.handle_message(
+        ACPCommandRequest(action="follow_in_console").to_control_message(
+            "req-long-sid", FIXTURE_REQUEST_DEADLINE_MS
+        )
+    )
+    parsed = ACPCommandResponse.from_control_message(
+        decode_control_frame(encode_control_frame(reply)[4:])
+    )
+    assert parsed.accepted is True
+    assert parsed.follow_intent is not None
+    assert parsed.follow_intent.session_id == long_sid
+    assert is_current_acp_session_record(parsed.follow_intent.target_id, long_sid)
+
+
+@pytest.mark.asyncio
+async def test_acp_protocol_handle_message_async_offloads_blocking_launch() -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def _slow_start(*, title: str = "ACP agent session") -> ACPRuntimeProcessResult:
+        started.set()
+        release.wait(timeout=2.0)
+        return ACPRuntimeProcessResult(
+            status=ACPRuntimeProcessStatus.RUNNING,
+            recovery="running",
+            session_state=ACPRuntimeSessionState(
+                runtime_id="rt-1",
+                session_id="s-1",
+                session_title=title,
+                session_status="running",
+                session_payload={"pid": 55},
+            ),
+        )
+
+    service = ACPViewService(
+        read_process_snapshot=lambda: {
+            "status": "configured",
+            "launch_available": True,
+            "stop_available": False,
+            "recovery": "ok",
+            "command_display": "acp",
+        },
+        start_runtime_session=_slow_start,
+    )
+    handler = ACPProtocolHandler(service)
+    req = ACPCommandRequest(action="launch", title="Offloaded").to_control_message(
+        "req-async", FIXTURE_REQUEST_DEADLINE_MS
+    )
+    task = asyncio.create_task(handler.handle_message_async(req))
+    # Event loop must stay responsive while the blocking launch waits in worker thread.
+    ticks = 0
+    while not started.is_set() and ticks < 50:
+        await asyncio.sleep(0.01)
+        ticks += 1
+    assert started.is_set()
+    await asyncio.sleep(0.01)
+    assert not task.done()
+    release.set()
+    reply = await task
+    parsed = ACPCommandResponse.from_control_message(reply)
+    assert parsed.accepted is True
+
+
+@pytest.mark.loopback_network
+def test_acp_changed_coalesces_independently_and_roundtrips_in_control_broker() -> None:
+    async def _run() -> None:
+        state_box: dict[str, Any] = {
+            "session": ACPRuntimeSessionState(
+                runtime_id="rt-1",
+                runtime_label="Local ACP",
+                runtime_version="1.0",
+            ),
+            "status": "configured",
+            "launch_available": True,
+            "stop_available": False,
+            "recovery": "ACP runtime is configured.",
+        }
+
+        def _start(*, title: str = "ACP agent session") -> ACPRuntimeProcessResult:
+            launched = ACPRuntimeSessionState(
+                runtime_id="rt-1",
+                runtime_label="Local ACP",
+                runtime_version="1.0",
+                session_id="sess-loop-1",
+                session_title=title,
+                session_status="running",
+                session_payload={"pid": 321},
+            )
+            state_box["session"] = launched
+            state_box["status"] = "running"
+            state_box["launch_available"] = False
+            state_box["stop_available"] = True
+            state_box["recovery"] = "ACP runtime is running."
+            return ACPRuntimeProcessResult(
+                status=ACPRuntimeProcessStatus.RUNNING,
+                recovery="ACP runtime is running.",
+                session_state=launched,
+            )
+
+        service = ACPViewService(
+            read_session_state=lambda: state_box["session"],
+            read_explicit_session_state=lambda: state_box["session"],
+            write_session_state=lambda s: state_box.__setitem__("session", s),
+            read_process_snapshot=lambda: {
+                "status": state_box["status"],
+                "launch_available": state_box["launch_available"],
+                "stop_available": state_box["stop_available"],
+                "recovery": state_box["recovery"],
+                "command_display": "acp --stdio",
+            },
+            start_runtime_session=_start,
+        )
+        handler = ACPProtocolHandler(service)
+        broker = CanvasControlBroker(
+            runtime_snapshot_id="0" * 64,
+            max_queued_events=4,
+        )
+        await broker.start()
+        try:
+            launch = broker.issue_child("acp-child-1")
+            client = CanvasControlClient(
+                launch.environment,
+                runtime_snapshot_id="0" * 64,
+                handler=handler.handle_message_async,
+            )
+            with pytest.raises(ControlProtocolError, match="client_not_connected"):
+                await client.send_acp_changed_event(
+                    ACPChangedEvent(1, "configured", True, False, "").to_payload()
+                )
+
+            await client.start()
+            await broker.wait_connected("acp-child-1", timeout=2.0)
+            try:
+                snap_reply = await broker.request(
+                    "acp-child-1", "acp.snapshot.request", {}, timeout=5.0
+                )
+                snap = ACPSnapshotResponse.from_control_message(snap_reply)
+                assert snap.process_status == "configured"
+
+                cmd_reply = await broker.request(
+                    "acp-child-1",
+                    "acp.command.request",
+                    {"action": "launch", "title": "Broker Agent"},
+                    timeout=5.0,
+                )
+                cmd = ACPCommandResponse.from_control_message(cmd_reply)
+                assert cmd.accepted is True
+                assert cmd.snapshot is not None
+                assert cmd.snapshot.session_id == "sess-loop-1"
+
+                # Interleave 20 acp.changed bursts with home.changed & logs.changed:
+                # each channel coalesces independently without overflowing the queue.
+                for rev in range(1, 21):
+                    await client.send_acp_changed_event(
+                        ACPChangedEvent(
+                            revision=rev,
+                            process_status="running",
+                            runtime_configured=True,
+                            has_session_payload=True,
+                            session_id="sess-loop-1",
+                        ).to_payload()
+                    )
+                    if rev % 5 == 0:
+                        await client.send_home_changed_event(
+                            {
+                                "revision": rev,
+                                "pending_approvals": 0,
+                                "active_work_count": 1,
+                                "selected_row_id": "",
+                            }
+                        )
+                        await client.send_logs_changed_event(
+                            {
+                                "revision": rev,
+                                "total_buffered": rev,
+                                "error_count": 0,
+                                "paused": False,
+                                "pending_while_paused": 0,
+                            }
+                        )
+
+                await asyncio.sleep(0.05)
+                seen: dict[str, ControlMessage] = {}
+                for _ in range(3):
+                    evt = await broker.next_event("acp-child-1", timeout=2.0)
+                    seen[evt.message_type] = evt
+
+                assert set(seen) == {"acp.changed", "home.changed", "logs.changed"}
+                acp_evt = ACPChangedEvent.from_control_message(seen["acp.changed"])
+                assert acp_evt.revision == 20
+                assert acp_evt.session_id == "sess-loop-1"
+            finally:
+                await client.aclose()
+        finally:
+            await broker.aclose()
+
+    asyncio.run(_run())
+
+
 @pytest.mark.asyncio
 async def test_acp_protocol_handler_roundtrip_and_wire_id_projection() -> None:
     dirty_state = ACPRuntimeSessionState(
@@ -490,6 +747,60 @@ def test_acp_protocol_strict_negative_validation() -> None:
             )
         )
     assert err.value.code == "invalid_acp_destination"
+
+    # Non-follow action carrying invalid follow_intent returns invalid_payload_field (parity with Rust).
+    with pytest.raises(ControlProtocolError) as err:
+        ACPCommandResponse.from_control_message(
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "acp.command.response",
+                "req-wrong-action-bad-intent",
+                None,
+                dict(follow_payload, action="launch", follow_intent=bad_intent),
+            )
+        )
+    assert err.value.code == "invalid_payload_field"
+
+    # Rejected follow_in_console must not carry follow_intent.
+    with pytest.raises(ControlProtocolError) as err:
+        ACPCommandResponse.from_control_message(
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "acp.command.response",
+                "req-rejected-intent",
+                None,
+                dict(follow_payload, accepted=False),
+            )
+        )
+    assert err.value.code == "invalid_payload_field"
+
+    # Nested snapshot/follow_intent missing or unknown keys surface exact key error codes.
+    nested_missing_snap = dict(follow_payload["snapshot"])
+    del nested_missing_snap["title_state"]
+    with pytest.raises(ControlProtocolError) as err:
+        ACPCommandResponse.from_control_message(
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "acp.command.response",
+                "req-nested-missing",
+                None,
+                dict(follow_payload, snapshot=nested_missing_snap),
+            )
+        )
+    assert err.value.code == "missing_payload_field"
+
+    nested_extra_intent = dict(follow_payload["follow_intent"], extra_key="nope")
+    with pytest.raises(ControlProtocolError) as err:
+        ACPCommandResponse.from_control_message(
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "acp.command.response",
+                "req-nested-extra",
+                None,
+                dict(follow_payload, follow_intent=nested_extra_intent),
+            )
+        )
+    assert err.value.code == "unknown_payload_field"
 
     # acp.changed negative check.
     with pytest.raises(ControlProtocolError) as err:

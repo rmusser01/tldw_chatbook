@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use tldw_shell::acp_protocol::AcpCommandRequest;
 use tldw_shell::protocol::{
     read_control_frame, write_control_frame, ControlMessage, LogsChangedEvent, LogsCommandRequest,
     LogsCommandResponse, LogsRenderedLine, LogsSnapshotResponse, CONTROL_PROTOCOL_VERSION,
@@ -549,4 +550,127 @@ fn broker_mints_valid_unique_host_identity_sends_auth_error_and_rejects_oversize
     let (epoch2, cid2) = child2.join().expect("child2");
     assert_ne!(epoch1, epoch2);
     assert_ne!(cid1, cid2);
+}
+
+#[test]
+fn broker_roundtrips_acp_snapshot_command_and_coalesces_acp_changed_highest_revision() {
+    let broker = ShellControlBroker::bind(
+        "acp-loopback-child",
+        VALID_SECRET,
+        Some(VALID_SNAPSHOT_ID.to_string()),
+    )
+    .expect("bind");
+    let launch = broker.launch_env().clone();
+
+    let snap_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("Tests/fixtures/protocol/acp/acp_snapshot_response.json"),
+        )
+        .expect("read snap fixture"),
+    )
+    .expect("parse snap fixture");
+    let cmd_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("Tests/fixtures/protocol/acp/acp_command_response.json"),
+        )
+        .expect("read cmd fixture"),
+    )
+    .expect("parse cmd fixture");
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect((launch.host.as_str(), launch.port)).expect("connect");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-acp-1",
+            None,
+            json!({
+                "child_id": launch.child_id,
+                "secret": launch.secret,
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
+            }),
+        )
+        .expect("auth");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let _ = read_control_frame(&mut stream).expect("read auth resp");
+
+        // Handle acp.snapshot.request.
+        let req1 = read_control_frame(&mut stream).expect("read snap req");
+        assert_eq!(req1.message_type, "acp.snapshot.request");
+        let rep1 = ControlMessage::new(
+            "acp.snapshot.response",
+            req1.request_id,
+            None,
+            snap_fixture["payload"].clone(),
+        )
+        .expect("snap reply");
+        write_control_frame(&mut stream, &rep1).expect("write snap reply");
+
+        // Handle acp.command.request.
+        let req2 = read_control_frame(&mut stream).expect("read cmd req");
+        assert_eq!(req2.message_type, "acp.command.request");
+        let rep2 = ControlMessage::new(
+            "acp.command.response",
+            req2.request_id,
+            None,
+            cmd_fixture["payload"].clone(),
+        )
+        .expect("cmd reply");
+        write_control_frame(&mut stream, &rep2).expect("write cmd reply");
+
+        // Push out-of-order acp.changed burst: rev 5 then stale rev 3; highest rev 5 must win.
+        for (idx, rev) in [(1, 5u64), (2, 3u64)] {
+            let evt = ControlMessage::new(
+                "acp.changed",
+                format!("acp-evt-{idx}"),
+                None,
+                json!({
+                    "revision": rev,
+                    "process_status": "running",
+                    "runtime_configured": true,
+                    "has_session_payload": true,
+                    "session_id": format!("sess-{rev}"),
+                }),
+            )
+            .expect("evt");
+            write_control_frame(&mut stream, &evt).expect("write evt");
+        }
+        // Keep socket alive until parent finishes draining.
+        let _ = read_control_frame(&mut stream);
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    let snap = session
+        .request_acp_snapshot(false, Duration::from_secs(5))
+        .expect("request_acp_snapshot");
+    assert_eq!(snap.process_status, "configured");
+
+    let cmd = session
+        .send_acp_command(
+            &AcpCommandRequest {
+                action: "launch".into(),
+                title: Some("ACP Coding Agent".into()),
+            },
+            Duration::from_secs(5),
+        )
+        .expect("send_acp_command");
+    assert!(cmd.accepted);
+    assert_eq!(cmd.status, "running");
+
+    // Wait briefly so both out-of-order acp.changed frames land in the coalesced slot.
+    thread::sleep(Duration::from_millis(40));
+    let evt = session
+        .wait_acp_changed(Duration::from_secs(2))
+        .expect("coalesced acp.changed");
+    assert_eq!(evt.revision, 5);
+    assert_eq!(evt.session_id, "sess-5");
+    assert!(session.take_acp_changed().is_none());
+
+    drop(session);
+    child.join().expect("child join");
 }

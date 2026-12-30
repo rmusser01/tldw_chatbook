@@ -14,6 +14,10 @@ pub const ACP_PROTOCOL_SCHEMA_VERSION: u32 = 1;
 /// Maximum ACP wire identifier length in Unicode scalar values matching `MAX_ACP_ID_CHARS`.
 pub const MAX_ACP_ID_CHARS: usize = 128;
 
+/// Maximum ACP follow target record id length matching `MAX_ACP_TARGET_ID_CHARS`
+/// (holds `local:acp_session:<128-char session_id>` without hashing).
+pub const MAX_ACP_TARGET_ID_CHARS: usize = 200;
+
 /// Maximum ACP launch/restart session title length in Unicode scalar values matching `MAX_ACP_TITLE_CHARS`.
 pub const MAX_ACP_TITLE_CHARS: usize = 128;
 
@@ -48,9 +52,10 @@ fn has_control_chars(value: &str) -> bool {
     })
 }
 
-pub fn validate_acp_identifier(
+pub fn validate_acp_identifier_with_max(
     value: &str,
     allow_empty: bool,
+    max_chars: usize,
     err_code: &'static str,
 ) -> Result<(), ProtocolError> {
     let char_len = value.chars().count();
@@ -60,13 +65,13 @@ pub fn validate_acp_identifier(
         }
         return Err(ProtocolError::new(
             err_code,
-            format!("identifier must be 1..={MAX_ACP_ID_CHARS} characters"),
+            format!("identifier must be 1..={max_chars} characters"),
         ));
     }
-    if char_len > MAX_ACP_ID_CHARS {
+    if char_len > max_chars {
         return Err(ProtocolError::new(
             err_code,
-            format!("identifier exceeds {MAX_ACP_ID_CHARS} characters"),
+            format!("identifier exceeds {max_chars} characters"),
         ));
     }
     if has_control_chars(value) {
@@ -76,6 +81,14 @@ pub fn validate_acp_identifier(
         ));
     }
     Ok(())
+}
+
+pub fn validate_acp_identifier(
+    value: &str,
+    allow_empty: bool,
+    err_code: &'static str,
+) -> Result<(), ProtocolError> {
+    validate_acp_identifier_with_max(value, allow_empty, MAX_ACP_ID_CHARS, err_code)
 }
 
 fn validate_acp_title(value: &str) -> Result<(), ProtocolError> {
@@ -162,13 +175,38 @@ impl AcpConsoleFollowIntentPayload {
                 &self.destination,
             ));
         }
-        validate_acp_identifier(&self.target_id, false, "invalid_acp_session_id")?;
+        validate_acp_identifier_with_max(
+            &self.target_id,
+            false,
+            MAX_ACP_TARGET_ID_CHARS,
+            "invalid_acp_session_id",
+        )?;
         validate_acp_identifier(&self.session_id, false, "invalid_acp_session_id")?;
         validate_acp_identifier(&self.runtime_id, true, "invalid_acp_runtime_id")?;
         validate_bounded_text(&self.runtime_label)?;
         validate_bounded_text(&self.title)?;
         validate_bounded_text(&self.status)?;
         Ok(())
+    }
+
+    pub fn from_payload(payload: &Value) -> Result<Self, ProtocolError> {
+        validate_payload_keys(
+            payload,
+            &[
+                "destination",
+                "target_id",
+                "session_id",
+                "runtime_id",
+                "runtime_label",
+                "title",
+                "status",
+            ],
+            &[],
+        )?;
+        let parsed: Self = serde_json::from_value(payload.clone())
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        parsed.validate()?;
+        Ok(parsed)
     }
 }
 
@@ -428,10 +466,10 @@ impl AcpCommandResponse {
             }
         }
         if let Some(intent) = &self.follow_intent {
-            if self.action != "follow_in_console" {
+            if self.action != "follow_in_console" || !self.accepted {
                 return Err(ProtocolError::new(
                     "invalid_payload_field",
-                    "follow_intent is only allowed on follow_in_console responses",
+                    "follow_intent is only allowed on accepted follow_in_console responses",
                 ));
             }
             intent.validate()?;
@@ -465,11 +503,26 @@ impl AcpCommandResponse {
             ],
             &["snapshot", "follow_intent", "reason"],
         )?;
+        let action = obj["action"]
+            .as_str()
+            .ok_or_else(|| ProtocolError::new("invalid_acp_action", "action must be a string"))?;
+        if !VALID_ACP_ACTIONS.contains(&action) {
+            return Err(ProtocolError::new("invalid_acp_action", action));
+        }
+        let accepted = obj["accepted"]
+            .as_bool()
+            .ok_or_else(|| ProtocolError::new("invalid_payload_field", "accepted must be bool"))?;
         if let Some(snap_val) = obj.get("snapshot") {
-            let snap_obj = snap_val.as_object().ok_or_else(|| {
-                ProtocolError::new("invalid_payload_field", "snapshot must be object")
-            })?;
-            check_snapshot_schema_version_value(snap_obj)?;
+            let _ = AcpSnapshotResponse::from_payload(snap_val)?;
+        }
+        if let Some(intent_val) = obj.get("follow_intent") {
+            if action != "follow_in_console" || !accepted {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "follow_intent is only allowed on accepted follow_in_console responses",
+                ));
+            }
+            let _ = AcpConsoleFollowIntentPayload::from_payload(intent_val)?;
         }
         let parsed: Self = serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
