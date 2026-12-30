@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "type": "shell.handoff.response",
+  "request_id": "handoff-2",
+  "deadline_ms": null,
+  "payload": {
+    "handoff_id": "ho-1001-2",
+    "accepted": false,
+    "reason": "driver_cannot_suspend"
+  }
+}

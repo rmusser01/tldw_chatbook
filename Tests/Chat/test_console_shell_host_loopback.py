@@ -150,7 +150,7 @@ async def test_app_console_shell_bridge_wires_real_console_runtime_and_logs_over
     )
     from tldw_chatbook.Chat.console_remote_projection import ConsoleRemoteProjection
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
-    from tldw_chatbook.Chat.console_shell_host import AppConsoleShellBridge
+    from tldw_chatbook.Web_Server.external_shell_host import AppConsoleShellBridge
     from tldw_chatbook.Logs.shell_host_bridge import _build_demo_logs_service
 
     store = ConsoleChatStore()

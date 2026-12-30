@@ -10,8 +10,10 @@ from typing import Any
 def _start_served_canvas_control(
     self: Any, app_globals: dict[str, Any], *, after_refresh: bool = False
 ) -> None:
-    if self.served_canvas_control is None and not getattr(
-        self, "_served_canvas_mode", False
+    if (
+        self.served_canvas_control is None
+        and not getattr(self, "_served_canvas_mode", False)
+        and not getattr(self, "_external_shell_mode", False)
     ):
         return
     from .Web_Server import served_console_app
@@ -23,27 +25,9 @@ def _start_served_canvas_control(
 
 async def _await_served_control_start(self: Any) -> bool:
     """Authenticate the owned transport before cold UI work can starve it."""
-    if getattr(self, "_shutting_down", False) or getattr(self, "_exit", False):
-        return False
-    client = getattr(self, "served_canvas_control", None)
-    task = getattr(self, "_served_canvas_control_start_task", None)
-    if client is None:
-        return task is None and not getattr(self, "_served_canvas_mode", False)
-    if task is None:
-        return False
+    from .Web_Server import served_console_app
 
-    import asyncio
-
-    # The existing start observer owns logging and fail-closed retirement.
-    (outcome,) = await asyncio.gather(asyncio.shield(task), return_exceptions=True)
-    if isinstance(outcome, BaseException):
-        return False
-    return (
-        self._served_canvas_control_start_task is task
-        and self.served_canvas_control is client
-        and not self._shutting_down
-        and not self._exit
-    )
+    return await served_console_app._await_served_control_start(self)
 
 
 async def _retire_after_control_loss(self: Any) -> None:
@@ -131,20 +115,8 @@ async def _stop_served_canvas_control(
     self: Any, *, app_globals: dict[str, Any]
 ) -> None:
     """Close the private child channel without affecting terminal exit."""
+    from .Web_Server import served_console_app
 
-    lifetime = getattr(self, "_served_control_lifetime_task", None)
-    self._served_control_lifetime_task = None
-    if lifetime is not None and not lifetime.done():
-        lifetime.cancel()
-        await app_globals["asyncio"].gather(lifetime, return_exceptions=True)
-    task = self._served_canvas_control_start_task
-    self._served_canvas_control_start_task = None
-    if task is not None and not task.done():
-        task.cancel()
-        await app_globals["asyncio"].gather(task, return_exceptions=True)
-    publisher = getattr(self, "served_relay_publisher", None)
-    if publisher is not None:
-        await publisher.aclose()
-    client = self.served_canvas_control
-    if client is not None:
-        await client.aclose()
+    return await served_console_app._stop_served_canvas_control(
+        self, app_globals=app_globals
+    )

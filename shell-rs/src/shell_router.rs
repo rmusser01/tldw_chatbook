@@ -14,7 +14,10 @@
 
 use std::time::Instant;
 
-use ratatui::{crossterm::event::KeyEvent, Frame};
+use ratatui::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    Frame,
+};
 use serde_json::Value;
 
 use crate::console_protocol::{
@@ -28,6 +31,7 @@ use crate::logs_view::{
 };
 use crate::protocol::{
     LogsChangedEvent, LogsCommandRequest, LogsCommandResponse, LogsSnapshotResponse,
+    ShellHandoffReturnedEvent,
 };
 
 /// Destinations currently native to the Ratatui shell.
@@ -307,6 +311,173 @@ impl ShellAppState {
         ));
         ShellUiIntent::UnmigratedDestination(dest_id.to_string())
     }
+}
+
+/// Result of applying a `shell.handoff.returned` event (ADR-385 Rule 3 / Q3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandoffReturnOutcome {
+    pub intents: Vec<ShellUiIntent>,
+    /// Remaining late keys after a late key requested another Textual destination.
+    pub forwarded_late_keys: Vec<String>,
+}
+
+impl ShellAppState {
+    /// Apply a `shell.handoff.returned` event after Textual releases the terminal
+    /// back to `tldw-shell` (ADR-385 Rule 3 / Q3):
+    /// - Switches to `return_destination` if native (or forces refresh on active view).
+    /// - Replays any `late_keys` in arrival order, stopping immediately on `Quit` or
+    ///   another `UnmigratedDestination` handoff request (forwarding remaining keys).
+    pub fn apply_handoff_return(
+        &mut self,
+        event: &ShellHandoffReturnedEvent,
+        contract: &ShellContract,
+    ) -> HandoffReturnOutcome {
+        let mut intents = Vec::new();
+        let mut forwarded_late_keys = Vec::new();
+        // Returning from Textual may have modified config, logs, or chats; mark both
+        // views stale so the active view refreshes cleanly.
+        self.console.pending_snapshot_refresh = true;
+        self.logs.pending_reconcile = true;
+
+        let mut allow_late_keys = true;
+        if let Some(dest_id) = &event.return_destination {
+            if let Some(native) = NativeDestination::from_destination_id(dest_id) {
+                if self.active != native {
+                    let switch_intent = self.switch_to(native);
+                    if switch_intent != ShellUiIntent::None {
+                        intents.push(switch_intent);
+                    }
+                }
+            } else {
+                // Unknown or non-native return_destination: do not feed late keys to the wrong view.
+                allow_late_keys = false;
+            }
+        }
+        if intents.is_empty() {
+            match self.active {
+                NativeDestination::Console => {
+                    self.console.pending_discovery_refresh = false;
+                    intents.push(ShellUiIntent::ConsoleSnapshot(
+                        self.console.build_snapshot_request(50),
+                    ));
+                }
+                NativeDestination::Logs => {
+                    intents.push(ShellUiIntent::LogsSnapshot {
+                        reseed: self.logs.snapshot.is_none(),
+                    });
+                }
+            }
+        }
+
+        if allow_late_keys {
+            if let Some(keys) = &event.late_keys {
+                for (idx, token) in keys.iter().enumerate() {
+                    let Some(key_event) = parse_late_key(token) else {
+                        continue;
+                    };
+                    let intent = self.handle_key_event(key_event, contract);
+                    let is_handoff = matches!(intent, ShellUiIntent::UnmigratedDestination(_));
+                    let is_quit = matches!(intent, ShellUiIntent::Quit);
+                    if intent != ShellUiIntent::None {
+                        intents.push(intent);
+                    }
+                    if is_handoff {
+                        forwarded_late_keys.extend(keys[idx + 1..].iter().cloned());
+                        break;
+                    }
+                    if is_quit {
+                        break;
+                    }
+                }
+            }
+        }
+        HandoffReturnOutcome {
+            intents,
+            forwarded_late_keys,
+        }
+    }
+}
+
+/// Parse one ADR-385 Rule 3 Q3 forwarded late-key descriptor (e.g. `"4"`, `"ctrl+2"`,
+/// `"f3"`, `"down"`, `"enter"`, `"escape"`) into a crossterm `KeyEvent`.
+pub fn parse_late_key(token: &str) -> Option<KeyEvent> {
+    if token == " " {
+        return Some(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    }
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut modifiers = KeyModifiers::NONE;
+    let base = if let Some(prefix) = trimmed.strip_suffix("++") {
+        for part in prefix.split('+') {
+            match part.trim().to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => modifiers |= KeyModifiers::CONTROL,
+                "alt" | "meta" => modifiers |= KeyModifiers::ALT,
+                "shift" => modifiers |= KeyModifiers::SHIFT,
+                _ => return None,
+            }
+        }
+        "+"
+    } else if trimmed.contains('+') && trimmed != "+" {
+        let mut parts = trimmed.split('+').peekable();
+        let mut last = "";
+        while let Some(part) = parts.next() {
+            if parts.peek().is_some() {
+                match part.trim().to_ascii_lowercase().as_str() {
+                    "ctrl" | "control" => modifiers |= KeyModifiers::CONTROL,
+                    "alt" | "meta" => modifiers |= KeyModifiers::ALT,
+                    "shift" => modifiers |= KeyModifiers::SHIFT,
+                    _ => return None,
+                }
+            } else {
+                last = part;
+            }
+        }
+        last
+    } else {
+        trimmed
+    };
+
+    let lower = base.to_ascii_lowercase();
+    let code = match lower.as_str() {
+        "enter" | "return" => KeyCode::Enter,
+        "esc" | "escape" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "backtab" => KeyCode::BackTab,
+        "backspace" => KeyCode::Backspace,
+        "delete" | "del" => KeyCode::Delete,
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "pageup" | "pgup" => KeyCode::PageUp,
+        "pagedown" | "pgdn" => KeyCode::PageDown,
+        "space" => KeyCode::Char(' '),
+        _ if lower.starts_with('f') && lower.len() <= 3 => {
+            let n: u8 = lower[1..].parse().ok()?;
+            if (1..=12).contains(&n) {
+                KeyCode::F(n)
+            } else {
+                return None;
+            }
+        }
+        _ => {
+            let mut chars = base.chars();
+            let ch = chars.next()?;
+            if chars.next().is_some() || !ch.is_ascii() || ch.is_ascii_control() {
+                return None;
+            }
+            if ch.is_ascii_uppercase() {
+                modifiers |= KeyModifiers::SHIFT;
+            }
+            KeyCode::Char(ch)
+        }
+    };
+    Some(KeyEvent::new(code, modifiers))
 }
 
 /// Render the active destination of `ShellAppState` using shared `ShellContract` tokens

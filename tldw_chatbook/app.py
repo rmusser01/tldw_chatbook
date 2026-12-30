@@ -1100,9 +1100,7 @@ class TldwCli(
         install_select_exit_gate()  # Every stock Select past App._exit (TASK-41141).
         super().__init__()
 
-        # A textual-serve child receives a one-use, per-AppService control
-        # capability through its spawn environment. A non-secret launch marker
-        # persists without a broker; native launches need no served transport.
+        # Served or external Ratatui shell children receive a one-use control capability.
         canvas_control_keys = (
             "CHATBOOK_CANVAS_CONTROL_HOST",
             "CHATBOOK_CANVAS_CONTROL_PORT",
@@ -1112,11 +1110,12 @@ class TldwCli(
         )
         self.served_canvas_handler = None
         self.served_canvas_control = None
-        # ADR-236: approval/run relay publisher; only ever non-None inside
-        # the served-child block below, so native runs never wrap a seam.
         self.served_relay_publisher = None
-        self._served_canvas_mode = "CHATBOOK_SERVED_CHILD" in os.environ or any(
-            key in os.environ for key in canvas_control_keys
+        from .Chat.console_shell_host import capture_external_shell_launch
+        self._external_shell_mode = capture_external_shell_launch(self, os.environ)
+        self._served_canvas_mode = not self._external_shell_mode and (
+            "CHATBOOK_SERVED_CHILD" in os.environ
+            or any(key in os.environ for key in canvas_control_keys)
         )
         if self._served_canvas_mode:
             from .Canvas.control_protocol import (

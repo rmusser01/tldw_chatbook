@@ -15,11 +15,10 @@ import argparse
 import asyncio
 import contextlib
 import hashlib
-import math
 import os
 import sqlite3
 import sys
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -47,6 +46,7 @@ from tldw_chatbook.DB.console_command_receipts import (
     ConsoleCommandReceiptRepository,
 )
 from tldw_chatbook.Logs.shell_host_bridge import (
+    _CONTROL_ENV_KEYS,
     LogsShellHostBridge,
     _build_demo_logs_service,
 )
@@ -367,6 +367,11 @@ class DemoConsoleHost:
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"chat", "logs"})
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
+_SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
+    "CHATBOOK_SHELL_PID",
+    "CHATBOOK_SHELL_FLIPPED_ROUTES",
+    "CHATBOOK_SHELL_START_HIDDEN",
+)
 _MISSING = object()
 
 
@@ -376,6 +381,54 @@ def _canonicalize_route(route_id: str) -> str:
     if normalized in {"console", "coding"}:
         return "chat"
     return normalized
+
+
+def is_external_shell_launch(environment: Mapping[str, str]) -> bool:
+    """Return ``True`` when launched as an opt-in child of ``tldw-shell``.
+
+    Strictly isolated from ``textual-serve`` (``CHATBOOK_SERVED_CHILD`` always
+    keeps served mode) and native launches (requires both control channel vars
+    and an explicit shell launch marker).
+    """
+    if "CHATBOOK_SERVED_CHILD" in environment:
+        return False
+    has_control = any(key in environment for key in _CONTROL_ENV_KEYS)
+    if not has_control:
+        return False
+    return any(bool(str(environment.get(marker, "")).strip()) for marker in _SHELL_LAUNCH_MARKERS)
+
+
+def capture_external_shell_launch(
+    app: Any,
+    environment: Mapping[str, str],
+) -> bool:
+    """Detect an external ``tldw-shell`` launch, scrub secrets, and arm route guard.
+
+    Called early in ``TldwCli.__init__`` (ADR-385 Rules 4, 5, and 6) before any
+    tool, hook, or MCP subprocess can inherit ``CHATBOOK_CANVAS_CONTROL_*``.
+    Returns ``True`` when external shell mode is active (so ``TldwCli`` skips
+    its ``textual-serve`` control branch).
+    """
+    if not is_external_shell_launch(environment):
+        app._external_shell_launch_env = None
+        app._external_shell_bridge = None
+        return False
+
+    snapshot = {
+        key: environment[key]
+        for key in (*_CONTROL_ENV_KEYS, _ENV_FLIPPED_ROUTES)
+        if key in environment
+    }
+    if isinstance(environment, MutableMapping):
+        for key in (*_CONTROL_ENV_KEYS, _ENV_FLIPPED_ROUTES):
+            environment.pop(key, None)
+
+    app._external_shell_launch_env = snapshot
+    app._external_shell_bridge = None
+    app._external_shell_start_task = None
+    app._external_shell_lifetime_task = None
+    app._shell_route_guard = ConsoleShellRouteGuard.from_environment(snapshot)
+    return True
 
 
 class ConsoleShellRouteGuard:
@@ -394,6 +447,27 @@ class ConsoleShellRouteGuard:
     def __init__(self, flipped_routes: frozenset[str] = frozenset()) -> None:
         canonical = {_canonicalize_route(route) for route in flipped_routes}
         self._flipped_routes: set[str] = set(canonical & _SUPPORTED_FLIPPED_ROUTES)
+        self._listeners: list[Callable[[frozenset[str]], None]] = []
+
+    def add_change_listener(
+        self, listener: Callable[[frozenset[str]], None]
+    ) -> None:
+        """Subscribe to route-ownership changes (flip, rollback, release_all)."""
+        if listener not in self._listeners:
+            self._listeners.append(listener)
+
+    def remove_change_listener(
+        self, listener: Callable[[frozenset[str]], None]
+    ) -> None:
+        """Unsubscribe a previously registered route-ownership listener."""
+        with contextlib.suppress(ValueError):
+            self._listeners.remove(listener)
+
+    def _notify_listeners(self) -> None:
+        current = frozenset(self._flipped_routes)
+        for listener in list(self._listeners):
+            with contextlib.suppress(Exception):
+                listener(current)
 
     @classmethod
     def from_environment(
@@ -427,166 +501,23 @@ class ConsoleShellRouteGuard:
         canonical = _canonicalize_route(route_id)
         if canonical not in _SUPPORTED_FLIPPED_ROUTES:
             return False
-        self._flipped_routes.add(canonical)
+        if canonical not in self._flipped_routes:
+            self._flipped_routes.add(canonical)
+            self._notify_listeners()
         return True
 
     def rollback_route(self, route_id: str) -> None:
         """Hand ``route_id`` back to Textual immediately."""
-        self._flipped_routes.discard(_canonicalize_route(route_id))
+        canonical = _canonicalize_route(route_id)
+        if canonical in self._flipped_routes:
+            self._flipped_routes.discard(canonical)
+            self._notify_listeners()
 
     def release_all(self) -> None:
         """Release all shell-owned routes (used on shell disconnect / rollback)."""
-        self._flipped_routes.clear()
-
-
-class AppConsoleShellBridge:
-    """Opt-in unified host adapter exposing ``logs.*`` + ``console.*`` from a real app.
-
-    Attaches to ``app.console_runtime``, ``logs_service``, and an optional
-    ``LogsBufferHandler`` over one :class:`LogsShellHostBridge` +
-    :class:`ServedRelayPublisher` while enforcing :class:`ConsoleShellRouteGuard`
-    (ADR-385 Rule 5) and single control-channel ownership (ADR-385 Rule 8).
-    Does not import Textual.
-    """
-
-    def __init__(
-        self,
-        app: Any,
-        bridge: LogsShellHostBridge,
-        route_guard: ConsoleShellRouteGuard,
-        *,
-        buffer_handler: Any = None,
-        poll_interval: float = 0.5,
-    ) -> None:
-        from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
-
-        if isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float)):
-            raise ValueError("poll_interval must be a positive finite number")
-        if not math.isfinite(poll_interval) or poll_interval <= 0:
-            raise ValueError("poll_interval must be a positive finite number")
-
-        self._app = app
-        self._bridge = bridge
-        self._route_guard = route_guard
-        self._buffer_handler = buffer_handler
-        self._publisher = ServedRelayPublisher(
-            bridge.client, poll_interval=float(poll_interval)
-        )
-        self._started = False
-        self._previous_route_guard: Any = _MISSING
-        self._installed_route_guard = False
-
-    @classmethod
-    def from_environment(
-        cls,
-        app: Any,
-        environment: Mapping[str, str],
-        *,
-        logs_service: Any,
-        runtime_snapshot_id: str,
-        buffer_handler: Any = None,
-        on_report_bug: Any = None,
-        on_shutdown: Any = None,
-        poll_interval: float = 0.5,
-        scrub_environment: bool = True,
-    ) -> AppConsoleShellBridge | None:
-        """Build an opt-in unified shell bridge when ``CHATBOOK_CANVAS_CONTROL_*`` is set."""
-        from tldw_chatbook.Web_Server.served_console_app import (
-            _handle_served_control_request,
-        )
-
-        route_guard = ConsoleShellRouteGuard.from_environment(environment)
-
-        async def _console_handler(request: ControlMessage) -> ControlMessage:
-            return await _handle_served_control_request(app, request)
-
-        bridge = LogsShellHostBridge.from_environment(
-            environment,
-            logs_service=logs_service,
-            runtime_snapshot_id=runtime_snapshot_id,
-            on_report_bug=on_report_bug,
-            on_shutdown=on_shutdown,
-            console_handler=_console_handler,
-            scrub_environment=scrub_environment,
-        )
-        if bridge is None:
-            return None
-        if scrub_environment and isinstance(environment, MutableMapping):
-            environment.pop(_ENV_FLIPPED_ROUTES, None)
-        return cls(
-            app,
-            bridge,
-            route_guard,
-            buffer_handler=buffer_handler,
-            poll_interval=poll_interval,
-        )
-
-    @property
-    def bridge(self) -> LogsShellHostBridge:
-        return self._bridge
-
-    @property
-    def route_guard(self) -> ConsoleShellRouteGuard:
-        return self._route_guard
-
-    async def start(self) -> None:
-        """Authenticate against the parent shell and attach Q6 Console + Logs push publishing."""
-        if self._started:
-            return
-        existing_control = getattr(self._app, "served_canvas_control", None)
-        if existing_control is not None and existing_control is not self._bridge.client:
-            raise RuntimeError(
-                "served_canvas_control is already attached to another client"
-            )
-        try:
-            await self._bridge.start()
-            self._app.served_canvas_control = self._bridge.client
-            if not self._installed_route_guard:
-                self._previous_route_guard = getattr(
-                    self._app, "_shell_route_guard", _MISSING
-                )
-                self._installed_route_guard = True
-            self._app._shell_route_guard = self._route_guard
-
-            if self._buffer_handler is not None:
-                self._bridge.bind_buffer_handler(self._buffer_handler)
-
-            def _projection_source() -> Any:
-                runtime = getattr(self._app, "console_runtime", None)
-                if runtime is None:
-                    return None
-                ensure = getattr(runtime, "ensure_remote_projection", None)
-                if callable(ensure):
-                    return ensure(self._bridge.client.host_identity)
-                return getattr(runtime, "_remote_projection", None)
-
-            self._publisher.attach(projection_source=_projection_source)
-            self._started = True
-        except BaseException:
-            await self.close()
-            raise
-
-    async def close(self) -> None:
-        """Detach Q6 relay publishing, restore app state, release flipped routes, and close."""
-        self._started = False
-        try:
-            self._route_guard.release_all()
-            if self._installed_route_guard:
-                self._installed_route_guard = False
-                if getattr(self._app, "_shell_route_guard", _MISSING) is self._route_guard:
-                    if self._previous_route_guard is _MISSING:
-                        with contextlib.suppress(AttributeError):
-                            delattr(self._app, "_shell_route_guard")
-                    else:
-                        self._app._shell_route_guard = self._previous_route_guard
-                self._previous_route_guard = _MISSING
-            try:
-                await self._publisher.aclose()
-            finally:
-                if getattr(self._app, "served_canvas_control", None) is self._bridge.client:
-                    self._app.served_canvas_control = None
-        finally:
-            await self._bridge.close()
+        if self._flipped_routes:
+            self._flipped_routes.clear()
+            self._notify_listeners()
 
 
 async def _run_standalone_console_host(
@@ -594,6 +525,7 @@ async def _run_standalone_console_host(
     seed_demo: bool,
     emit_after_ms: int | None,
     emit_log_after_ms: int | None = None,
+    test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
     snapshot_id = hashlib.sha256(
@@ -601,6 +533,8 @@ async def _run_standalone_console_host(
     ).hexdigest()
 
     host_holder: dict[str, DemoConsoleHost] = {}
+    bridge_holder: dict[str, LogsShellHostBridge] = {}
+    emitter_tasks: list[asyncio.Task[None]] = []
 
     async def _console_handler(request: ControlMessage) -> ControlMessage:
         host = host_holder.get("host")
@@ -608,11 +542,41 @@ async def _run_standalone_console_host(
             raise ControlProtocolError("authority_unavailable")
         return await host.handle_control_message(request)
 
+    on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None
+    if test_handoff_return_ms is not None and test_handoff_return_ms >= 0:
+
+        async def _test_handoff(
+            handoff_id: str,
+            destination: str,
+            _late_keys: list[str],
+        ) -> tuple[bool, str | None]:
+            if destination in {"console", "chat", "logs"}:
+                return False, "already_owned_by_shell"
+
+            async def _return_later() -> None:
+                await asyncio.sleep(test_handoff_return_ms / 1000.0)
+                active_bridge = bridge_holder.get("bridge")
+                if active_bridge is not None:
+                    with contextlib.suppress(ControlProtocolError):
+                        await active_bridge.send_handoff_returned(
+                            handoff_id,
+                            "logs",
+                            late_keys=["4"],
+                            reason="user_switched_destination",
+                        )
+
+            task = asyncio.create_task(_return_later())
+            emitter_tasks.append(task)
+            return True, None
+
+        on_handoff = _test_handoff
+
     bridge = LogsShellHostBridge.from_environment(
         os.environ,
         logs_service=logs_service,
         runtime_snapshot_id=snapshot_id,
         console_handler=_console_handler,
+        on_handoff=on_handoff,
     )
     if bridge is None:
         print(
@@ -620,11 +584,10 @@ async def _run_standalone_console_host(
             file=sys.stderr,
         )
         return 2
+    bridge_holder["bridge"] = bridge
 
     await bridge.start()
     host: DemoConsoleHost | None = None
-    publisher: Any | None = None
-    emitter_tasks: list[asyncio.Task[None]] = []
     try:
         raw_identity = bridge.client.host_identity
         if raw_identity is None:
@@ -633,12 +596,32 @@ async def _run_standalone_console_host(
         host = DemoConsoleHost(identity, seed_demo=seed_demo)
         host_holder["host"] = host
 
-        # Wire immediate Q6 event-on-append -> coalesced `console.changed` push via
-        # the real ServedRelayPublisher over `bridge.client`.
-        from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
+        # Wire immediate Q6 event-on-append -> `console.changed` push directly over
+        # `bridge.client` using domain-layer projection primitives (no upward imports).
+        async def _publish_projection_changes() -> None:
+            assert host is not None
+            projection = host.projection
+            events = projection.events
+            last_seq = 0
+            while True:
+                seq = events.sequence
+                if seq > last_seq:
+                    last_seq = seq
+                    await bridge.client.send_relay_event(
+                        "console.changed", {"sequence": seq}
+                    )
+                polled = projection.poll_changes()
+                if polled is not None and polled > last_seq:
+                    last_seq = polled
+                    await bridge.client.send_relay_event(
+                        "console.changed", {"sequence": polled}
+                    )
+                try:
+                    await asyncio.wait_for(events.wait_changed(last_seq), timeout=0.5)
+                except TimeoutError:
+                    pass
 
-        publisher = ServedRelayPublisher(bridge.client, poll_interval=0.5)
-        publisher.attach(projection_source=lambda: host.projection)
+        emitter_tasks.append(asyncio.create_task(_publish_projection_changes()))
 
         if emit_after_ms is not None and emit_after_ms >= 0 and host.seed_message_id:
 
@@ -671,8 +654,6 @@ async def _run_standalone_console_host(
                 task.cancel()
         if emitter_tasks:
             await asyncio.gather(*emitter_tasks, return_exceptions=True)
-        if publisher is not None:
-            await publisher.aclose()
         if host is not None:
             await host.aclose()
         await bridge.close()
@@ -701,6 +682,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional test hook: emit a live ERROR log record after N milliseconds.",
     )
+    parser.add_argument(
+        "--test-handoff-return-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: accept shell.handoff.request and emit shell.handoff.returned after N ms.",
+    )
     args = parser.parse_args(argv)
     try:
         return asyncio.run(
@@ -708,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
                 seed_demo=bool(args.seed_demo),
                 emit_after_ms=args.emit_after_ms,
                 emit_log_after_ms=args.emit_log_after_ms,
+                test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )
     except ControlProtocolError as err:

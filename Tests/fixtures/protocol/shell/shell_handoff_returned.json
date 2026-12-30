@@ -1,0 +1,12 @@
+{
+  "version": 3,
+  "type": "shell.handoff.returned",
+  "request_id": "relay-handoff-1",
+  "deadline_ms": null,
+  "payload": {
+    "handoff_id": "ho-1001-1",
+    "return_destination": "logs",
+    "late_keys": ["4", "n"],
+    "reason": "user_switched_destination"
+  }
+}

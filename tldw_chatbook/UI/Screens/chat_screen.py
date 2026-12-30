@@ -7744,7 +7744,7 @@ class ChatScreen(BaseAppScreen):
 
     def _poll_console_environment(self) -> None:
         """Keep hidden-panel ticks cold; preserve the owner's existing cadence."""
-        if not self._is_active_console_screen():
+        if self._shell_suppresses_console_poll() or not self._is_active_console_screen():
             return
         if (
             self._console_environment_owner is not None
@@ -10702,7 +10702,8 @@ class ChatScreen(BaseAppScreen):
         )
 
         if (
-            not self._console_attach_reconciled
+            self._shell_suppresses_console_poll()
+            or not self._console_attach_reconciled
             or not self.is_attached
             or not self.is_current
             or getattr(self, "_console_sync_maintenance_paused", False)
@@ -15626,6 +15627,10 @@ class ChatScreen(BaseAppScreen):
             0.25, self._poll_console_credential_readiness
         )
         self._record_ui_timer_created("console-credential-poll")
+        guard = getattr(self.app_instance, "_shell_route_guard", None)
+        add_listener = getattr(guard, "add_change_listener", None)
+        if callable(add_listener):
+            add_listener(self._on_shell_route_guard_changed)
         # task-15475: claim this visit's refreshes; the ScreenResume Textual
         # posts for this very mount consumes the token and skips its own copy.
         self._console_mount_visit_refreshed = True
@@ -15840,6 +15845,10 @@ class ChatScreen(BaseAppScreen):
 
     async def on_unmount(self) -> None:
         """Release Console-native resources owned by this screen."""
+        guard = getattr(self.app_instance, "_shell_route_guard", None)
+        remove_listener = getattr(guard, "remove_change_listener", None)
+        if callable(remove_listener):
+            remove_listener(self._on_shell_route_guard_changed)
         workflow_ui = self.__dict__.pop("_workflow_ui", None)
         if workflow_ui is not None:
             await workflow_ui.detach()
@@ -18131,12 +18140,32 @@ class ChatScreen(BaseAppScreen):
 
     request_transcript_sync = _request_transcript_sync
 
+    def _shell_suppresses_console_poll(self) -> bool:
+        """ADR-385 Rule 5: pause hidden Textual Console poll while Ratatui owns ``chat``."""
+        guard = getattr(self.app_instance, "_shell_route_guard", None)
+        suppress = getattr(guard, "should_suppress_textual_screen_poll", None)
+        return bool(callable(suppress) and suppress("chat"))
+
+    def _on_shell_route_guard_changed(self, _flipped: frozenset[str]) -> None:
+        """Pause or immediately auto-resume the 0.2 s Console sync poll on route flip/rollback."""
+        if self._shell_suppresses_console_poll():
+            self._stop_console_transcript_sync_timer()
+            return
+        if self._console_transcript_poll_asked or self._console_transcript_poll_needed():
+            self._start_console_transcript_sync_timer()
+
     def _start_console_transcript_sync_timer(self) -> None:
         self._console_transcript_poll_asked = True
+        if self._shell_suppresses_console_poll():
+            self._stop_console_transcript_sync_timer()
+            return
         if self._console_transcript_sync_timer is not None:
             return
 
         async def _poll_transcript() -> None:
+            if self._shell_suppresses_console_poll():
+                self._stop_console_transcript_sync_timer()
+                return
             # TASK-34789: work ending mid-paint wrote rows this paint missed,
             # and nothing else repaints a finished turn (starters only ask for
             # this poll, a no-op while it runs). Only a paint begun with no live

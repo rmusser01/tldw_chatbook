@@ -57,11 +57,13 @@ class LogsShellHostBridge:
         on_report_bug: Callable[[], bool] | None = None,
         on_shutdown: Callable[[], None] | None = None,
         console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
     ) -> None:
         self._service = logs_service
         self._handler = LogsProtocolHandler(logs_service, on_report_bug=on_report_bug)
         self._on_shutdown = on_shutdown
         self._console_handler = console_handler
+        self._on_handoff = on_handoff
         self._client = CanvasControlClient(
             environment,
             runtime_snapshot_id=runtime_snapshot_id,
@@ -85,6 +87,7 @@ class LogsShellHostBridge:
         on_report_bug: Callable[[], bool] | None = None,
         on_shutdown: Callable[[], None] | None = None,
         console_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
         """Return a bridge only when launched with ``CHATBOOK_CANVAS_CONTROL_*`` env vars.
@@ -110,6 +113,7 @@ class LogsShellHostBridge:
             on_report_bug=on_report_bug,
             on_shutdown=on_shutdown,
             console_handler=console_handler,
+            on_handoff=on_handoff,
         )
 
     @property
@@ -314,14 +318,95 @@ class LogsShellHostBridge:
             except ControlProtocolError:
                 return
 
+    async def send_handoff_returned(
+        self,
+        handoff_id: str,
+        return_destination: str | None = None,
+        *,
+        late_keys: list[str] | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """Push ``shell.handoff.returned`` once the Textual host has released the terminal."""
+        payload: dict[str, Any] = {
+            "handoff_id": handoff_id,
+            "return_destination": return_destination,
+        }
+        if late_keys:
+            payload["late_keys"] = list(late_keys)
+        if reason is not None:
+            payload["reason"] = reason
+        await self._client.send_relay_event("shell.handoff.returned", payload)
+
+    @staticmethod
+    def _sanitize_handoff_reason(raw: Any, fallback: str = "handoff_refused") -> str:
+        if not isinstance(raw, str):
+            return fallback
+        cleaned = "".join(ch for ch in raw if 0x20 <= ord(ch) <= 0x7E).strip()
+        if not cleaned:
+            return fallback
+        return cleaned[:128]
+
     async def _handle_control_message(self, message: ControlMessage) -> ControlMessage:
         if message.message_type == "health.request":
+            health_payload: dict[str, Any] = {"status": "ok"}
+            if self._on_handoff is not None:
+                health_payload["handoff_supported"] = True
             return ControlMessage(
                 CONTROL_PROTOCOL_VERSION,
                 "health.response",
                 message.request_id,
                 None,
-                {"status": "ok"},
+                health_payload,
+            )
+        if message.message_type == "shell.handoff.request":
+            handoff_id = str(message.payload["handoff_id"])
+            destination = str(message.payload["destination"])
+            late_keys = list(message.payload.get("late_keys") or [])
+            if self._on_handoff is None:
+                return ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "shell.handoff.response",
+                    message.request_id,
+                    None,
+                    {
+                        "handoff_id": handoff_id,
+                        "accepted": False,
+                        "reason": "handoff_unavailable",
+                    },
+                )
+            try:
+                accepted, reason = await self._on_handoff(
+                    handoff_id, destination, late_keys
+                )
+            except Exception as err:  # noqa: BLE001 -- host handoff failure must not drop channel
+                return ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "shell.handoff.response",
+                    message.request_id,
+                    None,
+                    {
+                        "handoff_id": handoff_id,
+                        "accepted": False,
+                        "reason": self._sanitize_handoff_reason(
+                            f"handoff_error:{type(err).__name__}",
+                            fallback="handoff_error",
+                        ),
+                    },
+                )
+            resp_payload: dict[str, Any] = {
+                "handoff_id": handoff_id,
+                "accepted": bool(accepted),
+            }
+            if accepted:
+                resp_payload["destination"] = destination
+            else:
+                resp_payload["reason"] = self._sanitize_handoff_reason(reason)
+            return ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "shell.handoff.response",
+                message.request_id,
+                None,
+                resp_payload,
             )
         if message.message_type == "shutdown.request":
             if self._on_shutdown is not None:
