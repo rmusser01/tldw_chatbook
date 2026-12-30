@@ -605,22 +605,28 @@ def test_diff_preserves_deletions_and_odd_filenames(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "kind,ref,base,enabled,light",
+    "kind,ref,base,labels,enabled,light",
     [
-        ("pull_request", "refs/pull/1/merge", "dev", "true", True),
-        ("pull_request", "refs/pull/1/merge", "dev", "", False),
-        ("pull_request", "refs/pull/1/merge", "main", "true", False),
-        ("push", "refs/heads/dev", "", "true", True),
-        ("push", "refs/heads/main", "", "true", False),
-        ("workflow_dispatch", "refs/heads/dev", "", "true", False),
+        ("pull_request", "refs/pull/1/merge", "dev", [], "true", True),
+        ("pull_request", "refs/pull/1/merge", "dev", [], "", False),
+        ("pull_request", "refs/pull/1/merge", "main", [], "true", False),
+        # TASK-60143: the label adds lanes to a tiered dev PR only.
+        ("pull_request", "refs/pull/1/merge", "dev", ["ci:full"], "", False),
+        ("pull_request", "refs/pull/1/merge", "main", ["ci:full"], "true", False),
+        ("push", "refs/heads/dev", "", [], "true", True),
+        ("push", "refs/heads/main", "", [], "true", False),
+        ("workflow_dispatch", "refs/heads/dev", "", [], "true", False),
     ],
 )
 def test_event_policy_never_lightens_release_or_manual(
-    kind, ref, base, enabled, light, tmp_path, monkeypatch
+    kind, ref, base, labels, enabled, light, tmp_path, monkeypatch
 ):
     event = {"before": "a" * 40}
     if kind == "pull_request":
-        event["pull_request"] = {"base": {"ref": base, "sha": "a" * 40}}
+        event["pull_request"] = {
+            "base": {"ref": base, "sha": "a" * 40},
+            "labels": [{"name": name} for name in labels],
+        }
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(event))
     output = tmp_path / "output"
@@ -648,6 +654,7 @@ def test_event_policy_never_lightens_release_or_manual(
     assert result["light"] is light
     assert result["full"] is not light
     assert result["light_shards"] == policy.light_shards(result["targets"])
+    assert light or result["targets"] == policy.BASE_TESTS
     # TASK-43230: a Widgets change adds the UI lane to a light dev PR only; the
     # full tier runs it anyway, and a dev push never does.
     assert result["ui"] is (light and kind == "pull_request")
@@ -752,6 +759,9 @@ def test_missing_or_inconsistent_selection_cannot_produce_green_aggregate():
                         ("true", "false", "false"),
                         ("false", "true", "false"),
                         ("false", "true", "true"),
+                        # The nightly, and a dev PR labelled ci:full
+                        # (TASK-60143): the lanes and the light job must pass.
+                        ("true", "true", "false"),
                     }
                 ), (full, light, ui)
 
@@ -881,25 +891,18 @@ def test_new_modules_are_light_and_removed_application_files_are_noted():
     assert set(policy.SUBSYSTEM_TESTS["tldw_chatbook/Chat/"]) <= set(plan["targets"])
 
 
-@pytest.mark.parametrize("nightly,full_label", [(True, False), (False, True)])
-def test_nightly_qualifies_all_smoke_and_full_label_overrides_selection(
-    tmp_path, monkeypatch, nightly, full_label
-):
-    event = (
-        {"inputs": {"nightly": "true"}}
-        if nightly
-        else {"pull_request": {"base": {"ref": "dev"}, "labels": [{"name": "ci:full"}]}}
-    )
+def test_nightly_qualifies_every_smoke_selection(tmp_path, monkeypatch):
     event_path = tmp_path / "event.json"
-    event_path.write_text(json.dumps(event))
-    output = tmp_path / "output"
+    event_path.write_text(json.dumps({"inputs": {"nightly": "true"}}))
+    output, summary = tmp_path / "output", tmp_path / "summary.md"
     for key, value in {
         "GITHUB_EVENT_PATH": str(event_path),
-        "GITHUB_EVENT_NAME": "workflow_dispatch" if nightly else "pull_request",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
         "GITHUB_REF": "refs/heads/dev",
         "GITHUB_SHA": "a" * 40,
         "GITHUB_OUTPUT": str(output),
-        "TIERED_ENABLED": "true" if full_label else "",
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "TIERED_ENABLED": "",
     }.items():
         monkeypatch.setenv(key, value)
     policy.main()
@@ -908,23 +911,17 @@ def test_nightly_qualifies_all_smoke_and_full_label_overrides_selection(
         for k, v in (line.split("=", 1) for line in output.read_text().splitlines())
     }
     assert result["full"] is True
-    assert result["light"] is nightly
+    assert result["light"] is True
     assert result["ui"] is False  # the full tier runs the UI lane itself
-    if nightly:
-        assert set(result["targets"]) == set(policy.BASE_TESTS).union(
-            *policy.SUBSYSTEM_TESTS.values()
-        )
-        job = workflow("derived-artifacts.yml")["jobs"]["derived-artifacts"]
-        script = next(
-            s["run"]
-            for s in job["steps"]
-            if s.get("name") == "Require valid tier decision"
-        )
-        subprocess.run(
-            ["bash", "-c", script],
-            env={"FULL": "true", "LIGHT": "true", "NIGHTLY": "true", "UI": "false"},
-            check=True,
-        )
+    assert set(result["targets"]) == set(policy.BASE_TESTS).union(
+        *policy.SUBSYSTEM_TESTS.values()
+    )
+    assert summary.read_text().startswith(
+        "## CI tier: full, plus every smoke selection (nightly)\n"
+    )
+    # The full lanes alone, as for a PR into main, keep the plain title.
+    alone = {"full": True, "light": False, "reason": "", "ui": False, "ui_reason": ""}
+    assert policy.tier_summary(alone).startswith("## CI tier: full\n")
 
 
 def test_required_preflight_runs_the_same_pinned_lint_rules():
@@ -1052,6 +1049,8 @@ def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd, en
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(event))
     output = tmp_path / "output"
+    # main() appends: a second run must not pass on the first one's values.
+    output.unlink(missing_ok=True)
     for key, value in {
         "GITHUB_EVENT_PATH": str(event_path),
         "GITHUB_EVENT_NAME": kind,
@@ -1080,13 +1079,14 @@ def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd, en
     return outputs, json.loads(plan)
 
 
-def _dev_pr(recorded_base, head):
+def _dev_pr(recorded_base, head, labels=()):
     """A pull_request event into dev, with the base and head GitHub records."""
     return {
         "event": {
             "pull_request": {
                 "base": {"ref": "dev", "sha": recorded_base},
                 "head": {"sha": head},
+                "labels": [{"name": name} for name in labels],
             }
         },
         "kind": "pull_request",
@@ -1285,6 +1285,49 @@ def test_an_untrusted_range_still_defers_the_ui_lane_while_queued_behind_dev(
     assert outputs["targets"] == sorted(policy.BASE_TESTS)
     assert plan["broad"] == [untrusted]
     assert plan["ui_reason"].startswith("Deferred while MERGE_QUEUE=on")
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_the_full_label_adds_every_lane_to_the_pull_requests_own_selection(
+    trusted, tmp_path, monkeypatch, capsys
+):
+    """TASK-60143: `ci:full` used to swap the PR's own selection for the full
+    lanes. Those run fixed lists, so a changed test file no lane names ran
+    nowhere: people added the label to be safer and got less. The label now
+    only adds; an untrusted range still gets the lanes with its smoke set.
+
+    With MERGE_QUEUE=on nothing is deferred and the compare API is not asked:
+    the behind-PR rule is for the UI lane of a light run."""
+    unlaned = "Tests/Notes/test_own.py"
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path,
+        {unlaned: "def test_own(): pass", "tldw_chatbook/UI/own_screen.py": "x = 1"},
+        {"Docs/guide.md": "dev moved on"},
+    )
+    if not trusted:
+        tree = _git(repo, "rev-parse", f"{merge}^{{tree}}")
+        merge = _git(repo, "commit-tree", tree, "-p", head, "-m", "not a test merge")
+    where = {"sha": merge, "cwd": repo}
+
+    plain, _ = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), **where
+    )
+    monkeypatch.setattr(
+        policy, "_pr_is_behind_base", lambda *_: pytest.fail("asked the compare API")
+    )
+    labelled, _ = _run_policy(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        **_dev_pr(left, head, ["ci:full"]),
+        **where,
+        env={"MERGE_QUEUE": "on", "GH_TOKEN": "tok"},
+    )
+
+    assert (plain["full"], plain["light"], plain["ui"]) == (False, True, True)
+    assert (unlaned in plain["targets"]) is trusted
+    # `ui` stays off: the full tier runs the UI lane itself.
+    assert labelled == {**plain, "full": True, "ui": False}
 
 
 @pytest.mark.parametrize("depth,fetched", [(2, False), (1, True)])
@@ -3814,6 +3857,45 @@ def _run_main(tmp_path, monkeypatch, changes, labels=()):
     return summary.read_text()
 
 
+def test_the_full_label_keeps_the_test_file_pr_3345_broke(tmp_path, monkeypatch):
+    """The real tree. PR 3345 (`ci:full`, on dev since 2026-12-24) changed app
+    code and broke the second file. That one imports the first, which the PR
+    also changed, so a PR's own selection can reach it. No lane names it: with
+    the label it ran nowhere, and it was still red on dev on 2026-12-29
+    (PR 4606 repairs it).
+
+    This is that one file's change, not the whole PR's: PR 3345 changed 637
+    test files, and the 20-file cap leaves the second one out of a selection
+    that large, with the label or without."""
+    changed = "Tests/Backup_Recovery/test_config_companion_missing_record_evidence.py"
+    broken = "Tests/Backup_Recovery/test_config_companion_missing_record_eligibility.py"
+    laned = policy._lanes(ROOT)[0]
+    # If either file moves, or a lane takes the second one, point this at
+    # another test file that no lane names and that imports a test file.
+    assert not [t for t in laned if broken.startswith(t.split("::", 1)[0])]
+
+    _run_main(tmp_path, monkeypatch, [("M", changed)], ["ci:full"])
+
+    lines = (tmp_path / "output").read_text().splitlines()
+    outputs = {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
+    assert (outputs["full"], outputs["light"]) == (True, True)
+    assert {changed, broken} <= set(outputs["targets"])
+
+
+def test_a_labelled_run_names_both_halves_and_does_not_suggest_the_label(
+    tmp_path, monkeypatch, capsys
+):
+    """TASK-60143: it still lists what the light job cannot check alone."""
+    summary = _run_main(tmp_path, monkeypatch, [("M", "pyproject.toml")], ["ci:full"])
+    assert "::warning" not in capsys.readouterr().out
+    assert summary.startswith(
+        "## CI tier: full, plus the PR's own selection (ci:full)\n"
+    )
+    assert "**UI Fast Lane:** runs with the full tier" in summary
+    assert "- CI, build or test configuration: pyproject.toml\n" in summary
+    assert "consider" not in summary
+
+
 def test_each_broad_input_is_a_warning_annotation_and_in_the_summary(
     tmp_path, monkeypatch, capsys
 ):
@@ -3841,9 +3923,6 @@ def test_a_plan_with_no_broad_input_writes_a_summary_and_no_warning(
     assert summary.startswith("## CI tier: light\n")
     assert "**UI Fast Lane:** not added (No UI source change)" in summary
     assert "Broad inputs" not in summary
-    summary = _run_main(tmp_path, monkeypatch, [("M", "pyproject.toml")], ["ci:full"])
-    assert "## CI tier: full\n" in summary
-    assert "**UI Fast Lane:** runs with the full tier" in summary
 
 
 def test_broad_warnings_are_capped_and_escaped():

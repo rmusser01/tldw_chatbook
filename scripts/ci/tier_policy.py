@@ -15,7 +15,9 @@ files the light job cannot run, removed or structural paths, and dependents
 only the full run reaches) are recorded as `broad input` notes, and the plan
 still runs what the light job can run of them. When the PR changes UI source
 (UI_SOURCE_PREFIXES) or edits the UI lane's own job, the UI Fast Lane runs too.
-PRs into main, the nightly run and the `ci:full` label still run everything.
+PRs into main and the nightly run still run everything. The `ci:full` label adds
+every lane to the PR's own plan (TASK-60143): the lanes run fixed lists, so
+alone they would leave a changed test file that none of them names unrun.
 
 TASK-45217 (2026-12-04): a PR that adds or modifies an application module
 without changing UI source also runs, in the light job, the UI-gate (census)
@@ -1456,11 +1458,15 @@ def broad_warnings(broad: list[str]) -> list[str]:
     return lines
 
 
-def tier_summary(plan: dict) -> str:
+def tier_summary(plan: dict, *, nightly: bool = False) -> str:
     """The job-summary section preflight writes: the tier, its reason and the
     UI lane decision, with every broad input (TASK-43230 review I2)."""
     if plan["full"] and plan["light"]:
-        tier = "full, plus every smoke selection (nightly)"
+        tier = "full, plus " + (
+            "every smoke selection (nightly)"
+            if nightly
+            else "the PR's own selection (ci:full)"
+        )
     elif plan["full"]:
         tier = "full"
     else:
@@ -1478,10 +1484,12 @@ def tier_summary(plan: dict) -> str:
         "",
     ]
     if plan.get("broad"):
-        lines += [
-            "**Broad inputs** (the full run once covered these; consider `ci:full`):",
-            "",
-        ]
+        note = (
+            "more than the light job alone can check"
+            if plan["full"]
+            else "the full run once covered these; consider `ci:full`"
+        )
+        lines += [f"**Broad inputs** ({note}):", ""]
         lines += [f"- {reason}" for reason in plan["broad"]]
         lines.append("")
     return "\n".join(lines) + "\n"
@@ -1543,13 +1551,9 @@ def main() -> None:
     nightly = kind == "workflow_dispatch" and event.get("inputs", {}).get(
         "nightly"
     ) in (True, "true")
-    light = (
-        enabled
-        and not force_full
-        and (
-            (kind == "pull_request" and pr.get("base", {}).get("ref") == "dev")
-            or (kind == "push" and os.environ["GITHUB_REF"] == "refs/heads/dev")
-        )
+    light = enabled and (
+        (kind == "pull_request" and pr.get("base", {}).get("ref") == "dev")
+        or (kind == "push" and os.environ["GITHUB_REF"] == "refs/heads/dev")
     )
     plan = {
         "full": True,
@@ -1579,7 +1583,12 @@ def main() -> None:
             plan = select_changes(changes, Path.cwd())
             plan["range"] = f"{base}..{head}"  # what the plan was computed from
             ui, ui_reason = ui_lane(changes, base, head)
-        if (
+        if force_full:
+            # TASK-60143: on top of the PR's own selection, never instead of it.
+            plan["full"] = True
+            plan["reason"] = f"ci:full adds every lane; {plan['reason']}"
+            ui, ui_reason = False, "Runs with the full tier"
+        elif (
             ui
             and kind == "pull_request"
             and pr.get("base", {}).get("ref") == "dev"
@@ -1597,7 +1606,7 @@ def main() -> None:
                     f"Deferred while MERGE_QUEUE=on ({behind_reason}; "
                     "UI Fast Lane runs after queue rebase)"
                 )
-    plan["light"] = light and not plan["full"]
+    plan["light"] = light
     plan["ui"] = ui and plan["light"]
     plan["ui_reason"] = ui_reason
     if nightly:
@@ -1608,12 +1617,13 @@ def main() -> None:
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for key in ("full", "light", "ui", "targets", "light_shards"):
             output.write(f"{key}={json.dumps(plan[key], separators=(',', ':'))}\n")
-    for line in broad_warnings(plan.get("broad", [])):
-        print(line)
+    if not plan["full"]:  # the warnings suggest `ci:full`
+        for line in broad_warnings(plan.get("broad", [])):
+            print(line)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as out:
-            out.write(tier_summary(plan))
+            out.write(tier_summary(plan, nightly=nightly))
     print(json.dumps(plan, indent=2))
 
 

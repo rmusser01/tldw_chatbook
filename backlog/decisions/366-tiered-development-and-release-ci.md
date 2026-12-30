@@ -1,6 +1,6 @@
 # ADR-366: Tiered development and release CI
 
-Status: Accepted; activated by the owner on 2026-11-23 (`CI_TIERED_ENABLED=true`), selection amended by TASK-42521, TASK-42626 and TASK-43230
+Status: Accepted; activated by the owner on 2026-11-23 (`CI_TIERED_ENABLED=true`), selection amended by TASK-42521, TASK-42626, TASK-43230, TASK-45217 and TASK-60143
 Date: 2026-11-13
 Task: TASK-41564
 Amends: ADR-103
@@ -252,3 +252,43 @@ The table's other rows charge an untimed entry 6 s, which understates them.
 - When the PR's own files fill the 20-file cap, nothing is added.
 - The nightly covers all three.
 - A gated file that is red on dev now also fails the light job of a PR that changes a module it imports, as it already fails the UI lane of a PR that changes UI source.
+
+## Amendment: `ci:full` adds the full lanes to the pull request's own selection (2026-12-29, TASK-60143)
+
+**Why.** Under the amendments above, `ci:full` swapped a dev PR's selection for the full lanes. Those lanes run fixed lists of test files, so a changed test file that no lane names, or an unlaned test file that imports a changed one, did not run at all. The label is meant for a PR that should prove itself on the full run, and on this point it gave less than no label.
+- PR 3345 (labelled, on dev since 2026-12-24) changed app code and broke `Tests/Backup_Recovery/test_config_companion_missing_record_eligibility.py`, which no lane names. That file imports a test file the PR also changed (`test_config_companion_missing_record_evidence.py`), so a PR's own selection can reach it. The PR's last run skipped the light job, and the test was still red on dev on 2026-12-29 (PR 4606 repairs it).
+- Ten labelled PRs were replayed. They changed 829 test files, and no full lane runs 577 of them. Without PR 3345 (637 files) it is 131 of 192.
+- A PR that changes the light job itself was not tested by its own full run (TASK-42839).
+
+**Decision.** On a PR into dev, `ci:full` adds every full lane to what the PR runs without the label.
+- The selector plans the PR as it does any dev PR. `full` and `light` are then both true, as on the nightly, and the light job gets the same targets and shards as without the label.
+- `ui` stays false, because the full tier runs the UI lane itself. The behind-PR rule therefore defers nothing.
+- The required check already needs every lane and the light job to pass. Its tier check now accepts both outputs true on any event, not only on the nightly: it is the stricter combination.
+- The job summary calls the tier "full, plus the PR's own selection (ci:full)". It also lists the broad inputs, without suggesting the label. The cost report recognises a nightly by its dispatch input, and its warning budget for the full tier goes from 1,000 to 1,100 runner-minutes.
+- Unchanged: PRs into main (labelled or not), the nightly run, dev pushes, manual dispatches, dev PRs while `CI_TIERED_ENABLED` is unset, every lane's test list, and every cap and time limit.
+
+**Expected cost.** In runner-minutes of a run's last attempt, without the two control jobs that the cost report leaves out too. The full runs are the 28 green ones of six labelled PRs, 2026-12-02 to 2026-12-24. The light jobs are those of 153 green dev PR runs, 2026-12-26 to 2026-12-29.
+
+| | Runs | Median | Most |
+|---|---|---|---|
+| Full run | 28 | 948 | 1,028 |
+| Light job, 1 shard | 25 | 7.0 | 11.1 |
+| Light job, 2 shards | 62 | 12.5 | 47.9 |
+| Light job, 3 shards | 35 | 20.6 | 48.3 |
+| Light job, 4 shards | 30 | 39.7 | 73.3 |
+| Light job, 5 shards | 1 | 58.4 | 58.4 |
+
+- Of the ten replayed PRs, one takes 1 shard, three take 2, one takes 3, four take 4, and PR 3345 takes 5. By the medians, 1 to 4 shards add about 7 to 40 runner-minutes to a labelled run, 1 to 4%.
+- It asks for 1 to 5 more runners at once. ADR-103 counts 35 test runners for a full run (36 with perf-guard), and the account may use 40.
+- The run rarely gets longer. The light job's shards wait for runners in the same queue as the lanes, which finish a median 87 minutes after preflight. With each shard's wait drawn from the lanes' waits in the same full run, the light job ended after the last lane in at most 0.5% of the draws.
+- At the old budget of 1,000, 9 of the 28 full runs drew the cost warning. Four passed it in one attempt. The other five had failed jobs re-run, and the report then counts the jobs GitHub carries over a second time: it gave 1,573 to 1,993 where about 960 to 1,110 were used. This change leaves that alone. With a median light job of four shards, 12 of the 28 would pass 1,000 in their last attempt, and none 1,100.
+
+**Cost accepted.**
+- A file both halves name runs twice. Over the ten replays that is 127 of the 223 selected files, and `Tests/CI` each time. Leaving them out would save about half of the light job, going by the number of files, and would free places under the 20-file cap. It would need a second selection mode.
+- The label is still not "every test this PR could break". Unless a lane names them, these do not run:
+  - Tests that only the PR's app changes affect. The selection follows changed files under `Tests/`; for app code it adds only smoke tests, UI-gate files and, for a deleted module, a sample of the tests that still name it.
+  - Test files past the light job's 20-file cap, and those it cannot run (see the 2026-11-29 amendment). On the nine replayed PRs other than PR 3345, 59 of the 131 unlaned test files the PRs changed now run. It would be 82 if files that a lane runs took no place under the cap.
+  - Test files that depend on a changed file, when more than eight do. The light job then samples only files that a lane runs too. On the same nine PRs this leaves out at least 397, counting a file once for each changed file it depends on.
+  - A new test in a file that a lane lists test by test, until a lane lists it.
+- This would not have saved PR 3345 itself. The app change that broke the test does not select it. The change to the test file it imports does, but the whole PR changed 637 test files, and the cap leaves the broken one out, with the label or without.
+- A selected test that is already red on dev now fails a labelled PR too, as it fails any other dev PR. So does an error in the selector, which the label used to bypass.
