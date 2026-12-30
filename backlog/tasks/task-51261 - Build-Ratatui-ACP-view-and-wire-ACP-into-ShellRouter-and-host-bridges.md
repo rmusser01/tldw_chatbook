@@ -1,10 +1,11 @@
 ---
 id: task-51261
 title: Build Ratatui ACP view and wire ACP into ShellRouter and host bridges
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-30 07:30'
+updated_date: '2026-12-30 16:00'
 labels:
   - architecture
   - ratatui
@@ -33,8 +34,12 @@ Reason: Direct implementation of ADR-385 Rule 5 Steps 3–4 for the ACP destinat
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] `shell-rs/src/acp_view.rs` renders the ACP 3-pane workbench cleanly at 110x28, 80x24, and 60x20 using shared `ShellContract` tokens, sanitizes dynamic host strings, and advertises only implemented ADR-299 footer actions.
-- [ ] `shell-rs/src/shell_router.rs` and `shell-rs/src/main.rs` integrate `NativeDestination::Acp` (`Ctrl+0`), route accepted `follow_in_console` intents natively to Console, and fall back cleanly to Textual handoff when `acp_available` is `false`.
-- [ ] `LogsShellHostBridge`, `ConsoleShellRouteGuard`, `console_shell_host.py`, and `AppConsoleShellBridge` serve `acp.*` RPCs, coalesce `acp.changed` by highest revision, and roll back `"acp"` ownership when no `ACPViewService` is wired.
-- [ ] Rust unit/view/router tests (`shell-rs/tests/acp_view_and_router.rs`), live Python↔Rust loopback test (`shell-rs/tests/python_rust_shell_router_loopback.rs`), Python host-bridge tests (`Tests/ACP/test_acp_shell_host_bridge.py`), `ruff`, `cargo fmt/clippy/test`, diagnostic inventory diff, `./scripts/preflight.sh`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
+- [x] `shell-rs/src/acp_view.rs` renders the ACP 3-pane workbench cleanly at 110x28, 80x24, and 60x20 using shared `ShellContract` tokens, sanitizes dynamic host strings, and advertises only implemented ADR-299 footer actions.
+- [x] `shell-rs/src/shell_router.rs` and `shell-rs/src/main.rs` integrate `NativeDestination::Acp` (`Ctrl+0`), route accepted `follow_in_console` intents natively to Console, and fall back cleanly to Textual handoff when `acp_available` is `false`.
+- [x] `LogsShellHostBridge`, `ConsoleShellRouteGuard`, `console_shell_host.py`, and `AppConsoleShellBridge` serve `acp.*` RPCs, coalesce `acp.changed` by highest revision, and roll back `"acp"` ownership when no `ACPViewService` is wired.
+- [x] Rust unit/view/router tests (`shell-rs/tests/acp_view_and_router.rs`), live Python↔Rust loopback test (`shell-rs/tests/python_rust_shell_router_loopback.rs`), Python host-bridge tests (`Tests/ACP/test_acp_shell_host_bridge.py`), `ruff`, `cargo fmt/clippy/test`, diagnostic inventory diff, `./scripts/preflight.sh`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
 <!-- AC:END -->
+
+## Implementation Notes
+- Completed R1 → R2 → R3 `/requesting-code-review` with **Gemini 4 Neon** (`Ready to merge? Yes`, 0 Critical / 0 Important / 0 Minor remaining).
+- Verified with `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, full `cargo test --locked` (57 tests across all 13 binaries including all 6 live Python↔Rust loopback tests), `ruff check`, targeted `pytest` (39 passed), and `./scripts/preflight.sh` (`MYPY RATCHET OK`).
