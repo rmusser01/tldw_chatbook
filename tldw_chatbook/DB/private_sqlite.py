@@ -1200,11 +1200,16 @@ def _prepare_windows_artifact(
                 PrivatePathStatus.OPERATION_FAILED,
                 "missing_sqlite_artifact",
             ) from None
-        file_fd = os.open(
-            selected,
-            os.O_RDWR | os.O_CREAT | os.O_EXCL,
-            _PRIVATE_FILE_MODE,
-        )
+        try:
+            file_fd = os.open(
+                selected,
+                os.O_RDWR | os.O_CREAT | os.O_EXCL,
+                _PRIVATE_FILE_MODE,
+            )
+        except FileExistsError:  # Another process created it since the look above.
+            return _prepare_windows_artifact(
+                selected, writable=True, create_if_missing=False
+            )
         os.close(file_fd)
         return True
 

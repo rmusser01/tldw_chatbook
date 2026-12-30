@@ -40,6 +40,9 @@ def migrate(db: _MigrationCapableDB) -> None:
             ``_get_connection()`` returning a ``sqlite3.Connection``).
     """
     with closing(db._get_connection()) as conn:
+        # The write lock first: another start may be migrating this file, and a
+        # look taken before the lock is out of date by the first write.
+        conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute("PRAGMA table_info(reminder_tasks)").fetchall()
         if not existing:
             # Fresh connection with no Scheduling schema at all. This is the

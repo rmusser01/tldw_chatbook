@@ -121,8 +121,10 @@ from tldw_chatbook.Companion_Interop import (
 from tldw_chatbook.config import (
     CLI_APP_CLIENT_ID,
     LOCAL_PROVIDERS,
+    _config_write_lock,
     coerce_bool_setting,
     get_chachanotes_db_path,
+    get_cli_config_path,
     get_cli_setting,
     get_dreams_db_path,
     get_library_collections_db_path,  # noqa: F401 - retained original importing/patch slot
@@ -1309,10 +1311,16 @@ class ServiceWiringMixin(
             self._persona_buddy_controller = controller
 
     def _wire_server_context_provider(self) -> None:
-        self.unified_mcp_target_store = ConfiguredServerTargetStore(
-            get_user_data_dir() / "mcp_server_targets.json",
-        )
-        self.unified_mcp_target_store.upsert_legacy_config_target(self.app_config)
+        path = get_user_data_dir() / "mcp_server_targets.json"
+        self.unified_mcp_target_store = ConfiguredServerTargetStore(path)
+        # Two starts of a new profile: one writes the file, the other then finds
+        # nothing to change. A start that finds the file takes no lock.
+        with (
+            contextlib.nullcontext()
+            if path.exists()
+            else _config_write_lock(get_cli_config_path())
+        ):
+            self.unified_mcp_target_store.upsert_legacy_config_target(self.app_config)
         self.server_context_provider = RuntimeServerContextProvider(
             runtime_context=self.runtime_policy,
             target_store=self.unified_mcp_target_store,

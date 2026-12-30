@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 import threading
-from typing import TYPE_CHECKING, Any, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, ContextManager, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
@@ -12,6 +13,7 @@ from tldw_chatbook.Utils.private_paths import lexical_path
 from tldw_chatbook.Utils.tls_trust import httpx_verify
 from tldw_chatbook.config import (
     DEFAULT_CONFIG_PATH,
+    _config_write_lock,
     application_owned_config_directory,
     get_cli_config_path,
     resolve_tldw_api_config,
@@ -298,6 +300,7 @@ def _prepare_runtime_policy_context(
     store: RuntimeSourceStateStore | None = None,
     path: str | Path | None = None,
 ) -> RuntimePolicyContext:
+    first_write: ContextManager[None] = nullcontext()
     if store is None:
         effective_config_path = get_cli_config_path()
         selected_path = (
@@ -313,22 +316,26 @@ def _prepare_runtime_policy_context(
                 else None
             ),
         )
+        if not selected_path.exists():
+            # Two starts of a new profile: one writes the file, the other reads it.
+            first_write = _config_write_lock(effective_config_path)
     else:
         runtime_store = store
-    loaded_state = runtime_store.load()
-    synchronized_state = synchronize_runtime_source_state_with_app_config(
-        loaded_state,
-        app_config,
-    )
-    context = RuntimePolicyContext(
-        state=loaded_state,
-        store=runtime_store,
-        publish=publish,
-    )
-    if synchronized_state != loaded_state:
-        context.commit_state(synchronized_state, expected_revision=0)
-    else:
-        publish(loaded_state)
+    with first_write:
+        loaded_state = runtime_store.load()
+        synchronized_state = synchronize_runtime_source_state_with_app_config(
+            loaded_state,
+            app_config,
+        )
+        context = RuntimePolicyContext(
+            state=loaded_state,
+            store=runtime_store,
+            publish=publish,
+        )
+        if synchronized_state != loaded_state:
+            context.commit_state(synchronized_state, expected_revision=0)
+        else:
+            publish(loaded_state)
     return context
 
 

@@ -2,9 +2,11 @@ import os
 import stat
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Barrier
 
+import portalocker
 import pytest
 import toml
 
@@ -58,6 +60,79 @@ def test_first_config_creation_is_serialized_across_workers(tmp_path, monkeypatc
     assert target.exists()
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert all(config["general"]["users_name"] == "default_user" for config in loaded)
+
+
+@pytest.fixture
+def missing_config(tmp_path, monkeypatch):
+    target = tmp_path / "config.toml"
+    select_config_source(monkeypatch, str(target), globals())
+    target.unlink()
+    _clear_config_cache()
+    return target
+
+
+def test_first_config_written_by_another_process_is_taken(missing_config, monkeypatch):
+    """TASK-68377: the other start writes the file after this one's look."""
+    rival = '[general]\nusers_name = "first-start"\n'
+    real_open = config_module.open_private_binary
+
+    @contextmanager
+    def rival_after_the_look(path, *args, **kwargs):
+        try:
+            with real_open(path, *args, **kwargs) as opened:
+                yield opened
+        except FileNotFoundError:
+            missing_config.write_text(rival, encoding="utf-8")
+            missing_config.chmod(0o600)
+            raise
+
+    monkeypatch.setattr(config_module, "open_private_binary", rival_after_the_look)
+
+    loaded = config_module.load_cli_config_and_ensure_existence()
+
+    assert loaded["general"]["users_name"] == "first-start"
+    assert "_first_run" not in loaded
+    assert missing_config.read_text(encoding="utf-8") == rival
+
+
+def test_first_config_appears_whole_and_under_the_write_lock(
+    missing_config, monkeypatch
+):
+    """TASK-68377: a start that looks meanwhile sees no file or a whole one."""
+    real_create = private_paths._open_leaf_for_create
+    seen = []
+
+    def lock_is_free():
+        with open(f"{missing_config}.lock", "ab") as stream:
+            try:
+                portalocker.lock(stream, portalocker.LOCK_EX | portalocker.LOCK_NB)
+            except portalocker.exceptions.AlreadyLocked:
+                return False
+            return True
+
+    def watched(parent_fd, leaf, *args, **kwargs):
+        fd = real_create(parent_fd, leaf, *args, **kwargs)
+        if "config.toml" in leaf and not leaf.endswith(".lock"):
+            seen.append((missing_config.exists(), lock_is_free()))
+        return fd
+
+    monkeypatch.setattr(private_paths, "_open_leaf_for_create", watched)
+
+    assert config_module.load_cli_config_and_ensure_existence()["_first_run"] is True
+    assert seen == [(False, False)]
+    assert missing_config.read_text(encoding="utf-8") == (
+        config_module.CONFIG_TOML_CONTENT
+    )
+
+
+@pytest.mark.timeout(60)
+def test_first_config_is_created_inside_a_write_transaction(missing_config):
+    """The write lock is not reentrant: the load must not wait for itself."""
+    with config_module._config_write_lock(missing_config):
+        loaded = config_module.load_cli_config_and_ensure_existence()
+
+    assert loaded["_first_run"] is True
+    assert missing_config.exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX replacement contract")

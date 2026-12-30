@@ -45,6 +45,9 @@ _CREATE_RUNS_INDEX = """
 def migrate(db: _MigrationCapableDB) -> None:
     """Apply the v4 -> v5 schema migration. Idempotent."""
     with closing(db._get_connection()) as conn:
+        # The write lock first: another start may be migrating this file, and a
+        # look taken before the lock is out of date by the first write.
+        conn.execute("BEGIN IMMEDIATE")
         # Same memory-correctness rule as the earlier migrations: a fresh
         # :memory: connection with no reminder_tasks has no v3 schema to
         # migrate. The runs table is additive, so a missing reminder_tasks

@@ -87,6 +87,9 @@ def migrate(db: _MigrationCapableDB) -> None:
         None.
     """
     with closing(db._get_connection()) as conn:
+        # The write lock first: another start may be migrating this file, and a
+        # look taken before the lock is out of date by the first write.
+        conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute("PRAGMA table_info(automation_results)").fetchall()
         if not existing:
             return
