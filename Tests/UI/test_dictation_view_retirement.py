@@ -332,7 +332,7 @@ async def test_initialized_idle_departure_never_opens_recorder(captures, request
         )
         view = app.window.query_one(dictation_module.ImprovedDictationWindow)
         await pilot.pause()
-        assert view._initialize_service()
+        assert await view._initialize_service()
         service, recorder = captures[0]
         assert service._audio_service is None
         assert await pilot.click("#leave")

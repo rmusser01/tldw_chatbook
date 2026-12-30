@@ -522,9 +522,15 @@ installed engine, says so and offers **Use … for Console dictation**). Picking
 back from another engine, makes an installed Parakeet model, or a model folder
 you set up before, your default when you continue, as long as Console dictation
 could load it now. A model that is active but cannot be loaded says so and
-offers **Activate** again. Your saved language is kept; if the step has no
-model for it (`auto`, Chinese), nothing changes until you press **Use … as my
-default** or pick a language. A configured transcribe.cpp
+offers **Activate** again; when only its voice detection files are missing or
+damaged, **Review and install…** downloads just those (about 2 MB) and keeps the
+model; a second installed Parakeet model then needs **Activate** once. Your saved language is kept when the step has a model for it. When it has
+none (`auto`, Chinese), picking Parakeet in the list changes nothing, but
+installing or activating it, choosing a model folder, picking a language or
+pressing **Use … as my default** also replaces the saved language with the one
+shown, and the step says so first. Going back to another engine afterwards does
+not bring the old one back: set `[transcription] default_language` in
+config.toml again. A configured transcribe.cpp
 GGUF says so, and picking a different model or precision warns that installing
 or activating it will replace your default. On a first run the step names the dictation engine
 your new config.toml already uses (picked for this computer: parakeet-mlx or

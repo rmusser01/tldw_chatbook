@@ -457,13 +457,13 @@ def test_resolve_never_returns_an_uninstalled_provider(monkeypatch):
 def test_resolve_fallback_prefers_the_first_declared_provider(monkeypatch):
     """With several installed and none configured, declaration order decides.
 
-    `installed_local_providers()`'s order now leads with `parakeet-onnx`
-    (added for the provider-coverage fix); this pins that `resolve()`
-    consumes that order as a preference rather than sorting it. A
-    single-element `installed` tuple cannot detect `sorted(installed)[0]`,
-    and the elements here are not alphabetical, so a stray `sorted()` would
-    also be caught.
+    This pins that `resolve()` consumes `installed_local_providers()`'s order
+    as a preference rather than sorting it. A single-element `installed` tuple
+    cannot detect `sorted(installed)[0]`, and the elements here are not
+    alphabetical, so a stray `sorted()` would also be caught. `parakeet-onnx`
+    leads the order but is passed over without a model to load (TASK-45163).
     """
+    monkeypatch.setattr(cvi, "_parakeet_source_ready", lambda model: False)
     monkeypatch.setattr(
         cvi,
         "installed_local_providers",
@@ -479,7 +479,7 @@ def test_resolve_fallback_prefers_the_first_declared_provider(monkeypatch):
     effective = cvi.resolve()
 
     assert effective is not None
-    assert effective.provider == "parakeet-onnx"
+    assert effective.provider == "parakeet-mlx"
     assert effective.was_overridden is True
 
 

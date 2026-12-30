@@ -124,6 +124,7 @@ async def test_start_and_distinct_stop_each_deliver_once(captures, activation, r
     async with app.run_test(size=(160, 65), message_hook=app.observe_message) as pilot:
         view = await _view(app, pilot)
         await _activate(pilot, view, "dictation-toggle-btn", activation)
+        await _until(lambda: view.is_dictating)
         assert captures, "focused activation must emit Start and construct a service"
         service, recorder = captures[0]
         assert (recorder.start_calls, recorder.stop_calls) == (
@@ -156,6 +157,7 @@ async def test_stop_cannot_bubble_and_restart_capture(captures, activation, requ
         view = await _view(app, pilot)
         # Seed listening independently so RED also reaches the ordinary Stop path.
         view.action_toggle_dictation()
+        await _until(lambda: view.is_dictating)
         service, recorder = captures[0]
         await _activate(pilot, view, "dictation-toggle-btn", activation)
         assert (recorder.start_calls, recorder.stop_calls) == (1, 1)
@@ -170,6 +172,7 @@ async def test_pause_and_resume_each_deliver_once(captures, request):
     async with app.run_test(size=(160, 65), message_hook=app.observe_message) as pilot:
         view = await _view(app, pilot)
         view.action_toggle_dictation()
+        await _until(lambda: view.is_dictating)
         service, recorder = captures[0]
         await _activate(pilot, view, "dictation-pause-btn", "mouse")
         assert service.state == DictationState.PAUSED

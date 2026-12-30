@@ -1072,6 +1072,7 @@ def _outranked_step(
         "parakeet_source_ready",
         lambda model, _precision: loads(model) if callable(loads) else loads,
     )
+    monkeypatch.setattr(engines, "voice_detector_ready", lambda: True)
     wizard, step = _step(
         facts=engines.EngineFacts(installed_engine="faster-whisper", parakeet_mib=633),
         runtime=runtime,
@@ -1930,3 +1931,51 @@ def test_the_source_check_creates_no_model_store(monkeypatch, tmp_path, store) -
         assert asked[0]["active_managed"](key.model_id, key.precision) is None
         assert asked[0]["vad_ready"]() is False
     assert root.exists() is store
+
+
+# -- fifth review of TASK-45163 --------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ready", [True, False])
+@pytest.mark.parametrize("detector", [True, False])
+async def test_a_damaged_voice_detector_is_repaired_by_installing_again(
+    monkeypatch, detector, ready
+) -> None:
+    """It said to activate again, or to delete the model: neither replaced it."""
+    _wizard, step = _outranked_step(
+        monkeypatch, dictation="", active=True, loads=False
+    )
+    monkeypatch.setattr(engines, "voice_detector_ready", lambda: detector)
+    [item] = step._service_factory().list_installed()
+    item.ready = item.active = ready
+    pressed: list[bool] = []
+    monkeypatch.setattr(step, "_preflight_install", lambda: pressed.append(True))
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "none")
+        await _pick(pilot, step, "parakeet")
+        status = str(step.query_one("#setup-speech-status", Static).render())
+        install = step.query("#setup-speech-install")
+        assert ("voice detection files" in status) is not detector
+        assert bool(install) is not detector
+        if not detector:
+            assert "delete it" not in status
+            install.first(Button).press()
+            await pilot.pause(0.1)
+    assert bool(pressed) is not detector
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_loads_never_has_its_detector_checked(monkeypatch) -> None:
+    _wizard, step = _outranked_step(monkeypatch, dictation="", active=True)
+    asked: list[bool] = []
+    monkeypatch.setattr(
+        engines, "voice_detector_ready", lambda: asked.append(True) or True
+    )
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        assert "Installed and active." in str(
+            step.query_one("#setup-speech-status", Static).render()
+        )
+    assert asked == []

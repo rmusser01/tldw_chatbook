@@ -1483,7 +1483,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-28, TASK-45163: 1,724 -> 1,723. The step's commits also keep
     # [dictation] provider in line; that and wizard_state_sections live in
     # first_run_speech_engine.py. 2026-12-29: 1,723 -> 1,722, exact measurement.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1722,
+    # 2026-12-30, fifth review: -> 1,727. The step offers an install when only
+    # the voice detector is damaged; its size sum moved to the engine module.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1727,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained

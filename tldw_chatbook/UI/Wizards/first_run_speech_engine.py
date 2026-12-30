@@ -531,6 +531,26 @@ def parakeet_source_ready(model_id: str, precision: str) -> bool:
         return False
 
 
+def parakeet_download_bytes(model_id: str, precision: str) -> int:
+    """The size of one Parakeet model with its voice detector; 0 when unknown."""
+    from tldw_chatbook.Local_Ingestion import parakeet_v2_artifact as artifact
+
+    try:
+        return int(
+            artifact.parakeet_descriptor(model_id, precision).expected_installed_bytes
+            + artifact.parakeet_vad_descriptor().expected_installed_bytes
+        )
+    except Exception:  # noqa: BLE001 - the copy then names no size
+        return 0
+
+
+def voice_detector_ready() -> bool:
+    """Whether the voice detector every managed Parakeet needs is intact (disk I/O)."""
+    from tldw_chatbook.STT.parakeet_sources import managed_vad_ready
+
+    return managed_vad_ready()
+
+
 def build_engine_commit(
     engine: str,
     *,

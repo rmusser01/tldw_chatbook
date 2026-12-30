@@ -11,6 +11,7 @@ import threading
 import time
 from rich.text import Text
 from textual.app import ComposeResult
+from textual.css.query import NoMatches
 from textual.containers import Horizontal, Vertical, ScrollableContainer, Container
 from textual.widgets import (
     Label,
@@ -234,6 +235,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
 
         # Lazy service - not initialized until needed
         self.dictation_service = None
+        # Chooses the engine off the UI loop, then starts the capture.
+        self._start_worker = None
         self._retired = False
         self._capture_generation = 0
 
@@ -514,13 +517,34 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             return app._create_console_dictation_service(**kwargs)
         return LazyLiveDictationService(**kwargs)
 
-    def _engine_to_run(self) -> tuple[str, str | None, str]:
-        """The provider, model and language the next capture should use.
+    async def _engine_to_run(self) -> tuple[str, str | None, str]:
+        """The provider, model and language the next capture should use."""
+        # The service reads the file too, which may be newer than the view.
+        local_only = self._privacy_to_apply().get(
+            "local_only", get_cli_setting("dictation.privacy.local_only", True)
+        )
+        return await asyncio.to_thread(
+            self._choose_engine,
+            self.settings.get("provider") or "auto",
+            self.settings.get("model"),
+            str(self.settings.get("language") or "en"),
+            bool(local_only),
+        )
 
-        Auto is what Console dictation would choose, and so is an engine that
+    @staticmethod
+    def _choose_engine(
+        provider: str, model: str | None, language: str, local_only: bool
+    ) -> tuple[str, str | None, str]:
+        """The engine to run for the view's settings; reads files, so off the loop.
+
+        Auto is the engine Console dictation would choose, and so is one that
         privacy mode refuses. The service's own fallback for those is the
         first installed engine: Parakeet ONNX, without the app's executor and
         maybe without a model, so every segment failed (TASK-45163).
+
+        The model is Console's too, except that Console replaces a configured
+        faster-whisper model by the small `base` and says so. This view has no
+        such notice and runs the configured one, as when that engine is picked.
         """
         # Deferred, TASK-22504 follow-up (PR #3089): see `_load_settings`.
         from tldw_chatbook.Chat.console_voice_input import (  # noqa: PLC0415
@@ -532,36 +556,40 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             provider_is_local,
         )
 
-        provider = self.settings.get("provider") or "auto"
-        language = str(self.settings.get("language") or "en")
-        if not provider_is_local(provider):
-            # The service reads the file too, which may be newer than the view.
-            local_only = self._privacy_to_apply().get(
-                "local_only", get_cli_setting("dictation.privacy.local_only", True)
-            )
-            if provider == "auto" or local_only:
-                effective = resolve_automatic(language)
-                if effective is not None:
-                    return effective.provider, effective.model, language
-        model = self.settings.get("model")
+        if provider == "auto" or (local_only and not provider_is_local(provider)):
+            effective = resolve_automatic(language)
+            if effective is not None:
+                chosen = effective.model
+                # `default_model` belongs to the configured engine only.
+                if (
+                    effective.fast_default_displaced_configured_model
+                    and effective.configured_provider in ("", effective.provider)
+                ):
+                    chosen = effective.configured_model
+                return effective.provider, chosen, language
         if model and not model_fits_provider(provider, model):
             model = None
         if provider == "parakeet-onnx" and not model:
             model = parakeet_model_override(language)
         return provider, model, language
 
-    def _initialize_service(self) -> bool:
-        """Build the service on first use, and again when its engine changes."""
+    async def _initialize_service(self) -> bool:
+        """Build the service on first use, and again when its engine changes.
+
+        Returns:
+            Whether a service is ready for this view, which may have been
+            closed while the engine was being chosen.
+        """
         if self.dictation_service is not None and self._service_engine is None:
             return True
 
         try:
-            engine = self._engine_to_run()
+            self._show_status("Initializing dictation service...", "info")
+            engine = await self._engine_to_run()
+            if self._retired:
+                return False
             if self.dictation_service is not None and engine == self._service_engine:
                 return True
-
-            # Show initialization status
-            self._show_status("Initializing dictation service...", "info")
 
             # Create service with current settings
             provider, model, language = engine
@@ -594,7 +622,11 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
 
     def _show_status(self, message: str, level: str = "info"):
         """Show status message in UI."""
-        status_container = self.query_one("#status-container", Container)
+        # A start that ends after the view was removed finds no container.
+        containers = self.query("#status-container")
+        if not containers:
+            return
+        status_container = containers.first(Container)
         status_container.remove_children()
 
         if level == "error":
@@ -814,10 +846,17 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
 
     def action_toggle_dictation(self) -> None:
         """Toggle dictation on/off with lazy initialization."""
+        starting, self._start_worker = self._start_worker, None
         if self.is_dictating:
             self._stop_dictation()
+        elif starting is not None and not starting.is_finished:
+            # Pressed again before the microphone opened: that means stop.
+            starting.cancel()
+            self._show_status("Dictation stopped", "info")
         else:
-            self._start_dictation()
+            self._start_worker = self.run_worker(
+                self._start_dictation(), group="dictation-start"
+            )
 
     def action_pause_dictation(self) -> None:
         """Pause or resume dictation."""
@@ -834,20 +873,22 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
             pause_btn = self.query_one("#dictation-pause-btn", Button)
             pause_btn.label = "▶️ Resume"
 
-    def _start_dictation(self):
+    async def _start_dictation(self) -> None:
         """Start dictation with initialization if needed."""
         # Initialize service if not already done
-        if not self._initialize_service():
+        if not await self._initialize_service():
+            return
+        try:
+            toggle_btn = self.query_one("#dictation-toggle-btn", Button)
+            pause_btn = self.query_one("#dictation-pause-btn", Button)
+        except NoMatches:  # the view was removed while the engine was chosen
             return
 
         self._capture_generation += 1
 
         # Update UI
-        toggle_btn = self.query_one("#dictation-toggle-btn", Button)
         toggle_btn.label = "🛑 Stop Dictation"
         toggle_btn.variant = "error"
-
-        pause_btn = self.query_one("#dictation-pause-btn", Button)
         pause_btn.disabled = False
 
         # Start dictation

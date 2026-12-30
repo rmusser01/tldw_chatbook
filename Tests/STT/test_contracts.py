@@ -1236,3 +1236,15 @@ def test_a_configured_language_becomes_the_code_an_engine_takes(
 
     assert language_code(configured) == code
     assert whisper_language(configured) == whisper
+
+
+def test_every_language_the_setup_wizard_lists_may_be_named_in_words():
+    """Ten could, and the guide said "an English name": "Polish" went nowhere."""
+    from tldw_chatbook.STT.contracts import language_code
+    from tldw_chatbook.UI.Wizards.first_run_speech_step_state import (
+        LANGUAGE_DISPLAY_NAMES,
+    )
+
+    assert {
+        name: language_code(name) for name in LANGUAGE_DISPLAY_NAMES.values()
+    } == {name: code for code, name in LANGUAGE_DISPLAY_NAMES.items()}

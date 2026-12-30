@@ -34,6 +34,7 @@ from tldw_chatbook.Audio.voice_process_protocol import (
 )
 from tldw_chatbook.Audio.voice_process_types import AttemptCleanupOutcome
 from tldw_chatbook.Chat.console_voice_preflight import VoicePreparationError
+from tldw_chatbook.STT.contracts import canonical_language_tag
 
 #: Why Backup waits while hands-free voice holds a managed speech model.
 HANDS_FREE_SPEECH_MODEL_IN_USE = "Hands-free voice is running; run Backup after it ends."
@@ -198,7 +199,7 @@ def bootstrap_record(
             stt_device=stt_device,
             stt_compute_type=stt_compute_type,
             stt_precision=stt_precision,
-            language=language,
+            language=canonical_language_tag(language),
             response_eagerness_ms=response_eagerness_ms,
             aec_enabled=aec_enabled,
             vad_aggressiveness=vad_aggressiveness,

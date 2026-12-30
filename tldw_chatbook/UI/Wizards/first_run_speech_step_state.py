@@ -378,7 +378,8 @@ def read_speech_prefill(app_config: Mapping[str, object]) -> SpeechPrefill:
         provider_id=str(section.get("default_provider") or ""),
         model_id=str(section.get("default_model") or ""),
         language=language_code(str(section.get("default_language") or "")),
-        precision=str(section.get("default_precision") or ""),
+        # As Console reads it: "INT8" is the same precision.
+        precision=str(section.get("default_precision") or "").strip().lower(),
     )
 
 
@@ -425,7 +426,27 @@ def use_as_default_label(selected_label: str, dictation_engine: str = "") -> str
     return f"Use {selected_label} as my default"
 
 
-def speech_prefill_status(
+def speech_prefill_status(prefill: SpeechPrefill, **state: Any) -> str:
+    """``_default_status``, and what a new default does to the saved language.
+
+    A language the step has no row for (``auto``, Chinese) cannot be kept:
+    every pick here saves its own. That was never said (TASK-45163).
+
+    Args:
+        prefill: The currently persisted transcription defaults.
+        **state: ``_default_status``'s own arguments.
+
+    Returns:
+        The status line, or "" when nothing is persisted.
+    """
+    status = _default_status(prefill, **state)
+    offered = prefill.language in ("", *LANGUAGE_DISPLAY_NAMES)
+    if not status or offered or not state.get("runtime_installed", True):
+        return status
+    return f"{status} That also changes your saved language ({prefill.language})."
+
+
+def _default_status(
     prefill: SpeechPrefill,
     *,
     installed_active: bool = False,
@@ -645,16 +666,26 @@ def external_vad_install_status(progress: Any) -> str:
     )
 
 
-def speech_not_installed_status(outcome: str | None) -> str:
+def speech_not_installed_status(
+    outcome: str | None, *, detector_only: bool = False
+) -> str:
     """"Not installed." plus the last install's outcome, when there is one.
 
     Args:
         outcome: For example ``"Download cancelled — nothing was saved."``.
+        detector_only: The model is there and only its voice detector is not;
+            installing then fetches just the detector.
 
     Returns:
-        The status line for a step with nothing installed.
+        The status line for a step with something left to install.
     """
-    return f"Not installed. {outcome}" if outcome else "Not installed."
+    status = (
+        "Installed, but its voice detection files are missing or damaged — "
+        "install again to replace them. The model itself is kept."
+        if detector_only
+        else "Not installed."
+    )
+    return f"{status} {outcome}" if outcome else status
 
 
 __all__ = [

@@ -9,6 +9,8 @@ the live wiring against tldw_chatbook.Model_Artifacts.curated_registry.
 
 from types import SimpleNamespace
 
+import pytest
+
 from tldw_chatbook.STT.routing import RoutingPolicy
 from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 from tldw_chatbook.UI.Wizards.first_run_speech_step_state import (
@@ -512,3 +514,25 @@ class TestSpeechInstallStatus:
             "Downloading Parakeet v2 (English, INT8) — 65.0 of 632.8 MiB · "
             "4.1 MiB/s · about 2 min left"
         )
+
+
+def test_the_saved_precision_is_read_as_console_reads_it():
+    """"INT8" loaded in Console and was "not installed" in the Summary."""
+    prefill = read_speech_prefill({TRANSCRIPTION_SECTION: {"default_precision": " INT8 "}})
+    assert prefill.precision == "int8"
+
+
+@pytest.mark.parametrize(
+    "state",
+    [{}, {"installed_active": True}, {"acted_this_run": True}, {"runtime_installed": False}],
+)
+@pytest.mark.parametrize("language", ["zh", "auto", "de", ""])
+@pytest.mark.parametrize("provider", ["faster-whisper", "parakeet-onnx"])
+def test_replacing_a_language_the_step_cannot_keep_is_said(provider, language, state):
+    text = speech_prefill_status(
+        SpeechPrefill(provider_id=provider, model_id="base", language=language),
+        selection_differs=True,
+        **state,
+    )
+    said = f"also changes your saved language ({language})" in text
+    assert said is (language in ("zh", "auto") and state.get("runtime_installed", True))

@@ -600,7 +600,7 @@ class ParakeetSourceService:
         )
 
     def _default_vad_ready(self) -> bool:
-        return _managed_vad_ready(self._managed_service)
+        return managed_vad_ready(self._managed_service)
 
     def _require_vad_ready(self) -> None:
         try:
@@ -727,7 +727,7 @@ class ParakeetSourceService:
             raise TypeError("key must be a ParakeetSourceKey")
 
 
-def _managed_vad_ready(service: ModelArtifactService | None = None) -> bool:
+def managed_vad_ready(service: ModelArtifactService | None = None) -> bool:
     """Whether the managed VAD every Parakeet source but one needs is intact."""
 
     try:
@@ -787,7 +787,7 @@ def parakeet_source_available(
     """
 
     if vad_ready is None:
-        vad_ready = _managed_vad_ready
+        vad_ready = managed_vad_ready
     ParakeetSourceService._require_key(key)  # noqa: SLF001 - same module
     try:
         record = ParakeetSourceService._parse_records(  # noqa: SLF001

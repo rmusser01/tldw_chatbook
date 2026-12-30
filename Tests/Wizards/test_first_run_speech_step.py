@@ -252,6 +252,7 @@ def _loads(monkeypatch):
         "parakeet_source_ready",
         lambda *source: _LOADS.answer(*source) if callable(_LOADS.answer) else _LOADS.answer,
     )
+    monkeypatch.setattr(first_run_speech_engine, "voice_detector_ready", lambda: True)
     return _LOADS
 
 
@@ -419,14 +420,15 @@ async def test_summary_checks_the_configured_exact_artifact(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("precision", ["int8", "INT8"])
 @pytest.mark.parametrize("ready", [True, False])
-async def test_summary_asks_for_any_source_of_the_saved_model(ready):
+async def test_summary_asks_for_any_source_of_the_saved_model(ready, precision):
     """A model folder counts, and v3 may be saved with the language "auto"."""
     from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 
     policy = speech_state.routing_policy()
-    _LOADS.answer = lambda model, _precision: (
-        ready and model == policy.parakeet_v3_model_id
+    _LOADS.answer = lambda *source: (
+        ready and source == (policy.parakeet_v3_model_id, "int8")
     )
     step = SummaryStep(
         wizard=_wizard(wizard_data={"welcome": {"track": "quick"}}),
@@ -436,6 +438,7 @@ async def test_summary_asks_for_any_source_of_the_saved_model(ready):
                 "default_provider": policy.parakeet_provider_id,
                 "default_model": policy.parakeet_v3_model_id,
                 "default_language": "auto",
+                "default_precision": precision,
             }
         },
         rag_deps_installed=lambda: False,

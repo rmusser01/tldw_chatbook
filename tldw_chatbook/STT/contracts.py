@@ -271,7 +271,8 @@ def _require_finite_nonnegative(
         raise ValueError(f"{field_name} must be finite and nonnegative")
 
 
-#: Languages a config file may name in words instead of by code.
+#: Languages a config file may name in words instead of by code: every one the
+#: setup wizard lists (a test keeps the two together), and three more.
 _LANGUAGE_NAMES = MappingProxyType(
     {
         "english": "en",
@@ -281,6 +282,24 @@ _LANGUAGE_NAMES = MappingProxyType(
         "italian": "it",
         "portuguese": "pt",
         "russian": "ru",
+        "bulgarian": "bg",
+        "croatian": "hr",
+        "czech": "cs",
+        "danish": "da",
+        "dutch": "nl",
+        "estonian": "et",
+        "finnish": "fi",
+        "greek": "el",
+        "hungarian": "hu",
+        "latvian": "lv",
+        "lithuanian": "lt",
+        "maltese": "mt",
+        "polish": "pl",
+        "romanian": "ro",
+        "slovak": "sk",
+        "slovenian": "sl",
+        "swedish": "sv",
+        "ukrainian": "uk",
         "chinese": "zh",
         "japanese": "ja",
         "korean": "ko",

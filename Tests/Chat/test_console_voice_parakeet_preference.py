@@ -253,7 +253,7 @@ def test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet(
     shipped `faster-whisper`. Before TASK-45163 this resolved faster-whisper
     `base`, which the first press downloads.
     """
-    monkeypatch.setattr(parakeet_sources, "_managed_vad_ready", lambda: True)
+    monkeypatch.setattr(parakeet_sources, "managed_vad_ready", lambda: True)
     _write_declared_files(tmp_path, parakeet_sources.ParakeetSourceKey.V2_INT8)
     _installed(monkeypatch, BOTH)
     _stub_settings(
@@ -519,3 +519,47 @@ def test_the_warmup_remedies_name_a_real_control():
         assert "Speech & TTS" not in copy
         assert "Lab ▸ Speech ▸ Speech Recognition" in copy
         assert "dictation.provider" in copy
+
+
+# --- an engine that is not on this computer ----------------------------------
+
+
+@pytest.mark.parametrize("configured", ["remote-whisper", "canary"])
+@pytest.mark.parametrize(
+    ("language", "models", "provider", "model"),
+    [
+        ("en", (), "faster-whisper", "base"),
+        ("en", (PARAKEET_V2_MODEL,), "parakeet-onnx", None),
+        ("de", (PARAKEET_V3_MODEL,), "parakeet-onnx", PARAKEET_V3_MODEL),
+        ("auto", (PARAKEET_V3_MODEL,), "faster-whisper", "base"),
+    ],
+)
+def test_parakeet_stands_in_only_with_a_model_for_the_language(
+    monkeypatch, configured, language, models, provider, model
+):
+    """Heading the list was enough: Parakeet with nothing to load, every press."""
+    _installed(monkeypatch, BOTH)
+    _installed_models(monkeypatch, *models)
+    _stub_settings(
+        monkeypatch,
+        {
+            "transcription.default_provider": configured,
+            "transcription.default_language": language,
+        },
+    )
+    for effective in (cvi.resolve(), cvi.resolve_automatic(language)):
+        assert effective is not None
+        assert (effective.provider, effective.model) == (provider, model)
+        assert effective.was_overridden is True
+
+
+def test_a_caller_that_cannot_run_parakeet_gets_another_engine(monkeypatch):
+    """Meetings and process-based hands-free, with a cloud default."""
+    _stub_settings(monkeypatch, {"transcription.default_provider": "remote-whisper"})
+    calls = _source_ready(monkeypatch, True)
+    for installed, provider in ((BOTH, "faster-whisper"), (BOTH[:1], BOTH[0])):
+        _installed(monkeypatch, installed)
+        effective = cvi.resolve_configured()
+        assert effective is not None
+        assert effective.provider == provider
+    assert calls == []  # it runs on the UI loop

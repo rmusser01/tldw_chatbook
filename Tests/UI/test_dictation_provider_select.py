@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 from textual.app import App, ComposeResult
 from textual.screen import ModalScreen
-from textual.widgets import Button, Select, Switch
+from textual.widgets import Button, Select, Static, Switch
 
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.Chat import console_voice_input
@@ -206,7 +206,7 @@ async def test_starting_leaves_a_newer_privacy_setting_alone():
     async with _Host().run_test() as pilot:
         window, _select = await _ready(pilot)
         save_settings_to_cli_config({"dictation.privacy": {"local_only": True}})
-        assert window._initialize_service(), window.initialization_error
+        assert await window._initialize_service(), window.initialization_error
         service = window.dictation_service
         assert service.privacy_settings["local_only"] is True
 
@@ -240,7 +240,7 @@ async def test_a_privacy_switch_reaches_the_service_before_it_is_saved(monkeypat
 
         await flip(True)
         assert get_cli_setting("dictation", "privacy")["local_only"] is False
-        assert window._initialize_service(), window.initialization_error
+        assert await window._initialize_service(), window.initialization_error
         service = window.dictation_service
         assert service.privacy_settings["local_only"] is True
 
@@ -265,7 +265,7 @@ async def test_a_protection_the_view_shows_as_on_is_applied():
     async with _Host().run_test() as pilot:
         window, _select = await _ready(pilot)
         save_settings_to_cli_config({"dictation.privacy": {"local_only": False}})
-        assert window._initialize_service(), window.initialization_error
+        assert await window._initialize_service(), window.initialization_error
         service = window.dictation_service
         assert service.privacy_settings["local_only"] is True
         window.dictation_service = None
@@ -339,12 +339,12 @@ async def test_parakeet_gets_the_apps_executor_and_a_change_rebuilds(saved, monk
         window, select = await _ready(pilot)
         select.value = "faster-whisper"
         await pilot.pause()
-        assert window._initialize_service()
-        assert window._initialize_service()
+        assert await window._initialize_service()
+        assert await window._initialize_service()
         assert [s.kwargs["transcription_model"] for s in direct] == ["base"]
         select.value = "parakeet-onnx"
         await pilot.pause()
-        assert window._initialize_service()
+        assert await window._initialize_service()
         # Never the Whisper name: the installed model for the view's language.
         assert [s.kwargs["transcription_model"] for s in from_app] == [
             PARAKEET_V3_MODEL
@@ -365,6 +365,9 @@ def built(saved, monkeypatch):
         def update_privacy_settings(self, _settings) -> None: ...
 
         def set_buffer_duration(self, _ms) -> None: ...
+
+        def start_dictation(self, **_callbacks) -> bool:
+            return False
 
     services = SimpleNamespace(app=[], own=[], installed=("parakeet-onnx", "faster-whisper"))
     monkeypatch.setattr(
@@ -415,7 +418,7 @@ async def test_auto_is_the_engine_console_would_use(
     async with _Host().run_test() as pilot:
         pilot.app._create_console_dictation_service = built.from_app
         window, _select = await _ready(pilot)
-        assert window._initialize_service(), window.initialization_error
+        assert await window._initialize_service(), window.initialization_error
         window.dictation_service = None
     [service] = built.app + built.own
     assert (service["transcription_provider"], service["transcription_model"]) == (
@@ -431,11 +434,11 @@ async def test_privacy_mode_turned_on_later_replaces_a_cloud_engine(saved, built
     saved["dictation.privacy.local_only"] = False
     async with _Host().run_test() as pilot:
         window, _select = await _ready(pilot)
-        assert window._initialize_service()
-        assert window._initialize_service()
+        assert await window._initialize_service()
+        assert await window._initialize_service()
         window.query_one("#local-only-switch", Switch).toggle()
         await _until(pilot, lambda: window.settings["privacy"]["local_only"])
-        assert window._initialize_service()
+        assert await window._initialize_service()
         window.dictation_service = None
     assert [service["transcription_provider"] for service in built.own] == [
         "openai-whisper",
@@ -458,7 +461,7 @@ async def test_any_saved_language_opens_the_view_and_is_kept(saved, language, sh
         select.expanded = False
         window.query_one("#punctuation-switch", Switch).toggle()
         await _until(pilot, lambda: window.settings["punctuation"] is False)
-        assert window._engine_to_run()[2] == language
+        assert (await window._engine_to_run())[2] == language
     assert saved["writes"] == [{"dictation": {"punctuation": False}}]
 
 
@@ -467,10 +470,10 @@ async def test_a_picked_language_is_used_and_saved(saved, built):
     saved["dictation.provider"] = "faster-whisper"
     async with _Host().run_test() as pilot:
         window, _select = await _ready(pilot)
-        assert window._initialize_service()
+        assert await window._initialize_service()
         window.query_one("#language-select", Select).value = "de"
         await _until(pilot, lambda: window.settings["language"] == "de")
-        assert window._initialize_service()
+        assert await window._initialize_service()
         window.dictation_service = None
     assert [service["language"] for service in built.own] == ["en", "de"]
     assert saved["writes"] == [{"dictation": {"language": "de"}}]
@@ -487,3 +490,118 @@ async def test_a_new_device_leaves_the_controls_and_unsaved_edits_alone(saved):
         assert window.query_one("#local-only-switch", Switch).value is True
         assert window._privacy_to_apply()["local_only"] is True
     assert saved["writes"] == [{"dictation": {"punctuation": False}}]
+
+
+@pytest.mark.parametrize(
+    ("configured", "default_model", "model"),
+    [
+        ("faster-whisper", "large-v3", "large-v3"),
+        ("", "large-v3", "large-v3"),
+        ("faster-whisper", None, "base"),
+        # The default belongs to the engine it was set for.
+        ("remote-whisper", "whisper-1", "base"),
+    ],
+)
+async def test_auto_runs_the_configured_whisper_model(
+    saved, built, configured, default_model, model
+):
+    """Auto swapped it for `base`, which Console announces and this view did not."""
+    built.installed = ("faster-whisper",)
+    saved["transcription.default_provider"] = configured
+    saved["transcription.default_model"] = default_model
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        assert await window._initialize_service(), window.initialization_error
+        window.dictation_service = None
+    [service] = built.own
+    assert service["transcription_provider"] == "faster-whisper"
+    assert service["transcription_model"] == model
+
+
+@pytest.fixture
+def slow_choice(built, monkeypatch):
+    """Looking for Parakeet takes until `release`; `threads` says where it ran."""
+    looking = SimpleNamespace(
+        entered=threading.Event(), release=threading.Event(), threads=[]
+    )
+
+    def ready(_model):
+        looking.threads.append(threading.get_ident())
+        looking.entered.set()
+        assert looking.release.wait(20)
+        return False
+
+    monkeypatch.setattr(console_voice_input, "_parakeet_source_ready", ready)
+    yield looking
+    looking.release.set()
+
+
+async def test_start_chooses_the_engine_off_the_ui_thread(built, slow_choice):
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        window.action_toggle_dictation()
+        await _until(pilot, slow_choice.entered.is_set)
+        # The loop still turns while the disk is read.
+        assert threading.get_ident() not in slow_choice.threads
+        assert "Initializing" in str(
+            window.query_one("#status-container Static", Static).render()
+        )
+        assert built.own == []
+        slow_choice.release.set()
+        await _until(pilot, lambda: built.own)
+        window.dictation_service = None
+
+
+async def test_a_second_press_before_the_microphone_opens_cancels(built, slow_choice):
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        window.action_toggle_dictation()
+        await _until(pilot, slow_choice.entered.is_set)
+        starting = window._start_worker
+        window.action_toggle_dictation()
+        slow_choice.release.set()
+        await _until(pilot, lambda: starting.is_finished)
+        await pilot.pause()
+        assert built.own == []
+        assert not window.is_dictating
+        assert "stopped" in str(
+            window.query_one("#status-container Static", Static).render()
+        )
+        window.action_toggle_dictation()  # and the next press starts again
+        await _until(pilot, lambda: built.own)
+        window.dictation_service = None
+
+
+async def test_a_view_removed_while_its_engine_is_chosen_never_opens_the_microphone(
+    built, monkeypatch
+):
+    """Its controls are gone by then, and looking for them ended the app."""
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        opened: list[bool] = []
+
+        async def removed_meanwhile() -> bool:
+            window.dictation_service = SimpleNamespace(
+                start_dictation=lambda **_: opened.append(True)
+            )
+            await window.query("*").remove()
+            window._pruning = True
+            window._show_status("Dictation service ready", "success")
+            return True
+
+        monkeypatch.setattr(window, "_initialize_service", removed_meanwhile)
+        await window._start_dictation()
+        window._pruning = False
+        window.dictation_service = None
+    assert opened == []
+
+
+async def test_leaving_while_the_engine_is_chosen_builds_nothing(built, slow_choice):
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        starting = asyncio.ensure_future(window._initialize_service())
+        await _until(pilot, slow_choice.entered.is_set)
+        window.cleanup()
+        slow_choice.release.set()
+        assert await starting is False
+    assert built.own == []

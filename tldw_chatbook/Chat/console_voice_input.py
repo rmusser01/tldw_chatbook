@@ -524,13 +524,15 @@ def parakeet_model_override(language: str) -> str | None:
     return None if model == PARAKEET_ONNX_DEFAULT_MODEL else model
 
 
-def _parakeet_replacing_default(
-    configured: str,
+def _parakeet_model_to_prefer(
     installed: tuple[str, ...],
     dictation_model: str | None,
     language: str,
 ) -> str | None:
     """The installed Parakeet model that should win over the shipped default.
+
+    Also what decides whether Parakeet may stand in for a configured engine
+    that is not installed.
 
     A fresh config on Windows and Linux writes `faster-whisper`, and nothing
     that installs Parakeet (Lab ▸ Models, the Library import rail) changes it,
@@ -542,7 +544,6 @@ def _parakeet_replacing_default(
     faster-whisper anyway.
 
     Args:
-        configured: The configured transcription provider ("" when unset).
         installed: `installed_local_providers()`'s answer.
         dictation_model: The `dictation.model` override, or `None`. A Parakeet
             id there is the user's own pick, so the language is not checked.
@@ -550,10 +551,8 @@ def _parakeet_replacing_default(
 
     Returns:
         The model `resolve()` should load with `parakeet-onnx`, or `None` to
-        keep the configured provider.
+        use another engine.
     """
-    if configured not in ("", DICTATION_FAST_MODEL_PROVIDER):
-        return None
     if PARAKEET_ONNX_PROVIDER not in installed:
         return None
     if dictation_model is not None:
@@ -623,9 +622,10 @@ def resolve() -> EffectiveConfig | None:
     installed local provider; then `parakeet-onnx` when the configured
     provider is unset or the shipped `faster-whisper` default and a Parakeet
     model for the configured language is installed
-    (`_parakeet_replacing_default`); then the configured provider; then the
-    first installed one, which alone sets `was_overridden`. A `dictation.model`
-    that belongs to another engine than the one chosen is ignored.
+    (`_parakeet_model_to_prefer`); then the configured provider; then the
+    first installed one, which alone sets `was_overridden`, and is Parakeet
+    ONNX only with a model for the language, or with nothing else installed. A
+    `dictation.model` that belongs to another engine than the one chosen is ignored.
 
     Returns:
         The settings to run with, or None when no local provider is installed.
@@ -688,18 +688,21 @@ def _resolve(
     # substitution the user is told about (`was_overridden`) -- the first two
     # are the user's own choice and the documented default.
     substituted = False
+    shipped_default = configured in ("", DICTATION_FAST_MODEL_PROVIDER)
     parakeet_model: str | None = None
     explicit_provider = None
     if dictation_choices:
         if own_language is None:
             explicit_provider = _dictation_provider_override(installed)
-        if explicit_provider is None:
-            parakeet_model = _parakeet_replacing_default(
-                configured, installed, dictation_model, language
+        if explicit_provider is None and (
+            shipped_default or configured not in installed
+        ):
+            parakeet_model = _parakeet_model_to_prefer(
+                installed, dictation_model, language
             )
     if explicit_provider is not None:
         provider = explicit_provider
-    elif parakeet_model is not None:
+    elif shipped_default and parakeet_model is not None:
         provider = PARAKEET_ONNX_PROVIDER
         logger.info(
             "Console dictation using the installed Parakeet model instead of "
@@ -709,8 +712,13 @@ def _resolve(
     elif configured in installed:
         provider = configured
     else:
-        # Preference order is LOCAL_PROVIDER_MODULES' declaration order.
-        provider = installed[0]
+        # Preference order is LOCAL_PROVIDER_MODULES' declaration order, headed
+        # by Parakeet ONNX: that one only with a model to load, and never for a
+        # caller that cannot run it, while another engine is installed.
+        others = [name for name in installed if name != PARAKEET_ONNX_PROVIDER]
+        provider = PARAKEET_ONNX_PROVIDER
+        if parakeet_model is None and others:
+            provider = others[0]
         substituted = bool(configured)
         if configured:
             logger.info(

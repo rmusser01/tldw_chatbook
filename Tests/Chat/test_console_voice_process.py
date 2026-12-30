@@ -106,6 +106,24 @@ def test_bootstrap_refuses_malformed_stt_options(options):
         console().bootstrap_record(**(fields | options))
 
 
+@pytest.mark.parametrize(
+    ("configured", "sent"),
+    [("en_US.UTF-8", "en-us"), ("de_DE@euro", "de-de"), ("Polish", "pl"), ("auto", "auto")],
+)
+def test_bootstrap_sends_any_configured_language_in_the_protocols_form(
+    configured, sent
+):
+    """A locale's encoding was refused, and hands-free with it."""
+    original = bootstrap(console())
+    fields = {
+        k: v
+        for k, v in original.header.items()
+        if k not in {"version", "op", "sequence", "root", "source", "native_abi"}
+    }
+    record = console().bootstrap_record(**(fields | {"language": configured}))
+    assert record.header["language"] == sent
+
+
 async def cleanup(owner):
     try:
         await asyncio.wait_for(owner.close(), 12)

@@ -652,6 +652,87 @@ async def test_vad_only_preflight_and_provision_never_include_a_parakeet_root(
     assert set(srv.requests) == {"/silero_vad.onnx"}
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["altered", "file gone", "manifest gone"])
+@pytest.mark.parametrize("install", ["model", "v2", "detector"])
+async def test_an_install_replaces_a_damaged_detector_and_keeps_the_model(
+    tmp_path: Path, monkeypatch, install: str, damage: str
+) -> None:
+    """Its manifest was there, so every install skipped it (TASK-45163)."""
+    from tldw_chatbook.STT.parakeet_sources import managed_vad_ready
+
+    payloads = {
+        "config.json": b"tiny-config",
+        "vocab.txt": b"tiny-vocab",
+        "encoder-model.int8.onnx": b"tiny-encoder-bytes",
+        "decoder_joint-model.int8.onnx": b"tiny-decoder-bytes",
+    }
+    vad_payloads = {"silero_vad.onnx": b"tiny-vad-bytes"}
+    monkeypatch.setattr(installer, "PARAKEET_V2_FILES", _tiny_files(payloads))
+    monkeypatch.setattr(artifact, "_VAD_FILES", _tiny_files(vad_payloads))
+
+    async def run(kind: str, options: dict) -> None:
+        space = {"free_bytes_probe": lambda _path: 10**12}
+        if kind == "model":
+            source = ("nemo-parakeet-tdt-0.6b-v2", "int8")
+            report = await artifact.run_parakeet_preflight(*source, **options, **space)
+            await artifact.run_parakeet_provision(*source, report, **options, **space)
+        elif kind == "v2":
+            report = await artifact.run_parakeet_v2_preflight(**options, **space)
+            await artifact.run_parakeet_v2_provision(report, **options, **space)
+        else:
+            report = await artifact.run_parakeet_vad_preflight(**options, **space)
+            await artifact.run_parakeet_vad_provision(report, **options, **space)
+
+    with FixtureArtifactServer() as srv:
+        monkeypatch.setattr(
+            artifact,
+            "_source_url",
+            lambda repository, revision, filename: srv.url(f"/{filename}"),
+        )
+        for filename, payload in {**payloads, **vad_payloads}.items():
+            srv.serve(f"/{filename}", payload, etag=f'"{filename}"', support_range=True)
+        core = ModelArtifactService(tmp_path / "root")
+        options = {"core": core, "trusted_origins": _trusted(srv)}
+        await run("model", options)
+        assert managed_vad_ready(core)
+        root = core.artifact_path(artifact.parakeet_v2_reference())
+        written = (root / "encoder-model.int8.onnx").stat().st_mtime_ns
+
+        folder = core.artifact_path(artifact.parakeet_vad_reference())
+        if damage == "altered":
+            (folder / "silero_vad.onnx").write_bytes(b"")
+        else:
+            name = "silero_vad.onnx" if damage == "file gone" else "manifest.json"
+            (folder / name).unlink()
+        assert not managed_vad_ready(core)
+        srv.requests.clear()
+        await run(install, options)
+
+    assert managed_vad_ready(core)
+    assert set(srv.requests) == {"/silero_vad.onnx"}
+    assert (root / "encoder-model.int8.onnx").stat().st_mtime_ns == written
+    if install != "detector":
+        assert artifact.active_managed_parakeet_v2_dir(service=core) == root
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_only_a_damaged_detector_is_removed(tmp_path: Path, monkeypatch, present) -> None:
+    core = ModelArtifactService(tmp_path / "root")
+    folder = core.artifact_path(artifact.parakeet_vad_reference())
+    if present:
+        from Tests.Model_Artifacts.test_service import installed_root_and_dependency
+
+        core, _root, dependency = installed_root_and_dependency(tmp_path)
+        monkeypatch.setattr(
+            artifact, "parakeet_vad_reference", lambda: dependency.reference
+        )
+        folder = core.artifact_path(dependency.reference)
+    assert artifact.discard_damaged_parakeet_vad(core) is False
+    assert folder.exists() is present
+
+
 def test_vad_catalog_rejects_every_parakeet_root_reference() -> None:
     catalog = artifact.ParakeetVadCatalog()
 

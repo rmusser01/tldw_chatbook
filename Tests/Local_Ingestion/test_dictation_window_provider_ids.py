@@ -25,6 +25,8 @@ Deliberately excluded from the "must be a real dispatch id" check below:
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -189,7 +191,7 @@ def test_initialize_service_constructs_with_normalized_legacy_provider_id(
     window._show_status = lambda *_args, **_kwargs: None
 
     assert window.settings["provider"] == "lightning-whisper-mlx"
-    assert window._initialize_service() is True
+    assert asyncio.run(window._initialize_service()) is True
     assert constructed_kwargs["transcription_provider"] == "lightning-whisper-mlx"
 
 

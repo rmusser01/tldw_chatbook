@@ -177,6 +177,7 @@ class SpeechSetupStep(SetupStep):
         # first_run_speech_step_state.should_persist_speech_config.
         self._acted_this_run = False
         self._source_ready = False  # set on load: Console could load this model
+        self._lacks_detector = False  # set on load: only the voice detector is missing
         self._language_picked = False
         app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
         # TASK-34100.10 AC#11: load_settings() drops [transcription] (a known
@@ -305,15 +306,7 @@ class SpeechSetupStep(SetupStep):
 
     def _parakeet_bytes(self) -> int:
         selection = self._selection()
-        try:
-            return int(
-                parakeet_descriptor(
-                    selection.model_id, selection.precision
-                ).expected_installed_bytes
-                + parakeet_vad_descriptor().expected_installed_bytes
-            )
-        except Exception:
-            return 0
+        return engines.parakeet_download_bytes(selection.model_id, selection.precision)
 
     def _parakeet_mib(self) -> int:
         return round(self._parakeet_bytes() / 1048576)
@@ -485,11 +478,13 @@ class SpeechSetupStep(SetupStep):
                 return self._load_error, Button("Retry", id="setup-speech-retry")
             return "Checking installed models…", None
         item = self._installed_item
-        if item is None:
+        if item is None or (self._lacks_detector and item.error is None):
             status = (
                 self._install_status
                 if self._operation == "install" and self._install_status
-                else speech_state.speech_not_installed_status(self._install_outcome)
+                else speech_state.speech_not_installed_status(
+                    self._install_outcome, detector_only=item is not None
+                )
             )
             return status, Button(
                 "Review and install…",
@@ -512,7 +507,7 @@ class SpeechSetupStep(SetupStep):
                 ),
             )
         # Active, but the source Console would use is another one that is gone,
-        # or a part is missing: activating again makes this install the source.
+        # or the model's own files are: the first is cured by activating again.
         stuck = item.active and not self._source_ready
         status = (
             "Installed, but it cannot be loaded now — activate it again, or "
@@ -1096,6 +1091,9 @@ class SpeechSetupStep(SetupStep):
                 None,
             )
             ready = self._check_active(self._selection())
+            lacks_detector = (
+                item is not None and not ready and not engines.voice_detector_ready()
+            )
         except Exception:
             logger.opt(exception=True).error(
                 "Speech setup step could not read installed models"
@@ -1106,12 +1104,19 @@ class SpeechSetupStep(SetupStep):
                 "Could not check installed speech models.",
             )
             return
-        self.app.call_from_thread(self._apply_installed_state, item, None, ready)
+        self.app.call_from_thread(
+            self._apply_installed_state, item, None, ready, lacks_detector
+        )
 
     def _apply_installed_state(
-        self, item: Any, error: Optional[str], ready: bool = False
+        self,
+        item: Any,
+        error: Optional[str],
+        ready: bool = False,
+        lacks_detector: bool = False,
     ) -> None:
         self._installed_item, self._source_ready = item, ready
+        self._lacks_detector = lacks_detector
         self._loading = False
         self._loaded = error is None
         self._load_error = error

@@ -41,10 +41,13 @@ A user (2026-12-04) could not dictate in the Console: it reported a model downlo
 - [x] #16 With dictation.provider or default_provider naming Parakeet, dictation loads an installed model whatever the language, and never asks for one that is missing while another is there
 - [x] #17 The Speech Recognition view writes only the settings changed in it, and shows an engine saved over it (the setup wizard)
 - [x] #18 Parakeet dictation works with a regional spelling of its language in config.toml (`en_US` as well as `en-US`)
-- [x] #19 The setup wizard makes an installed Parakeet the default only when Console could load it, keeps the saved language unless the user picks another or presses the default button, and its Summary counts a model folder as installed
+- [x] #19 The setup wizard makes an installed Parakeet the default only when Console could load it, keeps a saved language that Parakeet reads, says beforehand when a choice would replace one it does not read, and its Summary counts a model folder as installed
 - [x] #20 The Speech Recognition view on Auto, or on a cloud engine in local-only mode, runs the engine Console's rules give for the view's language, on the app's shared executor when that is Parakeet
 - [x] #21 The Speech Recognition view opens with any saved dictation.language without changing it, and uses and saves the language the user picks
-- [x] #22 `auto`, a regional spelling, a locale encoding and an English language name work with faster-whisper, Canary, Parakeet and batch routing alike
+- [x] #22 `auto`, a regional spelling, a locale encoding and the English name of a language the setup wizard lists work with faster-whisper, Canary, Parakeet, batch routing and process-based hands-free alike
+- [x] #23 Parakeet stands in for a configured engine that is not installed only when a model for the language is there or no other engine is installed, and never for meetings or process-based hands-free while another engine is installed
+- [x] #24 Missing or damaged voice detection files are replaced by installing again, without downloading the model again
+- [x] #25 Start in the Speech Recognition view chooses the engine off the UI loop, and pressing it again before the microphone opens cancels
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -114,12 +117,25 @@ Fourth review, 2026-12-29 (eight bugs; AC 14 and 18 had been ticked but were not
 - Speech Recognition view: Auto, and a cloud engine under local-only, used the first installed engine, which could be Parakeet without the app's executor. They use Console's rules now (`resolve_automatic()`), and the service is rebuilt whenever provider, model or language changes.
 - Speech Recognition view: an unlisted `dictation.language` crashed it; closing the troubleshooting dialog reloaded settings behind the switches and lost an unsaved edit. The language selector had no handler at all, so a pick was never used or saved (found while fixing, not in the review).
 - Languages: one clean-up in `STT/contracts.py` (`canonical_language_tag`, `language_code`, `whisper_language`) for faster-whisper, Canary, Parakeet and batch routing. `auto` and `en_US` had failed every faster-whisper dictation segment; `de_DE` was read as English by Canary.
-- Trade-off: with the Parakeet runtime installed, Start in the Speech Recognition view checks the sources on the UI loop, 80 to 140 ms here on a busy machine.
+- Trade-off (removed by the fifth review): Start in the Speech Recognition view checked the sources on the UI loop, 80 to 140 ms here on a busy machine, more the first time.
 - Evidence: 21 parts of the fixes were undone one at a time, and each turned a test red.
 - Test changes to existing files: the wizard helpers stub Console's check instead of the active-folder lookup, two Summary tests patch the store itself, one saved-config fixture writes a path TOML can read on Windows, and `test_burst_of_edits_collapses_into_one_batched_write` waits for the write to end, not for it to start (its `KeyError: 'punctuation'` was that race).
 - The wide run caught three mistakes in this round before the commit: a "no engine installed" message that broke 21 dictation view tests (taken out again), a wizard test fixture that patched a moved name, and a Summary test that expected the old call.
 - Checks: 226 related test files and all of `Tests/Architecture` were run, and every file with failures was compared with `f9e50fd151`. No failure is traced to this change: each also fails there, fails at random on both, or passes when run alone or in a smaller group. The faster-whisper unit tests divide by zero at random here (Windows clock); with a steady clock all 42 pass on both. `Tests/Backup_Recovery/test_first_run_restore.py` and `Tests/integration/test_pocket_tts_character_roleplay.py` stop in their setup here, on `f9e50fd151` too. UI and profile-bound files ran with the `bootstrap_profile` marker added from outside. The ruff, mypy and markup gates pass. Preflight: only "Canvas Mermaid generated assets" fails (needs Python 3.12.11).
 - Diagnostic inventory: `first_run_speech_step.py` 16 -> 15; the removed error line's check now lives in `parakeet_source_ready()`, which logs its own warning.
+
+Fifth review, 2026-12-30 (eight bugs, none of them a crash or data loss; AC 19 and 22 had been ticked for more than was true and are reworded, AC 23 to 25 added):
+- Speech Recognition view: Auto ran `base` instead of the configured faster-whisper model without saying so. It loads the configured model; a cloud engine's model name is never handed to faster-whisper.
+- Speech Recognition view: Start looked for a Parakeet model on the UI loop. The choice runs on a thread, Start is a worker, a second press cancels it, and a view removed meanwhile starts nothing (preflight's worker check found the missing guard for that).
+- Wizard: "activate again, or delete and install again" repaired nothing when only the voice detection files were damaged, because an install skips every artifact whose manifest is there. Each preflight now removes a damaged detector first (`discard_damaged_parakeet_vad()`), and the step offers the install, about 2 MB.
+- Wizard: the step says before a choice that it also replaces a saved language it has no model for. Not changed: going back to another engine does not restore that language.
+- Summary: `default_precision = "INT8"` counted as not installed.
+- Languages: every language the wizard lists can be given by its English name; a test keeps the two lists together. Process-based hands-free accepts `en_US.UTF-8` and `de_DE@euro`.
+- Engine choice: with a cloud or uninstalled default, Parakeet headed the installed list and was chosen without a model to load. It is passed over unless it has a model for the language or is the only engine.
+- Evidence: 18 parts of the fixes were undone one at a time, and each turned a test red. The detector repair runs against a local HTTP server with tiny files, three kinds of damage and three install paths.
+- Test changes to existing files: `test_resolve_fallback_prefers_the_first_declared_provider` expected Parakeet without a model; view tests await the start, which is now asynchronous.
+- Checks (Windows, 2026-12-30, before a rebase): 120 related test files and all of `Tests/Architecture`, each in its own process. Failures were compared with `33f5514f01`: each also fails there, fails at random on both or under load, or is the local `raw_resources_not_retired` profile knock-on that stops later tests in a long file; the same tests pass in small groups. One was real and is the expected-result change named above. ruff, mypy, markup and worker gates pass; preflight fails only "Canvas Mermaid generated assets" (needs Python 3.12.11).
+- Not run: a real Parakeet model, a microphone, a meeting, Linux.
 
 Verification (branch `claude/console-dictation-prefers-parakeet` on dev `c760598803`, Windows, 2026-12-04):
 - New tests: 44 pass. Behavioural negative control: `test_end_to_end_a_saved_lab_models_folder_switches_dictation_to_parakeet` goes through the real probe with only config stubbed. It fails on unchanged `resolve()` (`'faster-whisper' == 'parakeet-onnx'`) and passes with the change.

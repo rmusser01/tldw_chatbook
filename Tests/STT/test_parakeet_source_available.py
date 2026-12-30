@@ -354,7 +354,7 @@ def test_the_vad_is_checked_unless_a_caller_says_otherwise(
     tmp_path, monkeypatch, ready
 ) -> None:
     """Console dictation passes no check of its own."""
-    monkeypatch.setattr(parakeet_sources, "_managed_vad_ready", lambda: ready)
+    monkeypatch.setattr(parakeet_sources, "managed_vad_ready", lambda: ready)
     available = parakeet_source_available(
         ParakeetSourceKey.V2_INT8,
         read_setting=_external(tmp_path),
@@ -367,7 +367,7 @@ def test_the_vad_is_checked_unless_a_caller_says_otherwise(
 def test_the_real_vad_check_reads_an_empty_store_as_missing(tmp_path) -> None:
     from tldw_chatbook.Model_Artifacts.service import ModelArtifactService
 
-    assert not parakeet_sources._managed_vad_ready(ModelArtifactService(tmp_path))
+    assert not parakeet_sources.managed_vad_ready(ModelArtifactService(tmp_path))
 
 
 def test_the_first_installers_bundle_counts_without_a_vad(tmp_path, monkeypatch) -> None:

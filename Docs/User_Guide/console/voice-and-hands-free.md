@@ -174,7 +174,9 @@ the first of these that applies:
    `[transcription] default_provider` is still the shipped `faster-whisper`
    (or unset).
 3. `[transcription] default_provider`.
-4. The first installed engine — and the app tells you it substituted one.
+4. The first other engine that is installed — and the app tells you it
+   substituted one. Parakeet is taken here only when a model that reads your
+   language is installed, or when it is the only engine.
 
 Which Parakeet model reads your language depends on
 `[transcription] default_language`:
@@ -185,8 +187,9 @@ Which Parakeet model reads your language depends on
 | Another language v3 supports (`de`, `es`, `fr`, `it`, `pl`, `pt`, `ru`, `uk` and others) | v3 |
 | `auto`, or any other language | None — dictation stays on faster-whisper |
 
-A regional spelling (`en-US`, `en_US`, `en_US.UTF-8`) or an English name
-(`German`) counts as its language.
+A regional spelling (`en-US`, `en_US`, `en_US.UTF-8`) counts as its language,
+and so does the English name (`German`, `Polish`) of any language in the setup
+wizard's list, or of Chinese, Japanese or Korean. Use the code for any other.
 
 The model must also be installed at `[transcription] default_precision`
 (`int8` unless you changed it): with only an F32 model, set
@@ -203,7 +206,10 @@ The Speech Recognition view has its own **Language**, saved as
 `[dictation] language`, for dictating there; Console dictation keeps to
 `[transcription] default_language`. With **Provider** on Auto, or on a cloud
 engine while the local-only switch is on, the view runs the engine the rules
-above give for its own language, skipping the first.
+above give for its own language, skipping the first. If that is faster-whisper,
+it loads the `[transcription] default_model` you set for faster-whisper, where
+Console uses the smaller, faster `base` and says so. Pressing **Start
+Dictation** again while the view still says "Initializing…" cancels the start.
 
 `[dictation] model` picks the model for that engine. A Whisper model name
 there keeps dictation on faster-whisper, unless `[dictation] provider` names
@@ -217,7 +223,8 @@ A model folder counts only by its real path: one reached through a shortcut
 link, a junction or `..` is refused, as it is when you pick it in Lab ▸ Models.
 Buddy's **Dictate** button uses the same engine as the Console.
 
-[Meetings](../meetings.md) follow only steps 3 and 4.
+[Meetings](../meetings.md) follow only steps 3 and 4, and take Parakeet ONNX in
+step 4 only when nothing else is installed.
 
 ### Linux notes (Fedora and friends)
 
