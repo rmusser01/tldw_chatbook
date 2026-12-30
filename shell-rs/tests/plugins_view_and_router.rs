@@ -8,7 +8,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use tldw_shell::contract::ShellContract;
 use tldw_shell::plugins_protocol::{
-    PluginsChangedEvent, PluginsCommandResponse, PluginsSnapshotResponse,
+    PluginsChangedEvent, PluginsCommandResponse, PluginsRowPayload, PluginsSnapshotResponse,
+    MAX_PLUGINS_PAGE,
 };
 use tldw_shell::plugins_view::{
     render_plugins_view, PluginsFocusPane, PluginsLayoutMode, PluginsUiIntent, PluginsViewState,
@@ -48,8 +49,10 @@ fn plugins_view_renders_cleanly_across_sizes_sanitizes_ansi_and_fits_80_col_foot
         "plugins_snapshot_response.json",
     ))
     .expect("snap");
-    // Inject ANSI escape sequence; renderer must strip it.
+    // Inject ANSI/C1 escapes into label, multi-line detail_text, and readme_text; renderer must strip all.
     snap.plugin_rows[0].label = "Code \x1b[31mEvil\x1b[0m Helper".to_string();
+    snap.detail_text = "Line1 \x1b[31mRed\x1b[0m\nLine2 \u{009b}32mCsi".to_string();
+    snap.readme_text = "Readme \x1b]52;c;secret\x07Safe\nSecond line".to_string();
 
     let mut state = PluginsViewState::new();
     state.apply_snapshot(snap);
@@ -62,8 +65,8 @@ fn plugins_view_renders_cleanly_across_sizes_sanitizes_ansi_and_fits_80_col_foot
         let text = buffer_text(&terminal);
         assert!(text.contains("Plugins"), "width={w}:\n{text}");
         assert!(
-            !text.contains('\x1b'),
-            "width={w} leaked ANSI escape:\n{text}"
+            !text.contains('\x1b') && !text.contains('\u{009b}'),
+            "width={w} leaked ANSI/C1 escape:\n{text}"
         );
         assert!(
             text.contains("Code Evil Helper"),
@@ -140,6 +143,52 @@ fn plugins_view_search_editing_views_selection_and_revision_monotonicity() {
         PluginsUiIntent::SendCommand(ref c)
             if c.action == "set_query" && c.query.as_deref() == Some("r")
     ));
+
+    // Toolbar must show authoritative snapshot.query ("") rather than unaccepted search_draft ("r")
+    // while not editing.
+    let palette = contract.resolved_palette().expect("palette");
+    let mut toolbar_term = Terminal::new(TestBackend::new(100, 24)).expect("toolbar term");
+    toolbar_term
+        .draw(|frame| render_plugins_view(&mut state, &contract, &palette, frame))
+        .expect("toolbar draw");
+    let toolbar_text = buffer_text(&toolbar_term);
+    assert!(
+        toolbar_text.contains("Find: / to search"),
+        "toolbar leaked unapplied search_draft:\n{toolbar_text}"
+    );
+
+    // While search_editing == true, global destination shortcut Ctrl+2 still switches cleanly (ADR-299).
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+        &contract,
+    );
+    assert!(state.search_editing);
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+            &contract
+        ),
+        PluginsUiIntent::SwitchDestination("console".to_string())
+    );
+    let _ = state.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &contract);
+    assert!(!state.search_editing);
+
+    // 'n' next-page guard respects MAX_PLUGINS_PAGE ceiling.
+    if let Some(s) = state.snapshot.as_mut() {
+        s.has_next = true;
+        s.page = MAX_PLUGINS_PAGE;
+    }
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+            &contract
+        ),
+        PluginsUiIntent::None
+    );
+    if let Some(s) = state.snapshot.as_mut() {
+        s.has_next = false;
+        s.page = 0;
+    }
 
     // Normal mode '1'/'2'/'3' switch views; 'm' reads README; 'u' on installed shows guidance notice.
     assert!(matches!(
@@ -227,6 +276,41 @@ fn plugins_view_compact_layout_snaps_focus_and_clamps_wrapped_scroll() {
     wide.draw(|frame| render_plugins_view(&mut state, &contract, &palette, frame))
         .expect("wide draw");
     assert!(state.detail_scroll < 100);
+
+    // List scroll follows highlighted_row_index across a 25-row page in both 60x20 Stacked and 80x24.
+    let mut many_snap = PluginsSnapshotResponse::from_control_message(&load_plugins_fixture(
+        "plugins_snapshot_response.json",
+    ))
+    .expect("snap");
+    many_snap.revision = 10;
+    many_snap.plugin_rows = (0..25)
+        .map(|i| PluginsRowPayload {
+            item_id: format!("inst-{i:02}"),
+            label: format!("Plugin Item {i:02}"),
+            source_id: "src-official".into(),
+            badge: "enabled".into(),
+            support: "supported".into(),
+            effective_active: true,
+            trusted: true,
+            cached: true,
+            stale: false,
+        })
+        .collect();
+    many_snap.selected_item_id = None;
+    state.apply_snapshot(many_snap);
+    state.highlighted_row_index = 22;
+
+    for (w, h) in [(60, 20), (80, 24)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).expect("scroll term");
+        term.draw(|frame| render_plugins_view(&mut state, &contract, &palette, frame))
+            .expect("scroll draw");
+        let text = buffer_text(&term);
+        assert!(
+            state.list_scroll > 0 && text.contains("Plugin Item 22"),
+            "size=({w},{h}) failed to scroll highlighted row 22 into view (list_scroll={}):\n{text}",
+            state.list_scroll
+        );
+    }
 }
 
 #[test]

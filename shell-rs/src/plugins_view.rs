@@ -22,7 +22,7 @@ use crate::contract::{ResolvedPalette, ShellContract};
 use crate::logs_view::{matches_binding_key, sanitize_display_line, TransientNotice};
 use crate::plugins_protocol::{
     PluginsChangedEvent, PluginsCommandRequest, PluginsCommandResponse, PluginsSnapshotResponse,
-    MAX_PLUGINS_QUERY_CHARS,
+    MAX_PLUGINS_PAGE, MAX_PLUGINS_QUERY_CHARS,
 };
 
 /// Honest ADR-299 footer hints advertising only implemented Plugins actions.
@@ -94,6 +94,7 @@ pub struct PluginsViewState {
     pub focus: PluginsFocusPane,
     pub layout_mode: PluginsLayoutMode,
     pub highlighted_row_index: usize,
+    pub list_scroll: usize,
     pub detail_scroll: usize,
     pub detail_viewport_height: usize,
     pub search_editing: bool,
@@ -114,6 +115,7 @@ impl Default for PluginsViewState {
             focus: PluginsFocusPane::List,
             layout_mode: PluginsLayoutMode::TwoPane,
             highlighted_row_index: 0,
+            list_scroll: 0,
             detail_scroll: 0,
             detail_viewport_height: 16,
             search_editing: false,
@@ -175,9 +177,13 @@ impl PluginsViewState {
             .snapshot
             .as_ref()
             .and_then(|s| s.selected_item_id.clone());
+        let prev_view = self.snapshot.as_ref().map(|s| s.view.clone());
+        let prev_page = self.snapshot.as_ref().map(|s| s.page);
+        let prev_query = self.snapshot.as_ref().map(|s| s.query.clone());
         let row_count = snapshot.plugin_rows.len();
         if row_count == 0 {
             self.highlighted_row_index = 0;
+            self.list_scroll = 0;
         } else if let Some(sel_id) = &snapshot.selected_item_id {
             if let Some(idx) = snapshot
                 .plugin_rows
@@ -191,7 +197,13 @@ impl PluginsViewState {
         } else if self.highlighted_row_index >= row_count {
             self.highlighted_row_index = row_count - 1;
         }
-        if prev_selected != snapshot.selected_item_id {
+        let view_changed = prev_view.as_deref() != Some(snapshot.view.as_str());
+        let page_or_query_changed = prev_page != Some(snapshot.page)
+            || prev_query.as_deref() != Some(snapshot.query.as_str());
+        if view_changed || page_or_query_changed {
+            self.list_scroll = 0;
+        }
+        if view_changed || prev_selected != snapshot.selected_item_id {
             self.detail_scroll = 0;
         }
         self.snapshot = Some(snapshot);
@@ -291,17 +303,18 @@ impl PluginsViewState {
             return PluginsUiIntent::Quit;
         }
 
-        // 2. Active `/` search draft editing consumes plain text keys.
-        if self.search_editing {
-            return self.handle_search_key(key);
-        }
-
-        // 3. Destination switching via ShellContract shortcuts.
+        // 2. Destination switching via ShellContract shortcuts (ADR-299: Ctrl+digit / F2..F8
+        // must never be shadowed by local search-input mode).
         if let Some(dest_id) = resolve_destination_shortcut(key, contract) {
             if dest_id != "plugins" {
                 return PluginsUiIntent::SwitchDestination(dest_id.to_string());
             }
             return PluginsUiIntent::None;
+        }
+
+        // 3. Active `/` search draft editing consumes plain text keys.
+        if self.search_editing {
+            return self.handle_search_key(key);
         }
 
         // 4. Pane cycling (Tab / BackTab, ignoring Ctrl/Alt-modified chords).
@@ -354,7 +367,7 @@ impl PluginsViewState {
                 }
                 KeyCode::Char('n') => {
                     if let Some(snap) = &self.snapshot {
-                        if snap.has_next {
+                        if snap.has_next && snap.page < MAX_PLUGINS_PAGE {
                             let mut req = Self::cmd("set_page");
                             req.page = Some(snap.page.saturating_add(1));
                             return PluginsUiIntent::SendCommand(req);
@@ -679,10 +692,11 @@ fn render_plugins_toolbar(
         spans.push(Span::styled(format!(" {key} {label} "), style));
         spans.push(Span::raw(" "));
     }
+    let active_query = state.snapshot.as_ref().map_or("", |s| s.query.as_str());
     let search_label = if state.search_editing {
         format!("Find: {}_", sanitize_display_line(&state.search_draft))
-    } else if !state.search_draft.is_empty() {
-        format!("Find: {}", sanitize_display_line(&state.search_draft))
+    } else if !active_query.is_empty() {
+        format!("Find: {}", sanitize_display_line(active_query))
     } else {
         "Find: / to search".to_string()
     };
@@ -754,12 +768,14 @@ fn render_plugins_workbench(
 }
 
 fn render_list_pane(
-    state: &PluginsViewState,
+    state: &mut PluginsViewState,
     snap: &PluginsSnapshotResponse,
     palette: &ResolvedPalette,
     frame: &mut Frame<'_>,
     area: Rect,
 ) {
+    let inner_height = usize::from(area.height.saturating_sub(2)).max(1);
+    let inner_width = usize::from(area.width.saturating_sub(2)).max(1);
     let mut lines: Vec<Line<'_>> = Vec::new();
     let status_style = if snap.stale_cache {
         Style::default().fg(palette.status_warning_readable)
@@ -772,6 +788,9 @@ fn render_list_pane(
     )));
 
     let list_focused = state.focus == PluginsFocusPane::List;
+    let mut highlighted_visual_span: Option<(usize, usize)> = None;
+    let mut visual_cursor = wrapped_visual_line_count(&lines, inner_width);
+
     if snap.plugin_rows.is_empty() {
         lines.push(Line::from(Span::styled(
             "(no items on this page)",
@@ -807,8 +826,28 @@ fn render_list_pane(
             } else {
                 format!("{marker} {label} [{badge}]")
             };
-            lines.push(Line::from(Span::styled(text, style)));
+            let row_line = Line::from(Span::styled(text, style));
+            let row_height =
+                wrapped_visual_line_count(std::slice::from_ref(&row_line), inner_width);
+            if highlighted {
+                highlighted_visual_span = Some((visual_cursor, visual_cursor + row_height));
+            }
+            visual_cursor += row_height;
+            lines.push(row_line);
         }
+    }
+
+    let total_visual_lines = wrapped_visual_line_count(&lines, inner_width);
+    let max_scroll = total_visual_lines.saturating_sub(inner_height);
+    if let Some((row_start, row_end)) = highlighted_visual_span {
+        if row_start < state.list_scroll {
+            state.list_scroll = row_start;
+        } else if row_end > state.list_scroll + inner_height {
+            state.list_scroll = row_end.saturating_sub(inner_height);
+        }
+    }
+    if state.list_scroll > max_scroll {
+        state.list_scroll = max_scroll;
     }
 
     let prev_tag = if snap.has_previous { "p:Prev" } else { "Prev" };
@@ -821,6 +860,7 @@ fn render_list_pane(
     frame.render_widget(
         Paragraph::new(lines)
             .block(block)
+            .scroll((u16::try_from(state.list_scroll).unwrap_or(u16::MAX), 0))
             .wrap(Wrap { trim: false }),
         area,
     );

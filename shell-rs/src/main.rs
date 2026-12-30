@@ -2348,6 +2348,7 @@ fn run_live_shell(
                                                     | ShellUiIntent::ConsoleSnapshot(_)
                                                     | ShellUiIntent::LogsSnapshot { .. }
                                                     | ShellUiIntent::AcpSnapshot { .. }
+                                                    | ShellUiIntent::PluginsSnapshot { .. }
                                             ) {
                                                 continue;
                                             }
