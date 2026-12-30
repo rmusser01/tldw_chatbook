@@ -45,7 +45,7 @@ from tldw_chatbook.Widgets.Console.console_rewind_modal import ConsoleRewindChoi
 # a per-test profile sandbox, as in the native chat flow suite.
 pytestmark = pytest.mark.bootstrap_profile
 
-RUNNING = "Stop the running reply or wait for it before changing branch."
+RUNNING = "This chat is still working. Stop it or wait for it before changing branch."
 
 
 class _Gateway(_ReadyResolutionGateway, HangingGateway):
@@ -154,6 +154,10 @@ async def test_a_refused_swipe_warns_and_keeps_the_branch(
             shown_before = console.store.dispatch_recovery_for_presentation(
                 console.session_id
             )
+            rule_resets: list[tuple[str, str]] = []
+            console.store.subscribe_response_rule_invalidation(
+                lambda *reset: rule_resets.append(reset)
+            )
             button = f"#console-message-action-variant-previous-{answer}"
             await _wait_for_selector(console.screen, console.pilot, button)
             console.screen.query_one(button, Button).press()
@@ -164,6 +168,7 @@ async def test_a_refused_swipe_warns_and_keeps_the_branch(
             )
             assert console.host._exception is None, console.host._exception
             assert console.notices == [(warning, "warning")]
+            assert rule_resets == []
             assert _ids(console.store) == path
             assert transcript.selected_message_id == answer
             card = console.store.dispatch_recovery_for_presentation(console.session_id)

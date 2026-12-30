@@ -22,9 +22,9 @@ Separately, Retry on a send's card adds the note "A run is already running in th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `<` / `>` during a running reply shows a short warning and keeps the branch, whichever window writes the reply
+- [ ] #1 `<` / `>` during a running reply in a saved chat shows a short warning and keeps the branch, whichever window writes the reply
 - [ ] #2 `/rewind` and Undo last rewind do the same, and keep the draft and the earlier undo position
-- [ ] #3 A reply running in this window gets no recovery card from a refused `<` / `>`
+- [ ] #3 A refused `<` / `>` leaves a turn that is live in this window alone: no recovery card appears for it, and a card's Retry goes on
 - [ ] #4 Retry on a send's card adds no "already running" note
 <!-- AC:END -->
 
@@ -33,3 +33,19 @@ Separately, Retry on a send's card adds the note "A run is already running in th
 1. Reproduce each refusal on a mounted Console, with the reply held in this window and in a second store on the same file.
 2. Route the three branch moves in the message controller through one helper that uses `branch_move_refused` and `pending_dispatch_refusal_copy`.
 3. Write the double-send guard's note only for a send that the guard stops.
+
+## Implementation Notes
+
+A refused branch change now shows a warning and changes nothing else. On `dev` it was worse than a missing message: on a mounted Console, pressing `<` on an older answer while a later reply ran raised out of the button handler and ended the app.
+
+**Branch moves.** `<` / `>`, `/rewind` and Undo last rewind go through `_branch_move_refused` in `UI/Console_Modules/message.py`. `/rewind` and Undo already refuse while this window's own reply runs; the gap was a reply that another window started after this one opened the chat. A refused restore keeps the draft and the earlier undo position. A refused restore to the first prompt used to say "Rewound for this session"; it now gives the real reason.
+
+**A live turn is left alone.** `pending_dispatch_refusal_copy` re-reads the chat's owner so that another window's card appears. The re-read owner is never a live one, so it no longer replaces an owner that is live in this window. Without this, `<` during a card's Retry that was still checking its provider ended the Retry. Regenerate and Edit & resend use the same function.
+
+**Response rules.** `set_active_leaf` reset the chat's response rules before the write that can be refused. It now does so after it.
+
+**Retry note.** The double-send guard refuses a resumed send too, and that refusal is ignored on purpose. The guard's note is now written only for a send it stops.
+
+**Limits.** Temporary chats, and replies the app starts itself (agent wake, goals), have no dispatch checkpoint, so the branch can still be changed while they run, as before.
+
+**Files:** `message.py`, `chat_screen.py`, `console_dispatch_repository.py`, `console_chat_store.py`, `console_chat_controller.py`, `branching-and-rewind.md`. Tests: `test_console_refused_branch_change.py` (mounted), `test_console_refused_branch_keeps_live_owner.py`, `test_console_retry_adds_no_run_note.py`.

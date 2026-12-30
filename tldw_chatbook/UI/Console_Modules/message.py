@@ -3449,12 +3449,12 @@ class ConsoleMessageController:
         from ...Chat.console_dispatch_repository import pending_dispatch_refusal_copy
 
         controller = self._ensure_console_chat_controller()
-        # Re-reading the owner of this window's own live reply would put up a
-        # recovery card for it.
         if controller.run_state_for(session_id).is_send_allowed:
-            copy = pending_dispatch_refusal_copy(controller, session_id)
-        else:
-            copy = "Stop the running reply or wait for it before changing branch."
+            copy = pending_dispatch_refusal_copy(
+                controller, session_id, before="changing branch"
+            )
+        else:  # a turn being saved may have no owner to look at yet
+            copy = "This chat is still working. Stop it or wait for it before changing branch."
         self.app_instance.notify(copy, severity="warning", markup=False)
         self.run_worker(  # shows the other window's card
             self._sync_native_console_chat_ui(),
