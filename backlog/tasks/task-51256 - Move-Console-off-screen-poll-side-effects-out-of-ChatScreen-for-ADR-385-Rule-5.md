@@ -1,7 +1,7 @@
 ---
 id: TASK-51256
 title: Move Console off-screen poll side effects out of ChatScreen for ADR-385 Rule 5
-status: In Progress
+status: Done
 assignee:
   - '@antigravity'
 created_date: '2026-12-29 19:40'
@@ -38,7 +38,7 @@ Remaining `_sync_native_console_chat_ui` / `_poll_transcript` effects are explic
 - [x] #1 `tldw_chatbook/Chat/console_offscreen_reconciler.py` provides a strictly Textual-free, app-free, thread-safe `ConsoleOffscreenReconciler` and `ConsoleOffscreenPollDriver` owning H3 image-edit dropped-session pruning, durable completion hydration/cleanup, durable failure-notice hydration, app remount-stash filtering, and registered speech-context reconciliation while `ConsoleShellRouteGuard.should_suppress_textual_screen_poll("chat")` is `True`
 - [x] #2 `UI/Console_Modules/image.py` and `UI/Screens/chat_screen.py` delegate H3 pruning/reconciliation to the shared `ConsoleOffscreenReconciler` (single source of truth, zero duplicate logic), and `ChatScreen._on_shell_route_guard_changed` applies deferred visible-composer draft clears, persisted-rows cache invalidation, speech reconciliation, survivor-tick handoff, and catch-up sync on rollback
 - [x] #3 `AppConsoleShellBridge` (`Chat/console_shell_host.py`) starts and cleanly stops `ConsoleOffscreenPollDriver` across flip, rollback, and bridge shutdown without introducing any new upward imports
-- [ ] #4 Targeted Python tests (`Tests/Chat/test_console_offscreen_reconciler.py`, Console H3 image-edit tests, shell handoff & app wiring tests), `ruff`, `./scripts/preflight.sh`, and Carbon review pass
+- [x] #4 Targeted Python tests (`Tests/Chat/test_console_offscreen_reconciler.py`, Console H3 image-edit tests, shell handoff & app wiring tests), `ruff`, `./scripts/preflight.sh`, and Carbon review pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,5 @@ Reason: Direct implementation of ADR-385 Rule 5 off-screen side-effect ownership
 - Wired `ConsoleOffscreenPollDriver` into `AppConsoleShellBridge.start()` and `close()` in `tldw_chatbook/Chat/console_shell_host.py`.
 - Diagnostic inventory review (`Docs/security/production-diagnostic-inventory.json`): inspected via `scripts/check_persistent_diagnostic_inventory.py --statements`; 1 statement moved verbatim from `UI/Console_Modules/image.py` (`Console image edit cleanup failed`, binding `component`, `phase`, `error_type=type(exc).__name__`) and 2 added in `Chat/console_offscreen_reconciler.py` (`Off-screen Console speech reconciliation failed` debug, `Off-screen Console reconciliation tick failed` warning — static strings + `error_type=type(exc).__name__` only, zero user content/secrets/paths). Regenerated and verified clean.
 - Verification: `ruff check --select F,E9` clean; 267 targeted Python tests passed (`Tests/Chat/test_console_offscreen_reconciler.py`, `Tests/Chat/test_shell_handoff_and_app_wiring.py`, `Tests/Chat/test_console_shell_host_loopback.py`, `Tests/Chat/test_console_h3_image_edit.py`, `Tests/Backup_Recovery/test_image_edit_maintenance.py`, `Tests/Architecture/test_module_size_ratchet.py`).
+- Carbon Round 1 findings (1 Critical, 6 Important, 8 Minor) resolved in `d71097f6c6`; Carbon Round 2 approved (`Ready to merge? Yes`, 0 Critical, 0 Important). Post-fix `ruff --select F,E9,I`, 292 targeted Python tests (including `Tests/Performance/test_console_tab_sync_source_ownership.py`), and `./scripts/preflight.sh` all green.
 <!-- SECTION:NOTES:END -->
