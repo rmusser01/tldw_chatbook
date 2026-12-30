@@ -9,7 +9,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import shutil
 import stat
 import unicodedata
@@ -18,7 +17,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from tldw_chatbook.Utils.path_validation import validate_canonical_directory
+from tldw_chatbook.Utils.path_validation import (
+    is_windows_device_name,
+    validate_canonical_directory,
+)
 
 from .models import Diagnostic, PackageInspection
 
@@ -29,7 +31,6 @@ MAX_FILES = 10_000
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_PATH_DEPTH = 32
 CHUNK_BYTES = 64 * 1024
-_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.IGNORECASE)
 
 
 class PackageFileError(ValueError):
@@ -48,7 +49,7 @@ def validate_relative_member(value: str) -> PurePosixPath:
             part.endswith((" ", "."))
             or any(ord(c) < 32 for c in part)
             or any(c in '<>:"|?*' for c in part)
-            or _RESERVED.match(part)
+            or is_windows_device_name(part)
         ):
             raise PackageFileError("package_path_invalid")
     if len(path.parts) > MAX_PATH_DEPTH:

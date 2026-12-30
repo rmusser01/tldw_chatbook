@@ -368,6 +368,41 @@ def validate_path(
         raise ValueError(f"Invalid path: {user_path}")
 
 
+#: Base names Windows maps to a device in any directory (Microsoft's "Naming
+#: Files, Paths, and Namespaces" list, with the console handles, ``COM0`` and
+#: ``LPT0``, and the superscript digits). The one Python copy in the
+#: package: call ``is_windows_device_name``, do not write another (TASK-46333).
+_WINDOWS_DEVICE_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {
+        f"{port}{digit}"
+        for port in ("COM", "LPT")
+        for digit in "0123456789\u00b9\u00b2\u00b3"
+    }
+)
+
+
+def is_windows_device_name(name: str) -> bool:
+    """Return whether Windows may open a device for the file name ``name``.
+
+    Windows ignores trailing dots and spaces, then maps the part before the
+    first ``.`` or ``:`` (its trailing spaces dropped) in any case, in any
+    directory: ``NUL``, ``con.json``, ``CON .txt`` and ``aux:x`` all name a
+    device. Decided from the text alone, with the same answer on every
+    platform, so a caller can refuse a name before any filesystem call.
+
+    Args:
+        name: One path component, not a path.
+
+    Returns:
+        True when the component names a Windows device.
+    """
+    stem = name.rstrip(". ")
+    for separator in ".:":
+        stem = stem.split(separator, 1)[0]
+    return stem.rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS
+
+
 def validate_filename(filename: str) -> str:
     """
     Validates a filename to ensure it doesn't contain path separators or other dangerous characters.
@@ -416,33 +451,7 @@ def validate_filename(filename: str) -> str:
         raise ValueError("Filename cannot contain null bytes")
 
     # Check for reserved names on Windows
-    reserved_names = {
-        "CON",
-        "PRN",
-        "AUX",
-        "NUL",
-        "COM1",
-        "COM2",
-        "COM3",
-        "COM4",
-        "COM5",
-        "COM6",
-        "COM7",
-        "COM8",
-        "COM9",
-        "LPT1",
-        "LPT2",
-        "LPT3",
-        "LPT4",
-        "LPT5",
-        "LPT6",
-        "LPT7",
-        "LPT8",
-        "LPT9",
-    }
-
-    name_without_ext = filename.split(".")[0].upper()
-    if name_without_ext in reserved_names:
+    if is_windows_device_name(filename):
         log_counter(
             "path_validation_security_violation", labels={"type": "reserved_filename"}
         )

@@ -2532,7 +2532,9 @@ _BUDGETS: dict[str, int] = {
     # git on PATH without the current directory (`_git_on_path`, whose import is
     # the builder's ImportError raise in the bundle) adds 13: 5,875, the exact
     # measurement of a fresh build.
-    "tldw_chatbook/Tools/remote_worker_bundle.py": 5875,
+    # 2026-12-28, TASK-46333 (same rule): the shared Windows device-name rule in
+    # path_validation adds 19 generated lines; a fresh build is 5,894.
+    "tldw_chatbook/Tools/remote_worker_bundle.py": 5894,
     # TASK-41501, 2026-11-18 (owner rule 2026-10-04): 5530 -> 5544 (+14), measured;
     # liveness checks before late worker and mount queries on a removed screen.
     # 2026-11-19 rebase onto dev 8be7babc14: measured 5544.

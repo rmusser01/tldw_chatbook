@@ -79,11 +79,7 @@ from .archive_paths import has_unsafe_component, is_anchored_path
 from .archive_paths import is_refused_member_component
 from .archive_paths import is_past_member_limits, is_unwritable_member_component
 from .archive_paths import bundle_text_for_warning, skipped_members_warning
-from .bundle_names import (
-    bounded_item_id,
-    is_name_too_long,
-    is_windows_device_name,
-)
+from .bundle_names import bounded_item_id, is_name_too_long
 from .chatbook_models import ChatbookManifest, ChatbookVersion, ContentType
 from .conflict_resolver import ConflictResolution, ConflictResolver
 from tldw_chatbook.Utils.timestamps import utc_now_iso
@@ -2733,7 +2729,6 @@ class ChatbookImporter:
         size = len(relative_path.encode("utf-8", "surrogatepass"))
         if size > _MAX_ARCHIVE_PATH_BYTES or len(path.parts) > _MAX_ARCHIVE_PATH_DEPTH:
             raise ValueError("Chatbook manifest file path is too long")
-        # ``validate_filename`` misses ``CONIN$``, ``COM1 .json`` and ``COM¹``.
         if has_unsafe_component(relative_path):
             raise ValueError(
                 "Chatbook manifest file paths cannot name a device or a reserved name"
@@ -2744,12 +2739,6 @@ class ChatbookImporter:
                 raise ValueError("Chatbook manifest file path component is too long")
             if strict_names:
                 validate_filename(part)
-                # By name, before ``resolve()`` opens a handle to it. Strict
-                # names come from ids, so no real export names a device.
-                if is_windows_device_name(part):
-                    raise ValueError(
-                        "Chatbook manifest file paths cannot name a device"
-                    )
             elif part == "..":
                 raise ValueError(
                     "Chatbook manifest file paths cannot contain parent "

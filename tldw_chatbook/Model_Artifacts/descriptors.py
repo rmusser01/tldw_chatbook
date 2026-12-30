@@ -10,6 +10,8 @@ from enum import Enum
 from typing import TypeVar
 from urllib.parse import urlsplit
 
+from tldw_chatbook.Utils.path_validation import is_windows_device_name
+
 from .leases import ArtifactLeaseKey
 
 
@@ -28,16 +30,6 @@ _URL_HOST_LABEL = re.compile(
 )
 _URL_PATH = re.compile(r"(?:/[A-Za-z0-9._~!$&'()*+,;=:@%\-]*)*\Z", re.ASCII)
 _INVALID_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})", re.ASCII)
-_WINDOWS_RESERVED_BASENAMES = frozenset(
-    {
-        "aux",
-        "con",
-        "nul",
-        "prn",
-        *(f"com{number}" for number in range(1, 10)),
-        *(f"lpt{number}" for number in range(1, 10)),
-    }
-)
 _MANAGED_PATH_COMPONENTS = frozenset(
     {"active", "locks", "manifest.json", "ready", "staging"}
 )
@@ -128,17 +120,12 @@ _EnumT = TypeVar(
 )
 
 
-def _is_windows_reserved(component: str) -> bool:
-    basename = component.split(".", 1)[0]
-    return basename.casefold() in _WINDOWS_RESERVED_BASENAMES
-
-
 def _validate_canonical_component(field_name: str, value: object) -> None:
     if type(value) is not str or _CANONICAL_COMPONENT.fullmatch(value) is None:
         raise ArtifactDescriptorValidationError(
             f"{field_name} must be a lowercase ASCII portable path component"
         )
-    if _is_windows_reserved(value):
+    if is_windows_device_name(value):
         raise ArtifactDescriptorValidationError(
             f"{field_name} uses a Windows reserved device name"
         )
@@ -310,7 +297,7 @@ class ArtifactFile:
         if any(
             not component
             or _PORTABLE_FILE_COMPONENT.fullmatch(component) is None
-            or _is_windows_reserved(component)
+            or is_windows_device_name(component)
             or component.casefold() in _MANAGED_PATH_COMPONENTS
             for component in components
         ):

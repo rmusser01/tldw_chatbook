@@ -11,14 +11,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath, PureWindowsPath
 
-#: Windows device names (Microsoft's "Naming Files, Paths, and Namespaces"
-#: list, ``COM0``/``LPT0`` and the superscript digits included). Writing to
-#: one sends the bytes to the device; reading ``CON`` or ``CONIN$`` waits on
-#: console input.
-_WINDOWS_DEVICE_STEMS = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"}
-)
+from ..Utils.path_validation import is_windows_device_name
 
 #: Characters Windows refuses in a file name, as CPython 3.13's
 #: ``ntpath.isreserved`` lists them, less the separators (a component never
@@ -51,21 +44,6 @@ def is_anchored_path(text: str) -> bool:
         if path.is_absolute() or path.drive or path.root:
             return True
     return False
-
-
-def is_windows_device_name(name: str) -> bool:
-    """Return whether Windows opens a device for the file name ``name``.
-
-    The rule: strip trailing dots and spaces, take the part before the first
-    ``.`` or ``:``, strip trailing spaces again, and match in any case.
-    ``NUL``, ``con.json``, ``COM1 .txt`` and ``aux:x`` all name a device, in
-    any directory. PR #4160 carries an equivalent rule; the two are to be
-    consolidated once both land.
-    """
-    stem = name.rstrip(". ")
-    for separator in ".:":
-        stem = stem.split(separator, 1)[0]
-    return stem.rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS
 
 
 def is_refused_member_component(part: str) -> bool:

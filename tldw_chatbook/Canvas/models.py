@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Literal, TypeAlias
 
+from tldw_chatbook.Utils.path_validation import is_windows_device_name
+
 from .limits import (
     CanvasLimitError,
     CanvasLimits,
@@ -38,16 +40,6 @@ _PASSIVE_DOWNLOAD_TYPES: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "image/jpeg": (".jpg", ".jpeg"),
         "image/gif": (".gif",),
         "image/webp": (".webp",),
-    }
-)
-_WINDOWS_RESERVED_BASENAMES = frozenset(
-    {
-        "con",
-        "prn",
-        "aux",
-        "nul",
-        *(f"com{index}" for index in range(1, 10)),
-        *(f"lpt{index}" for index in range(1, 10)),
     }
 )
 _UNSAFE_FILENAME_CHARACTER = re.compile(r'[\x00-\x1f\x7f<>:"|?*]')
@@ -557,8 +549,7 @@ def _decode_download_payload(value: object, *, limits: CanvasLimits) -> CanvasDo
         raise CanvasLimitError("download filename contains unsafe characters")
     if filename.startswith(".") or filename.endswith((".", " ")):
         raise CanvasLimitError("download filename is reserved or hidden")
-    stem = filename.split(".", 1)[0].casefold()
-    if stem in _WINDOWS_RESERVED_BASENAMES:
+    if is_windows_device_name(filename):
         raise CanvasLimitError("download filename is reserved")
     extensions = _PASSIVE_DOWNLOAD_TYPES.get(mime_type)
     if extensions is None:

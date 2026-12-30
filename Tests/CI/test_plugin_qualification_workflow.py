@@ -28,6 +28,7 @@ QUALIFY_STEP = "Exercise explicit lifecycle and regression boundaries"
 _NATIVE_FILES = (
     "tldw_chatbook/Utils/platform_files.py",
     "tldw_chatbook/Utils/windows_files.py",
+    "tldw_chatbook/Utils/path_validation.py",
 )
 
 #: For each listed test outside the plugin and hooks trees, files holding the

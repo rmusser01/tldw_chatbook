@@ -26,6 +26,7 @@ from uuid import uuid4
 
 from PIL import Image
 
+from tldw_chatbook.Utils.path_validation import is_windows_device_name
 from tldw_chatbook.Utils.private_paths import secure_private_directory
 
 from .assets import (
@@ -72,11 +73,6 @@ _NESTED_SUFFIXES = (
     ".7z",
     ".tldw-persona-vpack",
     ".tldw-actor-pack",
-)
-_WINDOWS_DEVICES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"COM{index}" for index in range(1, 10)}
-    | {f"LPT{index}" for index in range(1, 10)}
 )
 _FORMAT_BY_MIME = {
     "image/png": ("PNG", ".png"),
@@ -456,7 +452,7 @@ def _member_prefix(value: object) -> str:
         or not value[:-1].isascii()
         or ":" in value
         or len(value[:-1].encode()) > 255
-        or value[:-1].rstrip(" .").split(".", 1)[0].upper() in _WINDOWS_DEVICES
+        or is_windows_device_name(value[:-1])
     ):
         raise ValueError
     return value
@@ -478,10 +474,7 @@ def _member_name(value: object, *, directory: bool) -> str:
     ):
         raise ValueError
     for part in parts:
-        if (
-            len(part.encode()) > 255
-            or part.rstrip(" .").split(".", 1)[0].upper() in _WINDOWS_DEVICES
-        ):
+        if len(part.encode()) > 255 or is_windows_device_name(part):
             raise ValueError
     if (
         parts[0] not in _ALLOWED_ROOTS

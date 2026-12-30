@@ -643,6 +643,8 @@ allowed = {
     'tldw_chatbook.Utils.private_paths',
     'tldw_chatbook.Utils.platform_files',
     'tldw_chatbook.Utils.windows_files',
+    # Stdlib-only; windows_files takes its device-name rule (TASK-46333).
+    'tldw_chatbook.Utils.path_validation',
     'tldw_chatbook.Backup_Recovery',
     'tldw_chatbook.Backup_Recovery.bootstrap',
     'tldw_chatbook.Backup_Recovery.limits',

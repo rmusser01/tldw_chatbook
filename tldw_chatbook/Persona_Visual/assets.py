@@ -18,6 +18,8 @@ from pathlib import Path, PurePosixPath
 
 from PIL import Image
 
+from tldw_chatbook.Utils.path_validation import is_windows_device_name
+
 from .contracts import (
     ALLOWED_ASSET_MIME_TYPES,
     ALLOWED_ASSET_ROLES,
@@ -40,11 +42,6 @@ _FORMATS = {
     "image/webp": ("WEBP", frozenset({".webp"})),
     "image/gif": ("GIF", frozenset({".gif"})),
 }
-_WINDOWS_DEVICES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"COM{number}" for number in range(1, 10)}
-    | {f"LPT{number}" for number in range(1, 10)}
-)
 _READ_CHUNK_BYTES = 64 * 1024
 _MAX_STORAGE_KEY_BYTES = 1024
 
@@ -218,8 +215,7 @@ def _storage_parts(storage_key: object, mime_type: str) -> tuple[str, ...]:
     for part in parts:
         if len(part.encode("utf-8")) > 255:
             raise ValueError
-        device_name = part.rstrip(" .").split(".", 1)[0].upper()
-        if device_name in _WINDOWS_DEVICES:
+        if is_windows_device_name(part):
             raise ValueError
     extensions = _FORMATS[mime_type][1]
     if path.suffix.lower() not in extensions:

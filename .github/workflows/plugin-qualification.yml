@@ -62,6 +62,8 @@ on:
       - "tldw_chatbook/Agents/run_hooks.py"
       - "tldw_chatbook/Utils/platform_files.py"
       - "tldw_chatbook/Utils/windows_files.py"
+      # windows_files.py imports its device-name rule from here (TASK-46333).
+      - "tldw_chatbook/Utils/path_validation.py"
       - "tldw_chatbook/Utils/file_durability.py"
       # TASK-43170: the Windows leg is the only CI that runs the planted
       # taskkill.exe tests for both hook kill sites against a real process tree.

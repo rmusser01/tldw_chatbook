@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from tldw_chatbook.Utils.path_validation import is_windows_device_name
+
 ACTOR_PACK_SCHEMA = "tldw.actor-pack/v1"
 ACTOR_PAYLOAD_SCHEMA = "tldw.actor/v1"
 MAX_MANIFEST_BYTES = 1 * 1024 * 1024
@@ -38,11 +40,6 @@ ZIP_EXTERNAL_ATTR = 0o100644 << 16
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _SEGMENT_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}\Z")
-_DEVICE_NAMES = frozenset(
-    {"con", "prn", "aux", "nul"}
-    | {f"com{number}" for number in range(1, 10)}
-    | {f"lpt{number}" for number in range(1, 10)}
-)
 _MANIFEST_KEYS = frozenset(
     {
         "schema",
@@ -456,7 +453,7 @@ def _path(value: object) -> str:
             not _SEGMENT_RE.fullmatch(part)
             or part in {".", ".."}
             or part.endswith((".", " "))
-            or part.split(".", 1)[0] in _DEVICE_NAMES
+            or is_windows_device_name(part)
         ):
             raise ActorPackValidationError("actor_pack_path_invalid")
     return value

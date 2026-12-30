@@ -20,9 +20,9 @@ file-backed SQLite. Each bundle also holds one legitimate item of the same
 type: only the crafted item may be refused.
 
 A path that stays inside the bundle can still be no file: a directory, or on
-Windows a device name such as ``CONIN$``, which ``validate_filename`` accepts
-and which ``exists()`` in any directory (PR #4157's review). Every reader
-checks ``is_file()``; the tests use directories, so no test opens a device.
+Windows a device name such as ``CONIN$``, which ``exists()`` in any directory
+(PR #4157's review). Every reader checks ``is_file()``; the tests use
+directories, so no test opens a device.
 """
 
 from __future__ import annotations
@@ -872,41 +872,6 @@ def test_an_id_built_fallback_over_255_bytes_is_refused_before_the_filesystem(
         )
 
     assert long_id[:200] not in str(refused.value)
-
-
-@pytest.mark.parametrize(
-    ("name", "is_device"),
-    [
-        ("NUL", True),
-        ("nul", True),
-        ("NUL.json", True),
-        ("NUL .json", True),
-        ("NUL.", True),
-        ("NUL..  ", True),
-        ("NUL:stream", True),
-        ("CON .json", True),
-        ("CONIN$", True),
-        ("conin$.json", True),
-        ("CONOUT$ .json", True),
-        ("PRN.txt", True),
-        ("AUX", True),
-        ("COM0", True),
-        ("com9.txt", True),
-        ("LPT0", True),
-        ("COM\u00b9", True),
-        ("LPT\u00b3.json", True),
-        ("COM10", False),
-        ("CONX", False),
-        (" NUL", False),
-        ("character_NUL.json", False),
-        ("media_7.txt", False),
-        ("content", False),
-    ],
-)
-def test_windows_device_names_are_recognised_by_name(name, is_device):
-    from tldw_chatbook.Chatbooks.bundle_names import is_windows_device_name
-
-    assert is_windows_device_name(name) is is_device
 
 
 @pytest.mark.parametrize(

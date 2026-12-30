@@ -1,9 +1,8 @@
 """Portable attachment metadata shared by Console, history projections and sync."""
 
-import re
 import unicodedata
 
-_RESERVED = re.compile(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
+from tldw_chatbook.Utils.path_validation import is_windows_device_name
 
 
 def portable_name(name: object) -> bool:
@@ -13,7 +12,7 @@ def portable_name(name: object) -> bool:
         and 0 < len(name) <= 255
         and bool(name.strip())
         and not name.endswith((".", " "))
-        and not _RESERVED.fullmatch(name)
+        and not is_windows_device_name(name)
         and not any(
             ch in '/\\<>:"|?*' or unicodedata.category(ch).startswith("C")
             for ch in name

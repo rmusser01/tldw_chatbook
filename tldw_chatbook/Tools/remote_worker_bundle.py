@@ -357,6 +357,27 @@ def validate_path(user_path: Union[str, Path], base_directory: Union[str, Path],
         if isinstance(e, ValueError):
             raise
         raise ValueError(f'Invalid path: {user_path}')
+_WINDOWS_DEVICE_STEMS = frozenset({'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'} | {f'{port}{digit}' for port in ('COM', 'LPT') for digit in '0123456789¹²³'})
+
+def is_windows_device_name(name: str) -> bool:
+    """Return whether Windows may open a device for the file name ``name``.
+
+    Windows ignores trailing dots and spaces, then maps the part before the
+    first ``.`` or ``:`` (its trailing spaces dropped) in any case, in any
+    directory: ``NUL``, ``con.json``, ``CON .txt`` and ``aux:x`` all name a
+    device. Decided from the text alone, with the same answer on every
+    platform, so a caller can refuse a name before any filesystem call.
+
+    Args:
+        name: One path component, not a path.
+
+    Returns:
+        True when the component names a Windows device.
+    """
+    stem = name.rstrip('. ')
+    for separator in '.:':
+        stem = stem.split(separator, 1)[0]
+    return stem.rstrip(' ').upper() in _WINDOWS_DEVICE_STEMS
 
 def validate_filename(filename: str) -> str:
     """
@@ -385,9 +406,7 @@ def validate_filename(filename: str) -> str:
     if '\x00' in filename:
         log_counter('path_validation_security_violation', labels={'type': 'null_byte_in_filename'})
         raise ValueError('Filename cannot contain null bytes')
-    reserved_names = {'CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'}
-    name_without_ext = filename.split('.')[0].upper()
-    if name_without_ext in reserved_names:
+    if is_windows_device_name(filename):
         log_counter('path_validation_security_violation', labels={'type': 'reserved_filename'})
         raise ValueError(f"'{filename}' is a reserved filename")
     duration = time.time() - start_time
@@ -5872,4 +5891,4 @@ REMOTE_SENSITIVE_PATHS: tuple[str, ...] = (
 #: ``build_remote_worker_bundle.expected_bundle_stamp``. The remote
 #: worker's ``ping`` echoes it so callers can confirm which bundle the
 #: remote actually executed.
-BUNDLE_SHA256 = _enter_worker_exchange("b8ec812282c3cf81c9a970a9dd0ec8a21d01aa7103766debae4889fe88e89c57")
+BUNDLE_SHA256 = _enter_worker_exchange("66a777d47fa322c06cfd4bb6e38039018799258b89f346f61a69290ce2ad3d1c")
