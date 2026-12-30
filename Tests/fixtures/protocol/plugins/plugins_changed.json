@@ -1,0 +1,14 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "authority_status": "ready",
+    "revision": 3,
+    "row_count": 1,
+    "stale_cache": false,
+    "view": "installed",
+    "workspace_id": "workspace-a"
+  },
+  "request_id": "plugins-chg-1",
+  "type": "plugins.changed",
+  "version": 3
+}

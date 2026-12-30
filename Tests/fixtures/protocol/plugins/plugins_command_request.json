@@ -1,0 +1,10 @@
+{
+  "deadline_ms": 1900000006000,
+  "payload": {
+    "action": "select_item",
+    "item_id": "inst-review-001"
+  },
+  "request_id": "plugins-cmd-select-1",
+  "type": "plugins.command.request",
+  "version": 3
+}

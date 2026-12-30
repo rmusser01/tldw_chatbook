@@ -40,6 +40,10 @@ use crate::home_protocol::{
     HomeChangedEvent, HomeCommandRequest, HomeCommandResponse, HomeSnapshotRequest,
     HomeSnapshotResponse,
 };
+use crate::plugins_protocol::{
+    PluginsChangedEvent, PluginsCommandRequest, PluginsCommandResponse, PluginsSnapshotRequest,
+    PluginsSnapshotResponse,
+};
 use crate::protocol::{
     read_control_frame, read_control_frame_with_deadline, validate_identifier,
     validate_runtime_snapshot_id, validate_secret, write_control_frame, AuthRequestPayload,
@@ -426,12 +430,14 @@ pub struct ShellControlSession {
     coalesced_console_changed: Arc<Mutex<Option<ConsoleChangedEvent>>>,
     coalesced_home_changed: Arc<Mutex<Option<HomeChangedEvent>>>,
     coalesced_acp_changed: Arc<Mutex<Option<AcpChangedEvent>>>,
+    coalesced_plugins_changed: Arc<Mutex<Option<PluginsChangedEvent>>>,
     latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>>,
     closed: Arc<AtomicBool>,
     logs_notify_rx: Receiver<()>,
     console_notify_rx: Receiver<()>,
     home_notify_rx: Receiver<()>,
     acp_notify_rx: Receiver<()>,
+    plugins_notify_rx: Receiver<()>,
     handoff_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
@@ -461,6 +467,8 @@ impl ShellControlSession {
         let coalesced_home_changed: Arc<Mutex<Option<HomeChangedEvent>>> =
             Arc::new(Mutex::new(None));
         let coalesced_acp_changed: Arc<Mutex<Option<AcpChangedEvent>>> = Arc::new(Mutex::new(None));
+        let coalesced_plugins_changed: Arc<Mutex<Option<PluginsChangedEvent>>> =
+            Arc::new(Mutex::new(None));
         let latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>> =
             Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
@@ -468,6 +476,7 @@ impl ShellControlSession {
         let (console_notify_tx, console_notify_rx) = mpsc::channel::<()>();
         let (home_notify_tx, home_notify_rx) = mpsc::channel::<()>();
         let (acp_notify_tx, acp_notify_rx) = mpsc::channel::<()>();
+        let (plugins_notify_tx, plugins_notify_rx) = mpsc::channel::<()>();
         let (handoff_notify_tx, handoff_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
@@ -476,6 +485,7 @@ impl ShellControlSession {
         let coalesced_console_bg = Arc::clone(&coalesced_console_changed);
         let coalesced_home_bg = Arc::clone(&coalesced_home_changed);
         let coalesced_acp_bg = Arc::clone(&coalesced_acp_changed);
+        let coalesced_plugins_bg = Arc::clone(&coalesced_plugins_changed);
         let handoff_bg = Arc::clone(&latest_handoff_returned);
         let closed_bg = Arc::clone(&closed);
 
@@ -552,6 +562,23 @@ impl ShellControlSession {
                                         *slot = Some(merged);
                                     }
                                     let _ = acp_notify_tx.send(());
+                                }
+                                Err(err) => break err,
+                            }
+                            continue;
+                        }
+                        if msg.message_type == "plugins.changed" {
+                            match PluginsChangedEvent::from_control_message(&msg) {
+                                Ok(evt) => {
+                                    if let Ok(mut slot) = coalesced_plugins_bg.lock() {
+                                        // Latest-wins coalescing preserving highest revision (ADR-385 Rule 4).
+                                        let merged = match slot.take() {
+                                            Some(prev) if prev.revision > evt.revision => prev,
+                                            _ => evt,
+                                        };
+                                        *slot = Some(merged);
+                                    }
+                                    let _ = plugins_notify_tx.send(());
                                 }
                                 Err(err) => break err,
                             }
@@ -650,6 +677,7 @@ impl ShellControlSession {
             let _ = console_notify_tx.send(());
             let _ = home_notify_tx.send(());
             let _ = acp_notify_tx.send(());
+            let _ = plugins_notify_tx.send(());
             let _ = handoff_notify_tx.send(());
         });
 
@@ -663,12 +691,14 @@ impl ShellControlSession {
             coalesced_console_changed,
             coalesced_home_changed,
             coalesced_acp_changed,
+            coalesced_plugins_changed,
             latest_handoff_returned,
             closed,
             logs_notify_rx,
             console_notify_rx,
             home_notify_rx,
             acp_notify_rx,
+            plugins_notify_rx,
             handoff_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
@@ -1002,6 +1032,64 @@ impl ShellControlSession {
         let msg = command.to_control_message(req_id, Some(deadline_ms))?;
         let reply = self.send_request(msg, timeout)?;
         AcpCommandResponse::from_control_message(&reply)
+    }
+
+    /// Take the latest coalesced `plugins.changed` event, if any arrived since last check.
+    pub fn take_plugins_changed(&self) -> Option<PluginsChangedEvent> {
+        while self.plugins_notify_rx.try_recv().is_ok() {}
+        self.coalesced_plugins_changed
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Wait up to `timeout` for a coalesced `plugins.changed` event.
+    pub fn wait_plugins_changed(&self, timeout: Duration) -> Option<PluginsChangedEvent> {
+        if let Some(evt) = self.take_plugins_changed() {
+            return Some(evt);
+        }
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_plugins_changed();
+            }
+            if self.plugins_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_plugins_changed();
+            }
+            if let Some(evt) = self.take_plugins_changed() {
+                return Some(evt);
+            }
+        }
+    }
+
+    /// Send one `plugins.snapshot.request` and return the validated `PluginsSnapshotResponse`.
+    pub fn request_plugins_snapshot(
+        &self,
+        refresh: bool,
+        timeout: Duration,
+    ) -> Result<PluginsSnapshotResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req = PluginsSnapshotRequest {
+            refresh: if refresh { Some(true) } else { None },
+        };
+        let req_id = self.next_request_id("plugins-snap");
+        let msg = req.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        PluginsSnapshotResponse::from_control_message(&reply)
+    }
+
+    /// Send one `plugins.command.request` and return the validated `PluginsCommandResponse`.
+    pub fn send_plugins_command(
+        &self,
+        command: &PluginsCommandRequest,
+        timeout: Duration,
+    ) -> Result<PluginsCommandResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("plugins-cmd");
+        let msg = command.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        PluginsCommandResponse::from_control_message(&reply)
     }
 
     /// Drain any queued `shell.handoff.returned` event without blocking.

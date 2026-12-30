@@ -71,6 +71,8 @@ _REQUEST_REPLY = {
     "home.command.request": "home.command.response",
     "acp.snapshot.request": "acp.snapshot.response",
     "acp.command.request": "acp.command.response",
+    "plugins.snapshot.request": "plugins.snapshot.response",
+    "plugins.command.request": "plugins.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -316,6 +318,53 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "plugins.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "plugins.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "view",
+                "query",
+                "page",
+                "has_previous",
+                "has_next",
+                "workspace_id",
+                "workspace_label",
+                "scope_line",
+                "status_line",
+                "authority_status",
+                "stale_cache",
+                "plugin_rows",
+                "selected_item_id",
+                "detail_text",
+                "readme_text",
+                "plugin_actions",
+            }
+        ),
+        frozenset(),
+    ),
+    "plugins.command.request": (
+        frozenset({"action"}),
+        frozenset({"view", "query", "page", "item_id", "source_id", "installation_id"}),
+    ),
+    "plugins.command.response": (
+        frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
+        frozenset({"snapshot", "reason"}),
+    ),
+    "plugins.changed": (
+        frozenset(
+            {
+                "revision",
+                "view",
+                "workspace_id",
+                "authority_status",
+                "row_count",
+                "stale_cache",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -347,6 +396,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "logs.changed",
         "home.changed",
         "acp.changed",
+        "plugins.changed",
         "shell.handoff.returned",
     }
 )
@@ -355,7 +405,9 @@ _CHILD_EVENT_TYPES = frozenset(
 _LIFECYCLE_EVENT_TYPES = frozenset({"shell.handoff.returned"})
 # Coalescable content-free push events (ADR-385 Rule 4: overflow is not a fault;
 # a newer event supersedes any older queued copy of the same type).
-_COALESCABLE_EVENT_TYPES = frozenset({"logs.changed", "home.changed", "acp.changed"})
+_COALESCABLE_EVENT_TYPES = frozenset(
+    {"logs.changed", "home.changed", "acp.changed", "plugins.changed"}
+)
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
 # (ADR-236). `canvas.events` stays on `send_event`, which derives its request
 # id from the payload's own `event_id`.
@@ -570,6 +622,16 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "session_line",
         "message",
         "severity",
+        "view",
+        "query",
+        "workspace_label",
+        "scope_line",
+        "authority_status",
+        "detail_text",
+        "readme_text",
+        "item_id",
+        "source_id",
+        "installation_id",
     }
     nullable_string_fields = {
         "selected_canvas_id",
@@ -577,6 +639,8 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "after_event_id",
         "return_destination",
         "started_at",
+        "workspace_id",
+        "selected_item_id",
     }
     mapping_fields = {
         "render_metadata",
@@ -611,6 +675,9 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "has_session_payload",
         "launch_available",
         "stop_available",
+        "has_previous",
+        "has_next",
+        "stale_cache",
     }
     non_negative_int_fields = {
         "source_bytes",
@@ -628,6 +695,8 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         "error_count",
         "pending_approvals",
         "active_work_count",
+        "page",
+        "row_count",
     }
     for key, value in payload.items():
         if key == "runtime_snapshot_id":
@@ -688,6 +757,11 @@ def _validate_typed_fields(payload: Mapping[str, Any]) -> None:
         ):
             raise ControlProtocolError("invalid_payload_field")
         if key == "rail_sections" and (
+            not isinstance(value, list)
+            or any(not isinstance(item, Mapping) for item in value)
+        ):
+            raise ControlProtocolError("invalid_payload_field")
+        if key in {"plugin_rows", "plugin_actions"} and (
             not isinstance(value, list)
             or any(not isinstance(item, Mapping) for item in value)
         ):
@@ -1573,6 +1647,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "acp.changed",
                 f"acp-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_plugins_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``plugins.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "plugins.changed",
+                f"plugins-{uuid4().hex}",
                 None,
                 payload,
             ),
