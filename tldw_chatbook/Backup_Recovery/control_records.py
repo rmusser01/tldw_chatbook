@@ -112,15 +112,23 @@ def _require_settled_ancestry(root: Path) -> None:
 
 def _ensure(root: Path) -> None:
     """Registration only: create missing private ancestors, never fix existing ones."""
+    # Looked at before the walk: a folder another process is still creating has
+    # its intent beside it, so one that was there and passes the walk is settled.
+    existed = root.exists()
     _require_settled_ancestry(root)
-    if not root.exists():
+    if not existed:
         _ensure(root.parent)
         with pinned_directory(root.parent) as parent:
             Admission._write_new_record(
                 parent, _DIRECTORY_CREATION_INTENT, b"bootstrap directory creation\n"
             )
             flush_directory(parent)
-            os.mkdir(root.name, mode=0o700, dir_fd=parent)
+            try:
+                os.mkdir(root.name, mode=0o700, dir_fd=parent)
+            except FileExistsError:
+                # Another process settled it since the look above. Our intent
+                # must still go: left behind, it refuses every later start.
+                pass
             flush_directory(parent)
             os.unlink(_DIRECTORY_CREATION_INTENT, dir_fd=parent)
             flush_directory(parent)
@@ -170,7 +178,29 @@ def _establish_ancestry(root: Path) -> None:
 
 
 def admission_authority(bootstrap_root: Path) -> Admission:
-    """Initialize only qualified fixed authority, outside every replacement target."""
+    """Initialize only qualified fixed authority, outside every replacement target.
+
+    Each creation step is exclusive, so of two processes that start together on
+    a new profile one creates the authority and the other waits for it here.
+    """
+    wait = bootstrap.CreationWait(bootstrap_root)
+    while True:
+        try:
+            return _create_or_open_authority(bootstrap_root)
+        except (FileExistsError, RecoveryRequired, ValueError) as error:
+            if not wait.look_again(
+                creating=isinstance(error, FileExistsError)
+                or str(error) == "bootstrap_creation_unsettled"
+            ):
+                raise
+        except BaseException:
+            # Our own creation may have stopped halfway. Other threads of this
+            # process must then be refused at once, not after a wait.
+            wait.give_up()
+            raise
+
+
+def _create_or_open_authority(bootstrap_root: Path) -> Admission:
     existing = bootstrap_root.parent
     while not existing.exists():
         existing = existing.parent
