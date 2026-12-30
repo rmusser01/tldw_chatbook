@@ -19,10 +19,12 @@ a check that is held open). Each test boots once.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from textual.screen import Screen
 from textual.widgets import Button
 
 from Tests.UI.app_factory import _build_test_app
@@ -44,7 +46,10 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
-from tldw_chatbook.Notes.notes_sync_models import NotesSyncAction, NotesSyncActionKind
+from tldw_chatbook.Notes.notes_sync_models import (
+    NotesSyncAction,
+    NotesSyncActionKind,
+)
 from tldw_chatbook.Notes.notes_sync_reconciler import ReconciliationPlan
 from tldw_chatbook.Notes.notes_sync_runtime import (
     NotesSyncRootRuntimeSnapshot,
@@ -52,8 +57,12 @@ from tldw_chatbook.Notes.notes_sync_runtime import (
     RuntimeConflictLabel,
     build_notes_sync_runtime_owner,
 )
+from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Widgets.Library.library_notes_add_from_files_canvas import (
     LibraryNotesAddFromFilesCanvas,
+)
+from tldw_chatbook.Widgets.Library.library_notes_sync_roots_canvas import (
+    LibraryNotesSyncRootsCanvas,
 )
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -422,6 +431,13 @@ async def test_leaving_keep_synced_with_back_then_reopening_shows_the_chooser_no
         )
 
 
+async def _held(release: asyncio.Event) -> None:
+    """Hold a step open; not for ever, or a screen that waits for it (the
+    TASK-34000.72 defect) would hang the test instead of failing it."""
+
+    await asyncio.wait_for(release.wait(), timeout=60)
+
+
 def _held_setup_runtime(
     started: asyncio.Event, release: asyncio.Event, abandoned: list[str]
 ):
@@ -433,7 +449,7 @@ def _held_setup_runtime(
 
         async def review_setup(self, _setup: object) -> ReconciliationPlan:
             started.set()
-            await release.wait()
+            await _held(release)
             return ReconciliationPlan(
                 root_id="provisional-root",
                 observation_token="f" * 64,
@@ -474,18 +490,13 @@ async def _enter_setup_form(screen, pilot, controller, folder: Path) -> None:
 async def test_a_running_check_is_shown_not_discarded(tmp_path: Path) -> None:
     """AC#2 and the sharpened AC#3: a check that is still running is kept.
 
-    The check runs the production way: the real Check changes press, whose
-    screen handler awaits the runtime inline, so the screen's message pump is
-    held for the whole check. What the user can observe while it runs is
-    exactly what is asserted: the phase is ``checking`` and the footer names
-    ``wait current step`` -- nothing else can be pressed until the step
-    settles (TASK-34000.72 tracks the blank work pane the held pump leaves
-    behind). Two refusals are asserted as the contracts they are, not as user
-    gestures: the screen guard's (``action_library_notes_escape`` is called
-    directly -- a real Escape key mid-check would queue behind the held pump
-    and land only after the step settled) and the controller's
-    (``begin_add_from_files``). Once the check settles into its review and
-    the user leaves it, the next open is the chooser, not that review.
+    TASK-34000.72 (AC#1, AC#2): the check runs in a worker, so the screen goes
+    on painting and answering while it lasts. The page names the running step,
+    and a real Escape is handled at once -- and refused, as the footer says.
+    Before that the handler awaited the check on the screen's own message pump:
+    the page stayed blank and every key waited for the check to end. Once the
+    check settles into its review and the user leaves it, the next open is the
+    chooser, not that review.
     """
 
     started = asyncio.Event()
@@ -507,9 +518,16 @@ async def test_a_running_check_is_shown_not_discarded(tmp_path: Path) -> None:
         assert controller.snapshot.phase == "checking"
         assert screen._library_notes_footer_shortcuts() == (("wait", "current step"),)
 
-        # Screen-guard contract: the Escape action refuses to leave a running
-        # step. Called directly -- the held pump would queue a real keypress.
-        await screen.action_library_notes_escape()
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "Checking folder…" in _painted_text(host)
+                and "Wait for the current step to finish." in _painted_text(host)
+            ),
+            message=lambda: f"the running check never painted:\n{_painted_text(host)}",
+        )
+        await pilot.press("escape")
+        assert not release.is_set()
         assert screen._notes_state.view == "lasting_add"
         assert controller.snapshot.phase == "checking"
 
@@ -584,3 +602,307 @@ async def test_the_rail_route_out_of_a_setup_review_releases_the_provisional_roo
         # (``NotesSyncRuntimeOwner.abandon_setup`` returns when the root is no
         # longer a held setup review). Only this root was ever named.
         assert set(abandoned) == {"provisional-root"}
+
+
+async def test_leaving_a_running_check_by_the_rail_lets_go_of_its_folder(
+    tmp_path: Path,
+) -> None:
+    """TASK-34000.72 AC#2/#3: a rail row leaves at once; the check goes on
+    without a page, and the review it ends with is released, not shown."""
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    abandoned: list[str] = []
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = _held_setup_runtime(started, release, abandoned)
+    host = _JourneyHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_notes(screen, pilot)
+        controller = screen._library_notes_sync_controller
+        await _enter_setup_form(screen, pilot, controller, tmp_path)
+        screen.query_one("#notes-sync-check", Button).press()
+        await asyncio.wait_for(started.wait(), timeout=5)
+
+        screen.query_one("#library-row-browse-notes", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._notes_state.view == "list",
+            message="the rail's Notes row waited for the check",
+        )
+        assert abandoned == []
+
+        release.set()
+        await _wait_for_condition(
+            pilot,
+            lambda: abandoned == ["provisional-root"],
+            message="a check nobody waits for kept its folder",
+        )
+        assert screen._notes_state.view == "list"
+
+
+@pytest.mark.parametrize("route", ("rail", "tab"))
+async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
+    tmp_path: Path, route: str
+) -> None:
+    """TASK-34000.72: Manage sync folders opened during an activation used to
+    drop the "activating" phase, so the next ‹ Notes released the folder in the
+    middle of it. An activation that fails after the user left is reported."""
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    checked = asyncio.Event()
+    checked.set()
+    abandoned: list[str] = []
+
+    class _HeldActivation(_RootsRuntime):
+        review_setup = _held_setup_runtime(asyncio.Event(), checked, []).review_setup
+
+        async def activate_root(self, root_id: str, _token: str) -> object:
+            started.set()
+            await _held(release)
+            raise RuntimeError("stale_review")
+
+        async def abandon_setup(self, root_id: str) -> None:
+            abandoned.append(root_id)
+
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = _HeldActivation()
+    host = _JourneyHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_notes(screen, pilot)
+        controller = screen._library_notes_sync_controller
+        await _enter_setup_form(screen, pilot, controller, tmp_path)
+        screen.query_one("#notes-sync-check", Button).press()
+        (await _wait_for_selector(screen, pilot, "#notes-sync-activate")).press()
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "Activating the reviewed sync root…" in _painted_text(host)
+                and "Wait for the current step to finish." in _painted_text(host)
+            ),
+            message="the running activation never painted",
+        )
+        notices: list[str] = []
+        host.notify = lambda message, **_kwargs: notices.append(message)
+
+        screen.query_one("#library-row-browse-notes", Button).press()
+        manage = await _wait_for_selector(
+            screen, pilot, "#library-notes-manage-sync-folders"
+        )
+        manage.press()
+        back = await _wait_for_selector(screen, pilot, "#notes-sync-roots-back")
+        assert controller.snapshot.phase == "activating"
+        back.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: notices == ["Wait for the current sync step to finish."],
+            message=lambda: f"‹ Notes said nothing during the activation: {notices}",
+        )
+        assert screen._notes_state.view == "lasting_roots"
+        assert abandoned == []
+
+        if route == "rail":
+            screen.query_one("#library-row-browse-notes", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._notes_state.view == "list",
+                message="the rail's Notes row waited for the activation",
+            )
+        else:
+            # The app keeps the Library screen when another tab is opened.
+            host.install_screen(screen, name="library")
+            await asyncio.wait_for(host.switch_screen(Screen()), timeout=10)
+            assert screen.is_attached
+        assert abandoned == []
+        release.set()
+        await _wait_for_condition(
+            pilot,
+            lambda: len(notices) > 1,
+            message="nobody was told that the activation failed",
+        )
+        if route == "rail":
+            await _wait_for_condition(
+                pilot,
+                lambda: abandoned == ["provisional-root"],
+                message="the failed activation kept its folder",
+            )
+        assert notices[1:] == [
+            "Activating the sync folder failed. Open Notes to check it or add it again."
+        ]
+
+
+async def test_a_first_check_seen_from_the_folder_list_can_still_be_left(
+    tmp_path: Path,
+) -> None:
+    """TASK-34000.72: the check ends while Manage sync folders is open. Its
+    review is shown, and its back control releases the folder."""
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    abandoned: list[str] = []
+    held = _held_setup_runtime(started, release, abandoned)
+    held.snapshot = _RootsRuntime().snapshot
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = held
+    host = _JourneyHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_notes(screen, pilot)
+        controller = screen._library_notes_sync_controller
+        await _enter_setup_form(screen, pilot, controller, tmp_path)
+        screen.query_one("#notes-sync-check", Button).press()
+        await asyncio.wait_for(started.wait(), timeout=5)
+        screen.query_one("#library-row-browse-notes", Button).press()
+        (
+            await _wait_for_selector(
+                screen, pilot, "#library-notes-manage-sync-folders"
+            )
+        ).press()
+        await _wait_for_selector(screen, pilot, "#notes-sync-roots-back")
+
+        release.set()
+        await _wait_for_selector(screen, pilot, "#notes-sync-activate")
+        await _leave_with_notes_back(screen, pilot)
+        assert abandoned == ["provisional-root"]
+
+
+async def test_a_sync_step_outlives_the_library_screen_it_was_started_from() -> None:
+    """TASK-34000.72 AC#3: another destination replaces the screen. The step is
+    not cut off half way, and the Library that is open when it ends re-reads
+    its list -- not the screen that is gone."""
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ended: list[str] = []
+
+    class _HeldCheck(_RootsRuntime):
+        async def request_sync_now(self, root_id: str) -> ReconciliationPlan:
+            started.set()
+            try:
+                await _held(release)
+            except asyncio.CancelledError:
+                ended.append("cancelled")
+                raise
+            ended.append("finished")
+            return _empty_plan(root_id)
+
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = _HeldCheck()
+    host = _JourneyHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        first = _active_library_screen(host)
+        await _wait_for_library_shell(first, pilot)
+        await _open_notes(first, pilot)
+        first.query_one("#library-notes-manage-sync-folders", Button).press()
+        (await _wait_for_selector(first, pilot, "#notes-sync-root-check-0")).press()
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await _wait_for_condition(
+            pilot,
+            lambda: "Checking changes…" in _painted_text(host),
+            message="the running folder check never painted",
+        )
+
+        second = LibraryScreen(app)
+        await asyncio.wait_for(host.switch_screen(second), timeout=10)
+        await _wait_for_library_shell(second, pilot)
+        # Quitting cancels every worker before it stops the sync runtime.
+        host.workers.cancel_all()
+        await pilot.pause()
+        release.set()
+        await _wait_for_condition(
+            pilot, lambda: ended, message="the step never came to an end"
+        )
+        assert ended == ["finished"]
+
+        reread: list[str] = []
+        first._refresh_local_source_snapshot = lambda: reread.append("first")
+        second._refresh_local_source_snapshot = lambda: reread.append("second")
+        first._library_notes_sync_controller._notes_changed()
+        assert reread == ["second"]
+
+
+async def test_no_lasting_sync_control_holds_the_screen_and_a_second_waits() -> None:
+    """TASK-34000.72: every control that waits for the sync runtime gives the
+    screen back at once; a second one meanwhile is refused with a notice, and
+    never starts, cancels the first or queues behind it."""
+
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = _RootsRuntime()
+    host = _JourneyHarness(app)
+    add, roots = LibraryNotesAddFromFilesCanvas, LibraryNotesSyncRootsCanvas
+    controls = {
+        "check_setup": ("check", add.CheckRequested()),
+        "recheck_review": ("check", add.CheckRequested("root-1", "t", "root")),
+        "apply_reviewed": ("apply", add.ApplyRequested("root-1", "t")),
+        "activate_root": ("activate", add.ActivateRequested("root-1", "t")),
+        "undo_conflict_resolution": (
+            "undo",
+            add.UndoRequested("root-1", "t", "op", None),
+        ),
+        "dismiss_conflict_receipt": (
+            "dismiss",
+            add.DismissRequested("root-1", "t", "op"),
+        ),
+        "open_resolution_history": ("history", add.HistoryRequested("root-1", "t")),
+        "page_resolution_history": (
+            "history_page",
+            add.HistoryPageRequested("root-1", "t", 1, 2),
+        ),
+        **{
+            method: ("root_action", roots.RootActionRequested("root-1", action))
+            for method, action in {
+                "sync_now": "check",
+                "check_migration": "migration",
+                "check_root": "review",
+                "pause_root": "pause",
+                "resume_root": "resume",
+                "disconnect_root": "disconnect",
+                "resolve_cleanup": "recover",
+            }.items()
+        },
+    }
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_notes(screen, pilot)
+        controller = screen._library_notes_sync_controller
+        controller._state = replace(
+            controller.snapshot,
+            roots=(replace(controller.snapshot.roots[0], action_id="op"),),
+        )
+        notices: list[str] = []
+        host.notify = lambda message, **_kwargs: notices.append(message)
+
+        for method, (handler, event) in controls.items():
+            running, release = asyncio.Event(), asyncio.Event()
+            calls: list[str] = []
+
+            async def held(*_args, _name=method, **_kwargs) -> None:
+                calls.append(_name)
+                running.set()
+                await _held(release)
+
+            setattr(controller, method, held)
+            press = getattr(screen, f"handle_library_notes_lasting_{handler}")
+            notices.clear()
+            await asyncio.wait_for(press(event), timeout=2)
+            await asyncio.wait_for(running.wait(), timeout=2)
+            await asyncio.wait_for(press(event), timeout=2)
+            await pilot.pause()
+            assert calls == [method], f"{method} was started twice: {calls}"
+            assert notices == ["Wait for the current sync step to finish."], method
+            release.set()
+            await host.workers.wait_for_complete(
+                [w for w in host.workers if w.group == "library_notes_sync_step"]
+            )

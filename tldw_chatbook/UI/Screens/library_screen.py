@@ -21964,8 +21964,8 @@ class LibraryScreen(BaseAppScreen):
         # canvas without passing ‹ Notes or Esc, so the provisional setup
         # review's runtime lease would outlive the visible flow -- and the
         # chooser reset the next Add from files makes would then have nothing
-        # left to release. A running check or activation is left alone, as
-        # its own exit is (the press waits on the held pump until it settles).
+        # left to release. A running check or activation is left alone here:
+        # it goes on, and its landing releases the review (TASK-34000.72).
         if self._notes_state.view in {"lasting_add", "lasting_roots"} and (
             self._library_notes_sync_controller.snapshot.phase
             not in {"checking", "activating"}
@@ -27009,14 +27009,11 @@ class LibraryScreen(BaseAppScreen):
         # task-32534 AC#3: the Receipts section is the only trace of the
         # writes lasting sync performs on its own, and this is the route the
         # reader takes to it. Opportunistic: a runtime that cannot answer
-        # leaves the section empty rather than closing the list.
-        try:
-            await self._library_notes_sync_controller.refresh_receipts()
-        except Exception as error:  # noqa: BLE001 - bounded, metadata only
-            logger.warning(
-                "notes sync receipts unavailable; error_type={}",
-                type(error).__name__,
-            )
+        # leaves the section empty rather than closing the list. In a worker
+        # (TASK-34000.72): the read held the screen for 0.3 s and more.
+        notes_sync_attention.schedule_manage_sync_folders_receipts(
+            self._notes_controller
+        )
 
     @on(LibraryNotesAddFromFilesCanvas.RelationshipRequested)
     def handle_library_notes_relationship_choice(

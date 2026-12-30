@@ -1540,7 +1540,10 @@ async def test_terminal_subset_projects_receipts_fresh_review_and_one_status_upd
     assert controller.snapshot.phase == "review"
     assert controller.snapshot.review.observation_token == TOKEN_2
     assert len(controller.snapshot.receipts) == 1
-    assert statuses == ["2 applied · 1 conflict remains."]
+    assert statuses == [
+        "Applying the reviewed changes…",
+        "2 applied · 1 conflict remains.",
+    ]
     assert controller.snapshot.conflict_focus_binding_id == "bind-1"
 
 
@@ -1889,7 +1892,10 @@ async def test_completed_undo_refreshes_open_history_once_and_nonterminal_recove
     await controller.undo_conflict_resolution(
         "root-1", TOKEN, "operation-1", history_page=1
     )
-    assert statuses == ["Undo finished. Check changes before applying again."]
+    assert statuses == [
+        "Working on the folder…",
+        "Undo finished. Check changes before applying again.",
+    ]
     assert controller.snapshot.phase == "history"
     assert controller.snapshot.history.rows[0].state == "undone"
     assert controller.snapshot.receipts == ()
@@ -1920,7 +1926,7 @@ async def test_completed_undo_refreshes_open_history_once_and_nonterminal_recove
     assert controller.snapshot.phase == "roots"
     assert "recovery needs attention" in controller.snapshot.status_line.casefold()
     assert "Undo finished" not in controller.snapshot.status_line
-    assert statuses == [controller.snapshot.status_line]
+    assert statuses == ["Working on the folder…", controller.snapshot.status_line]
 
     runtime.receipts = (_receipt("operation-1", "Note"),)
     runtime.history[0] = (_history_row("operation-1", "Note"),)
@@ -1943,7 +1949,7 @@ async def test_completed_undo_refreshes_open_history_once_and_nonterminal_recove
     assert controller.snapshot.phase == "roots"
     assert "recovery needs attention" in controller.snapshot.status_line.casefold()
     assert "Undo finished" not in controller.snapshot.status_line
-    assert statuses == [controller.snapshot.status_line]
+    assert statuses == ["Working on the folder…", controller.snapshot.status_line]
 
 
 async def test_delayed_completed_undo_cannot_overwrite_newer_history_page() -> None:
@@ -2333,7 +2339,10 @@ async def test_successful_mutations_use_safe_local_fallback_when_receipts_fail()
     await controller.apply_reviewed("root-1", TOKEN)
     assert controller.snapshot.receipts_unavailable is True
     assert "receipt" in controller.snapshot.status_line.casefold()
-    assert statuses == [controller.snapshot.status_line]
+    assert statuses == [
+        "Applying the reviewed changes…",
+        controller.snapshot.status_line,
+    ]
 
     runtime = _Runtime()
     runtime.receipts = (_receipt("operation-1", "Note"),)
@@ -2377,7 +2386,7 @@ async def test_successful_mutations_use_safe_local_fallback_when_receipts_fail()
     assert controller.snapshot.receipts_unavailable is True
     assert controller.snapshot.history.rows[0].state == "undone"
     assert controller.snapshot.history.rows[0].undo_available is False
-    assert statuses == [controller.snapshot.status_line]
+    assert statuses == ["Working on the folder…", controller.snapshot.status_line]
 
 
 async def test_receipt_switch_keeps_staged_choices_and_fences_comparison() -> None:
@@ -4115,3 +4124,157 @@ async def test_begin_add_from_files_keeps_a_running_step(phase: str) -> None:
     assert controller.snapshot.status_line == "Checking changes…"
     assert published == []
     assert controller._lifecycle_epoch == epoch_before  # noqa: SLF001
+
+
+@pytest.mark.parametrize("phase", ("checking", "activating"))
+async def test_the_folder_list_keeps_a_running_step(phase: str) -> None:
+    """TASK-34000.72: opening or paging the list does not end a running step."""
+
+    controller = LibraryNotesSyncController(
+        runtime=_Runtime(), import_controller=_ImportController()
+    )
+    controller.refresh_roots()
+    controller._state = replace(controller.snapshot, phase=phase)  # noqa: SLF001
+    epoch = controller._lifecycle_epoch  # noqa: SLF001
+
+    controller.return_to_roots()
+    controller.set_root_page(1)
+
+    assert controller.snapshot.phase == phase
+    assert controller._lifecycle_epoch == epoch  # noqa: SLF001
+
+
+@pytest.mark.parametrize("held", ("review_setup", "conflict_labels"))
+async def test_a_setup_review_that_comes_too_late_lets_go_of_its_folder(
+    held: str,
+) -> None:
+    """TASK-34000.72: the screen went away during the check, so no page will
+    ever release the folder the review holds."""
+
+    runtime = _Runtime()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def review_setup(_setup: object) -> ReconciliationPlan:
+        return _conflict_plan(root_id="provisional-root", token=TOKEN)
+
+    runtime.review_setup = review_setup
+    answer = getattr(runtime, held)
+
+    async def delayed(*args: object) -> object:
+        started.set()
+        await release.wait()
+        return await answer(*args)
+
+    setattr(runtime, held, delayed)
+    controller = LibraryNotesSyncController(
+        runtime=runtime, import_controller=_ImportController()
+    )
+    controller.choose_relationship("keep_synced")
+    controller.set_setup("display_name", "Held")
+    controller.set_setup("folder", "/tmp/held")
+    pending = asyncio.create_task(controller.check_setup())
+    await wait_for_signal(started, what="setup review start")
+
+    controller.invalidate_for_remount()
+    release.set()
+    await pending
+
+    assert ("abandon_setup", "provisional-root") in runtime.calls
+    assert controller.snapshot.phase != "review"
+
+
+@pytest.mark.parametrize(
+    "method", ("pause_root", "resolve_cleanup", "apply_reviewed", "request_sync_now")
+)
+async def test_an_action_that_ends_after_its_page_was_left_clears_the_old_failure(
+    method: str,
+) -> None:
+    """TASK-34000.72: the row must not go on saying "Check failed" over a
+    folder the action has just put right."""
+
+    runtime = _Runtime()
+    lines: list[str] = []
+    controller = LibraryNotesSyncController(
+        runtime=runtime,
+        import_controller=_ImportController(),
+        publish_snapshot=lambda snapshot: lines.append(snapshot.status_line),
+    )
+    await controller.check_root("root-1")
+    controller._record_root_failure(  # noqa: SLF001 - an earlier refusal
+        "root-1", RuntimeError("root_paused"), verb="Check"
+    )
+    failed = controller.snapshot.roots[0].status_label
+    started = asyncio.Event()
+    release = asyncio.Event()
+    answer = getattr(runtime, method)
+
+    async def delayed(*args: object) -> object:
+        started.set()
+        await release.wait()
+        return await answer(*args)
+
+    setattr(runtime, method, delayed)
+    step = {
+        "pause_root": lambda: controller.pause_root("root-1"),
+        "resolve_cleanup": lambda: controller.resolve_cleanup("root-1", "op"),
+        "apply_reviewed": lambda: controller.apply_reviewed("root-1", TOKEN),
+        "request_sync_now": lambda: controller.sync_now("root-1"),
+    }[method]
+    lines.clear()
+    pending = asyncio.create_task(step())
+    await wait_for_signal(started, what=f"{method} start")
+    assert lines and lines[-1].endswith("…"), "the page does not say it is running"
+
+    await controller.abandon_setup()
+    lines.clear()
+    release.set()
+    await pending
+
+    assert lines, "the corrected row was never published"
+    assert controller.snapshot.roots[0].status_label != failed
+
+
+async def test_pause_ends_on_the_rows_own_state() -> None:
+    """TASK-34000.72: "Working on the folder…" does not stay behind."""
+
+    runtime = _Runtime()
+    controller = LibraryNotesSyncController(
+        runtime=runtime, import_controller=_ImportController()
+    )
+    controller.refresh_roots()
+    await controller.pause_root("root-1")
+    row = controller.snapshot.roots[0]
+    assert controller.snapshot.status_line == (
+        f"{row.status_label} · Next: {row.next_action_label}."
+    )
+
+
+async def test_an_activation_that_succeeds_without_its_page_is_a_success() -> None:
+    """TASK-34000.72: the caller reports ``False`` to the user as a failure,
+    and the Notes list re-reads the notes the activation wrote."""
+
+    runtime = _Runtime()
+    refreshed: list[bool] = []
+    controller = LibraryNotesSyncController(
+        runtime=runtime,
+        import_controller=_ImportController(),
+        refresh_notes=lambda: refreshed.append(True),
+    )
+    await controller.check_migration("root-1")
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def activate(_root_id: str, _token: str) -> NotesSyncControlResult:
+        started.set()
+        await release.wait()
+        return NotesSyncControlResult(True, "up_to_date", "sync_now")
+
+    runtime.activate_root = activate
+    pending = asyncio.create_task(controller.activate_root("root-1", TOKEN))
+    await wait_for_signal(started, what="notes activation start")
+    controller.invalidate_for_remount()
+    release.set()
+
+    assert await pending is True
+    assert refreshed == [True]
