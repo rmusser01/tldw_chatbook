@@ -31,10 +31,8 @@ from tldw_chatbook.Chat.console_offscreen_reconciler import (
     filter_h3_attachment_from_app_stash,
 )
 from tldw_chatbook.Chat.console_runtime import attachment_stash
-from tldw_chatbook.Chat.console_shell_host import (
-    AppConsoleShellBridge,
-    ConsoleShellRouteGuard,
-)
+from tldw_chatbook.Chat.console_shell_host import ConsoleShellRouteGuard
+from tldw_chatbook.Web_Server.external_shell_host import AppConsoleShellBridge
 
 
 class _FakeStore:
