@@ -813,6 +813,25 @@ outside it, then Check again", "Another Chatbook window is using that folder", o
 "That folder is already connected". Pick a different folder or fix the cause, and
 **Check changes** again in the same session.
 
+**How large a synced folder can be.** Check refuses a folder that is over one of
+these limits, and the message gives the number:
+
+| Limit | What counts |
+| --- | --- |
+| 1,000 files | Every file in the folder and its subfolders, not only notes: images and PDFs count too |
+| 10,000 files and subfolders | Everything in the folder, also what sync skips |
+| 32 levels | Subfolders inside subfolders |
+| 256 MB in total | The same files as in the first row. It follows `recovery_capacity_bytes` under `[notes]` in `config.toml`, up to 512 MB |
+
+What is inside a `.git` folder does not count, and neither does a file over
+10 MB, a link or a device in the first and last rows. Obsidian's own
+`.obsidian`, `.trash` and `Templates` folders do count, although sync makes no
+notes from them. For a larger collection, sync one of its subfolders instead.
+
+A file or subfolder whose name sync cannot use also stops the whole folder: a
+name with a hidden character or a backslash, or with a space at the start or end.
+The invisible file that Finder makes for a custom folder icon is one of these.
+
 If files or notes change after checking, activation is refused as stale and the
 nearest valid action is **Check again**. Conflicts and deletion choices are not
 silently settled by a global winner policy. Server setup is visibly disabled
@@ -896,6 +915,14 @@ A failure changes only what the row SAYS, never what it is: a disconnected or
 externally-held folder keeps its Check disabled with its own reason, and never
 grows a Pause it should not have. The next action you run on that root clears
 the failure and the line goes back to restating the row (task-32534).
+
+A folder can also grow past a limit after it was set up. Sync then stops for
+that folder, in both directions, until it fits again and you press **Check
+changes**. Its row says so by itself, also after a restart:
+"⚠ Needs attention · Sync stopped — too many files of any kind there (limit:
+1,000); move out the ones added last · Next: Check changes". Move out what you
+added last, not a note that already syncs: a synced note whose file is gone
+holds the folder for review. Then press **Check changes**.
 **Retarget** and **Disconnect** carry their reason in the control's own label
 — "○ Retarget unavailable — not in this release", "○ Disconnect unavailable —
 not in this release" — and one line under the whole root list states it once
