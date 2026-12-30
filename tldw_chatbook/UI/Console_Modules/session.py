@@ -6882,11 +6882,7 @@ class ConsoleSessionController:
             held.executed_draft
             if held is not None
             and held.preparation_id == preparation_id
-            and (
-                kept
-                or trace_card
-                or controller.context_compaction_hold(preparation_id) is not None
-            )
+            and (kept or trace_card)
             else ""
         )
         original_inputs = None
