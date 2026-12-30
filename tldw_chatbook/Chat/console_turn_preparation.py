@@ -65,6 +65,8 @@ class ConsolePreparationPauseKind(str, Enum):
     RETRIEVAL = "retrieval"
     PERSISTENCE = "persistence"
     DESTINATION_CHANGED = "destination_changed"
+    #: TASK-59129: the held question is off the branch shown, or deleted.
+    QUESTION_NOT_SHOWN = "question_not_shown"
     TRACE_PROVENANCE = "trace_provenance"
     TRACE_CALL = "trace_call"
     TEMPORARY_CAPTURE = "temporary_capture"
@@ -85,6 +87,7 @@ class ContextCompactionHold:
     trigger_tokens: int
     budget_tokens: int
     estimated: bool
+    compacted: bool = False  # Compact and send wrote its summary; send only.
 
 
 #: TASK-33621.20: why an Automatic Library search paused a send, keyed by the
@@ -128,6 +131,7 @@ SHELF_RELEASABLE_PAUSES: frozenset[ConsolePreparationPauseKind] = frozenset(
     {
         ConsolePreparationPauseKind.RETRIEVAL,
         ConsolePreparationPauseKind.DESTINATION_CHANGED,
+        ConsolePreparationPauseKind.QUESTION_NOT_SHOWN,
         ConsolePreparationPauseKind.PERSISTENCE,
     }
 )
@@ -154,8 +158,14 @@ RESEND_PAUSE_COPY: Mapping[ConsolePreparationPauseKind, str] = MappingProxyType(
         ConsolePreparationPauseKind.DESTINATION_CHANGED: (
             "Provider not ready or changed"
         ),
+        ConsolePreparationPauseKind.QUESTION_NOT_SHOWN: "Held question is not shown",
         ConsolePreparationPauseKind.PERSISTENCE: "Send could not be saved",
     }
+)
+#: TASK-59129: why a held send does not go on, on its card's status line.
+QUESTION_NOT_SHOWN_COPY = (
+    "Nothing was sent: the held question is not in the chat shown. "
+    "Go back to it (< or >, or Undo last rewind in Ctrl+P), or cancel the send."
 )
 SEND_CANCELLED_COPY = "Send canceled; nothing was sent."
 #: TASK-33621.59: Stop pressed while the send's save ran, and the save failed.
@@ -185,6 +195,7 @@ PAUSE_ACTIONS: Mapping[ConsolePreparationPauseKind, tuple[str, ...]] = MappingPr
         ConsolePreparationPauseKind.RETRIEVAL: ("retry", "bypass", "cancel"),
         ConsolePreparationPauseKind.PERSISTENCE: ("retry", "cancel"),
         ConsolePreparationPauseKind.DESTINATION_CHANGED: ("retry", "cancel"),
+        ConsolePreparationPauseKind.QUESTION_NOT_SHOWN: ("retry", "cancel"),
         ConsolePreparationPauseKind.TRACE_PROVENANCE: (
             "retry",
             "send_without_capture",
@@ -632,6 +643,7 @@ def _transition_is_legal(
             return transition.pause_kind in {
                 ConsolePreparationPauseKind.PERSISTENCE,
                 ConsolePreparationPauseKind.DESTINATION_CHANGED,
+                ConsolePreparationPauseKind.QUESTION_NOT_SHOWN,
                 ConsolePreparationPauseKind.TRACE_PROVENANCE,
                 ConsolePreparationPauseKind.CONTEXT_COMPACTION,
             }
@@ -664,7 +676,10 @@ def _transition_is_legal(
                 new is ConsoleTurnPreparationState.COMMITTING
                 and transition.new_attempt_id is None
             )
-        if pause is ConsolePreparationPauseKind.DESTINATION_CHANGED:
+        if pause in {
+            ConsolePreparationPauseKind.DESTINATION_CHANGED,
+            ConsolePreparationPauseKind.QUESTION_NOT_SHOWN,
+        }:
             return (
                 new is ConsoleTurnPreparationState.COMMITTING
                 and transition.new_attempt_id is None

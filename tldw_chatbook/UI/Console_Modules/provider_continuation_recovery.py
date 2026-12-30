@@ -205,6 +205,7 @@ _BLOCKED_TURN_REASONS = {
     ConsolePreparationPauseKind.TEMPORARY_CAPTURE: "save chat first",
     # TASK-33621.20 review: a send that re-paused after Retry / Send once.
     ConsolePreparationPauseKind.DESTINATION_CHANGED: "check provider",
+    ConsolePreparationPauseKind.QUESTION_NOT_SHOWN: "question hidden",
     ConsolePreparationPauseKind.PERSISTENCE: "send not saved",
     # TASK-33621.4: held by the Ask policy, waiting on the card's choice;
     # "Run: Blocked — compaction ask" fills the 29-column Inspect block.
@@ -215,6 +216,10 @@ _RESEND_PROBLEMS = {
     ConsolePreparationPauseKind.DESTINATION_CHANGED: (
         "Problem: The provider or model for this send is not ready, or changed "
         "after the send was prepared."
+    ),
+    ConsolePreparationPauseKind.QUESTION_NOT_SHOWN: (
+        "Problem: The chat moved to another branch or an earlier point, or the "
+        "question was deleted, so the request would not contain it."
     ),
     ConsolePreparationPauseKind.PERSISTENCE: (
         "Problem: This send could not be saved before it went out."

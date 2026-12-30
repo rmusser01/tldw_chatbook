@@ -5921,8 +5921,8 @@ class ConsoleChatStore(
             session = self._sessions.get(session_id)
             if session is not None:
                 if restore_draft and current.origin == "manual" and (
-                    current.input_draft_revision is None
-                    or session.draft_revision == current.input_draft_revision
+                    not session.draft.strip() if current.input_draft_revision is None
+                    else session.draft_revision == current.input_draft_revision
                 ):
                     _replace_session_draft_locked(session, current.executed_draft)
                     if current.input_draft_revision is not None:
