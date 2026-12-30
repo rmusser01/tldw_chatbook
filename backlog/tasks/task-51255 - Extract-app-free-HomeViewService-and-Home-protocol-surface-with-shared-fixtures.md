@@ -1,7 +1,7 @@
 ---
 id: TASK-51255
 title: Extract app-free HomeViewService and Home protocol surface with shared fixtures (ADR-250 / ADR-385 Steps 1 & 2)
-status: In Progress
+status: Done
 assignee:
   - '@antigravity'
 created_date: '2026-12-29 18:55'
@@ -43,7 +43,7 @@ Implements ADR-385 Rule 5 Steps 1 & 2 and ADR-250 extraction for the `Home` (`Ct
 - [x] #1 `tldw_chatbook/Home/home_view_service.py` provides an app-free, Textual-free `HomeViewService` (zero `textual` imports, zero `App` reference) owning Home triage snapshots, row selection, rail preferences, primary-action navigation context, content-item deep-link resolution, and control dispatch
 - [x] #2 `tldw_chatbook/Home/protocol.py`, `Canvas/control_protocol.py`, `shell-rs/src/protocol.rs`, `shell-rs/src/home_protocol.rs`, and `Tests/fixtures/protocol/home/*.json` define and validate `home.snapshot.request/response`, `home.command.request/response`, and coalescable `home.changed` with byte-for-byte Python/Rust parity
 - [x] #3 `tldw_chatbook/UI/Screens/home_screen.py` delegates pure content-record merging, primary-action context, and content-item navigation resolution to `HomeViewService` helpers while keeping all existing `Tests/Home/` and `Tests/UI/test_home_*.py` suites passing
-- [ ] #4 Rust (`cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`), Python targeted tests + `ruff`, `./scripts/preflight.sh`, and Carbon review pass
+- [x] #4 Rust (`cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`), Python targeted tests + `ruff`, `./scripts/preflight.sh`, and Carbon review pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -70,4 +70,5 @@ Reason: Direct implementation of ADR-385 Rule 5 Steps 1 & 2 and ADR-250 for the 
 - Added strict v3 `home.*` protocol handler (`tldw_chatbook/Home/protocol.py`), broker/client wiring (`tldw_chatbook/Canvas/control_protocol.py` including `send_home_changed_event` and `_COALESCABLE_EVENT_TYPES`), Rust typed models (`shell-rs/src/home_protocol.rs`, `lib.rs`, `protocol.rs`, `transport.rs`), and 4 shared fixtures under `Tests/fixtures/protocol/home/`.
 - Delegated `tldw_chatbook/UI/Screens/home_screen.py` pure helpers to `tldw_chatbook.Home.home_view_service`.
 - Verification: Rust `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `home_protocol_fixtures` (4/4); Python `Tests/Home/`, `Tests/Canvas/test_control_protocol.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Tests/Architecture/test_shell_contract.py` (459 passed), plus `Tests/UI/test_home_*.py` + `Tests/UI/test_library_read_later_findable.py` (401 passed); `./scripts/preflight.sh` green.
+- Carbon Round 1 findings (7 Important, 8 Minor) resolved in `98e61dcd7c`; Carbon Round 2 approved (`Ready to merge? Yes`, 0 Critical, 0 Important). Post-fix Rust (4/4), Python (457 passed), and `./scripts/preflight.sh` all green.
 <!-- SECTION:NOTES:END -->
