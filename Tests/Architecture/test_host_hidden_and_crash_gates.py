@@ -697,7 +697,7 @@ async def test_screen_displayed_predicate_and_manual_read_defer_while_hidden() -
     scheduled_callbacks: list[object] = []
     module = ConsoleSessionController.__new__(ConsoleSessionController)
     module._screen = SimpleNamespace(
-        call_after_refresh=lambda cb: scheduled_callbacks.append(cb),
+        call_later=lambda cb: scheduled_callbacks.append(cb),
     )
     module.app_instance = app
     module._manual_read_scheduled = False
