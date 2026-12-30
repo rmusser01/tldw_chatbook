@@ -438,6 +438,21 @@ async def _held(release: asyncio.Event) -> None:
     await asyncio.wait_for(release.wait(), timeout=60)
 
 
+async def _press_shown(screen, pilot, selector: str) -> None:
+    """Press the button on show, once. While a page redraws, the outgoing one
+    is still found by a query but hidden, and pressing that does nothing."""
+
+    def pressed() -> bool:
+        shown = [button for button in screen.query(selector) if button.display]
+        if shown:
+            shown[0].press()
+        return bool(shown)
+
+    await _wait_for_condition(
+        pilot, pressed, timeout=30.0, message=f"{selector} was never on show"
+    )
+
+
 def _held_setup_runtime(
     started: asyncio.Event, release: asyncio.Event, abandoned: list[str]
 ):
@@ -679,7 +694,7 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
         controller = screen._library_notes_sync_controller
         await _enter_setup_form(screen, pilot, controller, tmp_path)
         screen.query_one("#notes-sync-check", Button).press()
-        (await _wait_for_selector(screen, pilot, "#notes-sync-activate")).press()
+        await _press_shown(screen, pilot, "#notes-sync-activate")
         await asyncio.wait_for(started.wait(), timeout=5)
         await _wait_for_condition(
             pilot,
@@ -693,13 +708,10 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
         host.notify = lambda message, **_kwargs: notices.append(message)
 
         screen.query_one("#library-row-browse-notes", Button).press()
-        manage = await _wait_for_selector(
-            screen, pilot, "#library-notes-manage-sync-folders"
-        )
-        manage.press()
-        back = await _wait_for_selector(screen, pilot, "#notes-sync-roots-back")
+        await _press_shown(screen, pilot, "#library-notes-manage-sync-folders")
+        await _wait_for_selector(screen, pilot, "#notes-sync-roots-back")
         assert controller.snapshot.phase == "activating"
-        back.press()
+        await _press_shown(screen, pilot, "#notes-sync-roots-back")
         await _wait_for_condition(
             pilot,
             lambda: notices == ["Wait for the current sync step to finish."],
@@ -762,11 +774,7 @@ async def test_a_first_check_seen_from_the_folder_list_can_still_be_left(
         screen.query_one("#notes-sync-check", Button).press()
         await asyncio.wait_for(started.wait(), timeout=5)
         screen.query_one("#library-row-browse-notes", Button).press()
-        (
-            await _wait_for_selector(
-                screen, pilot, "#library-notes-manage-sync-folders"
-            )
-        ).press()
+        await _press_shown(screen, pilot, "#library-notes-manage-sync-folders")
         await _wait_for_selector(screen, pilot, "#notes-sync-roots-back")
 
         release.set()
@@ -803,8 +811,8 @@ async def test_a_sync_step_outlives_the_library_screen_it_was_started_from() -> 
         first = _active_library_screen(host)
         await _wait_for_library_shell(first, pilot)
         await _open_notes(first, pilot)
-        first.query_one("#library-notes-manage-sync-folders", Button).press()
-        (await _wait_for_selector(first, pilot, "#notes-sync-root-check-0")).press()
+        await _press_shown(first, pilot, "#library-notes-manage-sync-folders")
+        await _press_shown(first, pilot, "#notes-sync-root-check-0")
         await asyncio.wait_for(started.wait(), timeout=5)
         await _wait_for_condition(
             pilot,
