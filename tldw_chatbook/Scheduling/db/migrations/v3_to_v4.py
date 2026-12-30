@@ -84,26 +84,16 @@ CREATE TABLE IF NOT EXISTS automation_results (
 );
 """
 
-# One statement each: executescript() would commit, and so give up the lock,
-# before the version is stamped.
-_INDEXES = (
-    """
+_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_automation_runs_owner_definition_created
-    ON automation_runs (owner_id, definition_id, created_at)
-    """,
-    """
+    ON automation_runs (owner_id, definition_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_automation_runs_owner_status
-    ON automation_runs (owner_id, status)
-    """,
-    """
+    ON automation_runs (owner_id, status);
 CREATE INDEX IF NOT EXISTS idx_automation_results_owner_review
-    ON automation_results (owner_id, review_state, created_at)
-    """,
-    """
+    ON automation_results (owner_id, review_state, created_at);
 CREATE INDEX IF NOT EXISTS idx_automation_definitions_owner_next_run
-    ON automation_definitions (owner_id, next_run_at)
-    """,
-)
+    ON automation_definitions (owner_id, next_run_at);
+"""
 
 
 def migrate(db: _MigrationCapableDB) -> None:
@@ -139,7 +129,10 @@ def migrate(db: _MigrationCapableDB) -> None:
 
         # Indexes last: idx_automation_definitions_owner_next_run needs
         # next_run_at, added just above.
-        for statement in _INDEXES:
+        # Not executescript(): it would commit, and so give up the lock, before
+        # the version is stamped. SQLite keeps the text of each statement, and a
+        # backup compares it, so a statement must end where its ";" was.
+        for statement in _INDEXES.split(";")[:-1]:
             conn.execute(statement)
 
         row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
