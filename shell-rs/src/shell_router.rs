@@ -37,7 +37,8 @@ use crate::home_protocol::{
 };
 use crate::home_view::{render_home_view_with_attention, HomeUiIntent, HomeViewState};
 use crate::logs_view::{
-    render_logs_view_with_attention, LogsUiIntent, LogsViewState, TransientNotice,
+    render_logs_view_with_attention, sanitize_display_line, LogsUiIntent, LogsViewState,
+    TransientNotice,
 };
 use crate::protocol::{
     validate_handoff_destination, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse,
@@ -235,7 +236,8 @@ impl ShellAppState {
     }
 
     /// Apply an `acp.command.response` and route any accepted `follow_intent`
-    /// natively to Console (preserving `last_acp_follow_intent`).
+    /// natively to Console (preserving `last_acp_follow_intent`, forcing a fresh
+    /// Console discovery refresh, and surfacing a follow notice on Console).
     pub fn apply_acp_command_response(
         &mut self,
         response: AcpCommandResponse,
@@ -244,7 +246,32 @@ impl ShellAppState {
         let _ = self.acp.apply_command_response(response);
         if let Some(intent) = self.acp.take_pending_follow_intent() {
             let dest = intent.destination.clone();
+            let title = sanitize_display_line(&intent.title);
             self.last_acp_follow_intent = Some(intent);
+            if matches!(
+                NativeDestination::from_destination_id(&dest),
+                Some(NativeDestination::Console)
+            ) {
+                self.active = NativeDestination::Console;
+                self.console.active_reply_tail = None;
+                self.console.pending_reply_tail = false;
+                self.console.pending_snapshot_refresh = true;
+                self.console.pending_discovery_refresh = true;
+                self.console_needs_hydration = true;
+                self.acp.notice = None;
+                let notice_text = if title.is_empty() {
+                    "Following ACP session in Console".to_string()
+                } else {
+                    format!("Following ACP session: {title}")
+                };
+                self.console.notice = Some(TransientNotice::info(notice_text));
+                return ShellUiIntent::ConsoleSnapshot(ConsoleSnapshotRequest {
+                    target: None,
+                    cursor: None,
+                    limit: Some(50),
+                    receipt_cursor: None,
+                });
+            }
             return self.route_destination_id(&dest, contract);
         }
         ShellUiIntent::None

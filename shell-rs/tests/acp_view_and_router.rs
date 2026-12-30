@@ -9,7 +9,10 @@ use ratatui::Terminal;
 use tldw_shell::acp_protocol::{
     AcpChangedEvent, AcpCommandRequest, AcpCommandResponse, AcpSnapshotResponse,
 };
-use tldw_shell::acp_view::{render_acp_view, AcpFocusPane, AcpUiIntent, AcpViewState};
+use tldw_shell::acp_view::{
+    render_acp_view, AcpFocusPane, AcpLayoutMode, AcpUiIntent, AcpViewState,
+};
+use tldw_shell::console_protocol::{ConsoleSnapshot, ConsoleSnapshotRequest};
 use tldw_shell::contract::ShellContract;
 use tldw_shell::protocol::{decode_control_frame, ControlMessage, ShellHandoffReturnedEvent};
 use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
@@ -64,6 +67,10 @@ fn acp_view_renders_three_panes_at_110_80_and_60_columns_and_sanitizes_ansi() {
             !text.contains('\x1b'),
             "width={w} leaked raw ANSI escape into buffer:\n{text}"
         );
+        assert!(
+            text.contains("Launch ACP Agent"),
+            "width={w} must show interactive actions without clipping:\n{text}"
+        );
         if w >= 80 {
             assert!(text.contains("Agents / Sessions"), "width={w}:\n{text}");
             assert!(text.contains("Runtime Ready"), "width={w}:\n{text}");
@@ -71,9 +78,89 @@ fn acp_view_renders_three_panes_at_110_80_and_60_columns_and_sanitizes_ansi() {
                 text.contains("Compatibility / Actions"),
                 "width={w}:\n{text}"
             );
-            assert!(text.contains("Launch ACP Agent"), "width={w}:\n{text}");
+            let bottom_row = text.lines().last().unwrap_or("");
+            assert!(
+                bottom_row.contains("r sync") && bottom_row.contains("ctrl+q quit"),
+                "width={w} footer truncated:\n{bottom_row}"
+            );
         }
     }
+
+    // Tiny-terminal panic-safety sweep.
+    for (w, h) in [(0, 0), (1, 1), (10, 6), (40, 11)] {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("tiny terminal");
+        terminal
+            .draw(|frame| render_acp_view(&mut state, &contract, &palette, frame))
+            .expect("tiny render");
+    }
+}
+
+#[test]
+fn acp_view_narrow_layout_cycles_only_visible_panes_and_clamps_wrapped_scroll() {
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let snap =
+        AcpSnapshotResponse::from_control_message(&load_acp_fixture("acp_snapshot_response.json"))
+            .expect("snap");
+    let mut state = AcpViewState::new();
+    state.apply_snapshot(snap);
+    state.focus = AcpFocusPane::SessionList;
+
+    // Rendering at 60x20 hides SessionList -> focus snaps onto Inspector and Tab cycles Detail <-> Inspector.
+    let mut narrow = Terminal::new(TestBackend::new(60, 20)).expect("narrow");
+    narrow
+        .draw(|frame| render_acp_view(&mut state, &contract, &palette, frame))
+        .expect("narrow draw");
+    assert_eq!(state.layout_mode, AcpLayoutMode::DetailAndInspector);
+    assert_eq!(state.focus, AcpFocusPane::Inspector);
+
+    // Ctrl+Tab is ignored; plain Tab cycles Inspector -> Detail -> Inspector.
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(state.focus, AcpFocusPane::Inspector);
+    let _ = state.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &contract);
+    assert_eq!(state.focus, AcpFocusPane::Detail);
+    let _ = state.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &contract);
+    assert_eq!(state.focus, AcpFocusPane::Inspector);
+
+    // Huge detail_scroll clamps cleanly to wrapped visual line count without panicking.
+    state.detail_scroll = 9999;
+    narrow
+        .draw(|frame| render_acp_view(&mut state, &contract, &palette, frame))
+        .expect("clamped draw");
+    assert!(state.detail_scroll < 100);
+}
+
+#[test]
+fn acp_view_enter_respects_inspector_focus_and_disabled_actions() {
+    let contract = ShellContract::load_embedded().expect("contract");
+    let snap =
+        AcpSnapshotResponse::from_control_message(&load_acp_fixture("acp_snapshot_response.json"))
+            .expect("snap");
+    let mut state = AcpViewState::new();
+    state.apply_snapshot(snap);
+
+    // Unfocused Enter (when Detail has focus) must NOT dispatch an Inspector action.
+    state.focus = AcpFocusPane::Detail;
+    assert_eq!(
+        state.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract),
+        AcpUiIntent::None
+    );
+
+    // Focused Enter on a disabled action ("follow_in_console" while configured/no payload)
+    // surfaces an inline notice instead of dispatching a doomed RPC.
+    state.focus = AcpFocusPane::Inspector;
+    state.selected_action_index = 0; // follow_in_console is disabled in configured snapshot
+    assert!(!state.available_actions()[0].enabled);
+    assert_eq!(
+        state.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract),
+        AcpUiIntent::None
+    );
+    let notice = state.notice.as_ref().expect("disabled guidance notice");
+    assert!(!notice.is_error);
+    assert!(!notice.text.is_empty());
 }
 
 #[test]
@@ -203,14 +290,41 @@ fn shell_router_switches_acp_routes_follow_in_console_and_respects_acp_available
         .expect("render acp via router");
     assert!(buffer_text(&terminal).contains("Local ACP Runtime"));
 
-    // Accepted follow_in_console routes natively to Console and records last_acp_follow_intent.
+    // Even when Console is ALREADY hydrated, accepted follow_in_console routes natively to
+    // Console, forces a fresh discovery ConsoleSnapshot, and surfaces a follow notice.
+    let console_fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("Tests/fixtures/protocol/console/console_snapshot_response.json");
+    let console_raw = fs::read(&console_fixture_path).expect("console fixture");
+    let mut console_framed = Vec::with_capacity(4 + console_raw.len());
+    console_framed.extend_from_slice(&(console_raw.len() as u32).to_be_bytes());
+    console_framed.extend_from_slice(&console_raw);
+    let console_msg = decode_control_frame(&console_framed).expect("decode console");
+    let console_snap = ConsoleSnapshot::from_control_message(&console_msg).expect("console snap");
+    app.console.apply_snapshot(console_snap);
+    app.console.pending_snapshot_refresh = false;
+
     let follow_resp = AcpCommandResponse::from_control_message(&load_acp_fixture(
         "acp_command_follow_response.json",
     ))
     .expect("follow resp");
     let follow_intent = app.apply_acp_command_response(follow_resp, &contract);
     assert_eq!(app.active, NativeDestination::Console);
-    assert!(matches!(follow_intent, ShellUiIntent::ConsoleSnapshot(_)));
+    assert_eq!(
+        follow_intent,
+        ShellUiIntent::ConsoleSnapshot(ConsoleSnapshotRequest {
+            target: None,
+            cursor: None,
+            limit: Some(50),
+            receipt_cursor: None,
+        })
+    );
+    let console_notice = app
+        .console
+        .notice
+        .as_ref()
+        .expect("console follow notice populated");
+    assert!(console_notice.text.contains("Following ACP session:"));
     let recorded = app
         .last_acp_follow_intent
         .as_ref()

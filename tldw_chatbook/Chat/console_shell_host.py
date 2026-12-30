@@ -18,6 +18,7 @@ import hashlib
 import os
 import sqlite3
 import sys
+import threading
 from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -452,8 +453,9 @@ def capture_external_shell_launch(
 class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
-    Tracks which canonical routes (``chat``, ``logs``) are currently owned by the
-    parent ``tldw-shell`` process. When a route is flipped to the shell:
+    Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``) are
+    currently owned by the parent ``tldw-shell`` process. When a route is
+    flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay
       paused so a flipped Console route does not pay both hidden Textual poll
@@ -599,6 +601,7 @@ def _build_demo_acp_service(
     *, seed_demo: bool
 ) -> tuple[ACPViewService, ACPProtocolHandler, dict[str, Any]]:
     """Build an in-memory profile-free ACPViewService for standalone loopback runs."""
+    state_lock = threading.Lock()
     if seed_demo:
         initial_state = ACPRuntimeSessionState(
             runtime_id="local-acp-runtime",
@@ -623,36 +626,46 @@ def _build_demo_acp_service(
             "seq": 0,
         }
 
+    def _read_session() -> ACPRuntimeSessionState:
+        with state_lock:
+            return state_box["session"]
+
+    def _write_session(session: ACPRuntimeSessionState) -> None:
+        with state_lock:
+            state_box["session"] = session
+
     def _read_proc() -> dict[str, Any]:
-        return {
-            "status": state_box["status"],
-            "launch_available": state_box["launch_available"],
-            "stop_available": state_box["stop_available"],
-            "recovery": state_box["recovery"],
-            "command_display": "acp-agent --stdio" if seed_demo else "not configured",
-        }
+        with state_lock:
+            return {
+                "status": state_box["status"],
+                "launch_available": state_box["launch_available"],
+                "stop_available": state_box["stop_available"],
+                "recovery": state_box["recovery"],
+                "command_display": "acp-agent --stdio" if seed_demo else "not configured",
+            }
 
     def _start(*, title: str = DEFAULT_ACP_SESSION_TITLE) -> ACPRuntimeProcessResult:
-        state_box["seq"] += 1
-        seq = state_box["seq"]
-        launched = ACPRuntimeSessionState(
-            runtime_id="local-acp-runtime",
-            runtime_label="Local ACP Runtime",
-            runtime_version="1.2.0",
-            session_id=f"acp-session-{seq:03d}",
-            session_title=title,
-            session_status="running",
-            session_payload={
-                "pid": 4200 + seq,
-                "started_at": "2026-12-30T07:30:00+00:00",
-                "command": "acp-agent --stdio",
-            },
-        )
-        state_box["session"] = launched
-        state_box["status"] = "running"
-        state_box["launch_available"] = False
-        state_box["stop_available"] = True
-        state_box["recovery"] = "ACP runtime is running."
+        with state_lock:
+            state_box["seq"] += 1
+            seq = state_box["seq"]
+            launched = ACPRuntimeSessionState(
+                runtime_id="local-acp-runtime",
+                runtime_label="Local ACP Runtime",
+                runtime_version="1.2.0",
+                session_id=f"acp-session-{seq:03d}",
+                session_title=title,
+                session_status="running",
+                session_payload={
+                    "pid": 4200 + seq,
+                    "started_at": "2026-12-30T07:30:00+00:00",
+                    "command": "acp-agent --stdio",
+                },
+            )
+            state_box["session"] = launched
+            state_box["status"] = "running"
+            state_box["launch_available"] = False
+            state_box["stop_available"] = True
+            state_box["recovery"] = "ACP runtime is running."
         return ACPRuntimeProcessResult(
             status=ACPRuntimeProcessStatus.RUNNING,
             recovery="ACP runtime is running.",
@@ -665,11 +678,12 @@ def _build_demo_acp_service(
             runtime_label="Local ACP Runtime",
             runtime_version="1.2.0",
         )
-        state_box["session"] = stopped_state
-        state_box["status"] = "stopped"
-        state_box["launch_available"] = True
-        state_box["stop_available"] = False
-        state_box["recovery"] = "ACP runtime stopped."
+        with state_lock:
+            state_box["session"] = stopped_state
+            state_box["status"] = "stopped"
+            state_box["launch_available"] = True
+            state_box["stop_available"] = False
+            state_box["recovery"] = "ACP runtime stopped."
         return ACPRuntimeProcessResult(
             status=ACPRuntimeProcessStatus.STOPPED,
             recovery="ACP runtime stopped.",
@@ -677,9 +691,9 @@ def _build_demo_acp_service(
         )
 
     service = ACPViewService(
-        read_session_state=lambda: state_box["session"],
-        read_explicit_session_state=lambda: state_box["session"],
-        write_session_state=lambda s: state_box.__setitem__("session", s),
+        read_session_state=_read_session,
+        read_explicit_session_state=_read_session,
+        write_session_state=_write_session,
         read_process_snapshot=_read_proc,
         start_runtime_session=_start if seed_demo else None,
         stop_runtime=_stop if seed_demo else None,
@@ -866,7 +880,9 @@ async def _run_standalone_console_host(
 
             async def _emit_acp_later() -> None:
                 await asyncio.sleep(emit_acp_after_ms / 1000.0)
-                result = acp_service.restart(title="Live ACP Agent")
+                result = await asyncio.to_thread(
+                    acp_service.restart, title="Live ACP Agent"
+                )
                 bridge.publish_acp_changed(
                     acp_protocol.changed_event_from_snapshot(result.snapshot)
                 )

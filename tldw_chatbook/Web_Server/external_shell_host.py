@@ -109,10 +109,6 @@ class AppConsoleShellBridge:
         home_handler = (
             home_protocol.handle_message_async if home_protocol is not None else None
         )
-        if home_service is None:
-            # Never claim shell ownership of "home" unless a real HomeViewService is wired
-            # so Textual HomeScreen stays authoritative and handoff to "home" succeeds.
-            resolved_guard.rollback_route("home")
 
         acp_protocol = (
             ACPProtocolHandler(acp_service) if acp_service is not None else None
@@ -120,10 +116,6 @@ class AppConsoleShellBridge:
         acp_handler = (
             acp_protocol.handle_message_async if acp_protocol is not None else None
         )
-        if acp_service is None:
-            # Never claim shell ownership of "acp" unless a real ACPViewService is wired
-            # so Textual ACPScreen stays authoritative and handoff to "acp" succeeds.
-            resolved_guard.rollback_route("acp")
 
         bridge = LogsShellHostBridge.from_environment(
             environment,
@@ -139,6 +131,14 @@ class AppConsoleShellBridge:
         )
         if bridge is None:
             return None
+        if home_service is None:
+            # Never claim shell ownership of "home" unless a real HomeViewService is wired
+            # so Textual HomeScreen stays authoritative and handoff to "home" succeeds.
+            resolved_guard.rollback_route("home")
+        if acp_service is None:
+            # Never claim shell ownership of "acp" unless a real ACPViewService is wired
+            # so Textual ACPScreen stays authoritative and handoff to "acp" succeeds.
+            resolved_guard.rollback_route("acp")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(

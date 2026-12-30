@@ -1579,12 +1579,7 @@ fn run_live_shell(
         }
         cmd.env("CHATBOOK_SHELL_PID", std::process::id().to_string());
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
-        let flipped_routes = match start {
-            NativeDestination::Home => "home,chat,logs",
-            NativeDestination::Acp => "acp,chat,logs",
-            _ => "chat,logs",
-        };
-        cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", flipped_routes);
+        cmd.env("CHATBOOK_SHELL_FLIPPED_ROUTES", "home,acp,chat,logs");
         cmd.spawn()
     };
 

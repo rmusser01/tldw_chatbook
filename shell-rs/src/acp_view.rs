@@ -31,10 +31,10 @@ pub const ACP_FOOTER_HINTS: &[(&str, &str)] = &[
     ("Tab", "pane"),
     ("j/k", "move"),
     ("Enter", "run"),
-    ("l", "launch"),
+    ("l", "start"),
     ("s", "stop"),
     ("f", "follow"),
-    ("r", "refresh"),
+    ("r", "sync"),
 ];
 
 /// Which pane currently owns keyboard focus inside the ACP destination.
@@ -45,21 +45,57 @@ pub enum AcpFocusPane {
     Inspector,
 }
 
-impl AcpFocusPane {
-    pub fn next(self) -> Self {
+/// Currently rendered pane topology, used so Tab/BackTab only cycle visible panes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpLayoutMode {
+    ThreePane,
+    DetailAndInspector,
+    InspectorOnly,
+}
+
+impl AcpLayoutMode {
+    pub fn panes(self) -> &'static [AcpFocusPane] {
         match self {
-            Self::SessionList => Self::Detail,
-            Self::Detail => Self::Inspector,
-            Self::Inspector => Self::SessionList,
+            Self::ThreePane => &[
+                AcpFocusPane::SessionList,
+                AcpFocusPane::Detail,
+                AcpFocusPane::Inspector,
+            ],
+            Self::DetailAndInspector => &[AcpFocusPane::Detail, AcpFocusPane::Inspector],
+            Self::InspectorOnly => &[AcpFocusPane::Inspector],
         }
     }
 
+    pub fn contains(self, pane: AcpFocusPane) -> bool {
+        self.panes().contains(&pane)
+    }
+
+    pub fn next_pane(self, current: AcpFocusPane) -> AcpFocusPane {
+        let panes = self.panes();
+        let idx = panes
+            .iter()
+            .position(|&p| p == current)
+            .unwrap_or(panes.len().saturating_sub(1));
+        panes[(idx + 1) % panes.len()]
+    }
+
+    pub fn prev_pane(self, current: AcpFocusPane) -> AcpFocusPane {
+        let panes = self.panes();
+        let idx = panes
+            .iter()
+            .position(|&p| p == current)
+            .unwrap_or(panes.len().saturating_sub(1));
+        panes[(idx + panes.len() - 1) % panes.len()]
+    }
+}
+
+impl AcpFocusPane {
+    pub fn next(self) -> Self {
+        AcpLayoutMode::ThreePane.next_pane(self)
+    }
+
     pub fn prev(self) -> Self {
-        match self {
-            Self::SessionList => Self::Inspector,
-            Self::Detail => Self::SessionList,
-            Self::Inspector => Self::Detail,
-        }
+        AcpLayoutMode::ThreePane.prev_pane(self)
     }
 }
 
@@ -86,6 +122,7 @@ pub enum AcpUiIntent {
 pub struct AcpViewState {
     pub snapshot: Option<AcpSnapshotResponse>,
     pub focus: AcpFocusPane,
+    pub layout_mode: AcpLayoutMode,
     pub selected_action_index: usize,
     pub detail_scroll: usize,
     pub detail_viewport_height: usize,
@@ -104,6 +141,7 @@ impl Default for AcpViewState {
         Self {
             snapshot: None,
             focus: AcpFocusPane::Inspector,
+            layout_mode: AcpLayoutMode::ThreePane,
             selected_action_index: 0,
             detail_scroll: 0,
             detail_viewport_height: 16,
@@ -250,7 +288,7 @@ impl AcpViewState {
             }
         }
         if let Some(snap) = response.snapshot {
-            self.apply_snapshot(snap);
+            self.apply_snapshot_with_refresh(snap, response.action == "refresh");
         }
         let clean_msg = sanitize_display_line(&response.message);
         if !response.accepted {
@@ -317,13 +355,15 @@ impl AcpViewState {
             return AcpUiIntent::None;
         }
 
-        // 3. Pane cycling (Tab / BackTab).
-        if key.code == KeyCode::Tab {
-            self.focus = self.focus.next();
+        // 3. Pane cycling (Tab / BackTab, ignoring Ctrl/Alt-modified chords).
+        let plain_tab_mods = !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if key.code == KeyCode::Tab && plain_tab_mods {
+            self.focus = self.layout_mode.next_pane(self.focus);
             return AcpUiIntent::None;
         }
-        if key.code == KeyCode::BackTab {
-            self.focus = self.focus.prev();
+        if key.code == KeyCode::BackTab && plain_tab_mods {
+            self.focus = self.layout_mode.prev_pane(self.focus);
             return AcpUiIntent::None;
         }
 
@@ -379,7 +419,10 @@ impl AcpViewState {
                     return AcpUiIntent::None;
                 }
                 KeyCode::Enter => {
-                    return self.activate_selected_action();
+                    if self.focus == AcpFocusPane::Inspector {
+                        return self.activate_selected_action();
+                    }
+                    return AcpUiIntent::None;
                 }
                 _ => {}
             }
@@ -423,10 +466,38 @@ impl AcpViewState {
         let Some(selected) = actions.get(self.selected_action_index) else {
             return AcpUiIntent::None;
         };
+        if !selected.enabled {
+            let reason = self.disabled_action_reason(selected.action);
+            self.notice = Some(TransientNotice::info(reason));
+            return AcpUiIntent::None;
+        }
         AcpUiIntent::SendCommand(AcpCommandRequest {
             action: selected.action.to_string(),
             title: None,
         })
+    }
+
+    fn disabled_action_reason(&self, action: &str) -> String {
+        let Some(snap) = &self.snapshot else {
+            return "ACP snapshot not loaded yet.".to_string();
+        };
+        let raw = match action {
+            "follow_in_console" => snap.follow_disabled_reason.as_str(),
+            "launch" | "restart" => snap.launch_reason.as_str(),
+            "stop" => "No running ACP runtime to stop.",
+            _ => "Selected ACP action is currently disabled.",
+        };
+        let clean = sanitize_display_line(raw);
+        if clean.is_empty() {
+            match action {
+                "follow_in_console" => "No ACP session payload available to follow.".to_string(),
+                "launch" | "restart" => "ACP runtime is not available to launch.".to_string(),
+                "stop" => "No running ACP runtime to stop.".to_string(),
+                _ => "Selected ACP action is currently disabled.".to_string(),
+            }
+        } else {
+            clean
+        }
     }
 }
 
@@ -540,6 +611,7 @@ fn render_acp_workbench(
     };
 
     if area.width >= 80 {
+        state.layout_mode = AcpLayoutMode::ThreePane;
         let panes = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
@@ -552,6 +624,10 @@ fn render_acp_workbench(
         render_detail_pane(state, &snap, palette, frame, panes[1]);
         render_inspector_pane(state, &snap, palette, frame, panes[2]);
     } else if area.height >= 12 {
+        state.layout_mode = AcpLayoutMode::DetailAndInspector;
+        if !state.layout_mode.contains(state.focus) {
+            state.focus = AcpFocusPane::Inspector;
+        }
         // Narrow terminal graceful fallback: vertical stack of Detail + Inspector.
         let panes = Layout::default()
             .direction(Direction::Vertical)
@@ -560,6 +636,10 @@ fn render_acp_workbench(
         render_detail_pane(state, &snap, palette, frame, panes[0]);
         render_inspector_pane(state, &snap, palette, frame, panes[1]);
     } else {
+        state.layout_mode = AcpLayoutMode::InspectorOnly;
+        if !state.layout_mode.contains(state.focus) {
+            state.focus = AcpFocusPane::Inspector;
+        }
         render_inspector_pane(state, &snap, palette, frame, area);
     }
 }
@@ -725,11 +805,7 @@ fn render_detail_pane(
         )));
     }
 
-    let max_scroll = lines.len().saturating_sub(inner_height);
-    if state.detail_scroll > max_scroll {
-        state.detail_scroll = max_scroll;
-    }
-
+    let inner_width = usize::from(area.width.saturating_sub(2)).max(1);
     let title = sanitize_display_line(&snap.session_detail_title);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -738,6 +814,11 @@ fn render_detail_pane(
             state.focus == AcpFocusPane::Detail,
             palette,
         ));
+    let visual_lines = wrapped_visual_line_count(&lines, inner_width);
+    let max_scroll = visual_lines.saturating_sub(inner_height);
+    if state.detail_scroll > max_scroll {
+        state.detail_scroll = max_scroll;
+    }
     frame.render_widget(
         Paragraph::new(lines)
             .block(block)
@@ -745,6 +826,38 @@ fn render_detail_pane(
             .wrap(Wrap { trim: false }),
         area,
     );
+}
+
+fn wrapped_visual_line_count(lines: &[Line<'_>], max_width: usize) -> usize {
+    let width = max_width.max(1);
+    lines
+        .iter()
+        .map(|line| {
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            if text.is_empty() {
+                return 1;
+            }
+            let mut rows = 1usize;
+            let mut col = 0usize;
+            for token in text.split_inclusive(char::is_whitespace) {
+                let token_w = token.chars().count();
+                if col > 0 && col + token_w > width {
+                    rows += 1;
+                    col = 0;
+                }
+                if token_w > width {
+                    rows += (token_w - 1) / width;
+                    col = token_w % width;
+                    if col == 0 {
+                        col = width;
+                    }
+                } else {
+                    col += token_w;
+                }
+            }
+            rows
+        })
+        .sum()
 }
 
 fn render_inspector_pane(
@@ -761,50 +874,14 @@ fn render_inspector_pane(
         _ => palette.status_warning_readable,
     };
 
-    let mut lines: Vec<Line<'_>> = vec![
-        Line::from(Span::styled(
-            "Compatibility",
-            Style::default()
-                .fg(palette.focus_accent)
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            format!(
-                "ACP version: {}",
-                sanitize_display_line(&snap.runtime_version)
-            ),
-            Style::default().fg(palette.text_primary),
-        )),
-        Line::from(Span::styled(
-            "Runtime owner: ACP",
-            Style::default().fg(palette.value_fg),
-        )),
-        Line::from(Span::styled(
-            format!(
-                "Runtime state: {}",
-                sanitize_display_line(&snap.process_status)
-            ),
-            Style::default().fg(status_color),
-        )),
-        Line::from(Span::styled(
-            format!(
-                "Runtime recovery: {}",
-                sanitize_display_line(&snap.process_recovery)
-            ),
-            Style::default().fg(palette.text_muted),
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            "Actions",
-            Style::default()
-                .fg(palette.focus_accent)
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            sanitize_display_line(&snap.follow_disabled_reason),
-            Style::default().fg(palette.text_muted),
-        )),
-    ];
+    // Place interactive Actions above Compatibility so primary controls remain
+    // visible on compact/narrow terminals (e.g. 60x20 and 80x24) without clipping.
+    let mut lines: Vec<Line<'_>> = vec![Line::from(Span::styled(
+        "Actions",
+        Style::default()
+            .fg(palette.focus_accent)
+            .add_modifier(Modifier::BOLD),
+    ))];
 
     let actions = state.available_actions();
     let inspector_focused = state.focus == AcpFocusPane::Inspector;
@@ -838,14 +915,55 @@ fn render_inspector_pane(
         )));
     }
 
-    lines.push(Line::from(""));
+    let follow_reason = sanitize_display_line(&snap.follow_disabled_reason);
+    if !follow_reason.is_empty() {
+        lines.push(Line::from(Span::styled(
+            follow_reason,
+            Style::default().fg(palette.text_muted),
+        )));
+    }
     let launch_note = if snap.process_status == "running" {
         "Launch/restart hidden: runtime is already running.".to_string()
     } else {
         sanitize_display_line(&snap.launch_reason)
     };
+    if !launch_note.is_empty() {
+        lines.push(Line::from(Span::styled(
+            launch_note,
+            Style::default().fg(palette.text_muted),
+        )));
+    }
+
+    lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        launch_note,
+        "Compatibility",
+        Style::default()
+            .fg(palette.focus_accent)
+            .add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "ACP version: {}",
+            sanitize_display_line(&snap.runtime_version)
+        ),
+        Style::default().fg(palette.text_primary),
+    )));
+    lines.push(Line::from(Span::styled(
+        "Runtime owner: ACP",
+        Style::default().fg(palette.value_fg),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "Runtime state: {}",
+            sanitize_display_line(&snap.process_status)
+        ),
+        Style::default().fg(status_color),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "Runtime recovery: {}",
+            sanitize_display_line(&snap.process_recovery)
+        ),
         Style::default().fg(palette.text_muted),
     )));
 
