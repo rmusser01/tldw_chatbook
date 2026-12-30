@@ -32,6 +32,7 @@ Two more notes sync test files are red on dev and hide what they would catch: `t
 - [x] #4 A settled control folder with a damaged registry or a lost marker is still refused without a wait
 - [x] #5 The legacy sync guards pass on dev and still fail when a retired handler or another legacy setting read comes back
 - [x] #6 Each of the three test files passes when it runs alone, three times in a row
+- [x] #7 The two companion test files that the pull request's light check now picks, and that were red on dev, pass and still notice a folder that stays open
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,6 +59,7 @@ Two more notes sync test files are red on dev and hide what they would catch: `t
 - `test_notes_sync_coordinator_process.py` is unchanged.
 - `test_config_companion_missing_record_evidence.py` pins the hash of the whole `bootstrap.py` to be sure of its `_records` function. That function is unchanged, so only the hash moved.
 - `test_recovery_entrypoints.py` lists every import of `bootstrap.py`; it got a row for `time` from the standard library.
+- `test_config_companion_r4_affected.py` (5 tests) and `test_config_companion_post_reuse_drift.py` (1) were red on dev. They import the file with the pinned hash, so the light check of this pull request picks them. They watch who closes a folder or lock, and PR 3345 moved those closes into two helpers. The watchers now accept exactly these two helpers when the function that opened the file calls them; every other check is unchanged.
 - `test_notes_sync_cutover.py`: the reported names are new and legitimate (TASK-34000.17, TASK-34000.30, TASK-32251). Each is exempt only in its exact form. Six kinds of returning legacy code were put back one by one, and all were caught.
 - `test_library_notes_files_sync_journey.py`: got the `bootstrap_profile` marker of its neighbours. One test patched a name that had moved, which hid that its fake executor was out of date; both now follow the maintained copy in `test_library_note_import_flow.py`.
   Two more tests failed now and then on a busy machine. One pressed a button in the push dialog before the dialog had its buttons. The other could hang for good: the screen awaits the folder check in its own message pump, the test held that check open, and it waited for it with a pilot pause, which needs the same pump. With a delay of 0.3 s in the right place, both old waits failed and both new ones passed.

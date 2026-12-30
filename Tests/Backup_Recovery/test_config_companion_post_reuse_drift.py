@@ -7,7 +7,7 @@ from contextlib import contextmanager
 
 from Tests.Backup_Recovery import test_config_companion_missing_record_evidence as missing
 from Tests.Backup_Recovery import test_config_companion_review_regressions as review
-from tldw_chatbook.Backup_Recovery import bootstrap, config_participants, native_files
+from tldw_chatbook.Backup_Recovery import admission, bootstrap, config_participants, native_files
 from tldw_chatbook.Backup_Recovery import raw_participants as raw
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
 
@@ -25,6 +25,8 @@ def _temporary_guard_retirement(source, hold):
     native_directory = native_files.pinned_directory.__wrapped__
     guard = config_participants.companion_guard
     previous, close = sys.getprofile(), os.close
+    helpers = native_files._close_owned, admission._close_registration
+    helper_codes = {helper.__code__ for helper in helpers}
     rows, pending, closing, errors = [], {}, {}, []
 
     def in_guard(frame):
@@ -70,15 +72,17 @@ def _temporary_guard_retirement(source, hold):
                 rows.append(row)
                 pending[value] = row
             elif value is close and event in ("c_call", "c_return", "c_exception"):
+                # Since PR 3345 the folder and the lock each close through one helper.
+                creator = frame.f_back if frame.f_code in helper_codes else frame
                 if event == "c_call":
                     row = pending.get(frame.f_locals.get("fd"))
-                    if row is not None and row["creator"] is frame:
+                    if row is not None and row["creator"] is creator:
                         info = os.fstat(row["fd"])
                         assert (info.st_dev, info.st_ino) == row["identity"]
                         closing[id(frame)] = row
                 elif id(frame) in closing:
                     row = closing.pop(id(frame))
-                    assert row["creator"] is frame and event == "c_return"
+                    assert row["creator"] is creator and event == "c_return"
                     try:
                         os.fstat(row["fd"])
                     except OSError as error:
@@ -106,6 +110,7 @@ def _temporary_guard_retirement(source, hold):
         assert type(authority)._directory.__wrapped__ is directory
         assert type(authority)._lock.__wrapped__ is locking
         assert native_files.pinned_directory.__wrapped__ is native_directory and os.close is close
+        assert (native_files._close_owned, admission._close_registration) == helpers
         assert config_participants.companion_guard is guard
         assert not errors and not pending and not closing
         assert [row["kind"] for row in rows] == ["directory", "lock"]
