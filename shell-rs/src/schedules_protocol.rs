@@ -802,13 +802,43 @@ impl SchedulesSnapshotResponse {
         }
 
         if self.total_queue_count < self.queue_rows.len()
+            || self
+                .active_count
+                .saturating_add(self.paused_count)
+                .saturating_add(self.completed_count)
+                != self.total_queue_count
             || self.total_results_count < self.result_rows.len()
+            || self.unread_results_count > self.total_results_count
             || self.open_conflicts_count < self.conflict_rows.len()
         {
             return Err(ProtocolError::new(
                 "invalid_payload_field",
-                "snapshot count lower than rendered slice length",
+                "snapshot counts violate cross-field invariants",
             ));
+        }
+
+        if !self.selected_row_id.is_empty() {
+            let exists = match self.view.as_str() {
+                "queue" => self
+                    .queue_rows
+                    .iter()
+                    .any(|r| r.row_id == self.selected_row_id),
+                "results" => self
+                    .result_rows
+                    .iter()
+                    .any(|r| r.result_id == self.selected_row_id),
+                "conflicts" => self
+                    .conflict_rows
+                    .iter()
+                    .any(|r| r.conflict_id == self.selected_row_id),
+                _ => false,
+            };
+            if !exists {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "selected_row_id does not exist in active view rows",
+                ));
+            }
         }
 
         if let Some(detail) = &self.selected_queue_detail {
@@ -873,6 +903,191 @@ impl SchedulesSnapshotResponse {
                 "selected_conflict_detail",
             ],
         )?;
+        // Validate nested sub-object key sets for exact Python<->Rust error-code parity (C5).
+        if let Some(caps) = payload.get("capabilities") {
+            validate_payload_keys(
+                caps,
+                &[
+                    "has_service",
+                    "can_create_reminder",
+                    "can_sync",
+                    "has_scheduler_loop",
+                    "has_automation_runner",
+                ],
+                &[],
+            )?;
+        }
+        if let Some(rows) = payload.get("queue_rows").and_then(Value::as_array) {
+            for row in rows {
+                validate_payload_keys(
+                    row,
+                    &[
+                        "row_id",
+                        "local_id",
+                        "kind",
+                        "title",
+                        "schedule_summary",
+                        "next_run_label",
+                        "owner_id",
+                        "owner_label",
+                        "bucket",
+                        "glyph",
+                        "status_label",
+                        "unread_count",
+                        "transfer_state",
+                        "family",
+                    ],
+                    &[],
+                )?;
+            }
+        }
+        if let Some(rows) = payload.get("result_rows").and_then(Value::as_array) {
+            for row in rows {
+                validate_payload_keys(
+                    row,
+                    &[
+                        "result_id",
+                        "definition_id",
+                        "definition_name",
+                        "kind",
+                        "title",
+                        "summary",
+                        "review_state",
+                        "owner_label",
+                        "created_at",
+                        "source_ref_count",
+                    ],
+                    &[],
+                )?;
+            }
+        }
+        if let Some(rows) = payload.get("conflict_rows").and_then(Value::as_array) {
+            for row in rows {
+                validate_payload_keys(
+                    row,
+                    &[
+                        "conflict_id",
+                        "entity_kind",
+                        "entity_id",
+                        "title",
+                        "owner_label",
+                        "local_updated_at",
+                        "server_updated_at",
+                        "summary",
+                        "retry_count",
+                    ],
+                    &[],
+                )?;
+            }
+        }
+        if let Some(detail) = payload.get("selected_queue_detail") {
+            validate_payload_keys(
+                detail,
+                &[
+                    "row_id",
+                    "local_id",
+                    "kind",
+                    "title",
+                    "subtitle",
+                    "body_text",
+                    "schedule_summary",
+                    "next_run_label",
+                    "last_run_label",
+                    "owner_id",
+                    "owner_label",
+                    "bucket",
+                    "status_label",
+                    "health_label",
+                    "family",
+                    "transfer_state",
+                    "transfer_locked_reason",
+                    "missed_count",
+                    "unread_count",
+                    "can_toggle",
+                    "toggle_label",
+                    "can_run_now",
+                    "run_now_reason",
+                    "can_delete",
+                    "delete_label",
+                    "can_duplicate",
+                    "recent_runs",
+                    "open_incidents",
+                ],
+                &[],
+            )?;
+            if let Some(runs) = detail.get("recent_runs").and_then(Value::as_array) {
+                for run in runs {
+                    validate_payload_keys(
+                        run,
+                        &[
+                            "run_id",
+                            "status",
+                            "outcome",
+                            "trigger_reason",
+                            "started_at",
+                            "ended_at",
+                            "summary",
+                        ],
+                        &[],
+                    )?;
+                }
+            }
+            if let Some(incs) = detail.get("open_incidents").and_then(Value::as_array) {
+                for inc in incs {
+                    validate_payload_keys(
+                        inc,
+                        &[
+                            "incident_id",
+                            "severity",
+                            "summary",
+                            "created_at",
+                            "acknowledged",
+                        ],
+                        &[],
+                    )?;
+                }
+            }
+        }
+        if let Some(detail) = payload.get("selected_result_detail") {
+            validate_payload_keys(
+                detail,
+                &[
+                    "result_id",
+                    "definition_id",
+                    "definition_name",
+                    "run_id",
+                    "kind",
+                    "title",
+                    "summary",
+                    "answer_text",
+                    "review_state",
+                    "review_note",
+                    "owner_label",
+                    "created_at",
+                    "source_refs",
+                ],
+                &[],
+            )?;
+        }
+        if let Some(detail) = payload.get("selected_conflict_detail") {
+            validate_payload_keys(
+                detail,
+                &[
+                    "conflict_id",
+                    "entity_kind",
+                    "entity_id",
+                    "title",
+                    "owner_label",
+                    "local_updated_at",
+                    "server_updated_at",
+                    "summary",
+                    "local_excerpt",
+                    "server_excerpt",
+                    "retry_count",
+                ],
+                &[],
+            )?;
+        }
         let parsed: Self = deserialize_field(payload, "invalid_payload_field")?;
         parsed.validate()?;
         Ok(parsed)
@@ -1075,14 +1290,14 @@ impl SchedulesCommandRequest {
             "set_view" => {
                 validate_payload_keys(payload, &["action", "view"], &[])?;
                 let view = payload.get("view").and_then(Value::as_str).ok_or_else(|| {
-                    ProtocolError::new("invalid_schedules_view", "view must be string")
+                    ProtocolError::new("invalid_payload_field", "view must be string")
                 })?;
                 validate_enum(view, SCHEDULES_VIEW_MODES, "invalid_schedules_view")?;
             }
             "set_chip" => {
                 validate_payload_keys(payload, &["action", "chip"], &[])?;
                 let chip = payload.get("chip").and_then(Value::as_str).ok_or_else(|| {
-                    ProtocolError::new("invalid_schedules_chip", "chip must be string")
+                    ProtocolError::new("invalid_payload_field", "chip must be string")
                 })?;
                 validate_enum(chip, SCHEDULES_CHIPS, "invalid_schedules_chip")?;
             }
@@ -1092,7 +1307,7 @@ impl SchedulesCommandRequest {
                     .get("filter_text")
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
-                        ProtocolError::new("invalid_schedules_filter", "filter_text must be string")
+                        ProtocolError::new("invalid_payload_field", "filter_text must be string")
                     })?;
                 validate_query(q)?;
             }
@@ -1134,7 +1349,7 @@ impl SchedulesCommandRequest {
                 }
                 if let Some(v) = payload.get("view") {
                     let s = v.as_str().ok_or_else(|| {
-                        ProtocolError::new("invalid_schedules_view", "view must be string")
+                        ProtocolError::new("invalid_payload_field", "view must be string")
                     })?;
                     validate_enum(s, SCHEDULES_VIEW_MODES, "invalid_schedules_view")?;
                 }
@@ -1242,9 +1457,9 @@ impl SchedulesCommandRequest {
         let action_val = obj.get("action").ok_or_else(|| {
             ProtocolError::new("missing_payload_field", "missing required action")
         })?;
-        let action = action_val.as_str().ok_or_else(|| {
-            ProtocolError::new("invalid_schedules_action", "action must be string")
-        })?;
+        let action = action_val
+            .as_str()
+            .ok_or_else(|| ProtocolError::new("invalid_payload_field", "action must be string"))?;
         validate_enum(action, SCHEDULES_ACTIONS, "invalid_schedules_action")?;
         Self::validate_action_payload(action, &msg.payload)?;
         deserialize_field(&msg.payload, "invalid_payload_field")

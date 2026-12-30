@@ -354,3 +354,188 @@ async def test_schedules_protocol_roundtrips_over_canvas_control_broker(
     finally:
         await client.aclose()
         await broker.aclose()
+
+
+@pytest.mark.asyncio
+async def test_schedules_view_service_regression_edge_cases_and_sanitization(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 12, 30, 12, 0, 0, tzinfo=timezone.utc)
+    db = ScheduledTasksDB(db_path=tmp_path / "schedules_edge.db")
+    sched_svc = SchedulingService(
+        db=db,
+        runtime_source="local",
+        active_server_id_getter=lambda: "srv-1",
+    )
+
+    class _FailingLoop:
+        async def run_reminder_now(self, task_id: str) -> bool:
+            run_id = db.begin_task_run(task_id, "reminder", now)
+            db.finish_task_run(run_id, "failed", now, error="Boom timeout")
+            db.record_task_failure(task_id, "reminder", "Boom timeout", now)
+            return False
+
+    svc = SchedulesViewService(
+        scheduling_service=sched_svc,
+        scheduler_loop=_FailingLoop(),
+        now_fn=lambda: now,
+    )
+
+    # Listener failure must never crash service operations.
+    def _bad_listener(_snap: object) -> None:
+        raise RuntimeError("listener boom")
+
+    svc.subscribe(_bad_listener)
+
+    # C4: invalid timezone, invalid cron, whitespace cron, and valid one_time.
+    bad_tz = await svc.create_reminder(
+        title="Bad TZ",
+        schedule_kind="recurring",
+        cron="0 9 * * *",
+        timezone_name="Not/A_Real_Zone",
+    )
+    assert bad_tz.accepted is False
+    assert bad_tz.reason == "invalid_schedule"
+
+    bad_tz_once = await svc.create_reminder(
+        title="Bad TZ once",
+        schedule_kind="one_time",
+        run_at="2026-12-31T09:00:00Z",
+        timezone_name="Not/A_Real_Zone",
+    )
+    assert bad_tz_once.accepted is False
+    assert bad_tz_once.reason == "invalid_schedule"
+
+    bad_cron = await svc.create_reminder(
+        title="Bad cron",
+        schedule_kind="recurring",
+        cron="not a cron",
+        timezone_name="UTC",
+    )
+    assert bad_cron.accepted is False
+    assert bad_cron.reason == "invalid_schedule"
+
+    ws_cron = await svc.create_reminder(
+        title="Whitespace cron defaults cleanly",
+        schedule_kind="recurring",
+        cron="   ",
+        timezone_name="   ",
+    )
+    assert ws_cron.accepted is True
+    assert ws_cron.snapshot is not None
+    rem_row_id = ws_cron.snapshot.selected_row_id
+
+    one_time = await svc.create_reminder(
+        title="One-time reminder",
+        schedule_kind="one_time",
+        run_at=" 2026-12-31T10:00:00Z ",
+        timezone_name="UTC",
+    )
+    assert one_time.accepted is True
+
+    # I1 + I8: failed local run_now reloads snapshot with error_msg + open incident.
+    await svc.select_row(rem_row_id)
+    rev_before = svc.revision
+    failed_run = await svc.run_now(rem_row_id)
+    assert failed_run.accepted is False
+    assert failed_run.reason == "run_refused"
+    assert failed_run.revision > rev_before
+    assert failed_run.snapshot is not None
+    assert failed_run.snapshot.selected_queue_detail is not None
+    assert failed_run.snapshot.selected_queue_detail.recent_runs[0].summary == "Boom timeout"
+    inc_id = failed_run.snapshot.selected_queue_detail.open_incidents[0].incident_id
+
+    # I3: second ack and missing incident id decline cleanly without bumping revision.
+    assert (await svc.acknowledge_incident(inc_id)).accepted is True
+    rev_after_ack = svc.revision
+    dup_ack = await svc.acknowledge_incident(inc_id)
+    assert dup_ack.accepted is False
+    assert dup_ack.reason == "incident_not_found"
+    assert svc.revision == rev_after_ack
+    missing_ack = await svc.acknowledge_incident(999_999)
+    assert missing_ack.accepted is False
+    assert missing_ack.reason == "incident_not_found"
+
+    # C1 + I6: definition lifecycle refusal (dict errors) never raises AttributeError,
+    # and never-run definition reports last_run_label == "—".
+    def_id = db.create_automation_definition(
+        owner_id="local",
+        family="agent_task",
+        name="Agent automation",
+        schedule={"kind": "cron", "cron": "0 8 * * *", "timezone": "UTC"},
+        input={"prompt": "Run check"},
+        lifecycle="configured",
+    )
+    focused_def = await svc.apply_nav_context(task_id=def_id)
+    assert focused_def.snapshot is not None
+    assert focused_def.snapshot.selected_queue_detail is not None
+    assert focused_def.snapshot.selected_queue_detail.last_run_label == "—"
+    # Non-recurring_question duplicate declined cleanly.
+    bad_dup = await svc.duplicate_row(f"definition:{def_id}")
+    assert bad_dup.accepted is False
+    assert bad_dup.reason == "unsupported_family"
+    # Missing definition archive declines cleanly without AttributeError (C1).
+    missing_arch = await svc.delete_reminder("definition:does-not-exist")
+    assert missing_arch.accepted is False
+    assert missing_arch.reason == "archive_refused"
+    assert "not found" in missing_arch.message.lower()
+
+    # C2: deleting a server-owned reminder while service.owner_id == "local" records a tombstone.
+    srv_rem_id = db.create_reminder_task(
+        owner_id="server:srv-1",
+        title="Server reminder",
+        schedule_kind="recurring",
+        cron="0 7 * * *",
+        timezone="UTC",
+        server_id="remote-rem-99",
+    )
+    del_srv = await svc.delete_reminder(f"reminder:{srv_rem_id}")
+    assert del_srv.accepted is True
+    tombstones = db.get_tombstones("server:srv-1")
+    assert any(t.get("local_id") == srv_rem_id for t in tombstones)
+
+    # C3 + I2: server-owned conflict with nested local_state["record"] is visible when owner_id=="local".
+    db.record_conflict(
+        local_id=srv_rem_id,
+        primitive="reminder",
+        owner_id="server:srv-1",
+        server_state={},
+        local_state={
+            "record": {
+                "title": "Unwrapped conflict title",
+                "updated_at": "2026-12-30T11:30:00+00:00",
+            }
+        },
+    )
+    conf_view = await svc.set_view("conflicts")
+    assert conf_view.snapshot is not None
+    assert conf_view.snapshot.open_conflicts_count == 1
+    assert conf_view.snapshot.conflict_rows[0].title == "Unwrapped conflict title"
+    assert conf_view.snapshot.conflict_rows[0].local_updated_at != "—"
+    assert "srv-1" in conf_view.snapshot.sync_status_line
+
+    # I7 + Minor #3: apply_nav_context on non-queue view preserves queue chip; unknown select_row declines.
+    await svc.set_chip("paused")
+    nav_res = await svc.apply_nav_context(view="results", task_id=def_id)
+    assert nav_res.snapshot is not None
+    assert nav_res.snapshot.chip == "paused"
+    nav_miss = await svc.apply_nav_context(task_id="totally-unknown-id")
+    assert nav_miss.message == "Scheduled item not found."
+    bad_sel = await svc.select_row("reminder:nonexistent")
+    assert bad_sel.accepted is False
+    assert bad_sel.reason == "row_not_found"
+
+    # I4: multi-byte CJK filter query survives protocol serialization without byte-clipping.
+    cjk_query = "予定" * 100  # 200 chars, 600 UTF-8 bytes (> 256 bytes, <= 256 chars)
+    filt = await svc.set_filter(cjk_query)
+    assert filt.snapshot is not None
+    wire_msg = SchedulesSnapshotResponse(snapshot=filt.snapshot).to_control_message("cjk-1")
+    decoded = SchedulesSnapshotResponse.from_control_message(wire_msg)
+    assert decoded.snapshot.filter_text == cjk_query
+
+    # Degradation when scheduling_service=None.
+    unwired = SchedulesViewService(scheduling_service=None)
+    unwired_snap = await unwired.snapshot()
+    assert unwired_snap.capabilities.has_service is False
+    assert unwired_snap.queue_rows == ()
+    assert (await unwired.sync_now()).reason == "service_unavailable"

@@ -101,6 +101,17 @@ def _sanitize_single_line(value: str, *, max_bytes: int = MAX_SCHEDULES_TEXT_BYT
     return _clip_utf8_bytes(cleaned, max_bytes)
 
 
+def _sanitize_id(
+    value: str, *, max_chars: int = MAX_SCHEDULES_ID_CHARS, fallback: str = ""
+) -> str:
+    cleaned = _sanitize_single_line(value, max_bytes=max_chars * 4)[:max_chars]
+    return cleaned if cleaned else fallback
+
+
+def _sanitize_query(value: str, *, max_chars: int = MAX_SCHEDULES_QUERY_CHARS) -> str:
+    return _sanitize_single_line(value, max_bytes=max_chars * 4)[:max_chars]
+
+
 def _sanitize_multiline(value: str, *, max_bytes: int = MAX_SCHEDULES_BODY_BYTES) -> str:
     cleaned = "".join(
         ch
@@ -204,14 +215,16 @@ def _validate_text(
 def _validate_enum(
     value: Any, allowed: frozenset[str], *, err_code: str = "invalid_payload_field"
 ) -> str:
-    if not isinstance(value, str) or value not in allowed:
+    if not isinstance(value, str):
+        raise ControlProtocolError("invalid_payload_field")
+    if value not in allowed:
         raise ControlProtocolError(err_code)
     return value
 
 
 def _validate_query(value: Any) -> str:
     if not isinstance(value, str):
-        raise ControlProtocolError("invalid_schedules_filter")
+        raise ControlProtocolError("invalid_payload_field")
     if len(value) > MAX_SCHEDULES_QUERY_CHARS or _has_control_chars(value):
         raise ControlProtocolError("invalid_schedules_filter")
     return value
@@ -264,13 +277,13 @@ def _validate_capabilities(raw: Any) -> SchedulesCapabilitiesView:
 
 def _serialize_queue_row(row: ScheduleQueueRowView) -> dict[str, Any]:
     return {
-        "row_id": _sanitize_single_line(row.row_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
-        "local_id": _sanitize_single_line(row.local_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "row_id": _sanitize_id(row.row_id, fallback="row"),
+        "local_id": _sanitize_id(row.local_id, fallback="item"),
         "kind": row.kind if row.kind in SCHEDULES_ROW_KINDS else "reminder",
         "title": _sanitize_single_line(row.title),
         "schedule_summary": _sanitize_single_line(row.schedule_summary),
         "next_run_label": _sanitize_single_line(row.next_run_label),
-        "owner_id": _sanitize_single_line(row.owner_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "owner_id": _sanitize_id(row.owner_id),
         "owner_label": _sanitize_single_line(row.owner_label),
         "bucket": row.bucket if row.bucket in SCHEDULES_BUCKETS else "active",
         "glyph": _sanitize_single_line(row.glyph, max_bytes=16),
@@ -323,7 +336,7 @@ def _validate_queue_row(raw: Any) -> ScheduleQueueRowView:
 
 def _serialize_run(run: ScheduleRunSummaryView) -> dict[str, Any]:
     return {
-        "run_id": _sanitize_single_line(run.run_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "run_id": _sanitize_id(run.run_id),
         "status": _sanitize_single_line(run.status, max_bytes=64),
         "outcome": _sanitize_single_line(run.outcome, max_bytes=64),
         "trigger_reason": _sanitize_single_line(run.trigger_reason, max_bytes=64),
@@ -385,8 +398,8 @@ def _validate_incident(raw: Any) -> ScheduleIncidentSummaryView:
 
 def _serialize_queue_detail(detail: ScheduleQueueDetailView) -> dict[str, Any]:
     return {
-        "row_id": _sanitize_single_line(detail.row_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
-        "local_id": _sanitize_single_line(detail.local_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "row_id": _sanitize_id(detail.row_id, fallback="row"),
+        "local_id": _sanitize_id(detail.local_id, fallback="item"),
         "kind": detail.kind if detail.kind in SCHEDULES_ROW_KINDS else "reminder",
         "title": _sanitize_single_line(detail.title),
         "subtitle": _sanitize_single_line(detail.subtitle),
@@ -394,7 +407,7 @@ def _serialize_queue_detail(detail: ScheduleQueueDetailView) -> dict[str, Any]:
         "schedule_summary": _sanitize_single_line(detail.schedule_summary),
         "next_run_label": _sanitize_single_line(detail.next_run_label),
         "last_run_label": _sanitize_single_line(detail.last_run_label),
-        "owner_id": _sanitize_single_line(detail.owner_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "owner_id": _sanitize_id(detail.owner_id),
         "owner_label": _sanitize_single_line(detail.owner_label),
         "bucket": detail.bucket if detail.bucket in SCHEDULES_BUCKETS else "active",
         "status_label": _sanitize_single_line(detail.status_label, max_bytes=64),
@@ -499,8 +512,8 @@ def _validate_queue_detail(raw: Any) -> ScheduleQueueDetailView:
 
 def _serialize_result_row(row: ScheduleResultRowView) -> dict[str, Any]:
     return {
-        "result_id": _sanitize_single_line(row.result_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
-        "definition_id": _sanitize_single_line(row.definition_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "result_id": _sanitize_id(row.result_id, fallback="result"),
+        "definition_id": _sanitize_id(row.definition_id),
         "definition_name": _sanitize_single_line(row.definition_name),
         "kind": _sanitize_single_line(row.kind, max_bytes=64),
         "title": _sanitize_single_line(row.title),
@@ -548,10 +561,10 @@ def _validate_result_row(raw: Any) -> ScheduleResultRowView:
 
 def _serialize_result_detail(detail: ScheduleResultDetailView) -> dict[str, Any]:
     return {
-        "result_id": _sanitize_single_line(detail.result_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
-        "definition_id": _sanitize_single_line(detail.definition_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "result_id": _sanitize_id(detail.result_id, fallback="result"),
+        "definition_id": _sanitize_id(detail.definition_id),
         "definition_name": _sanitize_single_line(detail.definition_name),
-        "run_id": _sanitize_single_line(detail.run_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "run_id": _sanitize_id(detail.run_id),
         "kind": _sanitize_single_line(detail.kind, max_bytes=64),
         "title": _sanitize_single_line(detail.title),
         "summary": _sanitize_multiline(detail.summary),
@@ -615,9 +628,9 @@ def _validate_result_detail(raw: Any) -> ScheduleResultDetailView:
 
 def _serialize_conflict_row(row: ScheduleConflictRowView) -> dict[str, Any]:
     return {
-        "conflict_id": _sanitize_single_line(row.conflict_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "conflict_id": _sanitize_id(row.conflict_id, fallback="conflict"),
         "entity_kind": _sanitize_single_line(row.entity_kind, max_bytes=64),
-        "entity_id": _sanitize_single_line(row.entity_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "entity_id": _sanitize_id(row.entity_id),
         "title": _sanitize_single_line(row.title),
         "owner_label": _sanitize_single_line(row.owner_label),
         "local_updated_at": _sanitize_single_line(row.local_updated_at, max_bytes=128),
@@ -659,9 +672,9 @@ def _validate_conflict_row(raw: Any) -> ScheduleConflictRowView:
 
 def _serialize_conflict_detail(detail: ScheduleConflictDetailView) -> dict[str, Any]:
     return {
-        "conflict_id": _sanitize_single_line(detail.conflict_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "conflict_id": _sanitize_id(detail.conflict_id, fallback="conflict"),
         "entity_kind": _sanitize_single_line(detail.entity_kind, max_bytes=64),
-        "entity_id": _sanitize_single_line(detail.entity_id, max_bytes=MAX_SCHEDULES_ID_CHARS)[:MAX_SCHEDULES_ID_CHARS],
+        "entity_id": _sanitize_id(detail.entity_id),
         "title": _sanitize_single_line(detail.title),
         "owner_label": _sanitize_single_line(detail.owner_label),
         "local_updated_at": _sanitize_single_line(detail.local_updated_at, max_bytes=128),
@@ -712,37 +725,74 @@ def _validate_conflict_detail(raw: Any) -> ScheduleConflictDetailView:
 
 
 def _serialize_snapshot_payload(snap: SchedulesViewSnapshot) -> dict[str, Any]:
-    capped_queue = snap.queue_rows[:MAX_SCHEDULES_ROWS]
-    capped_results = snap.result_rows[:MAX_SCHEDULES_ROWS]
-    capped_conflicts = snap.conflict_rows[:MAX_SCHEDULES_CONFLICTS]
+    view = snap.view if snap.view in SCHEDULES_VIEW_MODES else "queue"
+    ser_queue = [_serialize_queue_row(r) for r in snap.queue_rows[:MAX_SCHEDULES_ROWS]]
+    ser_results = [
+        _serialize_result_row(r) for r in snap.result_rows[:MAX_SCHEDULES_ROWS]
+    ]
+    ser_conflicts = [
+        _serialize_conflict_row(r) for r in snap.conflict_rows[:MAX_SCHEDULES_CONFLICTS]
+    ]
 
-    selected_id = _sanitize_single_line(
-        snap.selected_row_id, max_bytes=MAX_SCHEDULES_ID_CHARS
-    )[:MAX_SCHEDULES_ID_CHARS]
-    if snap.view == "queue":
-        valid_ids = {r.row_id for r in capped_queue}
-    elif snap.view == "results":
-        valid_ids = {r.result_id for r in capped_results}
+    selected_id = _sanitize_id(snap.selected_row_id)
+    if view == "queue":
+        valid_ids = {r["row_id"] for r in ser_queue}
+    elif view == "results":
+        valid_ids = {r["result_id"] for r in ser_results}
     else:
-        valid_ids = {r.conflict_id for r in capped_conflicts}
+        valid_ids = {r["conflict_id"] for r in ser_conflicts}
 
-    q_detail = snap.selected_queue_detail
-    r_detail = snap.selected_result_detail
-    c_detail = snap.selected_conflict_detail
+    ser_q_detail = (
+        _serialize_queue_detail(snap.selected_queue_detail)
+        if snap.selected_queue_detail is not None and view == "queue"
+        else None
+    )
+    ser_r_detail = (
+        _serialize_result_detail(snap.selected_result_detail)
+        if snap.selected_result_detail is not None and view == "results"
+        else None
+    )
+    ser_c_detail = (
+        _serialize_conflict_detail(snap.selected_conflict_detail)
+        if snap.selected_conflict_detail is not None and view == "conflicts"
+        else None
+    )
+
     if selected_id and selected_id not in valid_ids:
         selected_id = ""
-        q_detail = None
-        r_detail = None
-        c_detail = None
+        ser_q_detail = None
+        ser_r_detail = None
+        ser_c_detail = None
+
+    active_count = min(MAX_SCHEDULES_COUNT, max(0, int(snap.active_count)))
+    paused_count = min(MAX_SCHEDULES_COUNT, max(0, int(snap.paused_count)))
+    completed_count = min(MAX_SCHEDULES_COUNT, max(0, int(snap.completed_count)))
+    bucket_sum = active_count + paused_count + completed_count
+    total_queue_count = min(
+        MAX_SCHEDULES_COUNT,
+        max(len(ser_queue), bucket_sum, int(snap.total_queue_count)),
+    )
+    if total_queue_count > bucket_sum:
+        # Keep cross-field bucket-sum invariant exact if caller passed mismatched counts.
+        active_count = min(MAX_SCHEDULES_COUNT, active_count + (total_queue_count - bucket_sum))
+        total_queue_count = active_count + paused_count + completed_count
+
+    total_results_count = min(
+        MAX_SCHEDULES_COUNT, max(len(ser_results), int(snap.total_results_count))
+    )
+    unread_results_count = min(
+        total_results_count, max(0, int(snap.unread_results_count))
+    )
+    open_conflicts_count = min(
+        MAX_SCHEDULES_COUNT, max(len(ser_conflicts), int(snap.open_conflicts_count))
+    )
 
     payload: dict[str, Any] = {
         "schema_version": SCHEDULES_PROTOCOL_SCHEMA_VERSION,
         "revision": max(0, int(snap.revision)),
-        "view": snap.view if snap.view in SCHEDULES_VIEW_MODES else "queue",
+        "view": view,
         "chip": snap.chip if snap.chip in SCHEDULES_CHIPS else "all",
-        "filter_text": _sanitize_single_line(
-            snap.filter_text, max_bytes=MAX_SCHEDULES_QUERY_CHARS
-        )[:MAX_SCHEDULES_QUERY_CHARS],
+        "filter_text": _sanitize_query(snap.filter_text),
         "liveness_state": (
             snap.liveness_state
             if snap.liveness_state in SCHEDULES_LIVENESS_STATES
@@ -751,34 +801,25 @@ def _serialize_snapshot_payload(snap: SchedulesViewSnapshot) -> dict[str, Any]:
         "liveness_line": _sanitize_single_line(snap.liveness_line),
         "sync_status_line": _sanitize_single_line(snap.sync_status_line),
         "status_line": _sanitize_single_line(snap.status_line),
-        "total_queue_count": min(
-            MAX_SCHEDULES_COUNT, max(len(capped_queue), int(snap.total_queue_count))
-        ),
-        "active_count": min(MAX_SCHEDULES_COUNT, max(0, int(snap.active_count))),
-        "paused_count": min(MAX_SCHEDULES_COUNT, max(0, int(snap.paused_count))),
-        "completed_count": min(MAX_SCHEDULES_COUNT, max(0, int(snap.completed_count))),
-        "unread_results_count": min(
-            MAX_SCHEDULES_COUNT, max(0, int(snap.unread_results_count))
-        ),
-        "total_results_count": min(
-            MAX_SCHEDULES_COUNT, max(len(capped_results), int(snap.total_results_count))
-        ),
-        "open_conflicts_count": min(
-            MAX_SCHEDULES_COUNT,
-            max(len(capped_conflicts), int(snap.open_conflicts_count)),
-        ),
+        "total_queue_count": total_queue_count,
+        "active_count": active_count,
+        "paused_count": paused_count,
+        "completed_count": completed_count,
+        "unread_results_count": unread_results_count,
+        "total_results_count": total_results_count,
+        "open_conflicts_count": open_conflicts_count,
         "selected_row_id": selected_id,
-        "queue_rows": [_serialize_queue_row(r) for r in capped_queue],
-        "result_rows": [_serialize_result_row(r) for r in capped_results],
-        "conflict_rows": [_serialize_conflict_row(r) for r in capped_conflicts],
+        "queue_rows": ser_queue,
+        "result_rows": ser_results,
+        "conflict_rows": ser_conflicts,
         "capabilities": _serialize_capabilities(snap.capabilities),
     }
-    if q_detail is not None and snap.view == "queue" and q_detail.row_id == selected_id:
-        payload["selected_queue_detail"] = _serialize_queue_detail(q_detail)
-    if r_detail is not None and snap.view == "results" and r_detail.result_id == selected_id:
-        payload["selected_result_detail"] = _serialize_result_detail(r_detail)
-    if c_detail is not None and snap.view == "conflicts" and c_detail.conflict_id == selected_id:
-        payload["selected_conflict_detail"] = _serialize_conflict_detail(c_detail)
+    if ser_q_detail is not None and ser_q_detail["row_id"] == selected_id:
+        payload["selected_queue_detail"] = ser_q_detail
+    if ser_r_detail is not None and ser_r_detail["result_id"] == selected_id:
+        payload["selected_result_detail"] = ser_r_detail
+    if ser_c_detail is not None and ser_c_detail["conflict_id"] == selected_id:
+        payload["selected_conflict_detail"] = ser_c_detail
     return payload
 
 
@@ -818,7 +859,7 @@ def _validate_snapshot_payload(raw: Any) -> SchedulesViewSnapshot:
             }
         ),
     )
-    schema_version = _validate_int(data["schema_version"], min_value=1)
+    schema_version = _validate_int(data["schema_version"], min_value=0, max_value=0xFFFFFFFF)
     if schema_version != SCHEDULES_PROTOCOL_SCHEMA_VERSION:
         raise ControlProtocolError("unsupported_schema_version")
     revision = _validate_int(data["revision"])
@@ -869,13 +910,27 @@ def _validate_snapshot_payload(raw: Any) -> SchedulesViewSnapshot:
 
     capabilities = _validate_capabilities(data["capabilities"])
 
-    # Cross-field snapshot invariants
+    # Cross-field snapshot invariants (I5)
     if total_queue_count < len(queue_rows):
+        raise ControlProtocolError("invalid_payload_field")
+    if active_count + paused_count + completed_count != total_queue_count:
         raise ControlProtocolError("invalid_payload_field")
     if total_results_count < len(result_rows):
         raise ControlProtocolError("invalid_payload_field")
+    if unread_results_count > total_results_count:
+        raise ControlProtocolError("invalid_payload_field")
     if open_conflicts_count < len(conflict_rows):
         raise ControlProtocolError("invalid_payload_field")
+
+    if selected_row_id:
+        if view == "queue":
+            active_ids = {r.row_id for r in queue_rows}
+        elif view == "results":
+            active_ids = {r.result_id for r in result_rows}
+        else:
+            active_ids = {r.conflict_id for r in conflict_rows}
+        if selected_row_id not in active_ids:
+            raise ControlProtocolError("invalid_payload_field")
 
     selected_queue_detail = (
         _validate_queue_detail(data["selected_queue_detail"])

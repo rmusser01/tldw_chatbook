@@ -17,12 +17,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from croniter import croniter
+
 from tldw_chatbook.Constants import SCHEDULES_NAV_CONTEXT_TASK_ID
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import (
     DORMANT_TRANSFER_STATES,
     ScheduledTasksDB,
 )
 from tldw_chatbook.Scheduling.models import ReminderTask, ReviewState, ScheduleKind
+from tldw_chatbook.Scheduling.schedule_input_parsing import is_valid_zone
 from tldw_chatbook.Scheduling.scheduler_heartbeat import (
     SchedulerHeartbeat,
     classify_scheduler_liveness,
@@ -306,6 +309,18 @@ def _is_server_owner(owner_id: str) -> bool:
     return bool(owner_id) and owner_id != "local"
 
 
+def _extract_outcome_error(outcome: Any, default: str) -> str:
+    errors = getattr(outcome, "errors", None) or ()
+    if not errors:
+        return default
+    first = errors[0]
+    if isinstance(first, Mapping):
+        msg = str(first.get("message") or "").strip()
+        return msg or default
+    msg = str(getattr(first, "message", "") or "").strip()
+    return msg or default
+
+
 class SchedulesViewService:
     """App-free, Textual-free host service for the Schedules (``Ctrl+7``) destination."""
 
@@ -332,6 +347,7 @@ class SchedulesViewService:
         self._chip: Chip = "all"
         self._filter_text: str = ""
         self._selected_row_id: str = ""
+        self._last_deep_link_matched: bool = False
         self._last_snapshot: SchedulesViewSnapshot | None = None
         self._mutation_lock = asyncio.Lock()
         self._listeners: list[SchedulesChangeListener] = []
@@ -453,6 +469,12 @@ class SchedulesViewService:
 
         service = self._service
         db = service.db
+        sync_target_fn = getattr(service, "sync_target_owner_id", None)
+        sync_owner = (
+            str(sync_target_fn() or service.owner_id)
+            if callable(sync_target_fn)
+            else str(service.owner_id)
+        )
 
         def _read_db() -> tuple[
             list[ReminderTask],
@@ -474,8 +496,29 @@ class SchedulesViewService:
             )
             total_results = db.count_automation_results(owner_id=None)
             unread_results = db.count_unread_results(owner_id=None)
-            conflicts = db.get_conflicts(service.owner_id)[:_CONFLICTS_LOAD_LIMIT]
-            pending_mutations = len(db.get_pending_mutations(service.owner_id))
+
+            # Collect conflicts & pending mutations across active + server owners (C3).
+            owner_candidates: list[str] = []
+            for candidate in (
+                service.owner_id,
+                sync_owner,
+                *(r.owner_id for r in reminders),
+                *(str(d.get("owner_id") or "") for d in definitions),
+            ):
+                if candidate and candidate not in owner_candidates:
+                    owner_candidates.append(candidate)
+
+            seen_conflict_ids: set[str] = set()
+            conflicts: list[dict[str, Any]] = []
+            pending_mutations = 0
+            for owner in owner_candidates:
+                for conf in db.get_conflicts(owner):
+                    cid = _safe_str(conf.get("id"))
+                    if cid and cid not in seen_conflict_ids:
+                        seen_conflict_ids.add(cid)
+                        conflicts.append(conf)
+                pending_mutations += len(db.get_pending_mutations(owner))
+            conflicts = conflicts[:_CONFLICTS_LOAD_LIMIT]
             return (
                 reminders,
                 definitions,
@@ -505,7 +548,8 @@ class SchedulesViewService:
             filter_rows(all_unified, chip=self._chip, query=self._filter_text),
             self._chip,
         )
-        if pending_task_id:
+        self._last_deep_link_matched = False
+        if pending_task_id and self._view == "queue":
             (
                 visible_unified,
                 next_chip,
@@ -523,6 +567,7 @@ class SchedulesViewService:
             self._filter_text = next_filter
             if focus_idx is not None and 0 <= focus_idx < len(visible_unified):
                 self._selected_row_id = visible_unified[focus_idx].row_id
+                self._last_deep_link_matched = True
 
         queue_rows = tuple(self._to_queue_row_view(r) for r in visible_unified)
 
@@ -531,11 +576,18 @@ class SchedulesViewService:
         filtered_results: list[dict[str, Any]] = []
         for res in raw_results:
             if needle:
+                res_defn = definition_for_result(dict(res), dict(defs_by_id))
+                def_name = (
+                    _safe_str(res_defn.get("name"))
+                    if isinstance(res_defn, Mapping)
+                    else ""
+                )
                 haystack = " ".join(
                     (
                         _safe_str(res.get("title")),
                         _safe_str(res.get("summary")),
                         _safe_str(res.get("kind")),
+                        def_name,
                     )
                 ).lower()
                 if needle not in haystack:
@@ -603,7 +655,7 @@ class SchedulesViewService:
                 )
 
         if caps.can_sync:
-            owner_lbl = owner_display_label(self._service.owner_id)
+            owner_lbl = owner_display_label(sync_owner)
             sync_parts = [f"Owner: {owner_lbl}"]
             if pending_mutations > 0:
                 sync_parts.append(f"{pending_mutations} pending")
@@ -718,7 +770,9 @@ class SchedulesViewService:
                     trigger_reason=_safe_str(r.get("task_type"), "reminder"),
                     started_at=_format_local_timestamp(r.get("started_at")),
                     ended_at=_format_local_timestamp(r.get("finished_at")),
-                    summary=_safe_str(r.get("error") or r.get("outcome") or ""),
+                    summary=_safe_str(
+                        r.get("error_msg") or r.get("error") or r.get("outcome") or ""
+                    ),
                 )
                 for r in raw_runs
             )
@@ -866,6 +920,13 @@ class SchedulesViewService:
         if question and desc and desc != question:
             body_text = f"{desc}\n\n{question}"
 
+        last_run_raw = (
+            raw_runs[0].get("ended_at")
+            or raw_runs[0].get("started_at")
+            or raw_runs[0].get("created_at")
+            if raw_runs
+            else None
+        )
         return ScheduleQueueDetailView(
             row_id=row.row_id,
             local_id=local_id,
@@ -875,7 +936,7 @@ class SchedulesViewService:
             body_text=body_text,
             schedule_summary=row.schedule_summary,
             next_run_label=_format_dt_label(row.next_run_at),
-            last_run_label=_format_local_timestamp(defn.get("updated_at")),
+            last_run_label=_format_local_timestamp(last_run_raw),
             owner_id=row.owner_id,
             owner_label=row.owner_label,
             bucket=row.bucket,
@@ -955,9 +1016,17 @@ class SchedulesViewService:
         local_data = conf.get("local_state")
         if not isinstance(local_data, Mapping):
             local_data = conf.get("local_data")
+        if isinstance(local_data, Mapping) and isinstance(
+            local_data.get("record"), Mapping
+        ):
+            local_data = local_data["record"]
         server_data = conf.get("server_state")
         if not isinstance(server_data, Mapping):
             server_data = conf.get("server_data")
+        if isinstance(server_data, Mapping) and isinstance(
+            server_data.get("record"), Mapping
+        ):
+            server_data = server_data["record"]
         title = ""
         for blob in (local_data, server_data):
             if isinstance(blob, Mapping):
@@ -1107,6 +1176,20 @@ class SchedulesViewService:
         if not cleaned:
             return self._declined("select_row", "invalid_payload_field", "Row id is required.")
         async with self._mutation_lock:
+            if not self._loaded or self._last_snapshot is None:
+                await self._load_state_locked(bump_revision=False)
+            cur = self._last_snapshot
+            assert cur is not None
+            if self._view == "queue":
+                valid_ids = {r.row_id for r in cur.queue_rows}
+            elif self._view == "results":
+                valid_ids = {r.result_id for r in cur.result_rows}
+            else:
+                valid_ids = {r.conflict_id for r in cur.conflict_rows}
+            if cleaned not in valid_ids:
+                return self._declined(
+                    "select_row", "row_not_found", "Scheduled item not found in current view."
+                )
             self._selected_row_id = cleaned
             snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
@@ -1173,16 +1256,22 @@ class SchedulesViewService:
                 self._view = view  # type: ignore[assignment]
             elif resolved_task_id is not None:
                 self._view = "queue"
+            effective_task_id = resolved_task_id if self._view == "queue" else None
             snap = await self._load_state_locked(
-                pending_task_id=resolved_task_id, bump_revision=True
+                pending_task_id=effective_task_id, bump_revision=True
             )
+            matched = self._last_deep_link_matched
         self._notify_listeners(snap)
+        if effective_task_id is not None:
+            msg = "Focused scheduled item." if matched else "Scheduled item not found."
+        else:
+            msg = ""
         return SchedulesCommandResult(
             action="apply_nav_context",
             accepted=True,
             revision=snap.revision,
             status="ok",
-            message="Focused scheduled item." if resolved_task_id else "",
+            message=msg,
             snapshot=snap,
         )
 
@@ -1225,10 +1314,8 @@ class SchedulesViewService:
                 action = "resume" if lifecycle == "paused" else "pause"
                 outcome = await self._service.set_definition_lifecycle(local_id, action)
                 if outcome.status != "saved":
-                    err_msg = (
-                        outcome.errors[0].message
-                        if outcome.errors
-                        else "Could not update automation lifecycle."
+                    err_msg = _extract_outcome_error(
+                        outcome, "Could not update automation lifecycle."
                     )
                     return self._declined("toggle_enabled", "lifecycle_refused", err_msg)
                 msg = f"{'Resumed' if action == 'resume' else 'Paused'} automation '{_safe_str(raw.get('name'))}'."
@@ -1253,6 +1340,7 @@ class SchedulesViewService:
         if not local_id:
             return self._declined("run_now", "row_not_found", "Scheduled item not found.")
 
+        refused_snap: SchedulesViewSnapshot | None = None
         async with self._mutation_lock:
             if kind == "reminder":
                 if self._scheduler_loop is None:
@@ -1265,12 +1353,9 @@ class SchedulesViewService:
                     local_id, loop=self._scheduler_loop
                 )
                 if result is None:
-                    return self._declined(
-                        "run_now",
-                        "run_refused",
-                        "Reminder run was refused (server-scoped, transfer-locked, or failed).",
-                    )
-                msg = f"Dispatched reminder '{result.title}'."
+                    refused_snap = await self._load_state_locked(bump_revision=True)
+                else:
+                    msg = f"Dispatched reminder '{result.title}'."
             elif kind == "definition":
                 outcome = await self._service.run_automation_now(local_id)
                 if outcome is None:
@@ -1287,7 +1372,20 @@ class SchedulesViewService:
             else:
                 return self._declined("run_now", "invalid_row_id", "Invalid row identifier.")
 
-            snap = await self._load_state_locked(bump_revision=True)
+            if refused_snap is None:
+                snap = await self._load_state_locked(bump_revision=True)
+        if refused_snap is not None:
+            self._notify_listeners(refused_snap)
+            return SchedulesCommandResult(
+                action="run_now",
+                accepted=False,
+                revision=refused_snap.revision,
+                status="declined",
+                message="Reminder run was refused (server-scoped, transfer-locked, or failed).",
+                severity="warning",
+                reason="run_refused",
+                snapshot=refused_snap,
+            )
         self._notify_listeners(snap)
         return SchedulesCommandResult(
             action="run_now",
@@ -1323,23 +1421,40 @@ class SchedulesViewService:
                 "invalid_payload_field",
                 "schedule_kind must be one_time or recurring.",
             )
+        tz_clean = (timezone_name or "").strip() or "UTC"
+        if not is_valid_zone(tz_clean):
+            return self._declined(
+                "create_reminder",
+                "invalid_schedule",
+                "Invalid IANA timezone name.",
+            )
         payload: dict[str, Any] = {
             "title": clean_title,
             "body": (body or "").strip() or None,
             "schedule_kind": ScheduleKind(schedule_kind),
+            "timezone": tz_clean,
         }
         if schedule_kind == "recurring":
-            payload["cron"] = (cron or "0 9 * * *").strip()
-            payload["timezone"] = (timezone_name or "UTC").strip()
+            cron_clean = (cron or "").strip() or "0 9 * * *"
+            if not croniter.is_valid(cron_clean):
+                return self._declined(
+                    "create_reminder",
+                    "invalid_schedule",
+                    "Invalid reminder cron expression.",
+                )
+            payload["cron"] = cron_clean
         else:
-            if not run_at:
+            run_at_clean = (run_at or "").strip()
+            if not run_at_clean:
                 return self._declined(
                     "create_reminder",
                     "invalid_payload_field",
                     "run_at is required for one_time reminders.",
                 )
             try:
-                parsed_run_at = datetime.fromisoformat(run_at.replace("Z", "+00:00"))
+                parsed_run_at = datetime.fromisoformat(
+                    run_at_clean.replace("Z", "+00:00")
+                )
             except ValueError:
                 return self._declined(
                     "create_reminder",
@@ -1349,20 +1464,23 @@ class SchedulesViewService:
             if parsed_run_at.tzinfo is None:
                 parsed_run_at = parsed_run_at.replace(tzinfo=timezone.utc)
             payload["run_at"] = parsed_run_at
-            payload["timezone"] = (timezone_name or "UTC").strip()
 
         async with self._mutation_lock:
             try:
                 created = await self._service.create_reminder(payload)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, KeyError):
                 return self._declined(
                     "create_reminder",
                     "invalid_schedule",
                     "Invalid reminder schedule expression.",
                 )
             self._view = "queue"
+            if self._chip in ("paused", "completed"):
+                self._chip = "all"
             self._selected_row_id = f"reminder:{created.id}"
-            snap = await self._load_state_locked(bump_revision=True)
+            snap = await self._load_state_locked(
+                pending_task_id=str(created.id), bump_revision=True
+            )
         self._notify_listeners(snap)
         return SchedulesCommandResult(
             action="create_reminder",
@@ -1384,7 +1502,14 @@ class SchedulesViewService:
 
         async with self._mutation_lock:
             if kind == "reminder":
-                deleted = await self._service.delete_reminder(local_id)
+                rem = await self._service.get_reminder(local_id)
+                if rem is None:
+                    return self._declined(
+                        "delete_reminder", "row_not_found", "Reminder not found."
+                    )
+                deleted = await self._service.delete_reminder(
+                    local_id, owner_id=rem.owner_id
+                )
                 if not deleted:
                     return self._declined(
                         "delete_reminder",
@@ -1395,10 +1520,8 @@ class SchedulesViewService:
             elif kind == "definition":
                 outcome = await self._service.set_definition_lifecycle(local_id, "archive")
                 if outcome.status != "saved":
-                    err_msg = (
-                        outcome.errors[0].message
-                        if outcome.errors
-                        else "Could not archive automation."
+                    err_msg = _extract_outcome_error(
+                        outcome, "Could not archive automation."
                     )
                     return self._declined("delete_reminder", "archive_refused", err_msg)
                 msg = "Archived automation."
@@ -1448,7 +1571,17 @@ class SchedulesViewService:
                     }
                 )
                 payload["title"] = f"{rem.title} (copy)"
-                created = await self._service.create_reminder(payload, owner_id="local")
+                try:
+                    created = await self._service.create_reminder(
+                        payload, owner_id="local"
+                    )
+                except (ValueError, TypeError, KeyError):
+                    return self._declined(
+                        "duplicate_row",
+                        "invalid_schedule",
+                        "Could not duplicate reminder schedule.",
+                    )
+                self._view = "queue"
                 self._selected_row_id = f"reminder:{created.id}"
                 msg = f"Duplicated reminder '{rem.title}'."
             elif kind == "definition":
@@ -1469,8 +1602,11 @@ class SchedulesViewService:
                     return self._declined(
                         "duplicate_row",
                         "duplicate_failed",
-                        "Could not duplicate automation.",
+                        _extract_outcome_error(
+                            outcome, "Could not duplicate automation."
+                        ),
                     )
+                self._view = "queue"
                 self._selected_row_id = f"definition:{outcome.definition_id}"
                 msg = f"Duplicated automation '{_safe_str(raw.get('name'))}'."
             else:
@@ -1538,10 +1674,26 @@ class SchedulesViewService:
                 "incident_id must be a positive integer.",
             )
         now = self._now_fn()
+        service = self._service
         async with self._mutation_lock:
-            await asyncio.to_thread(
-                self._service.db.acknowledge_incident, incident_id, now
-            )
+            def _ack_if_alerting() -> bool:
+                with service.db.connection() as conn:
+                    row = conn.execute(
+                        "SELECT 1 FROM task_incidents WHERE id = ? AND status = 'alerting'",
+                        (int(incident_id),),
+                    ).fetchone()
+                if row is None:
+                    return False
+                service.db.acknowledge_incident(incident_id, now)
+                return True
+
+            acked = await asyncio.to_thread(_ack_if_alerting)
+            if not acked:
+                return self._declined(
+                    "acknowledge_incident",
+                    "incident_not_found",
+                    "Open incident not found.",
+                )
             snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
         return SchedulesCommandResult(
@@ -1566,9 +1718,15 @@ class SchedulesViewService:
             )
         async with self._mutation_lock:
             outcome = await self._service.sync_now()
+            if outcome is None:
+                return self._declined(
+                    "sync_now",
+                    "sync_blocked",
+                    "Sync blocked by recovery activation scope.",
+                )
             snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
-        ok = outcome is not None and not getattr(outcome, "errors", None)
+        ok = not getattr(outcome, "errors", None)
         return SchedulesCommandResult(
             action="sync_now",
             accepted=True,

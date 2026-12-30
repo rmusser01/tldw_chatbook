@@ -410,9 +410,8 @@ def _definition_question_text(definition: dict[str, Any]) -> str:
         The definition's ``input.question``, falling back to its
         ``description``, then its ``name``, then ``"Untitled automation"``.
     """
-    input_fields = (
-        definition.get("input") if isinstance(definition.get("input"), dict) else {}
-    )
+    raw_input = definition.get("input")
+    input_fields = raw_input if isinstance(raw_input, dict) else {}
     question = str(input_fields.get("question") or "").strip()
     if question:
         return question

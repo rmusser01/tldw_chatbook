@@ -111,5 +111,228 @@
         "liveness_state": "exploded"
       }
     }
+  },
+  {
+    "case": "non_string_action_returns_invalid_payload_field",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-009",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": 42
+      }
+    }
+  },
+  {
+    "case": "non_string_chip_returns_invalid_payload_field",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.command.request",
+      "request_id": "bad-010",
+      "deadline_ms": 1767096005000,
+      "payload": {
+        "action": "set_chip",
+        "chip": 123
+      }
+    }
+  },
+  {
+    "case": "unsupported_schema_version_zero",
+    "expected_code": "unsupported_schema_version",
+    "message": {
+      "version": 3,
+      "type": "schedules.snapshot.response",
+      "request_id": "bad-011",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 0,
+        "revision": 1,
+        "view": "queue",
+        "chip": "all",
+        "filter_text": "",
+        "liveness_state": "live",
+        "liveness_line": "Scheduler: live",
+        "sync_status_line": "Local-only",
+        "status_line": "Schedules",
+        "total_queue_count": 0,
+        "active_count": 0,
+        "paused_count": 0,
+        "completed_count": 0,
+        "unread_results_count": 0,
+        "total_results_count": 0,
+        "open_conflicts_count": 0,
+        "selected_row_id": "",
+        "queue_rows": [],
+        "result_rows": [],
+        "conflict_rows": [],
+        "capabilities": {
+          "has_service": true,
+          "can_create_reminder": true,
+          "can_sync": false,
+          "has_scheduler_loop": false,
+          "has_automation_runner": false
+        }
+      }
+    }
+  },
+  {
+    "case": "nested_unknown_field_in_capabilities",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.snapshot.response",
+      "request_id": "bad-012",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "queue",
+        "chip": "all",
+        "filter_text": "",
+        "liveness_state": "live",
+        "liveness_line": "Scheduler: live",
+        "sync_status_line": "Local-only",
+        "status_line": "Schedules",
+        "total_queue_count": 0,
+        "active_count": 0,
+        "paused_count": 0,
+        "completed_count": 0,
+        "unread_results_count": 0,
+        "total_results_count": 0,
+        "open_conflicts_count": 0,
+        "selected_row_id": "",
+        "queue_rows": [],
+        "result_rows": [],
+        "conflict_rows": [],
+        "capabilities": {
+          "has_service": true,
+          "can_create_reminder": true,
+          "can_sync": false,
+          "has_scheduler_loop": false,
+          "has_automation_runner": false,
+          "bogus_flag": true
+        }
+      }
+    }
+  },
+  {
+    "case": "ghost_selected_row_id_in_empty_queue",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.snapshot.response",
+      "request_id": "bad-013",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "queue",
+        "chip": "all",
+        "filter_text": "",
+        "liveness_state": "live",
+        "liveness_line": "Scheduler: live",
+        "sync_status_line": "Local-only",
+        "status_line": "Schedules",
+        "total_queue_count": 0,
+        "active_count": 0,
+        "paused_count": 0,
+        "completed_count": 0,
+        "unread_results_count": 0,
+        "total_results_count": 0,
+        "open_conflicts_count": 0,
+        "selected_row_id": "reminder:ghost",
+        "queue_rows": [],
+        "result_rows": [],
+        "conflict_rows": [],
+        "capabilities": {
+          "has_service": true,
+          "can_create_reminder": true,
+          "can_sync": false,
+          "has_scheduler_loop": false,
+          "has_automation_runner": false
+        }
+      }
+    }
+  },
+  {
+    "case": "bucket_sum_mismatch_with_total_queue_count",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.snapshot.response",
+      "request_id": "bad-014",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "queue",
+        "chip": "all",
+        "filter_text": "",
+        "liveness_state": "live",
+        "liveness_line": "Scheduler: live",
+        "sync_status_line": "Local-only",
+        "status_line": "Schedules",
+        "total_queue_count": 5,
+        "active_count": 1,
+        "paused_count": 1,
+        "completed_count": 0,
+        "unread_results_count": 0,
+        "total_results_count": 0,
+        "open_conflicts_count": 0,
+        "selected_row_id": "",
+        "queue_rows": [],
+        "result_rows": [],
+        "conflict_rows": [],
+        "capabilities": {
+          "has_service": true,
+          "can_create_reminder": true,
+          "can_sync": false,
+          "has_scheduler_loop": false,
+          "has_automation_runner": false
+        }
+      }
+    }
+  },
+  {
+    "case": "unread_results_exceeds_total_results",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "schedules.snapshot.response",
+      "request_id": "bad-015",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "view": "queue",
+        "chip": "all",
+        "filter_text": "",
+        "liveness_state": "live",
+        "liveness_line": "Scheduler: live",
+        "sync_status_line": "Local-only",
+        "status_line": "Schedules",
+        "total_queue_count": 0,
+        "active_count": 0,
+        "paused_count": 0,
+        "completed_count": 0,
+        "unread_results_count": 3,
+        "total_results_count": 1,
+        "open_conflicts_count": 0,
+        "selected_row_id": "",
+        "queue_rows": [],
+        "result_rows": [],
+        "conflict_rows": [],
+        "capabilities": {
+          "has_service": true,
+          "can_create_reminder": true,
+          "can_sync": false,
+          "has_scheduler_loop": false,
+          "has_automation_runner": false
+        }
+      }
+    }
   }
 ]
