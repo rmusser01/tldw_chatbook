@@ -1,7 +1,7 @@
 ---
 id: task-51259
 title: Move Console stale-default convergence and provider/workspace/agent-runtime core sync into off-screen reconciler (Slice 3)
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-29 22:16'
@@ -29,9 +29,9 @@ Reason: Direct implementation of ADR-385 Rule 5 extending the `ConsoleOffscreenR
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] `tldw_chatbook/Chat/console_offscreen_reconciler.py` remains strictly Textual-free and `UI.*`-free while adding pristine stale-default convergence (with persona invariant & TOCTOU guards) in `reconcile_active_session_settings` and `reconcile_provider_and_runtime_state` (provider/workspace selection + `[console] agent_runtime` gate & bridge sync) wired into `reconcile_once` and `ConsoleOffscreenPollDriver`.
-- [ ] `tldw_chatbook/Web_Server/external_shell_host.py::AppConsoleShellBridge` wires non-blocking warm config reading (with coalesced off-loop cold warm-up), read-only generation-memoized workspace resolution, `build_default_settings`, `read_default_generation`, `ordered_resume_pending`, `read_agent_bridge`, and `read_global_user_name` into `ConsoleOffscreenPollDriver`, with zero upward layer-direction imports.
-- [ ] `ChatScreen` stays within `test_screen_size_ratchet.py` budgets and `test_layer_direction.py` passes cleanly.
-- [ ] `Docs/security/production-diagnostic-inventory.json` is verified via `check_persistent_diagnostic_inventory.py --diff` (and updated if any diagnostic statements changed).
-- [ ] Unit, integration, architecture, and preflight checks pass with Gemini 4 Neon `/requesting-code-review` sign-off.
+- [x] `tldw_chatbook/Chat/console_offscreen_reconciler.py` remains strictly Textual-free and `UI.*`-free while adding pristine stale-default convergence (with persona invariant & TOCTOU guards) in `reconcile_active_session_settings` and `reconcile_provider_and_runtime_state` (provider/workspace selection + `[console] agent_runtime` gate & bridge sync) wired into `reconcile_once` and `ConsoleOffscreenPollDriver`.
+- [x] `tldw_chatbook/Web_Server/external_shell_host.py::AppConsoleShellBridge` wires non-blocking warm config reading (with coalesced off-loop cold warm-up), read-only generation-memoized workspace resolution, `build_default_settings`, `read_default_generation`, `ordered_resume_pending`, `read_agent_bridge`, and `read_global_user_name` into `ConsoleOffscreenPollDriver`, with zero upward layer-direction imports.
+- [x] `ChatScreen` stays within `test_screen_size_ratchet.py` budgets and `test_layer_direction.py` passes cleanly.
+- [x] `Docs/security/production-diagnostic-inventory.json` is verified via `check_persistent_diagnostic_inventory.py --diff` (and updated if any diagnostic statements changed).
+- [x] Unit, integration, architecture, and preflight checks pass with Gemini 4 Neon `/requesting-code-review` sign-off.
 <!-- AC:END -->
