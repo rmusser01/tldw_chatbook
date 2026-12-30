@@ -923,6 +923,222 @@ async def test_a_refreshing_redraw_without_rows_does_not_lose_the_focused_group(
         assert app.focused is not header
 
 
+@pytest.mark.parametrize("tasks", ["eager", "lazy"])
+@pytest.mark.parametrize("closes", ["after", "during"])
+@pytest.mark.parametrize("cover", [ModalScreen, Screen], ids=["dialog", "screen"])
+async def test_a_list_redraw_under_another_screen_keeps_the_search_focused(
+    monkeypatch, cover, closes, tasks
+) -> None:
+    """TASK-70111: the list read the focus of the screen on top, not its own.
+
+    The redraw then removed the focused search box without remembering it, and
+    Textual moved focus to a neighbouring control. A cover that closes while
+    the redraw holds focus at None must not hand it to the nav bar either.
+    """
+    from Tests.textual_test_harness import eager_task_factory_loop
+    from Tests.UI.test_console_composer_run_controls import _wait_for
+    from Tests.UI.test_console_left_rail import make_console_pilot
+
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        browser = await _wide_console_with_open_character_list(pilot)
+        old_search = browser.query_one("#console-character-search")
+        screen.set_focus(old_search)
+        await app.push_screen(cover())
+        await pilot.pause()
+        assert app.screen is not screen
+        assert screen.focused is old_search, "precondition: the cover kept it"
+
+        reached, release = await _hold_redraw(monkeypatch, browser, "removal")
+        try:
+            with eager_task_factory_loop(tasks):
+                _redraw(browser)
+            await asyncio.wait_for(reached.wait(), 30)
+            if closes == "during":
+                await app.pop_screen()
+                await pilot.pause(0.3)
+                assert app.screen is screen
+                assert app.focused is None, f"the resume chose {app.focused!r}"
+        finally:
+            release()
+        await _wait_for(
+            pilot, lambda: not browser._render_tasks, "the redraw never ended"
+        )
+        assert not old_search.is_attached, "precondition: the list was redrawn"
+        if closes == "after":
+            await app.pop_screen()
+        await pilot.pause(0.3)
+        # The resume checks the scope again, which may redraw the list once more.
+        await _wait_for(
+            pilot,
+            lambda: (
+                not browser._render_tasks
+                and app.focused is browser.query_one("#console-character-search")
+            ),
+            lambda: f"focus is {app.focused!r}",
+        )
+
+
+@pytest.mark.parametrize("tasks", ["eager", "lazy"])
+@pytest.mark.parametrize("moves_to", ["message", "search"])
+async def test_a_reload_after_a_cleared_search_leaves_focus_and_scroll_alone(
+    monkeypatch, moves_to, tasks
+) -> None:
+    """TASK-70111: a cleared search puts focus and scroll back once.
+
+    Its target stayed in the state, so every later snapshot that copied it
+    applied it again, even over focus the user had moved out of the list.
+    """
+    from Tests.textual_test_harness import eager_task_factory_loop
+    from Tests.UI.test_console_composer_run_controls import _wait_for
+    from Tests.UI.test_console_left_rail import make_console_pilot
+
+    _install_loading_controller(monkeypatch, [7])
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        browser = await _wide_console_with_open_character_list(pilot)
+        controller = screen._character_context
+        await _wait_for(
+            pilot, lambda: browser.query(".console-character-group"), "no groups"
+        )
+
+        async def redrawn() -> None:
+            await _wait_for(
+                pilot, lambda: not browser._render_tasks, "the redraw never ended"
+            )
+            await pilot.pause(0.1)
+
+        header_id = browser.query(".console-character-group").first().id
+        screen.set_focus(browser.query_one(f"#{header_id}"))
+        await pilot.pause()
+        screen.set_focus(browser.query_one("#console-character-search"))
+        browser.query_one("#console-character-search").value = "Chat"
+        await _wait_for(
+            pilot,
+            lambda: (
+                controller.state.query == "Chat" and not controller.state.loading
+            ),
+            "the search never ran",
+        )
+        await redrawn()
+        with eager_task_factory_loop(tasks):
+            browser.action_clear_search()
+            await _wait_for(
+                pilot, lambda: not controller.state.query, "the search never cleared"
+            )
+            await redrawn()
+        assert app.focused is browser.query_one(f"#{header_id}"), (
+            f"clearing the search went to {app.focused!r}"
+        )
+
+        def target() -> Widget:
+            return screen.query_one(
+                "#console-native-composer"
+                if moves_to == "message"
+                else "#console-character-search"
+            )
+
+        screen.set_focus(target())
+        await pilot.pause(0.1)
+        applied: list[tuple[object, object]] = []
+        restore = ConsoleCharacterContext._restore_browse_position
+
+        def recorded(widget, focus, scroll_offset):
+            applied.append((focus, scroll_offset))
+            return restore(widget, focus, scroll_offset)
+
+        monkeypatch.setattr(
+            ConsoleCharacterContext, "_restore_browse_position", recorded
+        )
+        cleared = controller.state
+        assert cleared.restore_focus is not None, "precondition: the target stayed"
+        for copy in (  # "Refreshing…" shows no groups; the other one does
+            replace(
+                cleared, phase=ConsoleCharacterOperationPhase.REFRESHING, loading=True
+            ),
+            replace(cleared, data_revision=(cleared.data_revision or 0) + 1),
+        ):
+            applied.clear()
+            with eager_task_factory_loop(tasks):
+                browser.sync_state(copy)
+                await redrawn()
+            assert applied, "precondition: the snapshot redrew the list"
+            assert app.focused is target(), f"focus moved to {app.focused!r}"
+            assert all(scroll is None for _focus, scroll in applied)
+
+
+async def test_a_snapshot_that_overtakes_a_cleared_search_keeps_its_target(
+    monkeypatch,
+) -> None:
+    """TASK-70111 review: the clear's own redraw is overtaken by the next one.
+
+    Eager tasks only, as in the app: the first redraw must have started.
+    """
+    from Tests.textual_test_harness import eager_task_factory_loop
+    from Tests.UI.test_console_composer_run_controls import _wait_for
+    from Tests.UI.test_console_left_rail import make_console_pilot
+
+    _install_loading_controller(monkeypatch, [7])
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        browser = await _wide_console_with_open_character_list(pilot)
+        await _wait_for(
+            pilot, lambda: browser.query(".console-character-group"), "no groups"
+        )
+        header = browser.query(".console-character-group").first()
+        cleared = replace(
+            browser.state,
+            restore_focus=header.character_focus_identity,
+            restore_scroll_offset=5,
+        )
+        applied: list[tuple[object, object]] = []
+        restore = ConsoleCharacterContext._restore_browse_position
+
+        def recorded(widget, focus, scroll_offset):
+            applied.append((focus, scroll_offset))
+            return restore(widget, focus, scroll_offset)
+
+        monkeypatch.setattr(
+            ConsoleCharacterContext, "_restore_browse_position", recorded
+        )
+        screen.set_focus(browser.query_one("#console-character-search"))
+        reached, release = await _hold_redraw(monkeypatch, browser, "removal")
+        try:
+            with eager_task_factory_loop("eager"):
+                browser.sync_state(cleared)
+                await asyncio.wait_for(reached.wait(), 30)
+                _redraw(browser)
+        finally:
+            release()
+        await _wait_for(
+            pilot, lambda: not browser._render_tasks, "the redraw never ended"
+        )
+        assert applied[0] == (cleared.restore_focus, 5)
+        assert app.focused is browser.query_one(f"#{header.id}")
+
+
+async def test_a_redraw_without_the_focused_retry_button_focuses_the_search() -> None:
+    """TASK-70111 review: pressing Retry publishes "Refreshing…", which has none."""
+    from Tests.UI.test_console_composer_run_controls import _wait_for
+    from Tests.UI.test_console_left_rail import make_console_pilot
+
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        app, screen = pilot.app, pilot.app.screen
+        browser = await _wide_console_with_open_character_list(pilot)
+        idle = replace(browser.state, phase=ConsoleCharacterOperationPhase.IDLE)
+        for state in (
+            replace(idle, loading=False, error="Could not load · Retry"),
+            replace(idle, phase=ConsoleCharacterOperationPhase.REFRESHING, error=""),
+        ):
+            browser.sync_state(state)
+            await _wait_for(
+                pilot, lambda: not browser._render_tasks, "the redraw never ended"
+            )
+            if state.error:
+                screen.set_focus(browser.query_one("#console-character-retry"))
+        assert app.focused is browser.query_one("#console-character-search")
+
+
 async def test_a_reopen_before_the_first_render_settles_holds_passes_for_both(
     monkeypatch,
 ) -> None:
