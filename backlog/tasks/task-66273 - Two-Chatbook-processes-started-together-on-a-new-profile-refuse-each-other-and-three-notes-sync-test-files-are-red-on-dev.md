@@ -56,6 +56,7 @@ Two more notes sync test files are red on dev and hide what they would catch: `t
 **Tests:**
 - `Tests/Backup_Recovery/test_first_creation_race.py` is new. It stops the first creation before every directory flush in turn and lets a second start arrive, and it starts three real processes together. 14 versions of the fix, each broken in one place, are all caught.
 - `test_notes_sync_coordinator_process.py` is unchanged.
+- `test_config_companion_missing_record_evidence.py` pins the hash of the whole `bootstrap.py` to be sure of its `_records` function. That function is unchanged, so only the hash moved.
 - `test_notes_sync_cutover.py`: the reported names are new and legitimate (TASK-34000.17, TASK-34000.30, TASK-32251). Each is exempt only in its exact form. Six kinds of returning legacy code were put back one by one, and all were caught.
 - `test_library_notes_files_sync_journey.py`: got the `bootstrap_profile` marker of its neighbours. One test patched a name that had moved, which hid that its fake executor was out of date; both now follow the maintained copy in `test_library_note_import_flow.py`.
   Two more tests failed now and then on a busy machine. One pressed a button in the push dialog before the dialog had its buttons. The other could hang for good: the screen awaits the folder check in its own message pump, the test held that check open, and it waited for it with a pilot pause, which needs the same pump. With a delay of 0.3 s in the right place, both old waits failed and both new ones passed.
