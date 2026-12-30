@@ -92,6 +92,15 @@ class ConsoleChatStartCoordinator:
         """Return currently owned work for runtime drain and verification."""
         return tuple(self._tasks)
 
+    def commit_runs(self, preparation_id: str) -> bool:
+        """Return whether a start's save still runs; it outlives a cancelled caller."""
+        return any(
+            item.preparation_id == preparation_id
+            and item.commit_worker is not None
+            and not item.commit_worker.done()
+            for item in self._active.values()
+        )
+
     async def withdraw_for_manual(self, session_id: str) -> None:
         """Drain only the exact prepared target before ordinary manual admission."""
         item = self._active.get(session_id)
