@@ -16,6 +16,12 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from typing import Any
 
 from tldw_chatbook.Canvas.control_protocol import ControlMessage, ControlProtocolError
+from tldw_chatbook.Chat.console_image_edit_operations import ImageEditOperationRegistry
+from tldw_chatbook.Chat.console_offscreen_reconciler import (
+    ConsoleOffscreenPollDriver,
+    console_offscreen_reconciler_for_app,
+    filter_h3_attachment_from_app_stash,
+)
 from tldw_chatbook.Chat.console_shell_host import (
     _ENV_FLIPPED_ROUTES,
     _MISSING,
@@ -60,6 +66,26 @@ class AppConsoleShellBridge:
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
+        )
+        self._offscreen_reconciler = console_offscreen_reconciler_for_app(app)
+
+        def _read_store() -> Any:
+            runtime = getattr(self._app, "console_runtime", None)
+            return getattr(runtime, "chat_store", None) if runtime is not None else None
+
+        def _read_registry() -> ImageEditOperationRegistry | None:
+            reg = getattr(self._app, "console_image_edit_operations", None)
+            return reg if isinstance(reg, ImageEditOperationRegistry) else None
+
+        self._offscreen_poll_driver = ConsoleOffscreenPollDriver(
+            route_guard=route_guard,
+            reconciler=self._offscreen_reconciler,
+            read_store=_read_store,
+            read_registry=_read_registry,
+            filter_attachment_stash=lambda sid, aid: filter_h3_attachment_from_app_stash(
+                self._app, sid, aid
+            ),
+            interval_seconds=float(poll_interval),
         )
         self._started = False
         self._previous_route_guard: Any = _MISSING
@@ -171,6 +197,7 @@ class AppConsoleShellBridge:
                 return getattr(runtime, "_remote_projection", None)
 
             self._publisher.attach(projection_source=_projection_source)
+            self._offscreen_poll_driver.start()
             self._started = True
         except BaseException:
             await self.close()
@@ -180,21 +207,30 @@ class AppConsoleShellBridge:
         """Detach Q6 relay publishing, restore app state, release flipped routes, and close."""
         self._started = False
         try:
-            self._route_guard.release_all()
-            if self._installed_route_guard:
-                self._installed_route_guard = False
-                if getattr(self._app, "_shell_route_guard", _MISSING) is self._route_guard:
-                    if self._previous_route_guard is _MISSING:
-                        with contextlib.suppress(AttributeError):
-                            delattr(self._app, "_shell_route_guard")
-                    else:
-                        self._app._shell_route_guard = self._previous_route_guard
-                self._previous_route_guard = _MISSING
             try:
-                await self._publisher.aclose()
+                await self._offscreen_poll_driver.aclose()
             finally:
-                if getattr(self._app, "served_canvas_control", None) is self._bridge.client:
-                    self._app.served_canvas_control = None
+                self._route_guard.release_all()
+                if self._installed_route_guard:
+                    self._installed_route_guard = False
+                    if (
+                        getattr(self._app, "_shell_route_guard", _MISSING)
+                        is self._route_guard
+                    ):
+                        if self._previous_route_guard is _MISSING:
+                            with contextlib.suppress(AttributeError):
+                                delattr(self._app, "_shell_route_guard")
+                        else:
+                            self._app._shell_route_guard = self._previous_route_guard
+                    self._previous_route_guard = _MISSING
+                try:
+                    await self._publisher.aclose()
+                finally:
+                    if (
+                        getattr(self._app, "served_canvas_control", None)
+                        is self._bridge.client
+                    ):
+                        self._app.served_canvas_control = None
         finally:
             await self._bridge.close()
 

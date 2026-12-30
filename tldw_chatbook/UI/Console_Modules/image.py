@@ -23,13 +23,18 @@ from ...Chat.console_image_edit_operations import (
     ImageEditFailureNotice,
     ImageEditOperationRegistry,
 )
+from ...Chat.console_offscreen_reconciler import (
+    H3_FAILURE_GUIDANCE_COPY,
+    ConsoleOffscreenReconciler,
+    console_offscreen_reconciler_for_app,
+    filter_h3_attachment_from_app_stash,
+)
 from ...Chat.console_image_view import (
     ConsoleImageRowSpec,
     extract_image_urls,
     next_view_mode,
     resolve_render_remote_images,
 )
-from ...Chat.console_runtime import attachment_stash
 from ...Widgets.Console.console_generation_card import ConsoleGenerationCardSpec
 
 if TYPE_CHECKING:
@@ -59,14 +64,7 @@ def list_image_models_for_catalog() -> list[dict[str, Any]]:
 class ConsoleImageController:
     """Own non-DOM image-generation and H3 lifecycle behavior."""
 
-    _H3_FAILURE_GUIDANCE_COPY = frozenset(
-        {
-            "ComfyUI image edits require one valid in-memory PNG, JPEG, or WebP image.",
-            "The source image could not be uploaded. Please try again.",
-            "The image-edit operation did not complete. Please try again.",
-            "The edited image could not be saved locally. The source remains staged.",
-        }
-    )
+    _H3_FAILURE_GUIDANCE_COPY = H3_FAILURE_GUIDANCE_COPY
 
     def __init__(
         self,
@@ -867,24 +865,75 @@ class ConsoleImageController:
         self, session_id: str, attachment_id: str
     ) -> None:
         """Drop only the initiating source from the app's remount stash."""
-        app = getattr(self, "app_instance", None)
-        if app is None:
-            return
-        stash = attachment_stash(app)
-        if not isinstance(stash, dict):
-            return
-        pendings = stash.get(session_id)
-        if not isinstance(pendings, (list, tuple)):
-            return
-        filtered = tuple(
-            pending
-            for pending in pendings
-            if getattr(pending, "attachment_id", None) != attachment_id
+        filter_h3_attachment_from_app_stash(
+            getattr(self, "app_instance", None), session_id, attachment_id
         )
-        if filtered:
-            stash[session_id] = filtered
-        else:
-            stash.pop(session_id, None)
+
+    def _offscreen_reconciler(self) -> ConsoleOffscreenReconciler:
+        return console_offscreen_reconciler_for_app(getattr(self, "app_instance", None))
+
+    def _is_chat_route_suppressed(self) -> bool:
+        """Return ``True`` while Ratatui owns ``chat`` and Textual's poll is suppressed."""
+        suppress = getattr(self._screen, "_shell_suppresses_console_poll", None)
+        if callable(suppress):
+            return bool(suppress())
+        guard = getattr(getattr(self, "app_instance", None), "_shell_route_guard", None)
+        guard_suppress = getattr(guard, "should_suppress_textual_screen_poll", None)
+        return bool(callable(guard_suppress) and guard_suppress("chat"))
+
+    def _clear_visible_composer_for_h3_completion(
+        self, store: ConsoleChatStore, completion: ImageEditCompletion
+    ) -> bool:
+        try:
+            composer = self._console_composer_or_none()
+        except Exception:  # noqa: BLE001 - mounted UI cleanup is retryable
+            composer = None
+        try:
+            if (
+                composer is not None
+                and store.active_session_id == completion.session_id
+                and self._console_visible_draft_session_id == completion.session_id
+                and composer.draft_text() == completion.captured_draft
+            ):
+                composer.clear_draft()
+        except Exception:  # noqa: BLE001 - retain completion for a later screen
+            return False
+        return True
+
+    def _apply_deferred_h3_composer_draft_clears(
+        self, store: ConsoleChatStore | None = None
+    ) -> bool:
+        """Clear visible Textual composer draft for the active session's hidden H3 completion.
+
+        Only acknowledges the active session's deferred clear once the composer
+        is live and aligned with ``active_session_id``, keeping other sessions'
+        or mid-switch entries intact for when those sessions become visible.
+        """
+        if self._is_chat_route_suppressed():
+            return False
+        store = store or self._console_chat_store
+        if store is None or store.active_session_id is None:
+            return False
+        session_id = store.active_session_id
+        reconciler = self._offscreen_reconciler()
+        expected_draft = reconciler.peek_pending_composer_draft_clear(session_id)
+        if expected_draft is None:
+            return False
+        if self._console_visible_draft_session_id != session_id:
+            return False
+        try:
+            composer = self._console_composer_or_none()
+            if composer is None:
+                return False
+            current_draft = composer.draft_text()
+            cleared = False
+            if current_draft == expected_draft:
+                composer.clear_draft()
+                cleared = True
+            reconciler.ack_pending_composer_draft_clear(session_id, expected_draft)
+            return cleared
+        except Exception:  # noqa: BLE001 - retain deferred clear for next visible sync
+            return False
 
     def _h3_origin_screen_is_live(self, generation: str) -> bool:
         """Return whether this exact screen/generation may update live UI."""
@@ -902,86 +951,49 @@ class ConsoleImageController:
         clear_visible_composer: bool,
     ) -> bool:
         """Hydrate durable success, then perform exact identity cleanup."""
-        session = next(
-            (
-                candidate
-                for candidate in store.sessions()
-                if candidate.id == completion.session_id
-            ),
-            None,
+        composer_cb = (
+            (lambda item: self._clear_visible_composer_for_h3_completion(store, item))
+            if clear_visible_composer
+            else None
         )
-        if session is None:
-            return False
-        try:
-            message = store.merge_persisted_generation_message(
-                completion.session_id, completion.message_id
-            )
-        except Exception:  # noqa: BLE001 - keep cleanup pending for later retry
-            return False
-        if message is None:
-            return False
-
-        try:
-            store.consume_pending_attachment(
-                completion.session_id, completion.attachment_id
-            )
-            remaining = store.pending_attachments(completion.session_id)
-            if any(
-                pending.attachment_id == completion.attachment_id
-                for pending in remaining
-            ):
-                return False
-            if store.session_draft(completion.session_id) == completion.captured_draft:
-                store.set_session_draft(completion.session_id, "")
-        except Exception as exc:  # noqa: BLE001 - committed success is retained
-            logger.bind(
-                component="image_edit",
-                phase="persistence",
-                error_type=type(exc).__name__,
-            ).error("Console image edit cleanup failed")
-            return False
-
-        self._filter_h3_attachment_from_app_stash(
-            completion.session_id, completion.attachment_id
+        return self._offscreen_reconciler().cleanup_h3_completion_in_store(
+            store,
+            completion,
+            filter_attachment_stash=self._filter_h3_attachment_from_app_stash,
+            clear_visible_composer=composer_cb,
+            log=logger,
         )
-        if clear_visible_composer:
-            try:
-                composer = self._console_composer_or_none()
-            except Exception:  # noqa: BLE001 - mounted UI cleanup is retryable
-                composer = None
-            try:
-                if (
-                    composer is not None
-                    and store.active_session_id == completion.session_id
-                    and self._console_visible_draft_session_id == completion.session_id
-                    and composer.draft_text() == completion.captured_draft
-                ):
-                    composer.clear_draft()
-            except Exception:  # noqa: BLE001 - retain completion for a later screen
-                return False
-        return True
 
     def _reconcile_h3_image_edit_completions(
-        self, store: ConsoleChatStore | None = None
+        self,
+        store: ConsoleChatStore | None = None,
+        *,
+        prune_dropped_sessions: bool = False,
     ) -> None:
         """Adopt byte-free durable H3 outcomes into a current Console store."""
         registry = self._h3_image_edit_registry()
         store = store or self._console_chat_store
         if store is None:
             return
-        live_session_ids = {session.id for session in store.sessions()}
-        for completion in registry.completions():
-            if completion.session_id not in live_session_ids:
-                continue
-            if self._cleanup_h3_completion_in_store(
-                store, completion, clear_visible_composer=True
-            ):
-                registry.ack_completion(completion.session_id, completion.generation)
-        for notice in registry.failure_notices():
-            if notice.session_id not in live_session_ids:
-                continue
-            if self._merge_h3_failure_notice_in_store(store, notice):
-                registry.ack_failure_notice(notice.session_id, notice.generation)
+        suppressed = self._is_chat_route_suppressed()
+        if not suppressed:
+            self._apply_deferred_h3_composer_draft_clears(store)
+        composer_cb = (
+            None
+            if suppressed
+            else (
+                lambda item: self._clear_visible_composer_for_h3_completion(store, item)
+            )
+        )
+        self._offscreen_reconciler().reconcile_h3_image_edit_state(
+            store,
+            registry,
+            filter_attachment_stash=self._filter_h3_attachment_from_app_stash,
+            clear_visible_composer=composer_cb,
+            prune_dropped_sessions=prune_dropped_sessions,
+            mark_hidden=suppressed,
+            log=logger,
+        )
 
     def _merge_h3_failure_notice_in_store(
         self,
@@ -989,41 +1001,9 @@ class ConsoleImageController:
         notice: ImageEditFailureNotice,
     ) -> bool:
         """Idempotently hydrate one exact privacy-safe durable system row."""
-        session = next(
-            (
-                candidate
-                for candidate in store.sessions()
-                if candidate.id == notice.session_id
-            ),
-            None,
+        return self._offscreen_reconciler().merge_h3_failure_notice_in_store(
+            store, notice
         )
-        if session is None:
-            return False
-        try:
-            existing = next(
-                (
-                    message
-                    for message in store.messages_for_session(notice.session_id)
-                    if message.persisted_message_id == notice.message_id
-                ),
-                None,
-            )
-        except KeyError:
-            return False
-        if existing is not None:
-            return (
-                existing.role is ConsoleMessageRole.SYSTEM
-                and existing.content in self._H3_FAILURE_GUIDANCE_COPY
-            )
-        try:
-            recovered = store.merge_persisted_system_message(
-                notice.session_id,
-                notice.message_id,
-                allowed_content=frozenset(self._H3_FAILURE_GUIDANCE_COPY),
-            )
-        except Exception:  # noqa: BLE001 - retain notice for a later retry
-            return False
-        return recovered is not None
 
     async def _settle_current_h3_outcome(
         self, session_id: str, generation: str
@@ -1047,6 +1027,9 @@ class ConsoleImageController:
             return
 
         self._reconcile_h3_image_edit_completions(store)
+        if self._is_chat_route_suppressed():
+            self._offscreen_reconciler().mark_hidden_dirty()
+            return
         try:
             await self._sync_native_console_chat_ui()
         finally:
@@ -1133,7 +1116,10 @@ class ConsoleImageController:
         if ui_generations.get(
             session_id
         ) == generation and self._h3_origin_screen_is_live(generation):
-            await self._sync_native_console_chat_ui()
+            if self._is_chat_route_suppressed():
+                self._offscreen_reconciler().mark_hidden_dirty()
+            else:
+                await self._sync_native_console_chat_ui()
 
     async def _run_h3_image_edit_command(
         self,
@@ -1303,13 +1289,25 @@ class ConsoleImageController:
             )
             registry.publish_completion(completion)
             self._filter_h3_attachment_from_app_stash(session.id, pending.attachment_id)
-            cleaned = self._cleanup_h3_completion_in_store(
-                store,
-                completion,
-                clear_visible_composer=self._h3_origin_screen_is_live(generation),
-            )
-            if cleaned and self._h3_origin_screen_is_live(generation):
-                registry.ack_completion(session.id, generation)
+            suppressed = self._is_chat_route_suppressed()
+            if suppressed:
+                self._offscreen_reconciler().reconcile_h3_image_edit_state(
+                    store,
+                    registry,
+                    filter_attachment_stash=self._filter_h3_attachment_from_app_stash,
+                    clear_visible_composer=None,
+                    prune_dropped_sessions=False,
+                    mark_hidden=True,
+                    log=logger,
+                )
+            else:
+                cleaned = self._cleanup_h3_completion_in_store(
+                    store,
+                    completion,
+                    clear_visible_composer=self._h3_origin_screen_is_live(generation),
+                )
+                if cleaned and self._h3_origin_screen_is_live(generation):
+                    registry.ack_completion(session.id, generation)
 
         operation = registry.start(
             session_id=session.id,
