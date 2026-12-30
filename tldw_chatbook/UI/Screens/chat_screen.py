@@ -15631,6 +15631,7 @@ class ChatScreen(BaseAppScreen):
         add_listener = getattr(guard, "add_change_listener", None)
         if callable(add_listener):
             add_listener(self._on_shell_route_guard_changed)
+        self._console_chat_route_was_suppressed = self._shell_suppresses_console_poll()
         image_ctrl = getattr(self, "_image", None)
         msg_ctrl = getattr(self, "_message", None)
         if image_ctrl is not None and msg_ctrl is not None:
@@ -18155,8 +18156,17 @@ class ChatScreen(BaseAppScreen):
 
     def _on_shell_route_guard_changed(self, _flipped: frozenset[str]) -> None:
         """Pause or immediately auto-resume the 0.2 s Console sync poll on route flip/rollback."""
+        if _console_screen_is_torn_down(self):
+            return
         if self._shell_suppresses_console_poll():
+            self._console_chat_route_was_suppressed = True
             self._stop_console_transcript_sync_timer()
+            return
+        was_suppressed = getattr(self, "_console_chat_route_was_suppressed", None)
+        self._console_chat_route_was_suppressed = False
+        if was_suppressed is False:
+            # Unrelated route change (e.g., logs flipped/rolled back) while Textual
+            # already owns chat: avoid spurious cache invalidations or timer restarts.
             return
         hidden_dirty = False
         composer_cleared = False
@@ -18186,6 +18196,7 @@ class ChatScreen(BaseAppScreen):
     def _start_console_transcript_sync_timer(self) -> None:
         self._console_transcript_poll_asked = True
         if self._shell_suppresses_console_poll():
+            self._console_chat_route_was_suppressed = True
             self._stop_console_transcript_sync_timer()
             return
         if self._console_transcript_sync_timer is not None:

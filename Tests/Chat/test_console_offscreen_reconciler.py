@@ -6,13 +6,17 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tldw_chatbook.Chat.console_chat_models import ConsoleChatMessage, ConsoleMessageRole
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleChatMessage,
+    ConsoleMessageRole,
+)
 from tldw_chatbook.Chat.console_image_edit_operations import (
     ImageEditCompletion,
     ImageEditFailureNotice,
@@ -20,13 +24,17 @@ from tldw_chatbook.Chat.console_image_edit_operations import (
 )
 from tldw_chatbook.Chat.console_offscreen_reconciler import (
     H3_FAILURE_GUIDANCE_COPY,
+    MAX_PENDING_COMPOSER_DRAFT_CLEARS,
     ConsoleOffscreenPollDriver,
     ConsoleOffscreenReconciler,
     console_offscreen_reconciler_for_app,
     filter_h3_attachment_from_app_stash,
 )
 from tldw_chatbook.Chat.console_runtime import attachment_stash
-from tldw_chatbook.Chat.console_shell_host import ConsoleShellRouteGuard
+from tldw_chatbook.Chat.console_shell_host import (
+    AppConsoleShellBridge,
+    ConsoleShellRouteGuard,
+)
 
 
 class _FakeStore:
@@ -43,6 +51,7 @@ class _FakeStore:
         self.merged_generations: list[tuple[str, str]] = []
         self.merged_systems: list[tuple[str, str]] = []
         self.fail_generation_merge = False
+        self.refuse_consume_attachment = False
 
     def sessions(self):
         return tuple(self._sessions)
@@ -59,6 +68,8 @@ class _FakeStore:
         return tuple(self._pendings.get(session_id, ()))
 
     def consume_pending_attachment(self, session_id: str, attachment_id: str) -> None:
+        if self.refuse_consume_attachment:
+            return
         self._pendings[session_id] = [
             p for p in self._pendings.get(session_id, []) if p.attachment_id != attachment_id
         ]
@@ -100,6 +111,68 @@ class _FakeStore:
         return msg
 
 
+async def _publish_completion_via_public_api(
+    registry: ImageEditOperationRegistry,
+    *,
+    session_id: str,
+    message_id: str,
+    attachment_id: str,
+    captured_draft: str,
+) -> ImageEditCompletion:
+    published: list[ImageEditCompletion] = []
+
+    async def _runner(generation: str) -> None:
+        completion = ImageEditCompletion(
+            session_id=session_id,
+            generation=generation,
+            message_id=message_id,
+            attachment_id=attachment_id,
+            captured_draft=captured_draft,
+        )
+        assert registry.publish_completion(completion) is True
+        published.append(completion)
+
+    op = registry.start(
+        session_id=session_id,
+        attachment_id=attachment_id,
+        captured_draft=captured_draft,
+        cancel_event=threading.Event(),
+        runner=_runner,
+    )
+    assert op is not None
+    await op.task
+    return published[0]
+
+
+async def _publish_failure_via_public_api(
+    registry: ImageEditOperationRegistry,
+    *,
+    session_id: str,
+    message_id: str,
+) -> ImageEditFailureNotice:
+    published: list[ImageEditFailureNotice] = []
+
+    async def _runner(generation: str) -> None:
+        notice = ImageEditFailureNotice(
+            session_id=session_id,
+            generation=generation,
+            message_id=message_id,
+        )
+        assert registry.publish_failure_notice(notice) is True
+        published.append(notice)
+
+    op = registry.start(
+        session_id=session_id,
+        attachment_id="att-fail",
+        captured_draft="",
+        cancel_event=threading.Event(),
+        runner=_runner,
+    )
+    assert op is not None
+    await op.task
+    return published[0]
+
+
 def test_console_offscreen_reconciler_imports_without_textual(tmp_path: Path) -> None:
     """ADR-385 Rule 5: off-screen reconciler must remain strictly Textual-free."""
     env = dict(os.environ)
@@ -123,7 +196,8 @@ def test_console_offscreen_reconciler_imports_without_textual(tmp_path: Path) ->
     assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
-def test_offscreen_reconciler_handles_h3_completions_failures_session_drops_and_speech() -> None:
+@pytest.mark.asyncio
+async def test_offscreen_reconciler_h3_completions_failures_session_drops_and_speech() -> None:
     store = _FakeStore(["s1", "s2"])
     store.set_pending("s1", "att-1")
     store.set_session_draft("s1", "make it brighter")
@@ -137,17 +211,16 @@ def test_offscreen_reconciler_handles_h3_completions_failures_session_drops_and_
     )
 
     registry = ImageEditOperationRegistry()
-    # Seed one completion and one failure notice directly into the registry ledger.
-    registry._completions["s1"] = ImageEditCompletion(
+    await _publish_completion_via_public_api(
+        registry,
         session_id="s1",
-        generation="gen-1",
         message_id="msg-1",
         attachment_id="att-1",
         captured_draft="make it brighter",
     )
-    registry._failure_notices["s2"] = ImageEditFailureNotice(
+    await _publish_failure_via_public_api(
+        registry,
         session_id="s2",
-        generation="gen-2",
         message_id="err-2",
     )
 
@@ -155,11 +228,16 @@ def test_offscreen_reconciler_handles_h3_completions_failures_session_drops_and_
     assert console_offscreen_reconciler_for_app(app) is reconciler
 
     speech_calls: list[str] = []
+
+    def _bad_speech() -> None:
+        raise RuntimeError("speech hiccup")
+
+    reconciler.register_speech_reconciler(_bad_speech)
     reconciler.register_speech_reconciler(lambda: speech_calls.append("checked"))
 
     # Pass 1 (while hidden, clear_visible_composer=None): hydrates completion + failure,
     # consumes pending attachment, clears store draft, filters app stash, records deferred
-    # composer draft clear & dirty_while_hidden.
+    # composer draft clear & dirty_while_hidden, and continues past raising speech callback.
     res1 = reconciler.reconcile_once(
         store=store,
         registry=registry,
@@ -178,17 +256,19 @@ def test_offscreen_reconciler_handles_h3_completions_failures_session_drops_and_
     assert store.pending_attachments("s1") == ()
     assert store.session_draft("s1") == ""
     assert [p.attachment_id for p in stash["s1"]] == ["att-keep"]
+    # Filtering the last attachment pops the session key completely.
+    filter_h3_attachment_from_app_stash(app, "s1", "att-keep")
+    assert "s1" not in stash
     assert registry.completions() == ()
     assert registry.failure_notices() == ()
-    assert reconciler.dirty_while_hidden is True
     assert reconciler.consume_hidden_dirty() is True
     assert reconciler.consume_hidden_dirty() is False
-    assert reconciler.consume_pending_composer_draft_clears() == {
-        "s1": "make it brighter"
-    }
-    assert reconciler.consume_pending_composer_draft_clears() == {}
+    assert reconciler.peek_pending_composer_draft_clear("s1") == "make it brighter"
+    assert reconciler.ack_pending_composer_draft_clear("s1", "wrong") is False
+    assert reconciler.ack_pending_composer_draft_clear("s1", "make it brighter") is True
+    assert reconciler.peek_pending_composer_draft_clear("s1") is None
 
-    # Pass 2: dropping session s2 from store prunes it from registry.
+    # Pass 2: dropping session s2 from same store prunes it from registry.
     registry.drop_session = MagicMock(wraps=registry.drop_session)
     store.remove_session("s2")
     res2 = reconciler.reconcile_once(
@@ -200,86 +280,228 @@ def test_offscreen_reconciler_handles_h3_completions_failures_session_drops_and_
     registry.drop_session.assert_called_once_with("s2")
     assert reconciler.consume_hidden_dirty() is True
 
+    # Replacing store with a new instance resets known_session_ids without dropping old sessions.
+    registry.drop_session.reset_mock()
+    new_store = _FakeStore(["s-fresh"])
+    res3 = reconciler.reconcile_once(
+        store=new_store,
+        registry=registry,
+        mark_hidden=True,
+    )
+    assert res3.dropped_sessions == ()
+    registry.drop_session.assert_not_called()
 
-def test_offscreen_reconciler_retains_completion_on_transient_failure() -> None:
+
+@pytest.mark.asyncio
+async def test_offscreen_reconciler_partial_failures_wrong_existing_and_lru_eviction() -> None:
     store = _FakeStore(["s1"])
-    store.fail_generation_merge = True
+    store.set_pending("s1", "att-1")
+    store.set_session_draft("s1", "user edited draft")
     registry = ImageEditOperationRegistry()
-    registry._completions["s1"] = ImageEditCompletion(
+    comp = await _publish_completion_via_public_api(
+        registry,
         session_id="s1",
-        generation="gen-1",
         message_id="msg-1",
         attachment_id="att-1",
-        captured_draft="draft",
+        captured_draft="original draft",
     )
     reconciler = ConsoleOffscreenReconciler()
-    res = reconciler.reconcile_h3_image_edit_state(store, registry, mark_hidden=True)
-    assert res.any_work is False
+
+    # Transient merge failure keeps completion pending.
+    store.fail_generation_merge = True
+    assert reconciler.reconcile_h3_image_edit_state(store, registry, mark_hidden=True).any_work is False
     assert len(registry.completions()) == 1
-    assert reconciler.dirty_while_hidden is False
 
+    # Refused attachment consume keeps completion pending.
+    store.fail_generation_merge = False
+    store.refuse_consume_attachment = True
+    assert reconciler.cleanup_h3_completion_in_store(store, comp) is False
 
-def test_offscreen_poll_driver_runs_only_while_chat_is_suppressed() -> None:
-    async def _run() -> None:
-        guard = ConsoleShellRouteGuard()
-        store = _FakeStore(["s1"])
-        store.set_pending("s1", "att-1")
-        store.set_session_draft("s1", "prompt")
-        registry = ImageEditOperationRegistry()
-        reconciler = ConsoleOffscreenReconciler()
-        speech_ticks = 0
-
-        def _speech() -> None:
-            nonlocal speech_ticks
-            speech_ticks += 1
-
-        reconciler.register_speech_reconciler(_speech)
-
-        driver = ConsoleOffscreenPollDriver(
-            route_guard=guard,
-            reconciler=reconciler,
-            read_store=lambda: store,
-            read_registry=lambda: registry,
-            interval_seconds=0.02,
+    # clear_visible_composer returning False or raising keeps completion pending.
+    store.refuse_consume_attachment = False
+    assert (
+        reconciler.cleanup_h3_completion_in_store(
+            store, comp, clear_visible_composer=lambda _c: False
         )
+        is False
+    )
+    assert (
+        reconciler.cleanup_h3_completion_in_store(
+            store,
+            comp,
+            clear_visible_composer=lambda _c: (_ for _ in ()).throw(RuntimeError("ui")),
+        )
+        is False
+    )
+    # Non-matching draft in store is preserved (never clobbered).
+    assert store.session_draft("s1") == "user edited draft"
+
+    # Existing message with wrong role or wrong content is NOT treated as valid failure guidance.
+    store._messages["s1"].append(
+        ConsoleChatMessage(
+            id="wrong-role",
+            role=ConsoleMessageRole.ASSISTANT,
+            content=next(iter(H3_FAILURE_GUIDANCE_COPY)),
+            persisted_message_id="bad-1",
+        )
+    )
+    store._messages["s1"].append(
+        ConsoleChatMessage(
+            id="wrong-copy",
+            role=ConsoleMessageRole.SYSTEM,
+            content="unrelated system text",
+            persisted_message_id="bad-2",
+        )
+    )
+    assert (
+        reconciler.merge_h3_failure_notice_in_store(
+            store,
+            ImageEditFailureNotice(session_id="s1", generation="g1", message_id="bad-1"),
+        )
+        is False
+    )
+    assert (
+        reconciler.merge_h3_failure_notice_in_store(
+            store,
+            ImageEditFailureNotice(session_id="s1", generation="g2", message_id="bad-2"),
+        )
+        is False
+    )
+
+    # LRU eviction on deferred composer clears: updating sid-0 refreshes its recency
+    # so sid-1 is evicted first when exceeding MAX_PENDING_COMPOSER_DRAFT_CLEARS.
+    for idx in range(MAX_PENDING_COMPOSER_DRAFT_CLEARS):
+        reconciler._record_deferred_composer_draft_clear(f"sid-{idx}", f"draft-{idx}")
+    reconciler._record_deferred_composer_draft_clear("sid-0", "draft-0-updated")
+    reconciler._record_deferred_composer_draft_clear("sid-overflow", "draft-overflow")
+    assert reconciler.peek_pending_composer_draft_clear("sid-0") == "draft-0-updated"
+    assert reconciler.peek_pending_composer_draft_clear("sid-1") is None
+    assert reconciler.peek_pending_composer_draft_clear("sid-overflow") == "draft-overflow"
+    # Empty-draft completion removes any stale entry for that session.
+    reconciler._record_deferred_composer_draft_clear("sid-0", "")
+    assert reconciler.peek_pending_composer_draft_clear("sid-0") is None
+
+
+@pytest.mark.asyncio
+async def test_offscreen_poll_driver_lifecycle_restart_cross_thread_and_bridge() -> None:
+    guard = ConsoleShellRouteGuard()
+    store = _FakeStore(["s1"])
+    store.set_pending("s1", "att-1")
+    store.set_session_draft("s1", "prompt")
+    registry = ImageEditOperationRegistry()
+    reconciler = ConsoleOffscreenReconciler()
+    speech_ticks = 0
+
+    def _speech() -> None:
+        nonlocal speech_ticks
+        speech_ticks += 1
+
+    reconciler.register_speech_reconciler(_speech)
+
+    driver = ConsoleOffscreenPollDriver(
+        route_guard=guard,
+        reconciler=reconciler,
+        read_store=lambda: store,
+        read_registry=lambda: registry,
+        interval_seconds=0.02,
+    )
+    driver.start()
+    try:
+        await asyncio.sleep(0.05)
+        assert driver.is_polling is False
+        assert speech_ticks == 0
+
+        await _publish_completion_via_public_api(
+            registry,
+            session_id="s1",
+            message_id="msg-9",
+            attachment_id="att-1",
+            captured_draft="prompt",
+        )
+        # Flip chat from another thread to exercise call_soon_threadsafe path.
+        flip_thread = threading.Thread(target=lambda: guard.flip_route("chat"))
+        flip_thread.start()
+        flip_thread.join()
+
+        for _ in range(30):
+            if not registry.completions() and speech_ticks >= 1:
+                break
+            await asyncio.sleep(0.02)
+        assert driver.is_polling is True
+        assert registry.completions() == ()
+        assert store.merged_generations == [("s1", "msg-9")]
+        assert speech_ticks >= 1
+        assert reconciler.dirty_while_hidden is True
+
+        # Roll back chat to Textual: driver stops polling cleanly.
+        guard.rollback_route("chat")
+        await asyncio.sleep(0.05)
+        assert driver.is_polling is False
+        ticks_after_stop = speech_ticks
+        await asyncio.sleep(0.06)
+        assert speech_ticks == ticks_after_stop
+
+        # Driver can be closed and cleanly restarted on the same bridge instance.
+        await driver.aclose()
+        assert driver.is_polling is False
         driver.start()
-        try:
-            # While Textual owns chat, background driver stays completely idle.
-            await asyncio.sleep(0.05)
-            assert driver.is_polling is False
-            assert speech_ticks == 0
+        guard.flip_route("chat")
+        await asyncio.sleep(0.05)
+        assert driver.is_polling is True
+    finally:
+        await driver.aclose()
+        assert driver.is_polling is False
 
-            # Flip chat to Ratatui: driver wakes immediately and reconciles H3 + speech.
-            registry._completions["s1"] = ImageEditCompletion(
-                session_id="s1",
-                generation="gen-9",
-                message_id="msg-9",
-                attachment_id="att-1",
-                captured_draft="prompt",
-            )
-            assert guard.flip_route("chat") is True
-            assert driver.is_polling is True
-            for _ in range(30):
-                if not registry.completions() and speech_ticks >= 1:
-                    break
-                await asyncio.sleep(0.02)
-            assert registry.completions() == ()
-            assert store.merged_generations == [("s1", "msg-9")]
-            assert speech_ticks >= 1
-            assert reconciler.dirty_while_hidden is True
+    # Closed-loop notification does not raise.
+    closed_loop = asyncio.new_event_loop()
+    closed_loop.close()
+    driver._started = True
+    driver._closed = False
+    driver._loop = closed_loop
+    driver._on_route_guard_changed(frozenset({"chat"}))
 
-            # Roll back chat to Textual: driver stops polling cleanly.
-            guard.rollback_route("chat")
-            await asyncio.sleep(0.05)
-            assert driver.is_polling is False
-            ticks_after_stop = speech_ticks
-            await asyncio.sleep(0.06)
-            assert speech_ticks == ticks_after_stop
-        finally:
-            await driver.aclose()
-            assert driver.is_polling is False
 
-    asyncio.run(_run())
+@pytest.mark.asyncio
+async def test_app_console_shell_bridge_wires_offscreen_poll_driver() -> None:
+    guard = ConsoleShellRouteGuard(frozenset({"chat"}))
+    store = _FakeStore(["s1"])
+    store.set_pending("s1", "att-b")
+    store.set_session_draft("s1", "bridge draft")
+    registry = ImageEditOperationRegistry()
+    await _publish_completion_via_public_api(
+        registry,
+        session_id="s1",
+        message_id="msg-bridge",
+        attachment_id="att-b",
+        captured_draft="bridge draft",
+    )
+    app = SimpleNamespace(
+        console_runtime=SimpleNamespace(chat_store=store),
+        console_image_edit_operations=registry,
+        served_canvas_control=None,
+    )
+    fake_client = SimpleNamespace(host_identity=None)
+    fake_bridge = SimpleNamespace(
+        client=fake_client,
+        start=AsyncMock(),
+        close=AsyncMock(),
+        bind_buffer_handler=MagicMock(),
+    )
+    adapter = AppConsoleShellBridge(app, fake_bridge, guard, poll_interval=0.02)
+    adapter._publisher = SimpleNamespace(attach=MagicMock(), aclose=AsyncMock())
+    await adapter.start()
+    try:
+        for _ in range(30):
+            if not registry.completions():
+                break
+            await asyncio.sleep(0.02)
+        assert registry.completions() == ()
+        assert store.merged_generations == [("s1", "msg-bridge")]
+        assert adapter._offscreen_poll_driver.is_polling is True
+    finally:
+        await adapter.close()
+        assert adapter._offscreen_poll_driver.is_polling is False
+        assert guard.owns_route("chat") is False
 
 
 def test_offscreen_poll_driver_rejects_invalid_interval() -> None:
@@ -296,32 +518,42 @@ def test_offscreen_poll_driver_rejects_invalid_interval() -> None:
             )
 
 
-def test_chat_screen_rollback_applies_deferred_composer_clear_and_resumes_sync() -> None:
-    """When chat rolls back from Ratatui to Textual, ChatScreen catches up hidden work."""
+@pytest.mark.asyncio
+async def test_multisession_rollback_unrelated_route_noop_torndown_and_hidden_speech_gate() -> None:
+    """Verify multi-session deferred composer clears, unrelated route no-op, teardown guard, and hidden speech gate."""
+    from tldw_chatbook.UI.Console_Modules.image import ConsoleImageController
+    from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
     guard = ConsoleShellRouteGuard(frozenset({"chat"}))
     app = SimpleNamespace(_shell_route_guard=guard)
     reconciler = console_offscreen_reconciler_for_app(app)
-    # Simulate an H3 completion that ran while Ratatui owned chat.
-    store = _FakeStore(["s1"])
+
+    store = _FakeStore(["s1", "s2"])
+    store.active_session_id = "s2"
     store.set_pending("s1", "att-1")
-    store.set_session_draft("s1", "brighten sky")
+    store.set_pending("s2", "att-2")
+    store.set_session_draft("s1", "draft one")
+    store.set_session_draft("s2", "draft two")
     registry = ImageEditOperationRegistry()
-    registry._completions["s1"] = ImageEditCompletion(
+    await _publish_completion_via_public_api(
+        registry,
         session_id="s1",
-        generation="gen-5",
-        message_id="msg-5",
+        message_id="msg-1",
         attachment_id="att-1",
-        captured_draft="brighten sky",
+        captured_draft="draft one",
     )
-    reconciler.reconcile_once(store=store, registry=registry, mark_hidden=True)
-    assert reconciler.dirty_while_hidden is True
+    await _publish_completion_via_public_api(
+        registry,
+        session_id="s2",
+        message_id="msg-2",
+        attachment_id="att-2",
+        captured_draft="draft two",
+    )
 
+    # While hidden, direct _reconcile_h3_image_edit_completions must NOT touch composer.
     composer = MagicMock()
-    composer.draft_text.return_value = "brighten sky"
-
-    from tldw_chatbook.UI.Console_Modules.image import ConsoleImageController
+    composer.draft_text.return_value = "draft two"
 
     class _TestScreen(ChatScreen):
         @property
@@ -333,6 +565,7 @@ def test_chat_screen_rollback_applies_deferred_composer_clear_and_resumes_sync()
             return store
 
     test_screen = _TestScreen.__new__(_TestScreen)
+    test_screen._console_chat_route_was_suppressed = True
     test_screen._console_transcript_poll_asked = False
     test_screen._console_transcript_poll_needed = MagicMock(return_value=False)
     test_screen._stop_console_transcript_sync_timer = MagicMock()
@@ -341,22 +574,86 @@ def test_chat_screen_rollback_applies_deferred_composer_clear_and_resumes_sync()
     test_screen._workspace = MagicMock()
     test_screen._fleet = MagicMock()
 
+    visible_session = {"id": "s1"}  # Deliberate mid-switch mismatch while s2 is active
+    composer_state: dict[str, object] = {"widget": composer}
+
     image_ctrl = ConsoleImageController.__new__(ConsoleImageController)
     image_ctrl.app_instance = app
     image_ctrl._screen = test_screen
     image_ctrl._current_console_chat_store_fn = lambda: store
-    image_ctrl._console_composer_or_none = lambda: composer
-    image_ctrl._console_visible_draft_session_id_fn = lambda: "s1"
+    image_ctrl._console_composer_or_none = lambda: composer_state["widget"]
+    image_ctrl._console_visible_draft_session_id_fn = lambda: visible_session["id"]
+    image_ctrl._h3_image_edit_registry = lambda: registry
     test_screen._image = image_ctrl
 
+    image_ctrl._reconcile_h3_image_edit_completions(store)
+    composer.clear_draft.assert_not_called()
+    assert reconciler.dirty_while_hidden is True
+    assert reconciler.peek_pending_composer_draft_clear("s1") == "draft one"
+    assert reconciler.peek_pending_composer_draft_clear("s2") == "draft two"
+
+    # Hidden speech state sync must mark hidden-dirty and NOT schedule _sync_native_console_chat_ui.
+    msg_ctrl = ConsoleMessageController.__new__(ConsoleMessageController)
+    msg_ctrl.app_instance = app
+    msg_ctrl._screen = test_screen
+    sync_spy = MagicMock()
+    test_screen._sync_native_console_chat_ui = sync_spy
+    reconciler.consume_hidden_dirty()
+    msg_ctrl._schedule_console_speech_state_sync()
+    sync_spy.assert_not_called()
+    assert reconciler.dirty_while_hidden is True
+
+    # Rollback with mid-switch mismatch (active=s2, visible=s1): s2 deferred clear is NOT dropped!
     guard.rollback_route("chat")
     test_screen._on_shell_route_guard_changed(guard.flipped_routes)
-
-    composer.clear_draft.assert_called_once()
+    composer.clear_draft.assert_not_called()
+    assert reconciler.peek_pending_composer_draft_clear("s2") == "draft two"
+    assert reconciler.peek_pending_composer_draft_clear("s1") == "draft one"
     test_screen._message.reconcile_console_speech_context.assert_called_once()
     test_screen._workspace._invalidate_console_persisted_rows_cache.assert_called_once()
     test_screen._start_console_transcript_sync_timer.assert_called_once()
     test_screen._fleet._maybe_start_console_fleet_survivor_tick.assert_called_once()
-    assert reconciler.dirty_while_hidden is False
-    # Ensure H3_FAILURE_GUIDANCE_COPY stays aligned with ConsoleImageController.
-    assert ConsoleImageController._H3_FAILURE_GUIDANCE_COPY == H3_FAILURE_GUIDANCE_COPY
+
+    # Temporary composer=None or exception retains deferred clear; aligned composer clears s2
+    # while leaving s1 intact until the user switches back to s1.
+    visible_session["id"] = "s2"
+    composer_state["widget"] = None
+    assert image_ctrl._apply_deferred_h3_composer_draft_clears(store) is False
+    assert reconciler.peek_pending_composer_draft_clear("s2") == "draft two"
+
+    composer_state["widget"] = composer
+    assert image_ctrl._apply_deferred_h3_composer_draft_clears(store) is True
+    composer.clear_draft.assert_called_once()
+    assert reconciler.peek_pending_composer_draft_clear("s2") is None
+    assert reconciler.peek_pending_composer_draft_clear("s1") == "draft one"
+
+    # Switching to s1 now clears s1's deferred draft too.
+    store.active_session_id = "s1"
+    visible_session["id"] = "s1"
+    composer.draft_text.return_value = "draft one"
+    assert image_ctrl._apply_deferred_h3_composer_draft_clears(store) is True
+    assert composer.clear_draft.call_count == 2
+    assert reconciler.peek_pending_composer_draft_clear("s1") is None
+
+    # Unrelated route change ("logs") while Textual owns "chat" is a complete no-op.
+    test_screen._message.reconcile_console_speech_context.reset_mock()
+    test_screen._workspace._invalidate_console_persisted_rows_cache.reset_mock()
+    test_screen._start_console_transcript_sync_timer.reset_mock()
+    test_screen._fleet._maybe_start_console_fleet_survivor_tick.reset_mock()
+    guard.flip_route("logs")
+    test_screen._on_shell_route_guard_changed(guard.flipped_routes)
+    guard.rollback_route("logs")
+    test_screen._on_shell_route_guard_changed(guard.flipped_routes)
+    test_screen._message.reconcile_console_speech_context.assert_not_called()
+    test_screen._workspace._invalidate_console_persisted_rows_cache.assert_not_called()
+    test_screen._start_console_transcript_sync_timer.assert_not_called()
+    test_screen._fleet._maybe_start_console_fleet_survivor_tick.assert_not_called()
+
+    # Torn-down screen ignores route-guard notifications completely.
+    guard.flip_route("chat")
+    test_screen._on_shell_route_guard_changed(guard.flipped_routes)
+    test_screen._closing = True
+    guard.rollback_route("chat")
+    test_screen._on_shell_route_guard_changed(guard.flipped_routes)
+    test_screen._start_console_transcript_sync_timer.assert_not_called()
+    test_screen._fleet._maybe_start_console_fleet_survivor_tick.assert_not_called()

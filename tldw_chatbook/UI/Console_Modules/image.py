@@ -872,6 +872,15 @@ class ConsoleImageController:
     def _offscreen_reconciler(self) -> ConsoleOffscreenReconciler:
         return console_offscreen_reconciler_for_app(getattr(self, "app_instance", None))
 
+    def _is_chat_route_suppressed(self) -> bool:
+        """Return ``True`` while Ratatui owns ``chat`` and Textual's poll is suppressed."""
+        suppress = getattr(self._screen, "_shell_suppresses_console_poll", None)
+        if callable(suppress):
+            return bool(suppress())
+        guard = getattr(getattr(self, "app_instance", None), "_shell_route_guard", None)
+        guard_suppress = getattr(guard, "should_suppress_textual_screen_poll", None)
+        return bool(callable(guard_suppress) and guard_suppress("chat"))
+
     def _clear_visible_composer_for_h3_completion(
         self, store: ConsoleChatStore, completion: ImageEditCompletion
     ) -> bool:
@@ -894,28 +903,37 @@ class ConsoleImageController:
     def _apply_deferred_h3_composer_draft_clears(
         self, store: ConsoleChatStore | None = None
     ) -> bool:
-        """Clear visible Textual composer draft for any H3 completion hydrated while hidden."""
-        pending = self._offscreen_reconciler().consume_pending_composer_draft_clears()
-        if not pending:
+        """Clear visible Textual composer draft for the active session's hidden H3 completion.
+
+        Only acknowledges the active session's deferred clear once the composer
+        is live and aligned with ``active_session_id``, keeping other sessions'
+        or mid-switch entries intact for when those sessions become visible.
+        """
+        if self._is_chat_route_suppressed():
             return False
         store = store or self._console_chat_store
         if store is None or store.active_session_id is None:
             return False
-        expected_draft = pending.get(store.active_session_id)
+        session_id = store.active_session_id
+        reconciler = self._offscreen_reconciler()
+        expected_draft = reconciler.peek_pending_composer_draft_clear(session_id)
         if expected_draft is None:
+            return False
+        if self._console_visible_draft_session_id != session_id:
             return False
         try:
             composer = self._console_composer_or_none()
-            if (
-                composer is not None
-                and self._console_visible_draft_session_id == store.active_session_id
-                and composer.draft_text() == expected_draft
-            ):
+            if composer is None:
+                return False
+            current_draft = composer.draft_text()
+            cleared = False
+            if current_draft == expected_draft:
                 composer.clear_draft()
-                return True
-        except Exception:  # noqa: BLE001 - best-effort UI cleanup on rollback
+                cleared = True
+            reconciler.ack_pending_composer_draft_clear(session_id, expected_draft)
+            return cleared
+        except Exception:  # noqa: BLE001 - retain deferred clear for next visible sync
             return False
-        return False
 
     def _h3_origin_screen_is_live(self, generation: str) -> bool:
         """Return whether this exact screen/generation may update live UI."""
@@ -957,16 +975,23 @@ class ConsoleImageController:
         store = store or self._console_chat_store
         if store is None:
             return
-        self._apply_deferred_h3_composer_draft_clears(store)
+        suppressed = self._is_chat_route_suppressed()
+        if not suppressed:
+            self._apply_deferred_h3_composer_draft_clears(store)
+        composer_cb = (
+            None
+            if suppressed
+            else (
+                lambda item: self._clear_visible_composer_for_h3_completion(store, item)
+            )
+        )
         self._offscreen_reconciler().reconcile_h3_image_edit_state(
             store,
             registry,
             filter_attachment_stash=self._filter_h3_attachment_from_app_stash,
-            clear_visible_composer=lambda item: self._clear_visible_composer_for_h3_completion(
-                store, item
-            ),
+            clear_visible_composer=composer_cb,
             prune_dropped_sessions=prune_dropped_sessions,
-            mark_hidden=False,
+            mark_hidden=suppressed,
             log=logger,
         )
 
@@ -1002,6 +1027,9 @@ class ConsoleImageController:
             return
 
         self._reconcile_h3_image_edit_completions(store)
+        if self._is_chat_route_suppressed():
+            self._offscreen_reconciler().mark_hidden_dirty()
+            return
         try:
             await self._sync_native_console_chat_ui()
         finally:
@@ -1088,7 +1116,10 @@ class ConsoleImageController:
         if ui_generations.get(
             session_id
         ) == generation and self._h3_origin_screen_is_live(generation):
-            await self._sync_native_console_chat_ui()
+            if self._is_chat_route_suppressed():
+                self._offscreen_reconciler().mark_hidden_dirty()
+            else:
+                await self._sync_native_console_chat_ui()
 
     async def _run_h3_image_edit_command(
         self,
@@ -1258,13 +1289,25 @@ class ConsoleImageController:
             )
             registry.publish_completion(completion)
             self._filter_h3_attachment_from_app_stash(session.id, pending.attachment_id)
-            cleaned = self._cleanup_h3_completion_in_store(
-                store,
-                completion,
-                clear_visible_composer=self._h3_origin_screen_is_live(generation),
-            )
-            if cleaned and self._h3_origin_screen_is_live(generation):
-                registry.ack_completion(session.id, generation)
+            suppressed = self._is_chat_route_suppressed()
+            if suppressed:
+                self._offscreen_reconciler().reconcile_h3_image_edit_state(
+                    store,
+                    registry,
+                    filter_attachment_stash=self._filter_h3_attachment_from_app_stash,
+                    clear_visible_composer=None,
+                    prune_dropped_sessions=False,
+                    mark_hidden=True,
+                    log=logger,
+                )
+            else:
+                cleaned = self._cleanup_h3_completion_in_store(
+                    store,
+                    completion,
+                    clear_visible_composer=self._h3_origin_screen_is_live(generation),
+                )
+                if cleaned and self._h3_origin_screen_is_live(generation):
+                    registry.ack_completion(session.id, generation)
 
         operation = registry.start(
             session_id=session.id,

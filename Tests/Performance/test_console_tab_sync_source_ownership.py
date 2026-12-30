@@ -518,7 +518,7 @@ async def cold_full_schedules_its_pending_replay():
     owner._message = SimpleNamespace(reconcile_console_speech_context=lambda: None)
     owner._image = SimpleNamespace(
         _h3_image_edit_registry=lambda: object(),
-        _reconcile_h3_image_edit_completions=lambda *_: None,
+        _reconcile_h3_image_edit_completions=lambda *_, **__: None,
     )
     owner._sync_console_chat_core_state = lambda: None
     owner._session._sync_console_session_draft = lambda: None

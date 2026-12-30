@@ -2,8 +2,8 @@
 
 When ``ConsoleShellRouteGuard.should_suppress_textual_screen_poll("chat")``
 pauses Textual ``ChatScreen``'s 0.2 s sync timer while the external Ratatui
-shell owns ``chat``, every non-drawing side effect that used to ride that poll
-must stay alive without Textual:
+shell owns ``chat``, non-drawing H3 image-edit and speech-context side effects
+that used to ride that poll stay alive without Textual:
 
 - Pruning dropped Console sessions from ``ImageEditOperationRegistry``.
 - Hydrating durable H3 image-edit completions into ``ConsoleChatStore``,
@@ -24,6 +24,8 @@ import asyncio
 import contextlib
 import math
 import threading
+import weakref
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -59,6 +61,8 @@ DEFAULT_OFFSCREEN_RECONCILE_INTERVAL_SECONDS = 0.5
 
 #: Upper bound on deferred visible-composer draft-clear records kept while hidden.
 MAX_PENDING_COMPOSER_DRAFT_CLEARS = 128
+
+_APP_RECONCILER_INIT_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,13 +107,21 @@ def filter_h3_attachment_from_app_stash(
 
 
 class ConsoleOffscreenReconciler:
-    """Single shared owner for non-drawing Console poll side effects."""
+    """Single shared owner for non-drawing Console H3 & speech poll side effects.
+
+    Uses two distinct locks so fast metadata operations (``register_speech_reconciler``,
+    ``mark_hidden_dirty``, ``consume_hidden_dirty``, ``peek/ack`` deferred composer clears)
+    never stall behind store/SQLite I/O or UI callbacks during reconciliation passes.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        self._reconcile_lock = threading.RLock()
         self._known_session_ids: set[str] | None = None
+        self._known_store_ref: weakref.ReferenceType[Any] | None = None
+        self._known_store_id: int | None = None
         self._dirty_while_hidden: bool = False
-        self._pending_composer_draft_clears: dict[str, str] = {}
+        self._pending_composer_draft_clears: OrderedDict[str, str] = OrderedDict()
         self._speech_reconcilers: list[Callable[[], None]] = []
 
     def register_speech_reconciler(self, callback: Callable[[], None]) -> None:
@@ -131,6 +143,11 @@ class ConsoleOffscreenReconciler:
         with self._lock:
             return self._dirty_while_hidden
 
+    def mark_hidden_dirty(self) -> None:
+        """Record that a non-drawing change occurred while Textual's Console poll was paused."""
+        with self._lock:
+            self._dirty_while_hidden = True
+
     def consume_hidden_dirty(self) -> bool:
         """Atomically read and clear whether off-screen work ran while Textual was paused."""
         with self._lock:
@@ -138,14 +155,77 @@ class ConsoleOffscreenReconciler:
             self._dirty_while_hidden = False
             return was_dirty
 
-    def consume_pending_composer_draft_clears(self) -> dict[str, str]:
-        """Return and clear ``{session_id: captured_draft}`` pairs completed while hidden."""
+    def peek_pending_composer_draft_clear(self, session_id: str) -> str | None:
+        """Return the deferred ``captured_draft`` for ``session_id`` without removing it."""
         with self._lock:
-            if not self._pending_composer_draft_clears:
-                return {}
-            out = dict(self._pending_composer_draft_clears)
-            self._pending_composer_draft_clears.clear()
-            return out
+            return self._pending_composer_draft_clears.get(session_id)
+
+    def ack_pending_composer_draft_clear(
+        self, session_id: str, expected_draft: str | None = None
+    ) -> bool:
+        """Acknowledge and remove the deferred draft-clear record for ``session_id``."""
+        with self._lock:
+            current = self._pending_composer_draft_clears.get(session_id)
+            if current is None:
+                return False
+            if expected_draft is not None and current != expected_draft:
+                return False
+            self._pending_composer_draft_clears.pop(session_id, None)
+            return True
+
+    def pending_composer_draft_clear_sessions(self) -> tuple[str, ...]:
+        """Return session ids currently awaiting visible-composer draft cleanup."""
+        with self._lock:
+            return tuple(self._pending_composer_draft_clears.keys())
+
+    def _record_deferred_composer_draft_clear(
+        self, session_id: str, captured_draft: str
+    ) -> None:
+        with self._lock:
+            if not captured_draft:
+                self._pending_composer_draft_clears.pop(session_id, None)
+                return
+            if session_id in self._pending_composer_draft_clears:
+                self._pending_composer_draft_clears[session_id] = captured_draft
+                self._pending_composer_draft_clears.move_to_end(session_id)
+                return
+            while (
+                len(self._pending_composer_draft_clears)
+                >= MAX_PENDING_COMPOSER_DRAFT_CLEARS
+            ):
+                self._pending_composer_draft_clears.popitem(last=False)
+            self._pending_composer_draft_clears[session_id] = captured_draft
+
+    def _diff_and_update_known_sessions(
+        self, store: Any, live_session_ids: set[str]
+    ) -> list[str]:
+        """Compute vanished session ids for the same ``store`` identity under ``_lock``."""
+        with self._lock:
+            same_store = False
+            if self._known_store_ref is not None:
+                same_store = self._known_store_ref() is store
+            elif self._known_store_id is not None:
+                same_store = self._known_store_id == id(store)
+
+            if not same_store:
+                try:
+                    self._known_store_ref = weakref.ref(store)
+                    self._known_store_id = None
+                except TypeError:
+                    self._known_store_ref = None
+                    self._known_store_id = id(store)
+                self._known_session_ids = set(live_session_ids)
+                return []
+
+            dropped: list[str] = []
+            if self._known_session_ids is not None:
+                for missing_session_id in sorted(
+                    self._known_session_ids - live_session_ids
+                ):
+                    self._pending_composer_draft_clears.pop(missing_session_id, None)
+                    dropped.append(missing_session_id)
+            self._known_session_ids = set(live_session_ids)
+            return dropped
 
     def cleanup_h3_completion_in_store(
         self,
@@ -261,21 +341,20 @@ class ConsoleOffscreenReconciler:
         mark_hidden: bool = False,
         log: Any = None,
     ) -> ConsoleOffscreenReconcileResult:
-        """Prune dropped sessions and hydrate durable H3 completions & failure notices."""
+        """Prune dropped sessions and hydrate durable H3 completions & failure notices.
+
+        External store, registry, and UI callbacks execute outside ``self._lock``
+        so metadata callers never block behind SQLite I/O or UI operations.
+        """
         if store is None or registry is None:
             return ConsoleOffscreenReconcileResult()
-        with self._lock:
+        with self._reconcile_lock:
             live_session_ids = {session.id for session in store.sessions()}
             dropped: list[str] = []
             if prune_dropped_sessions:
-                if self._known_session_ids is not None:
-                    for missing_session_id in sorted(
-                        self._known_session_ids - live_session_ids
-                    ):
-                        registry.drop_session(missing_session_id)
-                        self._pending_composer_draft_clears.pop(missing_session_id, None)
-                        dropped.append(missing_session_id)
-                self._known_session_ids = live_session_ids
+                dropped = self._diff_and_update_known_sessions(store, live_session_ids)
+                for missing_session_id in dropped:
+                    registry.drop_session(missing_session_id)
 
             acked_completions: list[tuple[str, str]] = []
             for completion in registry.completions():
@@ -294,18 +373,12 @@ class ConsoleOffscreenReconciler:
                     acked_completions.append(
                         (completion.session_id, completion.captured_draft)
                     )
-                    if clear_visible_composer is None and completion.captured_draft:
-                        if (
-                            len(self._pending_composer_draft_clears)
-                            >= MAX_PENDING_COMPOSER_DRAFT_CLEARS
-                            and completion.session_id
-                            not in self._pending_composer_draft_clears
-                        ):
-                            oldest = next(iter(self._pending_composer_draft_clears))
-                            self._pending_composer_draft_clears.pop(oldest, None)
-                        self._pending_composer_draft_clears[completion.session_id] = (
-                            completion.captured_draft
+                    if clear_visible_composer is None:
+                        self._record_deferred_composer_draft_clear(
+                            completion.session_id, completion.captured_draft
                         )
+                    else:
+                        self.ack_pending_composer_draft_clear(completion.session_id)
 
             acked_failures: list[str] = []
             for notice in registry.failure_notices():
@@ -321,7 +394,7 @@ class ConsoleOffscreenReconciler:
                 acked_failure_notices=tuple(acked_failures),
             )
             if mark_hidden and result.any_work:
-                self._dirty_while_hidden = True
+                self.mark_hidden_dirty()
             return result
 
     def reconcile_speech_contexts(self) -> bool:
@@ -371,15 +444,19 @@ class ConsoleOffscreenReconciler:
 
 
 def console_offscreen_reconciler_for_app(app: Any) -> ConsoleOffscreenReconciler:
-    """Return the app-lifetime shared :class:`ConsoleOffscreenReconciler` (lazy create)."""
+    """Return the app-lifetime shared :class:`ConsoleOffscreenReconciler` (thread-safe lazy init)."""
     existing = getattr(app, CONSOLE_OFFSCREEN_RECONCILER_ATTR, None)
     if isinstance(existing, ConsoleOffscreenReconciler):
         return existing
-    reconciler = ConsoleOffscreenReconciler()
-    if app is not None:
-        with contextlib.suppress(AttributeError, TypeError):
-            setattr(app, CONSOLE_OFFSCREEN_RECONCILER_ATTR, reconciler)
-    return reconciler
+    with _APP_RECONCILER_INIT_LOCK:
+        existing = getattr(app, CONSOLE_OFFSCREEN_RECONCILER_ATTR, None)
+        if isinstance(existing, ConsoleOffscreenReconciler):
+            return existing
+        reconciler = ConsoleOffscreenReconciler()
+        if app is not None:
+            with contextlib.suppress(AttributeError, TypeError):
+                setattr(app, CONSOLE_OFFSCREEN_RECONCILER_ATTR, reconciler)
+        return reconciler
 
 
 class ConsoleOffscreenPollDriver:
@@ -387,8 +464,12 @@ class ConsoleOffscreenPollDriver:
 
     Subscribes to ``ConsoleShellRouteGuard`` so the task exists ONLY while
     ``should_suppress_textual_screen_poll("chat")`` is ``True`` — zero idle CPU
-    while Textual owns ``chat``, and zero lost non-drawing side effects while
+    while Textual owns ``chat``, and zero lost H3/speech side effects while
     Ratatui owns ``chat``.
+
+    Note: ``tick_once()`` executes synchronous store hydration on the asyncio
+    event loop thread, matching the pre-existing ``ChatScreen`` poll contract
+    until H3 store hydration supports async offloading.
     """
 
     def __init__(
@@ -431,8 +512,9 @@ class ConsoleOffscreenPollDriver:
 
     def start(self) -> None:
         """Attach to the route guard and begin polling immediately if ``chat`` is suppressed."""
-        if self._closed or self._started:
+        if self._started:
             return
+        self._closed = False
         self._loop = asyncio.get_running_loop()
         self._started = True
         add_listener = getattr(self._route_guard, "add_change_listener", None)
@@ -453,7 +535,8 @@ class ConsoleOffscreenPollDriver:
         if running is loop:
             self._sync_task_state()
         else:
-            loop.call_soon_threadsafe(self._sync_task_state)
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._sync_task_state)
 
     def _sync_task_state(self) -> None:
         if self._closed or not self._started:

@@ -1524,6 +1524,16 @@ class ConsoleMessageController:
 
     def _schedule_console_speech_state_sync(self) -> None:
         """Repaint a callback-driven state change without blocking its reporter."""
+        suppress = getattr(self._screen, "_shell_suppresses_console_poll", None)
+        if callable(suppress) and suppress():
+            from ...Chat.console_offscreen_reconciler import (
+                console_offscreen_reconciler_for_app,
+            )
+
+            console_offscreen_reconciler_for_app(
+                getattr(self, "app_instance", None)
+            ).mark_hidden_dirty()
+            return
         try:
             task = asyncio.create_task(self._sync_native_console_chat_ui())
         except RuntimeError:
