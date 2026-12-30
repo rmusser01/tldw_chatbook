@@ -104,9 +104,10 @@ def console_runtime_has_active_run(
 ) -> bool:
     """Return ``True`` when the Console runtime/controller has any live run work.
 
-    Mirrors ``ChatScreen._console_transcript_poll_needed`` without touching
-    Textual widgets or ``Screen.workers`` so off-screen polling can accurately
-    detect active-to-idle ``run_settled`` transitions while hidden.
+    Matches ``ChatScreen._console_transcript_poll_needed`` without touching
+    Textual widgets or ``Screen.workers``, and also inspects runtime custody
+    and change-review publication signals even when ``controller`` is ``None``
+    so off-screen polling never misses active-to-idle ``run_settled`` edges.
     """
     ctrl = (
         controller
@@ -122,26 +123,34 @@ def console_runtime_has_active_run(
             try:
                 if int(in_flight()) > 0:
                     return True
-            except (TypeError, ValueError):
+            except Exception:  # noqa: BLE001 - concurrent probe must not abort tick
                 pass
         wake = getattr(ctrl, "fleet_wake", None)
         delivering_read = getattr(wake, "delivering_conversation_ids", None)
-        if callable(delivering_read) and bool(delivering_read()):
-            return True
+        if callable(delivering_read):
+            try:
+                if bool(delivering_read()):
+                    return True
+            except Exception:  # noqa: BLE001 - unsynchronized set copy may raise RuntimeError
+                pass
     if runtime is not None:
         has_custodied = getattr(runtime, "has_custodied_turns", None)
-        if callable(has_custodied) and bool(has_custodied()):
-            return True
+        if callable(has_custodied):
+            try:
+                if bool(has_custodied()):
+                    return True
+            except Exception:  # noqa: BLE001 - keep probe isolated
+                pass
         review_coordinator = getattr(runtime, "change_review_coordinator", None)
         if review_coordinator is not None:
             pub_signal = getattr(review_coordinator, "publication_signal", None)
             snapshot_fn = getattr(pub_signal, "snapshot", None)
             if callable(snapshot_fn):
-                snap = snapshot_fn()
                 try:
+                    snap = snapshot_fn()
                     if int(getattr(snap, "pending", 0)) > 0:
                         return True
-                except (TypeError, ValueError):
+                except Exception:  # noqa: BLE001 - keep probe isolated
                     pass
     return False
 
@@ -186,6 +195,7 @@ class ConsoleOffscreenReconciler:
         self._known_run_owner_ref: weakref.ReferenceType[Any] | None = None
         self._known_run_owner_id: int | None = None
         self._was_run_active: bool | None = None
+        self._run_tracking_epoch: int = 0
         self._dirty_while_hidden: bool = False
         self._run_settled_while_hidden: bool = False
         self._pending_composer_draft_clears: OrderedDict[str, str] = OrderedDict()
@@ -250,6 +260,7 @@ class ConsoleOffscreenReconciler:
     def reset_run_activity_tracking(self) -> None:
         """Clear run-activity edge state (used on rollback so Textual-owned transitions never false-fire)."""
         with self._lock:
+            self._run_tracking_epoch += 1
             self._known_run_owner_ref = None
             self._known_run_owner_id = None
             self._was_run_active = None
@@ -262,15 +273,21 @@ class ConsoleOffscreenReconciler:
         if owner is None:
             self.reset_run_activity_tracking()
             return False
-        is_active = console_runtime_has_active_run(runtime, controller)
-        with self._lock:
-            try:
-                self._known_run_owner_ref = weakref.ref(owner)
-                self._known_run_owner_id = None
-            except TypeError:
-                self._known_run_owner_ref = None
-                self._known_run_owner_id = id(owner)
-            self._was_run_active = is_active
+        with self._reconcile_lock:
+            with self._lock:
+                epoch_before = self._run_tracking_epoch
+            is_active = console_runtime_has_active_run(runtime, controller)
+            with self._lock:
+                if self._run_tracking_epoch != epoch_before:
+                    # A concurrent reset_run_activity_tracking() won while probing; do not overwrite.
+                    return False
+                try:
+                    self._known_run_owner_ref = weakref.ref(owner)
+                    self._known_run_owner_id = None
+                except TypeError:
+                    self._known_run_owner_ref = None
+                    self._known_run_owner_id = id(owner)
+                self._was_run_active = is_active
         return is_active
 
     @property
@@ -532,6 +549,13 @@ class ConsoleOffscreenReconciler:
                 self.mark_hidden_dirty()
             return result
 
+    def _log_callback_failure(self, phase: str, exc: Exception) -> None:
+        logger.bind(
+            component="console_offscreen_reconciler",
+            phase=phase,
+            error_type=type(exc).__name__,
+        ).debug("Off-screen Console reconciliation callback failed")
+
     def _invoke_callbacks(
         self,
         callbacks: tuple[Callable[[], None], ...],
@@ -546,11 +570,7 @@ class ConsoleOffscreenReconciler:
                 callback()
                 ran = True
             except Exception as exc:  # noqa: BLE001 - off-screen guard must stay alive
-                logger.bind(
-                    component="console_offscreen_reconciler",
-                    phase=phase,
-                    error_type=type(exc).__name__,
-                ).debug("Off-screen Console reconciliation callback failed")
+                self._log_callback_failure(phase, exc)
         return ran
 
     def reconcile_speech_contexts(self) -> bool:
@@ -571,6 +591,7 @@ class ConsoleOffscreenReconciler:
         *,
         build_default_settings: Callable[[], Any] | None = None,
         ordered_resume_pending: Callable[[], bool] | None = None,
+        read_default_generation: Callable[[], int] | None = None,
         mark_hidden: bool = False,
     ) -> bool:
         """Ensure the active session owns non-``None`` settings without touching Textual DOM.
@@ -578,12 +599,15 @@ class ConsoleOffscreenReconciler:
         Only runs when ``build_default_settings`` is provided so minimal test doubles
         and callers without a settings factory are untouched. Never creates a blank
         session while ``ordered_resume_pending()`` is ``True`` (or raises), preserving
-        the startup saved-conversation resume invariant.
+        the startup saved-conversation resume invariant. When ``read_default_generation``
+        is supplied, newly created blank sessions record that generation and existing
+        sessions are only repaired when ``follows_saved_defaults(...)`` holds.
         """
         if store is None or build_default_settings is None:
             return False
         with self._reconcile_lock:
             sessions = store.sessions()
+            before_ids = {session.id for session in sessions}
             active_id = getattr(store, "active_session_id", None)
             active_session = next(
                 (session for session in sessions if session.id == active_id),
@@ -594,6 +618,13 @@ class ConsoleOffscreenReconciler:
                 and getattr(active_session, "settings", None) is not None
             ):
                 return False
+
+            default_generation: int | None = None
+            if read_default_generation is not None:
+                raw_gen = read_default_generation()
+                default_generation = (
+                    raw_gen if type(raw_gen) is int and raw_gen >= 0 else 0
+                )
 
             if active_session is None:
                 if active_id is not None:
@@ -613,17 +644,39 @@ class ConsoleOffscreenReconciler:
                     return False
                 workspace_ctx = getattr(store, "workspace_context", None)
                 workspace_id = getattr(workspace_ctx, "active_workspace_id", None)
-                ensure_fn(
-                    workspace_id=workspace_id,
-                    settings=defaults,
-                    canonical_settings_baseline=defaults,
-                )
+                try:
+                    created = ensure_fn(
+                        workspace_id=workspace_id,
+                        settings=defaults,
+                        canonical_settings_baseline=defaults,
+                    )
+                except KeyError:
+                    return False
+                created_id = getattr(created, "id", None)
+                if created_id in before_ids:
+                    # Another thread created/activated a session before ensure_fn ran.
+                    return False
+                if default_generation is not None and created is not None:
+                    with contextlib.suppress(AttributeError, TypeError):
+                        created.new_chat_default_generation = default_generation
             else:
+                if default_generation is not None:
+                    from tldw_chatbook.Chat.console_chat_store import (
+                        follows_saved_defaults,
+                    )
+
+                    if not follows_saved_defaults(
+                        store, active_session, default_generation
+                    ):
+                        return False
                 replace_fn = getattr(store, "replace_session_settings", None)
                 if not callable(replace_fn):
                     return False
                 defaults = build_default_settings()
                 if defaults is None:
+                    return False
+                # Re-check before replacing so a concurrent settings write is not overwritten.
+                if getattr(active_session, "settings", None) is not None:
                     return False
                 replace_fn(
                     active_session.id,
@@ -646,12 +699,18 @@ class ConsoleOffscreenReconciler:
         """Detect an active-to-idle Console run transition and notify registered listeners."""
         owner = runtime if runtime is not None else controller
         if owner is None:
+            self.reset_run_activity_tracking()
             return False
+        listeners: tuple[Callable[[], None], ...] = ()
+        settled = False
         with self._reconcile_lock:
-            is_active = console_runtime_has_active_run(runtime, controller)
-            listeners: tuple[Callable[[], None], ...] = ()
-            settled = False
             with self._lock:
+                epoch_before = self._run_tracking_epoch
+            is_active = console_runtime_has_active_run(runtime, controller)
+            with self._lock:
+                if self._run_tracking_epoch != epoch_before:
+                    # Concurrent reset_run_activity_tracking() won; discard stale sample.
+                    return False
                 same_owner = False
                 if self._known_run_owner_ref is not None:
                     same_owner = self._known_run_owner_ref() is owner
@@ -676,9 +735,10 @@ class ConsoleOffscreenReconciler:
                         self._dirty_while_hidden = True
                     listeners = tuple(self._run_settled_listeners)
 
-            if settled:
-                self._invoke_callbacks(listeners, phase="run_settled")
-            return settled
+        # Invoke listeners outside both _reconcile_lock and _lock to avoid stalls/deadlocks.
+        if settled:
+            self._invoke_callbacks(listeners, phase="run_settled")
+        return settled
 
     def reconcile_once(
         self,
@@ -689,33 +749,47 @@ class ConsoleOffscreenReconciler:
         controller: Any = None,
         build_default_settings: Callable[[], Any] | None = None,
         ordered_resume_pending: Callable[[], bool] | None = None,
+        read_default_generation: Callable[[], int] | None = None,
         filter_attachment_stash: Callable[[str, str], None] | None = None,
         clear_visible_composer: Callable[[ImageEditCompletion], bool] | None = None,
         prune_dropped_sessions: bool = True,
         mark_hidden: bool = False,
     ) -> ConsoleOffscreenReconcileResult:
-        """Run one complete non-drawing reconciliation pass."""
+        """Run one complete non-drawing reconciliation pass with per-phase exception isolation."""
         speech_ran = self.reconcile_speech_contexts()
         core_ran = self.reconcile_core_state()
-        settings_ensured = self.reconcile_active_session_settings(
-            store,
-            build_default_settings=build_default_settings,
-            ordered_resume_pending=ordered_resume_pending,
-            mark_hidden=mark_hidden,
-        )
-        h3 = self.reconcile_h3_image_edit_state(
-            store,
-            registry,
-            filter_attachment_stash=filter_attachment_stash,
-            clear_visible_composer=clear_visible_composer,
-            prune_dropped_sessions=prune_dropped_sessions,
-            mark_hidden=mark_hidden,
-        )
-        run_settled = self.reconcile_run_settled(
-            runtime=runtime,
-            controller=controller,
-            mark_hidden=mark_hidden,
-        )
+        settings_ensured = False
+        try:
+            settings_ensured = self.reconcile_active_session_settings(
+                store,
+                build_default_settings=build_default_settings,
+                ordered_resume_pending=ordered_resume_pending,
+                read_default_generation=read_default_generation,
+                mark_hidden=mark_hidden,
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate phase so H3 & run_settled still run
+            self._log_callback_failure("session_settings", exc)
+        h3 = ConsoleOffscreenReconcileResult()
+        try:
+            h3 = self.reconcile_h3_image_edit_state(
+                store,
+                registry,
+                filter_attachment_stash=filter_attachment_stash,
+                clear_visible_composer=clear_visible_composer,
+                prune_dropped_sessions=prune_dropped_sessions,
+                mark_hidden=mark_hidden,
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate phase so run_settled still runs
+            self._log_callback_failure("h3_image_edit", exc)
+        run_settled = False
+        try:
+            run_settled = self.reconcile_run_settled(
+                runtime=runtime,
+                controller=controller,
+                mark_hidden=mark_hidden,
+            )
+        except Exception as exc:  # noqa: BLE001 - keep tick alive
+            self._log_callback_failure("run_settled", exc)
         return ConsoleOffscreenReconcileResult(
             dropped_sessions=h3.dropped_sessions,
             acked_completions=h3.acked_completions,
@@ -766,6 +840,7 @@ class ConsoleOffscreenPollDriver:
         read_runtime: Callable[[], Any] | None = None,
         build_default_settings: Callable[[], Any] | None = None,
         ordered_resume_pending: Callable[[], bool] | None = None,
+        read_default_generation: Callable[[], int] | None = None,
         filter_attachment_stash: Callable[[str, str], None] | None = None,
         interval_seconds: float = DEFAULT_OFFSCREEN_RECONCILE_INTERVAL_SECONDS,
     ) -> None:
@@ -783,6 +858,7 @@ class ConsoleOffscreenPollDriver:
         self._read_runtime = read_runtime
         self._build_default_settings = build_default_settings
         self._ordered_resume_pending = ordered_resume_pending
+        self._read_default_generation = read_default_generation
         self._filter_attachment_stash = filter_attachment_stash
         self._interval_seconds = float(interval_seconds)
         self._task: asyncio.Task[None] | None = None
@@ -834,8 +910,10 @@ class ConsoleOffscreenPollDriver:
         if self._is_chat_suppressed():
             if self._task is None or self._task.done():
                 if self._read_runtime is not None:
-                    with contextlib.suppress(Exception):
+                    try:
                         self._reconciler.seed_run_activity(self._read_runtime())
+                    except Exception:  # noqa: BLE001 - reset so stale active bit cannot linger
+                        self._reconciler.reset_run_activity_tracking()
                 self._task = asyncio.create_task(
                     self._poll_loop(), name="console-offscreen-reconciler"
                 )
@@ -860,6 +938,7 @@ class ConsoleOffscreenPollDriver:
             runtime=runtime,
             build_default_settings=self._build_default_settings,
             ordered_resume_pending=self._ordered_resume_pending,
+            read_default_generation=self._read_default_generation,
             filter_attachment_stash=self._filter_attachment_stash,
             clear_visible_composer=None,
             prune_dropped_sessions=True,

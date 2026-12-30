@@ -180,8 +180,10 @@ def test_console_offscreen_reconciler_imports_without_textual(tmp_path: Path) ->
     code = (
         "import sys; "
         "import tldw_chatbook.Chat.console_offscreen_reconciler; "
-        "assert not any(m == 'textual' or m.startswith('textual.') for m in sys.modules), "
-        "[m for m in sys.modules if m == 'textual' or m.startswith('textual.')]"
+        "bad = [m for m in sys.modules if m == 'textual' or m.startswith('textual.') "
+        "or m == 'tldw_chatbook.UI' or m.startswith('tldw_chatbook.UI.') "
+        "or m == 'tldw_chatbook.Widgets' or m.startswith('tldw_chatbook.Widgets.')]; "
+        "assert not bad, bad"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -913,3 +915,242 @@ async def test_slice2_poll_driver_seeds_active_run_on_flip_and_fires_settled() -
         assert reconciler.run_settled_while_hidden is True
     finally:
         await driver.aclose()
+
+
+@pytest.mark.asyncio
+async def test_slice2_carbon_r1_races_isolation_generation_and_cross_thread_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Carbon R1 invariants: epoch race, unlocked listeners, phase isolation, default generation, and cross-thread rollback."""
+    from tldw_chatbook.Chat.console_chat_store import (
+        ConsoleChatStore,
+        follows_saved_defaults,
+    )
+    from tldw_chatbook.Chat.console_session_settings import (
+        blank_console_session_settings,
+    )
+    from tldw_chatbook.UI.Console_Modules import transcript as transcript_mod
+    from tldw_chatbook.UI.Console_Modules.image import ConsoleImageController
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    reconciler = ConsoleOffscreenReconciler()
+
+    # 1. Epoch race: reset_run_activity_tracking() firing while reconcile_run_settled probes
+    #    must prevent the stale active sample from committing and false-firing later.
+    entered_probe = threading.Event()
+    release_probe = threading.Event()
+
+    def _blocking_in_flight() -> int:
+        entered_probe.set()
+        release_probe.wait(timeout=2.0)
+        return 1
+
+    racy_runtime = SimpleNamespace(
+        chat_controller=SimpleNamespace(
+            run_state=SimpleNamespace(status=None),
+            in_flight_run_count=_blocking_in_flight,
+        ),
+        has_custodied_turns=lambda: False,
+        change_review_coordinator=None,
+    )
+    t = threading.Thread(
+        target=lambda: reconciler.reconcile_run_settled(racy_runtime, mark_hidden=True)
+    )
+    t.start()
+    assert entered_probe.wait(timeout=2.0)
+    reconciler.reset_run_activity_tracking()
+    release_probe.set()
+    t.join(timeout=2.0)
+    assert reconciler._was_run_active is None
+
+    # 2. run_settled listeners run OUTSIDE _reconcile_lock (can call reconcile_* without deadlock),
+    #    and probe exceptions inside console_runtime_has_active_run never crash ticks.
+    listener_reentered = {"ok": False}
+
+    def _reentrant_listener() -> None:
+        # Acquire _reconcile_lock from another thread would deadlock if held; verify non-blocking acquire!
+        acquired = reconciler._reconcile_lock.acquire(blocking=False)
+        if acquired:
+            reconciler._reconcile_lock.release()
+            listener_reentered["ok"] = True
+
+    reconciler.register_run_settled_listener(_reentrant_listener)
+    busy = {"v": 1}
+    probe_rt = SimpleNamespace(
+        chat_controller=SimpleNamespace(
+            run_state=SimpleNamespace(status=None),
+            in_flight_run_count=lambda: busy["v"],
+            fleet_wake=SimpleNamespace(
+                delivering_conversation_ids=lambda: (_ for _ in ()).throw(
+                    RuntimeError("set changed size during iteration")
+                )
+            ),
+        ),
+        has_custodied_turns=lambda: False,
+        change_review_coordinator=None,
+    )
+    reconciler.seed_run_activity(probe_rt)
+    busy["v"] = 0
+    assert reconciler.reconcile_run_settled(probe_rt, mark_hidden=True) is True
+    assert listener_reentered["ok"] is True
+    reconciler.unregister_run_settled_listener(_reentrant_listener)
+
+    # Owner swap (rt1 active -> rt2 idle) and mark_hidden=False do not false-fire or mark hidden.
+    reconciler.consume_run_settled_while_hidden()
+    reconciler.consume_hidden_dirty()
+    busy["v"] = 1
+    reconciler.seed_run_activity(probe_rt)
+    rt2 = SimpleNamespace(chat_controller=None, has_custodied_turns=lambda: False)
+    assert reconciler.reconcile_run_settled(rt2, mark_hidden=False) is False
+    assert reconciler.run_settled_while_hidden is False
+
+    # 3. new_chat_default_generation > 0 preserved on off-screen blank session creation,
+    #    dangling active_session_id and build_default_settings()->None are safe no-ops.
+    store = ConsoleChatStore()
+    defaults = blank_console_session_settings({})
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store, build_default_settings=lambda: None
+        )
+        is False
+    )
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store,
+            build_default_settings=lambda: defaults,
+            read_default_generation=lambda: 7,
+            mark_hidden=True,
+        )
+        is True
+    )
+    created = next(s for s in store.sessions() if s.id == store.active_session_id)
+    assert created.new_chat_default_generation == 7
+    assert follows_saved_defaults(store, created, 7) is True
+    store.active_session_id = "dangling-missing-id"
+    assert (
+        reconciler.reconcile_active_session_settings(
+            store, build_default_settings=lambda: defaults
+        )
+        is False
+    )
+
+    # 4. reconcile_once isolates phase failures: raising build_default_settings still runs run_settled & H3.
+    settled_after_err: list[str] = []
+    reconciler.register_run_settled_listener(lambda: settled_after_err.append("ok"))
+    busy["v"] = 1
+    reconciler.seed_run_activity(probe_rt)
+    busy["v"] = 0
+    store.active_session_id = None
+    res = reconciler.reconcile_once(
+        store=store,
+        registry=None,
+        runtime=probe_rt,
+        build_default_settings=lambda: (_ for _ in ()).throw(RuntimeError("cfg err")),
+        mark_hidden=True,
+    )
+    assert res.session_settings_ensured is False
+    assert res.run_settled is True
+    assert settled_after_err == ["ok"]
+
+    # 5. Cross-thread rollback marshals on_shell_route_guard_changed via app.call_from_thread,
+    #    and failed request_console_heap_refreeze retains run_settled_while_hidden for retry.
+    marshaled: list[tuple[object, object]] = []
+    guard = ConsoleShellRouteGuard(frozenset({"chat"}))
+    app = SimpleNamespace(
+        _shell_route_guard=guard,
+        _console_offscreen_reconciler=reconciler,
+        _thread_id=threading.get_ident(),
+        call_from_thread=lambda fn, *a: marshaled.append((fn, a)),
+    )
+
+    class _TestScreen(ChatScreen):
+        @property
+        def app_instance(self):
+            return app
+
+        @property
+        def _console_chat_store(self):
+            return None
+
+    screen = _TestScreen.__new__(_TestScreen)
+    screen._console_chat_route_was_suppressed = True
+    screen._console_transcript_poll_asked = False
+    screen._console_transcript_poll_needed = MagicMock(return_value=False)
+    screen._stop_console_transcript_sync_timer = MagicMock()
+    screen._start_console_transcript_sync_timer = MagicMock()
+    screen._message = MagicMock()
+    screen._workspace = MagicMock()
+    screen._fleet = MagicMock()
+    img_ctrl = ConsoleImageController.__new__(ConsoleImageController)
+    img_ctrl.app_instance = app
+    img_ctrl._screen = screen
+    img_ctrl._apply_deferred_h3_composer_draft_clears = MagicMock(return_value=False)
+    screen._image = img_ctrl
+
+    transcript_mod.attach_console_shell_route_guard(screen)
+    # Off-thread rollback marshals instead of mutating timers off-loop.
+    worker = threading.Thread(target=lambda: guard.rollback_route("chat"))
+    worker.start()
+    worker.join(timeout=2.0)
+    assert len(marshaled) == 1
+    assert marshaled[0][0] is transcript_mod.on_shell_route_guard_changed
+
+    # If request_console_heap_refreeze raises, run_settled_while_hidden stays True!
+    monkeypatch.setattr(
+        transcript_mod,
+        "request_console_heap_refreeze",
+        lambda *_a: (_ for _ in ()).throw(RuntimeError("timer failed")),
+    )
+    with pytest.raises(RuntimeError, match="timer failed"):
+        transcript_mod.apply_console_offscreen_run_settled_catchup(screen)
+    assert reconciler.run_settled_while_hidden is True
+
+    # Replacing screen._workspace before detach still cleanly unregisters the ORIGINAL bound callback.
+    orig_ws = screen._workspace
+    screen._workspace = MagicMock()
+    transcript_mod.detach_console_shell_route_guard(screen)
+    orig_ws._invalidate_console_persisted_rows_cache.reset_mock()
+    busy["v"] = 1
+    reconciler.seed_run_activity(probe_rt)
+    busy["v"] = 0
+    reconciler.reconcile_run_settled(probe_rt, mark_hidden=True)
+    orig_ws._invalidate_console_persisted_rows_cache.assert_not_called()
+
+    # 6. AppConsoleShellBridge wires read_runtime -> run_settled end-to-end.
+    bridge_guard = ConsoleShellRouteGuard(frozenset({"chat"}))
+    bridge_reconciler = ConsoleOffscreenReconciler()
+    bridge_settled: list[str] = []
+    bridge_reconciler.register_run_settled_listener(lambda: bridge_settled.append("bridge"))
+    bridge_busy = {"v": 1}
+    bridge_rt = SimpleNamespace(
+        chat_store=None,
+        chat_controller=SimpleNamespace(
+            run_state=SimpleNamespace(status=None),
+            in_flight_run_count=lambda: bridge_busy["v"],
+        ),
+        has_custodied_turns=lambda: False,
+        change_review_coordinator=None,
+    )
+    bridge_app = SimpleNamespace(
+        console_runtime=bridge_rt,
+        _console_offscreen_reconciler=bridge_reconciler,
+        served_canvas_control=None,
+    )
+    fake_bridge = SimpleNamespace(
+        client=SimpleNamespace(host_identity=None),
+        start=AsyncMock(),
+        close=AsyncMock(),
+        bind_buffer_handler=MagicMock(),
+    )
+    adapter = AppConsoleShellBridge(bridge_app, fake_bridge, bridge_guard, poll_interval=0.02)
+    adapter._publisher = SimpleNamespace(attach=MagicMock(), aclose=AsyncMock())
+    await adapter.start()
+    try:
+        bridge_busy["v"] = 0
+        for _ in range(30):
+            if bridge_settled:
+                break
+            await asyncio.sleep(0.02)
+        assert bridge_settled == ["bridge"]
+    finally:
+        await adapter.close()
