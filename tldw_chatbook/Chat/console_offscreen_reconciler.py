@@ -1127,16 +1127,21 @@ class ConsoleOffscreenReconciler:
                 if callable(snap_evidence):
                     try:
                         launch, evidence_rev, _sent = snap_evidence(active_id)
-                    except Exception:  # noqa: BLE001 - keep sync alive
-                        launch, evidence_rev = None, 0
-                    if launch is not None:
-                        staged_sources = staged_sources_from_launch(launch)
-                    elif evidence_rev > 0:
-                        staged_sources = ()
-                    elif not staged_sources and isinstance(
-                        prev_ws, ConsoleWorkspaceContext
-                    ):
-                        staged_sources = prev_ws.staged_sources
+                    except Exception:  # noqa: BLE001 - preserve prev_ws on probe error
+                        if not staged_sources and isinstance(
+                            prev_ws, ConsoleWorkspaceContext
+                        ):
+                            staged_sources = prev_ws.staged_sources
+                    else:
+                        # A successful runtime snapshot is authoritative for active_id:
+                        # (None, 0, None) on a fresh session must clear any previous
+                        # session's staged_sources rather than leaking them across tabs.
+                        if launch is not None:
+                            staged_sources = staged_sources_from_launch(launch)
+                        elif evidence_rev > 0:
+                            staged_sources = ()
+                        else:
+                            staged_sources = workspace_context.staged_sources
                 elif not staged_sources and isinstance(
                     prev_ws, ConsoleWorkspaceContext
                 ):

@@ -1820,6 +1820,74 @@ async def test_slice3_neon_r1_fixes_policy_blocks_dual_cache_in_flight_spans_and
     assert store.workspace_context.staged_sources == ()
     assert store.workspace_context.active_run_id == "run-42"
 
+    # Switching off-screen from Session A (with runtime staged launch) to Session B (never
+    # staged, returning (None, 0, None)) clears staged_sources instead of leaking A -> B,
+    # whereas a raising snapshot probe still preserves prev_ws.staged_sources.
+    sess_a_id = store.active_session_id
+    sess_b = store.create_session(
+        workspace_id="ws-b",
+        settings=defaults,
+        canonical_settings_baseline=defaults,
+        activate=False,
+    )
+    by_session = {sess_a_id: (launch, 1, None), sess_b.id: (None, 0, None)}
+    multi_rt = SimpleNamespace(
+        chat_controller=None,
+        snapshot_console_staged_evidence=lambda sid=None: by_session.get(
+            sid, (None, 0, None)
+        ),
+    )
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=multi_rt,
+            read_app_config=lambda: cfg_openai,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-target"
+            ),
+        )
+        is True
+    )
+    assert len(store.workspace_context.staged_sources) == 1
+    assert store.workspace_context.has_policy_blocks is True
+
+    # Probe error preserves prev_ws.staged_sources safely.
+    err_rt = SimpleNamespace(
+        chat_controller=None,
+        snapshot_console_staged_evidence=lambda _sid=None: (_ for _ in ()).throw(
+            RuntimeError("probe err")
+        ),
+    )
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=err_rt,
+            read_app_config=lambda: cfg_openai,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-target"
+            ),
+        )
+        is False
+    )
+    assert len(store.workspace_context.staged_sources) == 1
+
+    # Switch to Session B whose runtime snapshot is (None, 0, None): staged_sources must clear.
+    store.switch_session(sess_b.id)
+    assert (
+        reconciler.reconcile_provider_and_runtime_state(
+            store,
+            runtime=multi_rt,
+            read_app_config=lambda: cfg_openai,
+            read_workspace_context=lambda: ConsoleWorkspaceContext(
+                active_workspace_id="ws-b"
+            ),
+        )
+        is True
+    )
+    assert store.workspace_context.active_workspace_id == "ws-b"
+    assert store.workspace_context.staged_sources == ()
+    assert store.workspace_context.has_policy_blocks is False
+
     # (b) Critical #2: _warm_console_app_config warms BOTH _CONFIG_CACHE and _SETTINGS_CACHE,
     #     and _read_warm_console_app_config returns _settings_cache_hit directly & defers under lock contention.
     warm_calls: list[str] = []
@@ -1923,6 +1991,26 @@ async def test_slice3_neon_r1_fixes_policy_blocks_dual_cache_in_flight_spans_and
         mark_user_work=True,
     )
     assert settings_revision_held(fake_session_ctrl, sp_store, sp_session.id, rev_before) is False
+
+    # Contiguous and non-contiguous (in_screen, offscreen) convergence span merging.
+    merge_store = SimpleNamespace(session_settings_revision=lambda _sid: 3)
+    contiguous_reconciler = ConsoleOffscreenReconciler()
+    contiguous_reconciler._record_default_convergence_span("s-merge", 1, 3)
+    contiguous_ctrl = SimpleNamespace(
+        _default_convergences={"s-merge": (0, 1)},
+        app_instance=SimpleNamespace(_console_offscreen_reconciler=contiguous_reconciler),
+    )
+    assert settings_revision_held(contiguous_ctrl, merge_store, "s-merge", 0) is True
+    assert settings_revision_held(contiguous_ctrl, merge_store, "s-merge", 2) is True
+
+    disjoint_reconciler = ConsoleOffscreenReconciler()
+    disjoint_reconciler._record_default_convergence_span("s-gap", 2, 3)
+    disjoint_ctrl = SimpleNamespace(
+        _default_convergences={"s-gap": (0, 1)},
+        app_instance=SimpleNamespace(_console_offscreen_reconciler=disjoint_reconciler),
+    )
+    assert settings_revision_held(disjoint_ctrl, merge_store, "s-gap", 0) is False
+    assert settings_revision_held(disjoint_ctrl, merge_store, "s-gap", 2) is True
 
     # (d) Important #4: in_flight CONSOLE_CONVERSATION_RESUME claim, CONSOLE_FIRST_CHAT, and character target.
     handoffs = PendingHandoffStore()
