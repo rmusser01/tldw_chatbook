@@ -1,7 +1,7 @@
 ---
 id: TASK-64211
 title: A forked chat drops its Capture Off and PII choices
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-29 23:30'
@@ -22,12 +22,12 @@ A Console chat can have its own trace privacy choices: Capture Off and masked PI
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A saved fork uses the Capture and PII choices of its source chat, also after its policy is read back from the database
-- [ ] #2 A temporary fork has the same choices, and keeps them when it is saved
-- [ ] #3 A fork of a chat without its own choices follows the global default, and a one-time Next send choice is not copied
-- [ ] #4 A choice changed while the fork is being named refuses the fork as changed
-- [ ] #5 A chat whose saved choices could not be read is not forked, and the reason says what to do
-- [ ] #6 The user guide says what a fork inherits
+- [x] #1 A saved fork uses the Capture and PII choices of its source chat, also after its policy is read back from the database
+- [x] #2 A temporary fork has the same choices, and keeps them when it is saved
+- [x] #3 A fork of a chat without its own choices follows the global default, and a one-time Next send choice is not copied
+- [x] #4 A choice changed while the fork is being named refuses the fork as changed
+- [x] #5 A chat whose saved choices could not be read is not forked, and the reason says what to do
+- [x] #6 The user guide says what a fork inherits
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -54,6 +54,8 @@ Not copied: a one-time Next send choice, and the retired Safe/Full capture detai
 `_flush_staged_capture_policy` was shortened, with the same behaviour, to keep `console_chat_store.py` within its size limit.
 
 Not changed: the agent's `fork_chat` tool copies messages by another path (`console_chat_create.py`) and still drops both choices; the guide says so.
+
+Tests on the PR head: 361 fork, 197 capture policy, trace and promotion, 145 UI and 627 architecture and CI-selected tests passed. Two failed, both also on unfixed dev 084ae8e78a: `test_promotion_persists_sparse_context_policy_inside_the_bundle` every time, and `test_vllm_console_handoff_replaces_only_active_session_without_config_write` at random (it passed alone on this branch).
 
 Files: `console_chat_fork.py`, `console_chat_store.py`, `chat_persistence_service.py`, `console_capture_policy_repository.py`, `Tests/Chat/test_console_fork_trace_privacy.py`, two User Guide pages, ADR-334.
 <!-- SECTION:NOTES:END -->
