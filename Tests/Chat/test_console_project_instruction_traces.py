@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import random
 from contextlib import AsyncExitStack, asynccontextmanager, closing, nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
@@ -934,6 +936,93 @@ async def test_an_image_is_sent_and_captured_in_a_project_chat(
                 assert draft in str(row)
         for messages in await _say_and_read_capture(app, "plain"):
             assert str(messages).count("ALWAYS_RULE_BODY") == rule
+
+
+def _choose_capture(app, pii):
+    """Turn this chat's own capture on, with or without PII redaction."""
+    # The harness armed a one-time choice, which would hide the chat's own.
+    for choose, on, redact in (
+        (app.controller.set_next_trace_privacy, None, None),
+        (app.store.replace_session_trace_privacy_override, True, pii),
+    ):
+        choose(
+            app.session.id,
+            capture_enabled=on,
+            pii_redaction_enabled=redact,
+            expected_policy_revision=app.controller.capture_policy_snapshot(
+                app.session.id
+            ).policy_revision,
+        )
+
+
+def _attach_large_picture(app, monkeypatch):
+    """Attach a picture over the filters' text limit; return its base64 text."""
+    from Tests.Chat.test_console_chat_controller import (
+        _patch_capability,
+        _pending_image,
+    )
+
+    _patch_capability(monkeypatch, "is_vision_capable", lambda *_: True)
+    data = b"\x89PNG\r\n\x1a\n" + random.Random(1).randbytes(800_000)
+    app.store.set_pending_attachment(app.session.id, _pending_image(data=data))
+    return base64.b64encode(data).decode()
+
+
+@_BOTH_LANES
+@pytest.mark.parametrize(
+    ("first", "project", "pii"),
+    [(True, False, False), (False, True, True)],
+    ids=["first", "later-project-pii"],
+)
+async def test_a_large_picture_and_the_message_after_it_are_captured(
+    tmp_path, monkeypatch, agent_lane, first, project, pii
+):
+    """TASK-63733: over about 750 KB the picture's text passed the credential
+    filter's limit: the call was recorded without its request, and that message
+    or the next one was refused ("Trace capture could not start")."""
+    async with _project_console(
+        tmp_path, monkeypatch, source_name="AGENTS.md" if project else "NOTES.md"
+    ) as app:
+        _use_lane(app, monkeypatch, agent_lane)
+        _choose_capture(app, pii)
+        if not first:
+            await _say_and_read_capture(app, "hello")
+        picture = _attach_large_picture(app, monkeypatch)
+        for draft in ("what is this?", "and now?"):
+            for messages in await _say_and_read_capture(app, draft):
+                captured = picture in str(messages)
+                assert captured
+        with app.db.transaction() as cursor:
+            states = cursor.execute(
+                "SELECT DISTINCT state, integrity_state, omission_reason_code "
+                "FROM console_trace_calls"
+            ).fetchall()
+        assert [tuple(row) for row in states] == [("complete", "complete", None)]
+
+
+@pytest.mark.parametrize("pii", [False, True], ids=["pii-off", "pii-on"])
+async def test_a_rewritten_message_keeps_its_large_picture_in_the_trace(
+    tmp_path, monkeypatch, pii
+):
+    """TASK-63733: rewriting a message in place copies its sent version into the
+    trace. A large picture made that copy unavailable, text and all."""
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        _choose_capture(app, pii)
+        picture = _attach_large_picture(app, monkeypatch)
+        await _say_and_read_capture(app, f"what is this, {CONTACT}?")
+        user = app.store.messages_for_session(app.session.id)[-2]
+
+        app.store.update_message_content(user.id, "rewritten")
+
+        (call,) = ConsoleTraceNativeReader(app.db).read_calls(user.persisted_message_id)
+        captured = str(call.capture.request["messages_payload"])
+        kept = picture in captured
+        assert kept
+        assert "what is this, " in captured
+        assert (CONTACT in captured) is not pii
+        for messages in await _say_and_read_capture(app, "and now?"):
+            kept = picture in str(messages)
+            assert kept
 
 
 async def test_dictionaries_and_world_info_are_not_given_a_waiting_rule():
