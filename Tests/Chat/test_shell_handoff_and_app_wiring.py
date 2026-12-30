@@ -224,8 +224,8 @@ async def test_live_app_external_shell_lifecycle_real_suspend_handoff_and_startu
     )
     from tldw_chatbook.Chat.console_remote_projection import ConsoleRemoteProjection
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
-    from tldw_chatbook.Chat.console_shell_host import (
-        capture_external_shell_launch,
+    from tldw_chatbook.Chat.console_shell_host import capture_external_shell_launch
+    from tldw_chatbook.Web_Server.external_shell_host import (
         start_external_shell_host,
         stop_external_shell_host,
     )
@@ -397,8 +397,8 @@ async def test_headless_app_omits_handoff_supported_and_partial_env_fails_closed
         load_application_profile_snapshot,
         runtime_snapshot_id,
     )
-    from tldw_chatbook.Chat.console_shell_host import (
-        capture_external_shell_launch,
+    from tldw_chatbook.Chat.console_shell_host import capture_external_shell_launch
+    from tldw_chatbook.Web_Server.external_shell_host import (
         start_external_shell_host,
         stop_external_shell_host,
     )
@@ -472,9 +472,9 @@ async def test_headless_app_omits_handoff_supported_and_partial_env_fails_closed
 async def test_navigation_mixin_admitted_path_intercepts_return_to_shell_and_hold_error_fails_closed() -> None:
     """Carbon R2 #1 & #2: real NavigationMixin._run_admitted_screen_navigation intercepts return; re-suspend error fails closed."""
     from tldw_chatbook.app_navigation import NavigationMixin
-    from tldw_chatbook.Chat.console_shell_host import (
+    from tldw_chatbook.Chat.console_shell_host import ConsoleShellRouteGuard
+    from tldw_chatbook.Web_Server.external_shell_host import (
         AppTerminalHandoffController,
-        ConsoleShellRouteGuard,
     )
     from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 

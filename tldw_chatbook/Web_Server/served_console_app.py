@@ -56,7 +56,7 @@ def _start_served_canvas_control(
     if getattr(self, "_external_shell_mode", False) or (
         getattr(self, "_external_shell_launch_env", None) is not None
     ):
-        from ..Chat.console_shell_host import start_external_shell_host
+        from .external_shell_host import start_external_shell_host
 
         start_external_shell_host(self, after_refresh=after_refresh)
         return
@@ -389,7 +389,7 @@ async def _stop_served_canvas_control(
         or getattr(self, "_external_shell_lifetime_task", None) is not None
         or getattr(self, "_external_shell_launch_env", None) is not None
     ):
-        from ..Chat.console_shell_host import stop_external_shell_host
+        from .external_shell_host import stop_external_shell_host
 
         await stop_external_shell_host(self)
 

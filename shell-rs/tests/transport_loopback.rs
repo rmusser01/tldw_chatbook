@@ -229,6 +229,7 @@ fn broker_survives_attacker_probe_authenticates_host_and_coalesces_burst() {
 fn broker_coalesces_console_changed_preserving_reset_and_isolates_logs_wait() {
     let broker = ShellControlBroker::bind("console-child-4", VALID_SECRET, None).expect("bind");
     let launch = broker.launch_env().clone();
+    let (proceed_tx, proceed_rx) = std::sync::mpsc::channel::<()>();
 
     let child = thread::spawn(move || {
         let mut stream = TcpStream::connect((launch.host.as_str(), launch.port)).expect("connect");
@@ -270,8 +271,9 @@ fn broker_coalesces_console_changed_preserving_reset_and_isolates_logs_wait() {
         .expect("health resp");
         write_control_frame(&mut stream, &resp).expect("write health resp");
 
-        // Send a logs.changed slightly later while parent calls wait_logs_changed alongside console traffic.
-        thread::sleep(Duration::from_millis(30));
+        // Wait until parent has drained the coalesced (seq=9, reset_required=true) event
+        // before sending seq=10 + logs.changed, avoiding scheduler races on loaded runners.
+        proceed_rx.recv().expect("parent drained coalesced event");
         let ev3 = ControlMessage::new("console.changed", "cevt-3", None, json!({ "sequence": 10 }))
             .expect("cevt-3");
         write_control_frame(&mut stream, &ev3).expect("write ev3");
@@ -300,6 +302,9 @@ fn broker_coalesces_console_changed_preserving_reset_and_isolates_logs_wait() {
         .expect("coalesced console.changed");
     assert_eq!(coalesced.sequence, 9);
     assert_eq!(coalesced.reset_required, Some(true));
+    proceed_tx
+        .send(())
+        .expect("signal child to send ev3 + logs_ev");
 
     // wait_logs_changed must NOT wake early and return None when console.changed arrives first.
     let logs_evt = session
