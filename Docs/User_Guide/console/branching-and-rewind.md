@@ -116,6 +116,8 @@ answer to the same prompt:
   not at the fork.
 - After a swipe the same message stays targeted, so repeated presses of
   **<** / **>** keep working without re-selecting the row.
+- If you swipe in the moment a message you sent is being saved,
+  the Console goes back to that message, so its reply comes in under it.
 - ♻ only works on assistant replies ("Only assistant messages can be
   regenerated."), and all actions wait for streaming to finish
   ("Wait for response to finish before using message actions.").

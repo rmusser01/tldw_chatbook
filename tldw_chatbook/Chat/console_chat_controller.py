@@ -12183,6 +12183,7 @@ class ConsoleChatController:
             )
         else:
             try:
+                self.store.show_question_branch(session.id, echoed_user.id)
                 self.store.persist_message_if_needed(echoed_user.id)
             except BaseException:
                 if preparation is not None:
