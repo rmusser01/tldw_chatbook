@@ -5,8 +5,9 @@ removed (a locked database), the send goes back to its card. The question was
 already marked as failed then, and a failed question is not part of a request:
 the next Retry was accepted and sent without it.
 
-The tests of a question that *is* removed pass without this fix too. They pin
-refusals that ``test_console_unsettled_send_exits.py`` (TASK-58147) leaves out.
+The tests of a question that *is* removed pass without this fix too, and so do
+those of a stopped queued send and of a first send. They pin what
+``test_console_unsettled_send_exits.py`` (TASK-58147) leaves out.
 """
 
 from __future__ import annotations
@@ -334,15 +335,16 @@ async def test_a_queued_retry_sends_the_question_that_could_not_be_removed(
     assert sent[0] == "frozen queued"
 
 
+@pytest.mark.parametrize("pause", ["search", "destination"])
 @pytest.mark.parametrize("refusing_check", [1, 2], ids=["card", "send"])
 async def test_a_retry_refused_by_a_changed_mix_in_leaves_its_question_unmarked(
-    monkeypatch, tmp_path, owned_console_databases, refusing_check
+    monkeypatch, tmp_path, owned_console_databases, refusing_check, pause
 ):
     """The card checks the mix-ins before the send starts, the send once more."""
     db = CharactersRAGDB(tmp_path / "mixin.sqlite", client_id="task-64937")
     store = ConsoleChatStore(persistence=ChatPersistenceService(db))
     store.create_session(title="mix-ins")  # a chat's first send captures none
-    controller, gateway, paused = await _paused_on_destination(store)
+    controller, gateway, paused = await _paused_on_destination(store, pause=pause)
     owned_console_databases(db, controller)
     continuation = controller._prepared_send_continuations[paused.preparation_id]
     assert continuation.prompt_mixin_capture is not None
@@ -376,6 +378,8 @@ async def test_a_retry_refused_by_a_changed_mix_in_leaves_its_question_unmarked(
         with contextlib.suppress(RuntimeError):  # the locked database, for the card
             await controller.retry_library_preparation(paused.preparation_id)
     assert len(calls) == refusing_check and gateway.provider_calls == 0
+    kept = store.preparation_for_session(paused.session_id)
+    assert kept.state is ConsoleTurnPreparationState.PAUSED
     changed = False
 
     result = await controller.retry_library_preparation(paused.preparation_id)

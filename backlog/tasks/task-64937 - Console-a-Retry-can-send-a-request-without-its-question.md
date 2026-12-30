@@ -38,8 +38,8 @@ A paused send can be refused when the user presses **Retry send**, for example b
 Builds on TASK-58147 (PR 4633), which ends a refused send on every exit. Only the order was still wrong: the question was marked as failed first and its send ended afterwards. When the removal then failed, the send went back to its card with a failed question, and a request leaves failed questions out.
 
 - `ConsoleChatController._end_refused_send` ends the send first and marks its question afterwards. It leaves the question alone when the send is back on its card. All twelve places that did both now call it.
-- A send resumed from a Library pause is "ready" while it runs and only returns to its card at the end, so its state alone does not show that it has one. `_sends_run_from_card` holds the sends that run from their card.
-- The mix-in check inside a send no longer marks the question of a resumed send.
+- A send resumed from its card can be "ready" while it runs (after a Library search, for example) and only returns to its card at the end, so its state alone does not show that it has one. `_sends_run_from_card` holds the sends that run from their card.
+- The mix-in check inside a send no longer marks the question itself; the send's exits do that. A send the card's own mix-in check refuses goes back to its card too.
 
 Not changed: a first send whose question cannot be removed still has no card, and its chat still refuses later messages until it is closed. A review also found that a Retry pressed after the user switched to another branch saves the turn there without starting a response. Both existed before.
 

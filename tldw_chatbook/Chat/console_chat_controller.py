@@ -3723,7 +3723,7 @@ class ConsoleChatController:
         self._reasoning_prefill_retry_contexts: dict[str, ConsoleTurnExecutionContext] = {}
         self.store.on_message_subtree_deleted = self._retire_deleted_prefill_owners
         self._prepared_send_continuations: dict[str, _PreparedSendContinuation] = {}
-        # A send resumed from a Library pause is READY, not PAUSED, while it runs.
+        # A send resumed from its card can be READY, not PAUSED, while it runs.
         self._sends_run_from_card: set[str] = set()
         # TASK-34350: sends held at the compaction threshold (Ask), and the
         # held sends the user already answered (Compact and send / Send
@@ -8035,6 +8035,12 @@ class ConsoleChatController:
             try:
                 capture[2]()
             except (MixinPreferenceConflictError, MixinSourceChangedError):
+                # Committing, a send whose question stays goes back to its card.
+                self._transition_preparation(
+                    preparation_id,
+                    ConsoleTurnPreparationState.READY,
+                    ConsoleTurnPreparationState.COMMITTING,
+                )
                 self._end_refused_send(None, preparation)
                 return False
             return True
@@ -9166,8 +9172,8 @@ class ConsoleChatController:
 
         TASK-64937: the send ends first. When its question cannot be removed (a
         locked database), a send run from its card goes back there, and a question
-        marked as failed would be left out of the request its Retry sends. A first
-        send has no card, so its question is marked in any case.
+        marked as failed would be left out of the request its Retry sends. A send
+        without a card has its question marked in any case.
         """
         message_id = getattr(echoed_user, "id", None)
         current = None
@@ -10912,20 +10918,8 @@ class ConsoleChatController:
             _shown_question.append((session.id, echoed_user.id, library_authority.attempt_id))
 
         def require_mixin_current():
-            if _prompt_mixin_capture is None:
-                return
-            from .console_prompt_mixins import (
-                MixinPreferenceConflictError,
-                MixinSourceChangedError,
-            )
-
-            try:
-                _prompt_mixin_capture[2]()
-            except (MixinPreferenceConflictError, MixinSourceChangedError):
-                # A resumed send ends first (``_end_refused_send``, in submit_draft).
-                if echoed_user is not None and resumed_preparation is None and self.store is _prompt_mixin_capture[1]._store_ref():
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                raise
+            if _prompt_mixin_capture is not None:
+                _prompt_mixin_capture[2]()  # the exits of this send settle its question
 
         if reference_records:
             # TASK-27021 / 26020 AC#6 (placement per Qodo #7, PR #2313): the
