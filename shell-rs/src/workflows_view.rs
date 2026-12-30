@@ -71,9 +71,11 @@ pub enum WorkflowsInputMode {
         draft: String,
     },
     AddStepPicker {
+        workflow_id: String,
         selected_index: usize,
     },
     EditField {
+        workflow_id: String,
         step_id: String,
         pointer: String,
         label: String,
@@ -81,6 +83,7 @@ pub enum WorkflowsInputMode {
         draft: String,
     },
     ConfirmDeleteStep {
+        workflow_id: String,
         step_id: String,
         step_name: String,
     },
@@ -114,6 +117,7 @@ pub struct WorkflowsViewState {
     pub mode: WorkflowsInputMode,
     pub filter_draft: String,
     pub list_scroll: usize,
+    pub list_follow_selection: bool,
     pub inspector_scroll: usize,
     pub selected_field_index: usize,
     pub notice: Option<TransientNotice>,
@@ -137,6 +141,7 @@ impl WorkflowsViewState {
             mode: WorkflowsInputMode::Normal,
             filter_draft: String::new(),
             list_scroll: 0,
+            list_follow_selection: true,
             inspector_scroll: 0,
             selected_field_index: 0,
             notice: None,
@@ -211,8 +216,10 @@ impl WorkflowsViewState {
 
         if view_changed || filter_changed {
             self.list_scroll = 0;
+            self.list_follow_selection = true;
         }
         if view_changed || selection_changed {
+            self.list_follow_selection = true;
             self.inspector_scroll = 0;
             self.selected_field_index = 0;
         } else if let Some(sd) = &snapshot.selected_step_detail {
@@ -225,7 +232,7 @@ impl WorkflowsViewState {
             self.selected_field_index = 0;
         }
 
-        // Reconcile stale inline prompts against background snapshot updates.
+        // Reconcile stale inline prompts against background snapshot updates (view + workflow_id + identity).
         match &self.mode {
             WorkflowsInputMode::FilterEdit => {
                 if snapshot.view != "library" {
@@ -237,15 +244,23 @@ impl WorkflowsViewState {
                     self.mode = WorkflowsInputMode::Normal;
                 }
             }
-            WorkflowsInputMode::AddStepPicker { .. } => {
-                if !snapshot.capabilities.can_edit {
+            WorkflowsInputMode::AddStepPicker { workflow_id, .. } => {
+                if snapshot.view != "steps"
+                    || !snapshot.capabilities.can_edit
+                    || snapshot.selected_workflow_id != *workflow_id
+                {
                     self.mode = WorkflowsInputMode::Normal;
                 }
             }
             WorkflowsInputMode::EditField {
-                step_id, pointer, ..
+                workflow_id,
+                step_id,
+                pointer,
+                ..
             } => {
-                let valid_field = snapshot.capabilities.can_edit
+                let valid_field = snapshot.view == "steps"
+                    && snapshot.capabilities.can_edit
+                    && snapshot.selected_workflow_id == *workflow_id
                     && snapshot.selected_step_detail.as_ref().is_some_and(|sd| {
                         sd.step_id == *step_id
                             && sd
@@ -257,8 +272,14 @@ impl WorkflowsViewState {
                     self.mode = WorkflowsInputMode::Normal;
                 }
             }
-            WorkflowsInputMode::ConfirmDeleteStep { step_id, .. } => {
-                let still_deletable = snapshot.capabilities.can_edit
+            WorkflowsInputMode::ConfirmDeleteStep {
+                workflow_id,
+                step_id,
+                ..
+            } => {
+                let still_deletable = snapshot.view == "steps"
+                    && snapshot.capabilities.can_edit
+                    && snapshot.selected_workflow_id == *workflow_id
                     && snapshot.step_rows.iter().any(|s| s.step_id == *step_id)
                     && snapshot
                         .selected_step_detail
@@ -274,13 +295,14 @@ impl WorkflowsViewState {
                 effect_digest,
                 ..
             } => {
-                let still_waiting = snapshot.run_view.as_ref().is_some_and(|rv| {
-                    rv.can_answer_effect
-                        && rv.run_id == *run_id
-                        && rv.step_id == *step_id
-                        && rv.pending_effect_digest == *effect_digest
-                        && !rv.pending_effect_digest.is_empty()
-                });
+                let still_waiting = snapshot.view == "run"
+                    && snapshot.run_view.as_ref().is_some_and(|rv| {
+                        rv.can_answer_effect
+                            && rv.run_id == *run_id
+                            && rv.step_id == *step_id
+                            && rv.pending_effect_digest == *effect_digest
+                            && !rv.pending_effect_digest.is_empty()
+                    });
                 if !still_waiting {
                     self.mode = WorkflowsInputMode::Normal;
                 }
@@ -388,17 +410,29 @@ impl WorkflowsViewState {
             WorkflowsInputMode::NewWorkflow { draft } => {
                 return self.handle_new_workflow_key(key, draft);
             }
-            WorkflowsInputMode::AddStepPicker { selected_index } => {
-                return self.handle_add_step_picker_key(key, selected_index);
+            WorkflowsInputMode::AddStepPicker {
+                workflow_id,
+                selected_index,
+            } => {
+                return self.handle_add_step_picker_key(key, workflow_id, selected_index);
             }
             WorkflowsInputMode::EditField {
+                workflow_id,
                 step_id,
                 pointer,
                 label,
                 value_type,
                 draft,
             } => {
-                return self.handle_edit_field_key(key, step_id, pointer, label, value_type, draft);
+                return self.handle_edit_field_key(
+                    key,
+                    workflow_id,
+                    step_id,
+                    pointer,
+                    label,
+                    value_type,
+                    draft,
+                );
             }
             WorkflowsInputMode::ConfirmDeleteStep { step_id, .. } => {
                 return self.handle_confirm_delete_key(key, step_id);
@@ -422,6 +456,11 @@ impl WorkflowsViewState {
     }
 
     fn handle_filter_edit_key(&mut self, key: KeyEvent) -> WorkflowsUiIntent {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT)
+        {
+            return WorkflowsUiIntent::None;
+        }
         match key.code {
             KeyCode::Esc => {
                 if let Some(snap) = &self.snapshot {
@@ -448,10 +487,7 @@ impl WorkflowsViewState {
                 self.filter_draft.pop();
                 WorkflowsUiIntent::None
             }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT) =>
-            {
+            KeyCode::Char(ch) => {
                 if !ch.is_control() && self.filter_draft.chars().count() < MAX_WORKFLOWS_QUERY_CHARS
                 {
                     self.filter_draft.push(ch);
@@ -463,6 +499,12 @@ impl WorkflowsViewState {
     }
 
     fn handle_new_workflow_key(&mut self, key: KeyEvent, mut draft: String) -> WorkflowsUiIntent {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT)
+        {
+            self.mode = WorkflowsInputMode::NewWorkflow { draft };
+            return WorkflowsUiIntent::None;
+        }
         match key.code {
             KeyCode::Esc => {
                 self.mode = WorkflowsInputMode::Normal;
@@ -490,10 +532,7 @@ impl WorkflowsViewState {
                 self.mode = WorkflowsInputMode::NewWorkflow { draft };
                 WorkflowsUiIntent::None
             }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT) =>
-            {
+            KeyCode::Char(ch) => {
                 if !ch.is_control() && draft.chars().count() < MAX_WORKFLOWS_NAME_CHARS {
                     draft.push(ch);
                 }
@@ -510,8 +549,18 @@ impl WorkflowsViewState {
     fn handle_add_step_picker_key(
         &mut self,
         key: KeyEvent,
+        workflow_id: String,
         selected_index: usize,
     ) -> WorkflowsUiIntent {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT)
+        {
+            self.mode = WorkflowsInputMode::AddStepPicker {
+                workflow_id,
+                selected_index,
+            };
+            return WorkflowsUiIntent::None;
+        }
         let options = self.authorable_step_types();
         if options.is_empty() {
             self.mode = WorkflowsInputMode::Normal;
@@ -526,12 +575,14 @@ impl WorkflowsViewState {
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.mode = WorkflowsInputMode::AddStepPicker {
+                    workflow_id,
                     selected_index: (cur + 1).min(max_idx),
                 };
                 WorkflowsUiIntent::None
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.mode = WorkflowsInputMode::AddStepPicker {
+                    workflow_id,
                     selected_index: cur.saturating_sub(1),
                 };
                 WorkflowsUiIntent::None
@@ -549,6 +600,10 @@ impl WorkflowsViewState {
                         WorkflowsCommandRequest::add_step(step_type, after),
                     ));
                 }
+                self.mode = WorkflowsInputMode::AddStepPicker {
+                    workflow_id,
+                    selected_index: cur,
+                };
                 WorkflowsUiIntent::None
             }
             KeyCode::Enter => {
@@ -563,42 +618,113 @@ impl WorkflowsViewState {
                     step_type, after,
                 )))
             }
-            _ => WorkflowsUiIntent::None,
+            _ => {
+                self.mode = WorkflowsInputMode::AddStepPicker {
+                    workflow_id,
+                    selected_index: cur,
+                };
+                WorkflowsUiIntent::None
+            }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_edit_field_key(
         &mut self,
         key: KeyEvent,
+        workflow_id: String,
         step_id: String,
         pointer: String,
         label: String,
         value_type: String,
         mut draft: String,
     ) -> WorkflowsUiIntent {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT)
+        {
+            self.mode = WorkflowsInputMode::EditField {
+                workflow_id,
+                step_id,
+                pointer,
+                label,
+                value_type,
+                draft,
+            };
+            return WorkflowsUiIntent::None;
+        }
         match key.code {
             KeyCode::Esc => {
                 self.mode = WorkflowsInputMode::Normal;
                 WorkflowsUiIntent::None
             }
             KeyCode::Enter => {
-                self.mode = WorkflowsInputMode::Normal;
                 let as_json = matches!(
                     value_type.as_str(),
                     "integer" | "boolean" | "object" | "array"
                 );
-                let cmd = WorkflowsCommandRequest::edit_field(pointer, draft, Some(as_json));
+                let outgoing_value = if as_json {
+                    let trimmed = draft.trim();
+                    let type_valid = match value_type.as_str() {
+                        "integer" => trimmed.parse::<i64>().is_ok(),
+                        "boolean" => matches!(trimmed, "true" | "false"),
+                        "object" => serde_json::from_str::<serde_json::Value>(trimmed)
+                            .is_ok_and(|v| v.is_object()),
+                        "array" => serde_json::from_str::<serde_json::Value>(trimmed)
+                            .is_ok_and(|v| v.is_array()),
+                        _ => false,
+                    };
+                    if !type_valid {
+                        let expected_hint = match value_type.as_str() {
+                            "integer" => "an integer (e.g. 512)",
+                            "boolean" => "'true' or 'false'",
+                            "object" => "a JSON object (e.g. {})",
+                            "array" => "a JSON array (e.g. [])",
+                            _ => "a valid JSON value",
+                        };
+                        self.notice = Some(TransientNotice::error(format!(
+                            "Field '{}' requires {expected_hint}.",
+                            sanitize_display_line(&label)
+                        )));
+                        self.mode = WorkflowsInputMode::EditField {
+                            workflow_id,
+                            step_id,
+                            pointer,
+                            label,
+                            value_type,
+                            draft,
+                        };
+                        return WorkflowsUiIntent::None;
+                    }
+                    trimmed.to_string()
+                } else {
+                    draft.clone()
+                };
+                let cmd = WorkflowsCommandRequest::edit_field(
+                    pointer.clone(),
+                    outgoing_value,
+                    Some(as_json),
+                );
                 if cmd.validate().is_err() {
                     self.notice = Some(TransientNotice::error(
                         "Field value exceeds byte ceiling or contains disallowed characters.",
                     ));
+                    self.mode = WorkflowsInputMode::EditField {
+                        workflow_id,
+                        step_id,
+                        pointer,
+                        label,
+                        value_type,
+                        draft,
+                    };
                     return WorkflowsUiIntent::None;
                 }
+                self.mode = WorkflowsInputMode::Normal;
                 WorkflowsUiIntent::SendCommand(Box::new(cmd))
             }
             KeyCode::Backspace => {
                 draft.pop();
                 self.mode = WorkflowsInputMode::EditField {
+                    workflow_id,
                     step_id,
                     pointer,
                     label,
@@ -607,15 +733,13 @@ impl WorkflowsViewState {
                 };
                 WorkflowsUiIntent::None
             }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT) =>
-            {
+            KeyCode::Char(ch) => {
                 let allowed_char = !ch.is_control() || ch == '\t';
                 if allowed_char && draft.len() + ch.len_utf8() <= MAX_WORKFLOWS_BODY_BYTES {
                     draft.push(ch);
                 }
                 self.mode = WorkflowsInputMode::EditField {
+                    workflow_id,
                     step_id,
                     pointer,
                     label,
@@ -626,6 +750,7 @@ impl WorkflowsViewState {
             }
             _ => {
                 self.mode = WorkflowsInputMode::EditField {
+                    workflow_id,
                     step_id,
                     pointer,
                     label,
@@ -638,6 +763,11 @@ impl WorkflowsViewState {
     }
 
     fn handle_confirm_delete_key(&mut self, key: KeyEvent, step_id: String) -> WorkflowsUiIntent {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT)
+        {
+            return WorkflowsUiIntent::None;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.mode = WorkflowsInputMode::Normal;
@@ -660,6 +790,11 @@ impl WorkflowsViewState {
         step_id: String,
         effect_digest: String,
     ) -> WorkflowsUiIntent {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT)
+        {
+            return WorkflowsUiIntent::None;
+        }
         match key.code {
             KeyCode::Esc => {
                 self.mode = WorkflowsInputMode::Normal;
@@ -737,6 +872,7 @@ impl WorkflowsViewState {
                     self.inspector_scroll = self.inspector_scroll.saturating_add(1);
                     return WorkflowsUiIntent::None;
                 }
+                self.list_follow_selection = true;
                 WorkflowsUiIntent::SendCommand(Box::new(WorkflowsCommandRequest::move_selection(
                     "down",
                 )))
@@ -750,6 +886,7 @@ impl WorkflowsViewState {
                     self.inspector_scroll = self.inspector_scroll.saturating_sub(1);
                     return WorkflowsUiIntent::None;
                 }
+                self.list_follow_selection = true;
                 WorkflowsUiIntent::SendCommand(Box::new(WorkflowsCommandRequest::move_selection(
                     "up",
                 )))
@@ -758,6 +895,7 @@ impl WorkflowsViewState {
                 if self.focus == WorkflowsPaneFocus::Inspector || snap.view == "run" {
                     self.inspector_scroll = self.inspector_scroll.saturating_add(10);
                 } else {
+                    self.list_follow_selection = false;
                     self.list_scroll = self.list_scroll.saturating_add(10);
                 }
                 WorkflowsUiIntent::None
@@ -766,6 +904,7 @@ impl WorkflowsViewState {
                 if self.focus == WorkflowsPaneFocus::Inspector || snap.view == "run" {
                     self.inspector_scroll = self.inspector_scroll.saturating_sub(10);
                 } else {
+                    self.list_follow_selection = false;
                     self.list_scroll = self.list_scroll.saturating_sub(10);
                 }
                 WorkflowsUiIntent::None
@@ -803,8 +942,15 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('a') => {
-                if snap.capabilities.can_edit {
-                    self.mode = WorkflowsInputMode::AddStepPicker { selected_index: 0 };
+                if snap.view != "steps" {
+                    self.notice = Some(TransientNotice::info(
+                        "Switch to Steps [2] to add workflow steps.",
+                    ));
+                } else if snap.capabilities.can_edit && !snap.selected_workflow_id.is_empty() {
+                    self.mode = WorkflowsInputMode::AddStepPicker {
+                        workflow_id: snap.selected_workflow_id.clone(),
+                        selected_index: 0,
+                    };
                 } else {
                     self.notice = Some(TransientNotice::info(
                         "Select a live editable workflow draft before adding steps.",
@@ -813,6 +959,12 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('d') => {
+                if snap.view != "steps" {
+                    self.notice = Some(TransientNotice::info(
+                        "Switch to Steps [2] to duplicate workflow steps.",
+                    ));
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(sd) = &snap.selected_step_detail {
                     if sd.can_duplicate {
                         return WorkflowsUiIntent::SendCommand(Box::new(
@@ -826,6 +978,9 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('K') => {
+                if snap.view != "steps" {
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(sd) = &snap.selected_step_detail {
                     if sd.can_move_up {
                         return WorkflowsUiIntent::SendCommand(Box::new(
@@ -836,6 +991,9 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('J') => {
+                if snap.view != "steps" {
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(sd) = &snap.selected_step_detail {
                     if sd.can_move_down {
                         return WorkflowsUiIntent::SendCommand(Box::new(
@@ -846,9 +1004,16 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('x') => {
+                if snap.view != "steps" {
+                    self.notice = Some(TransientNotice::info(
+                        "Switch to Steps [2] to delete workflow steps.",
+                    ));
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(sd) = &snap.selected_step_detail {
-                    if sd.can_delete {
+                    if sd.can_delete && !snap.selected_workflow_id.is_empty() {
                         self.mode = WorkflowsInputMode::ConfirmDeleteStep {
+                            workflow_id: snap.selected_workflow_id.clone(),
                             step_id: sd.step_id.clone(),
                             step_name: sanitize_display_line(&sd.name),
                         };
@@ -861,6 +1026,9 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('[') => {
+                if snap.view != "steps" {
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(sd) = &snap.selected_step_detail {
                     if !sd.fields.is_empty() {
                         self.selected_field_index = self.selected_field_index.saturating_sub(1);
@@ -869,6 +1037,9 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char(']') => {
+                if snap.view != "steps" {
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(sd) = &snap.selected_step_detail {
                     if !sd.fields.is_empty() {
                         self.selected_field_index =
@@ -878,14 +1049,24 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('e') => {
+                if snap.view != "steps" {
+                    self.notice = Some(TransientNotice::info(
+                        "Switch to Steps [2] to edit step fields.",
+                    ));
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(sd) = &snap.selected_step_detail {
                     let field = sd
                         .fields
                         .get(self.selected_field_index)
                         .or_else(|| sd.fields.first());
                     if let Some(f) = field {
-                        if snap.capabilities.can_edit && f.editable {
+                        if snap.capabilities.can_edit
+                            && f.editable
+                            && !snap.selected_workflow_id.is_empty()
+                        {
                             self.mode = WorkflowsInputMode::EditField {
+                                workflow_id: snap.selected_workflow_id.clone(),
                                 step_id: sd.step_id.clone(),
                                 pointer: f.pointer.clone(),
                                 label: sanitize_display_line(&f.label),
@@ -979,6 +1160,12 @@ impl WorkflowsViewState {
                 }
             }
             KeyCode::Char('X') => {
+                if snap.view != "run" {
+                    self.notice = Some(TransientNotice::info(
+                        "Switch to Run [4] to control active workflow runs.",
+                    ));
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(rv) = &snap.run_view {
                     if rv.can_cancel && !rv.run_id.is_empty() {
                         return WorkflowsUiIntent::SendCommand(Box::new(
@@ -990,6 +1177,9 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('y') => {
+                if snap.view != "run" {
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(rv) = &snap.run_view {
                     if rv.can_answer_effect
                         && !rv.run_id.is_empty()
@@ -1018,6 +1208,9 @@ impl WorkflowsViewState {
                 WorkflowsUiIntent::None
             }
             KeyCode::Char('N') => {
+                if snap.view != "run" {
+                    return WorkflowsUiIntent::None;
+                }
                 if let Some(rv) = &snap.run_view {
                     if rv.can_answer_effect
                         && !rv.run_id.is_empty()
@@ -1417,12 +1610,14 @@ fn render_list_pane(
         }
     }
 
-    if let Some(sel) = selected_idx {
-        if visible_rows > 0 {
-            if sel < state.list_scroll {
-                state.list_scroll = sel;
-            } else if sel >= state.list_scroll + visible_rows {
-                state.list_scroll = sel + 1 - visible_rows;
+    if state.list_follow_selection {
+        if let Some(sel) = selected_idx {
+            if visible_rows > 0 {
+                if sel < state.list_scroll {
+                    state.list_scroll = sel;
+                } else if sel >= state.list_scroll + visible_rows {
+                    state.list_scroll = sel + 1 - visible_rows;
+                }
             }
         }
     }
@@ -1810,36 +2005,55 @@ fn append_run_view_lines(
     }
 }
 
+fn tail_window(text: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_width {
+        return text.to_string();
+    }
+    let start = chars.len().saturating_sub(max_width.saturating_sub(1));
+    let mut out = String::from("…");
+    for ch in &chars[start..] {
+        out.push(*ch);
+    }
+    out
+}
+
 fn render_inline_prompt(
     state: &WorkflowsViewState,
     palette: &ResolvedPalette,
     area: Rect,
     frame: &mut Frame<'_>,
 ) {
-    let (title, body) = match &state.mode {
+    let (title, raw_body): (String, String) = match &state.mode {
         WorkflowsInputMode::FilterEdit => (
-            " Filter Workflows (Enter apply · Esc cancel) ",
+            " Filter Workflows (Enter apply · Esc cancel) ".to_string(),
             format!("/{}", sanitize_display_line(&state.filter_draft)),
         ),
         WorkflowsInputMode::NewWorkflow { draft } => (
-            " New Workflow Name (Enter create · Esc cancel) ",
+            " New Workflow Name (Enter create · Esc cancel) ".to_string(),
             format!("> {}", sanitize_display_line(draft)),
         ),
-        WorkflowsInputMode::AddStepPicker { selected_index } => {
+        WorkflowsInputMode::AddStepPicker { selected_index, .. } => {
             let options = state.authorable_step_types();
+            let clamped_idx = (*selected_index).min(options.len().saturating_sub(1));
             let items: Vec<String> = options
                 .iter()
                 .enumerate()
                 .map(|(i, st)| {
-                    if i == *selected_index {
-                        format!("[{}:*{st}*]", i + 1)
+                    let clean = sanitize_display_line(st);
+                    if i == clamped_idx {
+                        format!("[{}:*{clean}*]", i + 1)
                     } else {
-                        format!("{}:{st}", i + 1)
+                        format!("{}:{clean}", i + 1)
                     }
                 })
                 .collect();
+            let max_pick = options.len().clamp(1, 9);
             (
-                " Add Step (j/k or 1-5 · Enter confirm · Esc cancel) ",
+                format!(" Add Step (j/k or 1-{max_pick} · Enter confirm · Esc cancel) "),
                 items.join("  "),
             )
         }
@@ -1849,7 +2063,7 @@ fn render_inline_prompt(
             draft,
             ..
         } => (
-            " Edit Field (Enter save · Esc cancel) ",
+            " Edit Field (Enter save · Esc cancel) ".to_string(),
             format!(
                 "{} ({}): {}",
                 sanitize_display_line(label),
@@ -1858,7 +2072,7 @@ fn render_inline_prompt(
             ),
         ),
         WorkflowsInputMode::ConfirmDeleteStep { step_name, .. } => (
-            " Confirm Delete Step (y/Enter delete · n/Esc cancel) ",
+            " Confirm Delete Step (y/Enter delete · n/Esc cancel) ".to_string(),
             format!("Delete step '{}'?", sanitize_display_line(step_name)),
         ),
         WorkflowsInputMode::ConfirmEffect {
@@ -1868,7 +2082,7 @@ fn render_inline_prompt(
         } => {
             let short_digest: String = effect_digest.chars().take(12).collect();
             (
-                " Confirm Effect Approval (y/Enter approve · n deny · Esc cancel) ",
+                " Confirm Effect Approval (y/Enter approve · n deny · Esc cancel) ".to_string(),
                 format!(
                     "{} [{}]",
                     sanitize_display_line(summary),
@@ -1883,6 +2097,17 @@ fn render_inline_prompt(
         .borders(Borders::ALL)
         .title(title)
         .border_style(Style::default().fg(palette.focus_accent));
+    let inner_width = block.inner(area).width as usize;
+    let body = if matches!(
+        state.mode,
+        WorkflowsInputMode::FilterEdit
+            | WorkflowsInputMode::NewWorkflow { .. }
+            | WorkflowsInputMode::EditField { .. }
+    ) {
+        tail_window(&raw_body, inner_width)
+    } else {
+        raw_body
+    };
     let p = Paragraph::new(body)
         .style(Style::default().fg(palette.text_primary))
         .block(block);
@@ -1904,11 +2129,10 @@ fn footer_hints_for_state(state: &WorkflowsViewState) -> Vec<(&'static str, &'st
             vec![("y", "Approve"), ("n", "Deny"), ("Esc", "Cancel")]
         }
         WorkflowsInputMode::Normal => {
-            let view = state
-                .snapshot
-                .as_ref()
-                .map_or("library", |s| s.view.as_str());
-            match view {
+            let Some(snap) = state.snapshot.as_ref() else {
+                return vec![("r", "Refresh")];
+            };
+            match snap.view.as_str() {
                 "steps" => vec![
                     ("j/k", "Nav"),
                     ("a", "Add"),

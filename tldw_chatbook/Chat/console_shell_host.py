@@ -966,6 +966,7 @@ async def _build_demo_workflows_service(
 ) -> tuple[WorkflowsViewService, WorkflowsProtocolHostHandler, WorkflowsDB]:
     """Build an in-memory profile-free WorkflowsViewService for loopback testing."""
     db = WorkflowsDB(Path(":memory:"))
+    service: WorkflowsViewService | None = None
     try:
         docs = DocumentService(db)
         service = WorkflowsViewService(documents=docs)
@@ -980,6 +981,9 @@ async def _build_demo_workflows_service(
         handler = WorkflowsProtocolHostHandler(service)
         return service, handler, db
     except BaseException:
+        if service is not None:
+            with contextlib.suppress(Exception):
+                await service.aclose()
         db.close()
         raise
 

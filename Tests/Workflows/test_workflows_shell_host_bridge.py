@@ -303,8 +303,92 @@ async def test_publish_workflows_changed_is_thread_safe() -> None:
         evt = WorkflowsChangedEvent.from_control_message(evt_msg)
         assert evt.revision == 25
         assert evt.view == "steps"
+
+        # Ascending coalescing burst (26, 30) -> highest rev 30 wins
+        bridge.publish_workflows_changed(
+            WorkflowsChangedEvent(
+                revision=26,
+                view="steps",
+                total_workflows_count=2,
+                issue_count=1,
+                draft_status="dirty",
+                run_state="idle",
+            )
+        )
+        bridge.publish_workflows_changed(
+            WorkflowsChangedEvent(
+                revision=30,
+                view="steps",
+                total_workflows_count=2,
+                issue_count=0,
+                draft_status="clean",
+                run_state="idle",
+            )
+        )
+        await broker.request(
+            "workflows-thread-child", "workflows.snapshot.request", {}, timeout=5.0
+        )
+        evt_msg2 = await broker.next_event("workflows-thread-child", timeout=2.0)
+        evt2 = WorkflowsChangedEvent.from_control_message(evt_msg2)
+        assert evt2.revision == 30
+        assert evt2.draft_status == "clean"
     finally:
         await bridge.close()
+        # Post-close publish_workflows_changed must be a clean no-op
+        bridge.publish_workflows_changed(
+            WorkflowsChangedEvent(
+                revision=31,
+                view="steps",
+                total_workflows_count=2,
+                issue_count=0,
+                draft_status="clean",
+                run_state="idle",
+            )
+        )
+        await broker.aclose()
+        await view_svc.aclose()
+        db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+async def test_app_console_shell_bridge_start_failure_cleans_up_workflows_subscription() -> None:
+    db = WorkflowsDB(Path(":memory:"))
+    docs = DocumentService(db)
+    view_svc = WorkflowsViewService(documents=docs)
+
+    snapshot_id = "f" * 64
+    broker = CanvasControlBroker(runtime_snapshot_id=snapshot_id)
+    await broker.start()
+    launch = broker.issue_child("workflows-fail-child")
+    env = dict(launch.environment)
+    env["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "workflows,chat,logs"
+
+    # Trigger mid-start failure AFTER workflows subscription is registered so
+    # AppConsoleShellBridge.start()'s except BaseException -> close() path cleans up both
+    # the workflows subscription and flipped route ownership.
+    fake_app = SimpleNamespace()
+    adapter = AppConsoleShellBridge.from_environment(
+        fake_app,
+        env,
+        logs_service=LogsViewService(),
+        runtime_snapshot_id=snapshot_id,
+        workflows_service=view_svc,
+    )
+    assert adapter is not None
+
+    def _boom(**_kwargs: object) -> None:
+        raise RuntimeError("relay attach failed")
+
+    adapter._publisher.attach = _boom  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeError, match="relay attach failed"):
+            await adapter.start()
+        assert adapter._workflows_unsubscribe is None
+        assert adapter.route_guard.owns_route("workflows") is False
+        assert len(view_svc._listeners) == 0
+    finally:
+        await adapter.close()
         await broker.aclose()
         await view_svc.aclose()
         db.close()

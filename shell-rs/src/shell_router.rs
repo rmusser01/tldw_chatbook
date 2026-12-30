@@ -509,7 +509,7 @@ impl ShellAppState {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
-            let schedules_view = nav
+            let context_view = nav
                 .screen_context
                 .get("view")
                 .and_then(Value::as_str)
@@ -556,11 +556,11 @@ impl ShellAppState {
                 NativeDestination::from_destination_id(&target_route),
                 Some(NativeDestination::Schedules)
             ) && self.schedules_available
-                && (schedules_task_id.is_some() || schedules_view.is_some())
+                && (schedules_task_id.is_some() || context_view.is_some())
             {
                 self.active = NativeDestination::Schedules;
                 let cmd =
-                    SchedulesCommandRequest::apply_nav_context(schedules_task_id, schedules_view);
+                    SchedulesCommandRequest::apply_nav_context(schedules_task_id, context_view);
                 if cmd.validate().is_ok() {
                     return ShellUiIntent::SchedulesCommand(Box::new(cmd));
                 }
@@ -570,10 +570,10 @@ impl ShellAppState {
                 NativeDestination::from_destination_id(&target_route),
                 Some(NativeDestination::Workflows)
             ) && self.workflows_available
-                && (workflow_id.is_some() || schedules_view.is_some())
+                && (workflow_id.is_some() || context_view.is_some())
             {
                 self.active = NativeDestination::Workflows;
-                let cmd = WorkflowsCommandRequest::apply_nav_context(workflow_id, schedules_view);
+                let cmd = WorkflowsCommandRequest::apply_nav_context(workflow_id, context_view);
                 if cmd.validate().is_ok() {
                     return ShellUiIntent::WorkflowsCommand(Box::new(cmd));
                 }

@@ -99,7 +99,10 @@ fn workflows_view_navigation_modals_editing_revisions_and_run_controls() {
     state.handle_key_event(key(KeyCode::Char('a')), &contract);
     assert_eq!(
         state.mode,
-        WorkflowsInputMode::AddStepPicker { selected_index: 0 }
+        WorkflowsInputMode::AddStepPicker {
+            workflow_id: "wf-001".into(),
+            selected_index: 0,
+        }
     );
     state.handle_key_event(key(KeyCode::Char('j')), &contract);
     assert_eq!(
@@ -451,4 +454,283 @@ fn workflows_view_renders_across_sizes_and_sanitizes_ansi_osc_c1() {
         .expect("draw shell");
     let shell_txt = buffer_text(&shell_term);
     assert!(shell_txt.contains("Daily Paper Digest"));
+}
+
+#[test]
+fn workflows_view_r1_regressions_view_gating_json_validation_ctrl_guards_workflow_binding_paging_and_footer(
+) {
+    use tldw_shell::workflows_protocol::WorkflowStepFieldPayload;
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+
+    // 1. Loading-state footer only advertises implemented Refresh + quit (ADR-299)
+    let mut empty_state = WorkflowsViewState::new();
+    let mut load_term = Terminal::new(TestBackend::new(80, 12)).expect("load_term");
+    load_term
+        .draw(|frame| render_workflows_view(&mut empty_state, &contract, &palette, frame))
+        .expect("draw loading");
+    let load_txt = buffer_text(&load_term);
+    assert!(load_txt.contains("Refresh"));
+    assert!(!load_txt.contains("Filter"));
+    assert!(!load_txt.contains("New"));
+
+    // 2. C1: Run & step actions are gated to their respective views
+    let mut state = WorkflowsViewState::new();
+    let mut snap = load_fixture_snapshot();
+    let digest = "d".repeat(64);
+    snap.view = "library".into();
+    snap.run_view = Some(WorkflowRunPayload {
+        run_id: "run-99".into(),
+        workflow_id: "wf-001".into(),
+        revision_id: "rev-002".into(),
+        step_id: "step_prompt_1".into(),
+        state: "approval".into(),
+        message_code: String::new(),
+        review_instructions: String::new(),
+        review_text: String::new(),
+        note_id: String::new(),
+        pending_effect_summary: "note: Create local note".into(),
+        pending_effect_digest: digest.clone(),
+        can_cancel: true,
+        can_answer_review: false,
+        can_answer_effect: true,
+    });
+    state.apply_snapshot(snap.clone());
+
+    // In library view, y/N/X and a/d/K/J/x/e must NOT fire run or step actions
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('y')), &contract),
+        WorkflowsUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT),
+            &contract
+        ),
+        WorkflowsUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT),
+            &contract
+        ),
+        WorkflowsUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('a')), &contract),
+        WorkflowsUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('d')), &contract),
+        WorkflowsUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('x')), &contract),
+        WorkflowsUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('e')), &contract),
+        WorkflowsUiIntent::None
+    );
+    assert_eq!(state.mode, WorkflowsInputMode::Normal);
+
+    // 3. C2: Integer & boolean fields validate client-side before sending as_json=true
+    snap.view = "steps".into();
+    snap.revision += 1;
+    snap.selected_step_detail.as_mut().unwrap().fields = vec![
+        WorkflowStepFieldPayload {
+            pointer: "/steps/0/config/max_tokens".into(),
+            label: "Maximum output tokens".into(),
+            value_text: "512".into(),
+            value_type: "integer".into(),
+            required: true,
+            multiline: false,
+            editable: true,
+        },
+        WorkflowStepFieldPayload {
+            pointer: "/steps/0/config/extract_text".into(),
+            label: "Extract text".into(),
+            value_text: "true".into(),
+            value_type: "boolean".into(),
+            required: true,
+            multiline: false,
+            editable: true,
+        },
+    ];
+    state.apply_snapshot(snap.clone());
+
+    // Open EditField on integer field, append invalid 'a', Enter must reject & keep modal open
+    state.handle_key_event(key(KeyCode::Char('e')), &contract);
+    assert!(matches!(state.mode, WorkflowsInputMode::EditField { .. }));
+    state.handle_key_event(key(KeyCode::Char('a')), &contract);
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Enter), &contract),
+        WorkflowsUiIntent::None
+    );
+    assert!(matches!(state.mode, WorkflowsInputMode::EditField { .. }));
+    assert!(state.notice.as_ref().is_some_and(|n| n.is_error));
+
+    // Backspace 'a' -> valid integer "512" -> emits as_json=Some(true)
+    state.handle_key_event(key(KeyCode::Backspace), &contract);
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Enter), &contract),
+        WorkflowsUiIntent::SendCommand(Box::new(WorkflowsCommandRequest::edit_field(
+            "/steps/0/config/max_tokens",
+            "512",
+            Some(true)
+        )))
+    );
+    assert_eq!(state.mode, WorkflowsInputMode::Normal);
+
+    // Cycle to boolean field with ']', verify invalid "True" rejected and "false" accepted
+    state.handle_key_event(key(KeyCode::Char(']')), &contract);
+    assert_eq!(state.selected_field_index, 1);
+    state.handle_key_event(key(KeyCode::Char('e')), &contract);
+    for _ in 0..4 {
+        state.handle_key_event(key(KeyCode::Backspace), &contract);
+    }
+    for ch in "True".chars() {
+        state.handle_key_event(key(KeyCode::Char(ch)), &contract);
+    }
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Enter), &contract),
+        WorkflowsUiIntent::None
+    );
+    assert!(matches!(state.mode, WorkflowsInputMode::EditField { .. }));
+    for _ in 0..4 {
+        state.handle_key_event(key(KeyCode::Backspace), &contract);
+    }
+    for ch in "false".chars() {
+        state.handle_key_event(key(KeyCode::Char(ch)), &contract);
+    }
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Enter), &contract),
+        WorkflowsUiIntent::SendCommand(Box::new(WorkflowsCommandRequest::edit_field(
+            "/steps/0/config/extract_text",
+            "false",
+            Some(true)
+        )))
+    );
+
+    // 4. I3: Ctrl+1..5 inside AddStepPicker and Ctrl+Y inside ConfirmDeleteStep are ignored
+    state.handle_key_event(key(KeyCode::Char('a')), &contract);
+    assert!(matches!(
+        state.mode,
+        WorkflowsInputMode::AddStepPicker { .. }
+    ));
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+            &contract
+        ),
+        WorkflowsUiIntent::None
+    );
+    assert!(matches!(
+        state.mode,
+        WorkflowsInputMode::AddStepPicker { .. }
+    ));
+
+    // I4: Background snapshot switching workflow_id cancels AddStepPicker
+    let mut switched = snap.clone();
+    switched.revision += 1;
+    switched.selected_workflow_id = "wf-002".into();
+    switched.workflow_rows[0].is_selected = false;
+    switched.workflow_rows[1].is_selected = true;
+    switched
+        .selected_workflow_detail
+        .as_mut()
+        .unwrap()
+        .workflow_id = "wf-002".into();
+    state.apply_snapshot(switched);
+    assert_eq!(state.mode, WorkflowsInputMode::Normal);
+
+    // Ctrl+Y inside ConfirmDeleteStep must NOT delete
+    state.handle_key_event(key(KeyCode::Char('x')), &contract);
+    assert!(matches!(
+        state.mode,
+        WorkflowsInputMode::ConfirmDeleteStep { .. }
+    ));
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
+            &contract
+        ),
+        WorkflowsUiIntent::None
+    );
+    assert!(matches!(
+        state.mode,
+        WorkflowsInputMode::ConfirmDeleteStep { .. }
+    ));
+    state.handle_key_event(key(KeyCode::Esc), &contract);
+
+    // 5. I5: PageDown in List pane persists across draw instead of snapping back to selection 0
+    let mut big = load_fixture_snapshot();
+    big.revision = 50;
+    big.workflow_rows.clear();
+    for i in 0..30 {
+        big.workflow_rows
+            .push(tldw_shell::workflows_protocol::WorkflowSummaryRowPayload {
+                workflow_id: format!("wf-{i:03}"),
+                head_revision_id: format!("rev-{i:03}"),
+                name: format!("Workflow #{i:02}"),
+                step_count: 1,
+                is_dirty: false,
+                is_selected: i == 0,
+            });
+    }
+    big.total_workflows_count = 30;
+    big.selected_workflow_id = "wf-000".into();
+    big.selected_workflow_detail.as_mut().unwrap().workflow_id = "wf-000".into();
+    state.apply_snapshot(big);
+    state.handle_key_event(key(KeyCode::PageDown), &contract);
+    assert!(!state.list_follow_selection);
+    let mut page_term = Terminal::new(TestBackend::new(110, 14)).expect("page_term");
+    page_term
+        .draw(|frame| render_workflows_view(&mut state, &contract, &palette, frame))
+        .expect("draw paged");
+    assert_eq!(state.list_scroll, 10);
+
+    // 6. Human review accept/reject in Run view ('y' and 'N')
+    let mut review_snap = load_fixture_snapshot();
+    review_snap.revision = 60;
+    review_snap.view = "run".into();
+    review_snap.run_view = Some(WorkflowRunPayload {
+        run_id: "run-rev".into(),
+        workflow_id: "wf-001".into(),
+        revision_id: "rev-002".into(),
+        step_id: "step_human".into(),
+        state: "review".into(),
+        message_code: "awaiting_review".into(),
+        review_instructions: "Check \x1b[31moutput\x1b[0m".into(),
+        review_text: "Draft".into(),
+        note_id: String::new(),
+        pending_effect_summary: String::new(),
+        pending_effect_digest: String::new(),
+        can_cancel: true,
+        can_answer_review: true,
+        can_answer_effect: false,
+    });
+    state.apply_snapshot(review_snap);
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('y')), &contract),
+        WorkflowsUiIntent::SendCommand(Box::new(WorkflowsCommandRequest::answer_review(
+            "run-rev",
+            "step_human",
+            true,
+            None
+        )))
+    );
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT),
+            &contract
+        ),
+        WorkflowsUiIntent::SendCommand(Box::new(WorkflowsCommandRequest::answer_review(
+            "run-rev",
+            "step_human",
+            false,
+            None
+        )))
+    );
 }
