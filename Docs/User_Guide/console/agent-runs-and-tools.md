@@ -79,6 +79,8 @@ To turn more on:
   allows assistant Library access. On a small context window where they no
   longer fit beside the light set, the request keeps the light set and
   leaves them out, so switching one on never leaves you with fewer tools.
+  A temporary chat replies without Write file, Create note and Update note,
+  even when they are switched on.
 - **One turn** — a message that names a skill (`$skill`) gets the full agent
   surface for that turn.
 

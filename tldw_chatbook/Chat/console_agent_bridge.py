@@ -4608,9 +4608,11 @@ def _compose_run_registry_and_allowed(
         raise ValueError("Console scratch root and lease must be supplied together")
     from .console_ordinary_tree import current_ordinary_tree
 
+    refused = frozenset()
     ordinary = current_ordinary_tree()
     if ordinary is not None:
         ordinary.check_local_sources()
+        ephemeral = ephemeral or ordinary.temporary  # saved since: same tools
     registry = ToolCatalogRegistry(ephemeral=ephemeral)
     if builtin_provider is None:
         builtin_provider = BuiltinToolProvider(
@@ -4628,7 +4630,7 @@ def _compose_run_registry_and_allowed(
     registry.register_provider(builtin_provider)
     builtin_names = tuple(entry.name for entry in builtin_provider.list_catalog())
     if ordinary is not None:
-        ordinary.bind_builtin_provider(builtin_provider, builtin_names)
+        refused = ordinary.bind_builtin_provider(builtin_provider, builtin_names)
     canvas_names: tuple[str, ...] = ()
     if canvas_provider is not None and registry.register_canvas_provider(
         canvas_provider, canvas_authority
@@ -4649,11 +4651,8 @@ def _compose_run_registry_and_allowed(
     if local_provider is not None:
         registry.register_provider(local_provider)
         local_names = tuple(e.name for e in local_provider.list_catalog())
-        from .console_ordinary_tree import current_ordinary_tree
-
-        ordinary = current_ordinary_tree()
         if ordinary is not None:
-            ordinary.bind_local_provider(local_provider, local_names)
+            refused |= ordinary.bind_local_provider(local_provider, local_names)
     if virtual_cli_provider is not None:
         registry.register_provider(virtual_cli_provider)
         local_names += tuple(e.name for e in virtual_cli_provider.list_catalog())
@@ -4755,6 +4754,11 @@ def _compose_run_registry_and_allowed(
                 _CollisionFilteredMCPProvider(mcp_provider, frozenset(mcp_names))
             )
             allowed_tools += mcp_names
+    # Only now: until here a refused name still keeps a skill or MCP tool off it.
+    allowed_tools, builtin_names, local_names = (
+        tuple(name for name in names if name not in refused)
+        for names in (allowed_tools, builtin_names, local_names)
+    )
     allowed_tools += (SPAWN_TOOL_NAME,)
     # Workspace assistant defaults (Task 7): the persona-policy advertising
     # filter, applied AFTER the allow-list is assembled and NARROWING-ONLY --
