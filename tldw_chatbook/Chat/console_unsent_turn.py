@@ -39,6 +39,7 @@ acted on -- never at boot.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
@@ -62,6 +63,8 @@ TRACE_CARD_PAUSES = frozenset(
 #: What the shelf says about a send refused behind a paused one; the same words
 #: as the controller's own refusal (``_submit_draft_body``).
 LAST_SEND_BLOCKED_REASON = "Last send is blocked; resolve it first."
+#: What it says about a send cancelled on its trace card over a follow-up.
+CANCELLED_TRACE_SEND_REASON = "Send canceled; its text is kept here."
 
 
 class ConsoleLastSendBlockedError(RuntimeError):
@@ -151,6 +154,50 @@ def shelve_send_behind_trace_card(runtime: Any, store: Any, intent: Any) -> bool
             "Shelved send projection failed (exception_type={})", type(error).__name__
         )
     return True
+
+
+def return_cancelled_trace_text(
+    runtime: Any, store: Any, held: Any, sync_draft: Callable[[], object]
+) -> None:
+    """Give a send cancelled on its trace card back to its own chat, at once.
+
+    TASK-68143: a trace pause comes after the save, so the composer is empty
+    and no unsent turn is kept; Cancel deletes the question, the last copy.
+    Its text becomes the chat's draft again, or an unsent turn when another
+    text is there. Called before the card's repaint, which may be cut off or
+    find another chat in front.
+
+    Args:
+        runtime: The Console runtime owning the unsent-turn shelf, or None.
+        store: The Console chat store.
+        held: The send's preparation, as it was on the card.
+        sync_draft: Reconciles the composer with the active chat's draft. Run
+            first, so a tab change still under way cannot save the emptied
+            composer over the text; and last, so a shown chat's composer has it.
+    """
+    text, session_id = held.executed_draft, held.session_id
+    if not text.strip() or trace_card_returns_draft(
+        store.preparation_by_id(held.preparation_id), held.preparation_id
+    ):
+        return  # Nothing typed, or Cancel was refused: the card still has it.
+    with suppress(Exception):
+        sync_draft()
+    if own_draft_takes_it_back(store, session_id, text):
+        store.set_session_draft(session_id, text)
+    elif runtime is not None and any(row.id == session_id for row in store.sessions()):
+        from .console_runtime import _ConsoleTurnCustodyRecord
+        from .console_turn_context import ConsoleTurnCustodyRequest
+
+        turn_id = held.preparation_id  # its own turn ended with the save
+        request = ConsoleTurnCustodyRequest(
+            turn_id, session_id, text, configuration=None
+        )
+        runtime._record_turn_recovery(
+            _ConsoleTurnCustodyRecord(turn_id, session_id, request),
+            reason=CANCELLED_TRACE_SEND_REASON,
+        )
+    with suppress(Exception):
+        sync_draft()
 
 
 def shelf_releasable(preparation: Any, preparation_id: str) -> bool:
