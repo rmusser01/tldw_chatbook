@@ -41,6 +41,8 @@ use tldw_shell::schedules_protocol::SchedulesSnapshotResponse;
 use tldw_shell::schedules_view::{render_schedules_view, SchedulesUiIntent, SchedulesViewState};
 use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
 use tldw_shell::transport::ShellControlBroker;
+use tldw_shell::workflows_protocol::WorkflowsSnapshotResponse;
+use tldw_shell::workflows_view::{render_workflows_view, WorkflowsUiIntent, WorkflowsViewState};
 
 const DEMO_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/logs/logs_snapshot_response_populated.json");
@@ -56,6 +58,8 @@ const DEMO_KANBAN_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/kanban/kanban_snapshot_response.json");
 const DEMO_SCHEDULES_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/schedules/schedules_snapshot_response.json");
+const DEMO_WORKFLOWS_SNAPSHOT_JSON: &str =
+    include_str!("../../Tests/fixtures/protocol/workflows/workflows_snapshot_response.json");
 
 struct TerminalGuard;
 
@@ -1517,6 +1521,93 @@ fn run_demo_schedules(contract: &ShellContract) -> Result<i32, String> {
     Ok(0)
 }
 
+fn run_demo_workflows(contract: &ShellContract) -> Result<i32, String> {
+    let palette = contract.resolved_palette()?;
+    let msg: ControlMessage = serde_json::from_str(DEMO_WORKFLOWS_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo workflows fixture: {err}"))?;
+    let snapshot = WorkflowsSnapshotResponse::from_control_message(&msg)
+        .map_err(|err| format!("invalid demo workflows snapshot: {err}"))?;
+
+    let mut state = WorkflowsViewState::new();
+    state.apply_snapshot(snapshot);
+    state.notice = Some(TransientNotice::sticky(
+        "Demo Workflows mode (offline fixture; no host attached)",
+        false,
+    ));
+
+    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let _guard = TerminalGuard;
+    let mut dirty = true;
+    loop {
+        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            let _ = terminal.clear();
+            dirty = true;
+        }
+        let had_notice = state.notice.is_some();
+        state.expire_notice_if_needed(Instant::now());
+        if had_notice && state.notice.is_none() {
+            dirty = true;
+        }
+        if dirty {
+            terminal
+                .draw(|frame| render_workflows_view(&mut state, contract, &palette, frame))
+                .map_err(|e| e.to_string())?;
+            dirty = false;
+        }
+        let poll_ready = match event::poll(Duration::from_millis(50)) {
+            Ok(ready) => ready,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        if poll_ready {
+            let ev = match event::read() {
+                Ok(ev) => ev,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            match ev {
+                Event::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    dirty = true;
+                    match state.handle_key_event(key, contract) {
+                        WorkflowsUiIntent::Quit => break,
+                        WorkflowsUiIntent::SendCommand(cmd) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: command '{}' requires live host",
+                                cmd.action
+                            )));
+                        }
+                        WorkflowsUiIntent::RequestSnapshot { .. } => {
+                            state.notice = Some(TransientNotice::info(
+                                "Demo mode: refresh requires live host",
+                            ));
+                        }
+                        WorkflowsUiIntent::SwitchDestination(dest) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: use --demo-shell to switch to '{dest}'"
+                            )));
+                        }
+                        WorkflowsUiIntent::None => {}
+                    }
+                }
+                Event::Resize(_, _) => dirty = true,
+                _ => {}
+            }
+        }
+    }
+    drop(_guard);
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
+    Ok(0)
+}
+
 fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<i32, String> {
     let palette = contract.resolved_palette()?;
     let logs_msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
@@ -1547,6 +1638,10 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
         .map_err(|err| format!("failed to parse demo schedules fixture: {err}"))?;
     let schedules_snap = SchedulesSnapshotResponse::from_control_message(&schedules_msg)
         .map_err(|err| format!("invalid demo schedules snapshot: {err}"))?;
+    let workflows_msg: ControlMessage = serde_json::from_str(DEMO_WORKFLOWS_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo workflows fixture: {err}"))?;
+    let workflows_snap = WorkflowsSnapshotResponse::from_control_message(&workflows_msg)
+        .map_err(|err| format!("invalid demo workflows snapshot: {err}"))?;
 
     let mut state = ShellAppState::new(start);
     state.apply_home_snapshot(home_snap);
@@ -1556,8 +1651,9 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
     state.apply_plugins_snapshot(plugins_snap);
     state.apply_kanban_snapshot(kanban_snap);
     state.apply_schedules_snapshot(schedules_snap);
+    state.apply_workflows_snapshot(workflows_snap);
     state.set_active_info(
-        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / Ctrl+7 Schedules / F8 Plugins / F9 Kanban / Ctrl+0 ACP; offline)",
+        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / Ctrl+7 Schedules / Ctrl+8 Workflows / F8 Plugins / F9 Kanban / Ctrl+0 ACP; offline)",
     );
 
     let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
@@ -1656,11 +1752,22 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                             state
                                 .set_active_info("Demo mode: Schedules refresh requires live host");
                         }
+                        ShellUiIntent::WorkflowsCommand(cmd) => {
+                            state.set_active_info(format!(
+                                "Demo mode: Workflows command '{}' requires live host",
+                                cmd.action
+                            ));
+                        }
+                        ShellUiIntent::WorkflowsSnapshot { refresh: true } => {
+                            state
+                                .set_active_info("Demo mode: Workflows refresh requires live host");
+                        }
                         ShellUiIntent::HomeSnapshot { refresh: false }
                         | ShellUiIntent::AcpSnapshot { refresh: false }
                         | ShellUiIntent::PluginsSnapshot { refresh: false }
                         | ShellUiIntent::KanbanSnapshot { refresh: false }
                         | ShellUiIntent::SchedulesSnapshot { refresh: false }
+                        | ShellUiIntent::WorkflowsSnapshot { refresh: false }
                         | ShellUiIntent::ConsoleSnapshot(_)
                         | ShellUiIntent::ConsoleReplyTail(_)
                         | ShellUiIntent::LogsSnapshot { .. }
@@ -1695,6 +1802,7 @@ struct ReconcileSchedule {
     plugins: Instant,
     kanban: Instant,
     schedules: Instant,
+    workflows: Instant,
 }
 
 impl ReconcileSchedule {
@@ -1708,6 +1816,7 @@ impl ReconcileSchedule {
             plugins: now,
             kanban: now,
             schedules: now,
+            workflows: now,
         }
     }
 }
@@ -1937,6 +2046,29 @@ fn execute_shell_intent(
                 )),
             }
         }
+        ShellUiIntent::WorkflowsSnapshot { refresh } => {
+            match session.request_workflows_snapshot(refresh, HOST_RPC_TIMEOUT) {
+                Ok(snap) => {
+                    state.apply_workflows_snapshot_with_refresh(snap, refresh);
+                    if state.workflows.pending_reconcile {
+                        schedule.workflows = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    schedule.workflows = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Workflows snapshot failed: {err}"));
+                }
+            }
+        }
+        ShellUiIntent::WorkflowsCommand(cmd_req) => {
+            match session.send_workflows_command(&cmd_req, HOST_RPC_TIMEOUT) {
+                Ok(resp) => state.apply_workflows_command_response(resp),
+                Err(err) => state.set_active_error(format!(
+                    "Workflows command '{}' failed: {err}",
+                    cmd_req.action
+                )),
+            }
+        }
         ShellUiIntent::None => {}
     }
     ShellLoopAction::Continue
@@ -1976,7 +2108,7 @@ fn run_live_shell(
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
         cmd.env(
             "CHATBOOK_SHELL_FLIPPED_ROUTES",
-            "home,acp,plugins,kanban,schedules,chat,logs",
+            "home,acp,plugins,kanban,schedules,workflows,chat,logs",
         );
         cmd.spawn()
     };
@@ -2189,6 +2321,13 @@ fn run_live_shell(
             Ok(())
         };
 
+    let hydrate_workflows =
+        |state: &mut ShellAppState| -> Result<(), tldw_shell::protocol::ProtocolError> {
+            let snap = session.request_workflows_snapshot(true, HOST_RPC_TIMEOUT)?;
+            state.apply_workflows_snapshot_with_refresh(snap, true);
+            Ok(())
+        };
+
     let probe_optional_acp = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_acp(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -2221,6 +2360,14 @@ fn run_live_shell(
         }
     };
 
+    let probe_optional_workflows = |state: &mut ShellAppState| {
+        if let Err(err) = hydrate_workflows(state) {
+            if err.code == "host_control_error" && err.detail == "authority_unavailable" {
+                state.workflows_available = false;
+            }
+        }
+    };
+
     let probe_optional_home = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_home(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -2240,6 +2387,7 @@ fn run_live_shell(
                 probe_optional_plugins(&mut state);
                 probe_optional_kanban(&mut state);
                 probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
             }
             res.err()
         }
@@ -2252,6 +2400,7 @@ fn run_live_shell(
                 probe_optional_plugins(&mut state);
                 probe_optional_kanban(&mut state);
                 probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
             }
             res.err()
         }
@@ -2264,6 +2413,7 @@ fn run_live_shell(
                 probe_optional_plugins(&mut state);
                 probe_optional_kanban(&mut state);
                 probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
             }
             res.err()
         }
@@ -2277,6 +2427,7 @@ fn run_live_shell(
                 probe_optional_plugins(&mut state);
                 probe_optional_kanban(&mut state);
                 probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
             }
             res.err()
         }
@@ -2290,6 +2441,7 @@ fn run_live_shell(
                 probe_optional_acp(&mut state);
                 probe_optional_kanban(&mut state);
                 probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
             }
             res.err()
         }
@@ -2303,6 +2455,7 @@ fn run_live_shell(
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
                 probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
             }
             res.err()
         }
@@ -2316,6 +2469,21 @@ fn run_live_shell(
                 probe_optional_acp(&mut state);
                 probe_optional_plugins(&mut state);
                 probe_optional_kanban(&mut state);
+                probe_optional_workflows(&mut state);
+            }
+            res.err()
+        }
+        NativeDestination::Workflows => {
+            let res = hydrate_workflows(&mut state)
+                .map_err(|err| format!("initial workflows snapshot failed: {err}"));
+            if res.is_ok() {
+                let _ = hydrate_console(&mut state, false);
+                let _ = hydrate_logs(&mut state);
+                probe_optional_home(&mut state);
+                probe_optional_acp(&mut state);
+                probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
+                probe_optional_schedules(&mut state);
             }
             res.err()
         }
@@ -2385,6 +2553,13 @@ fn run_live_shell(
             if let Some(evt) = session.take_schedules_changed() {
                 if state.note_schedules_changed(&evt)
                     && state.active == NativeDestination::Schedules
+                {
+                    dirty = true;
+                }
+            }
+            if let Some(evt) = session.take_workflows_changed() {
+                if state.note_workflows_changed(&evt)
+                    && state.active == NativeDestination::Workflows
                 {
                     dirty = true;
                 }
@@ -2554,6 +2729,26 @@ fn run_live_shell(
                 }
             }
 
+            if state.has_runnable_workflows_work() && now >= schedule.workflows {
+                let do_refresh = state.workflows.needs_host_refresh;
+                match session.request_workflows_snapshot(do_refresh, HOST_RPC_TIMEOUT) {
+                    Ok(snap) => {
+                        state.apply_workflows_snapshot_with_refresh(snap, do_refresh);
+                        if state.workflows.pending_reconcile {
+                            schedule.workflows = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        }
+                        dirty = true;
+                    }
+                    Err(err) => {
+                        schedule.workflows = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        state.workflows.notice = Some(TransientNotice::error(format!(
+                            "Failed to refresh Workflows: {err}"
+                        )));
+                        dirty = true;
+                    }
+                }
+            }
+
             if session.is_closed() {
                 break;
             }
@@ -2583,6 +2778,8 @@ fn run_live_shell(
             let runnable_kanban = state.has_runnable_kanban_work() && now_after >= schedule.kanban;
             let runnable_schedules =
                 state.has_runnable_schedules_work() && now_after >= schedule.schedules;
+            let runnable_workflows =
+                state.has_runnable_workflows_work() && now_after >= schedule.workflows;
             let poll_budget = if runnable_home
                 || runnable_console
                 || runnable_logs
@@ -2590,6 +2787,7 @@ fn run_live_shell(
                 || runnable_plugins
                 || runnable_kanban
                 || runnable_schedules
+                || runnable_workflows
             {
                 Duration::ZERO
             } else {
@@ -2735,6 +2933,7 @@ fn run_live_shell(
                                                     | ShellUiIntent::PluginsSnapshot { .. }
                                                     | ShellUiIntent::KanbanSnapshot { .. }
                                                     | ShellUiIntent::SchedulesSnapshot { .. }
+                                                    | ShellUiIntent::WorkflowsSnapshot { .. }
                                             ) {
                                                 continue;
                                             }
@@ -2849,12 +3048,12 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         }
         if arg == "--start" {
             let val = args.get(idx + 1).ok_or_else(|| {
-                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban|schedules)"
+                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows)"
                     .to_string()
             })?;
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows)"
                 )
             })?;
             idx += 2;
@@ -2863,7 +3062,7 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         if let Some(val) = arg.strip_prefix("--start=") {
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows)"
                 )
             })?;
             idx += 1;
@@ -2896,12 +3095,13 @@ fn main() {
         eprintln!("  tldw-shell --demo-plugins");
         eprintln!("  tldw-shell --demo-kanban");
         eprintln!("  tldw-shell --demo-schedules");
+        eprintln!("  tldw-shell --demo-workflows");
         eprintln!("  tldw-shell --demo-console");
-        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules]");
+        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows]");
         eprintln!("  tldw-shell --live-logs -- <host-command> [args...]");
         eprintln!("  tldw-shell --live-console -- <host-command> [args...]");
         eprintln!(
-            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules] -- <host-command> [args...]"
+            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows] -- <host-command> [args...]"
         );
         std::process::exit(0);
     }
@@ -2958,6 +3158,16 @@ fn main() {
 
     if args[0] == "--demo-schedules" && args.len() == 1 {
         match run_demo_schedules(&contract) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tldw-shell: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args[0] == "--demo-workflows" && args.len() == 1 {
+        match run_demo_workflows(&contract) {
             Ok(code) => std::process::exit(code),
             Err(err) => {
                 eprintln!("tldw-shell: {err}");
@@ -3045,7 +3255,7 @@ fn main() {
     }
 
     eprintln!(
-        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-schedules, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
+        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-schedules, --demo-workflows, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
     );
     std::process::exit(1);
 }

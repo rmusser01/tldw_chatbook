@@ -1333,3 +1333,221 @@ fn real_python_host_and_rust_shell_router_drive_live_schedules() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_workflows() {
+    let python = match env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "c".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-workflows-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("workflows-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-workflows-after-ms",
+            "250",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env(
+        "CHATBOOK_SHELL_FLIPPED_ROUTES",
+        "home,acp,plugins,kanban,schedules,workflows,chat,logs",
+    );
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn standalone console_shell_host"),
+        probe_dir,
+    );
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(20))
+        .expect("authenticate real Python host");
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+
+    // 1. Switch Console -> Workflows via Ctrl+8 and hydrate live snapshot.
+    let ctrl8_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('8'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Workflows);
+    assert_eq!(
+        ctrl8_intent,
+        ShellUiIntent::WorkflowsSnapshot { refresh: true }
+    );
+
+    let init_snap = session
+        .request_workflows_snapshot(true, Duration::from_secs(10))
+        .expect("initial workflows snapshot");
+    assert_eq!(init_snap.view, "library");
+    assert!(init_snap
+        .workflow_rows
+        .iter()
+        .any(|r| r.name == "Daily Research Digest"));
+    let init_rev = init_snap.revision;
+    app.apply_workflows_snapshot_with_refresh(init_snap, true);
+
+    // 2. Receive live pushed workflows.changed from --emit-workflows-after-ms BEFORE local
+    // mutations so no client command can overtake the emitter's revision under load.
+    let pushed = session
+        .wait_workflows_changed(Duration::from_secs(10))
+        .expect("live workflows.changed");
+    if pushed.revision > init_rev {
+        assert!(app.note_workflows_changed(&pushed));
+        assert!(app.has_runnable_workflows_work());
+        let live_snap = session
+            .request_workflows_snapshot(false, Duration::from_secs(10))
+            .expect("reconcile workflows snapshot");
+        app.apply_workflows_snapshot(live_snap);
+    }
+    assert!(app.workflows.snapshot.as_ref().is_some_and(|s| s
+        .workflow_rows
+        .iter()
+        .any(|r| r.name == "Live pushed workflow")));
+
+    // 3. Switch to Steps view ('2'), add a prompt step ('a' -> '2' -> send), and save ('s').
+    let steps_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WorkflowsCommand(steps_cmd) = steps_intent else {
+        panic!("expected WorkflowsCommand(set_view steps), got {steps_intent:?}");
+    };
+    let steps_resp = session
+        .send_workflows_command(&steps_cmd, Duration::from_secs(10))
+        .expect("set_view steps response");
+    assert!(steps_resp.accepted);
+    app.apply_workflows_command_response(steps_resp);
+    assert!(app
+        .workflows
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.view == "steps"));
+
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+        &contract,
+    );
+    let add_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WorkflowsCommand(add_cmd) = add_intent else {
+        panic!("expected WorkflowsCommand(add_step), got {add_intent:?}");
+    };
+    let add_resp = session
+        .send_workflows_command(&add_cmd, Duration::from_secs(10))
+        .expect("add_step response");
+    assert!(add_resp.accepted);
+    app.apply_workflows_command_response(add_resp);
+    assert!(app
+        .workflows
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.draft_status == "dirty" && s.step_count >= 1));
+
+    let save_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WorkflowsCommand(save_cmd) = save_intent else {
+        panic!("expected WorkflowsCommand(save_revision), got {save_intent:?}");
+    };
+    let save_resp = session
+        .send_workflows_command(&save_cmd, Duration::from_secs(10))
+        .expect("save_revision response");
+    assert!(save_resp.accepted);
+    app.apply_workflows_command_response(save_resp);
+    assert!(app
+        .workflows
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.draft_status == "clean"));
+
+    // 4. Switch back to Library ('1') and render via render_shell_app.
+    let lib_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WorkflowsCommand(lib_cmd) = lib_intent else {
+        panic!("expected WorkflowsCommand(set_view library), got {lib_intent:?}");
+    };
+    let lib_resp = session
+        .send_workflows_command(&lib_cmd, Duration::from_secs(10))
+        .expect("set_view library response");
+    assert!(lib_resp.accepted);
+    app.apply_workflows_command_response(lib_resp);
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render workflows");
+    let rendered: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Daily Research Digest"),
+        "expected seeded workflow in rendered buffer:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Live pushed workflow"),
+        "expected pushed workflow in rendered buffer:\n{rendered}"
+    );
+
+    // 5. Switch Workflows -> Console (Ctrl+2) cleanly and shut down.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}

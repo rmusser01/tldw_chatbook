@@ -51,6 +51,14 @@ from tldw_chatbook.Scheduling.schedules_view_service import (
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.Web_Server import served_console_app
 from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
+from tldw_chatbook.Workflows.protocol import (
+    WorkflowsChangedEvent,
+    WorkflowsProtocolHostHandler,
+)
+from tldw_chatbook.Workflows.workflows_view_service import (
+    WorkflowsViewService,
+    WorkflowsViewSnapshot,
+)
 
 
 class AppConsoleShellBridge:
@@ -73,6 +81,7 @@ class AppConsoleShellBridge:
         plugins_protocol: PluginsProtocolHandler | None = None,
         kanban_protocol: KanbanProtocolHostHandler | None = None,
         schedules_protocol: SchedulesProtocolHostHandler | None = None,
+        workflows_protocol: WorkflowsProtocolHostHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -89,6 +98,7 @@ class AppConsoleShellBridge:
         self._plugins_protocol = plugins_protocol
         self._kanban_protocol = kanban_protocol
         self._schedules_protocol = schedules_protocol
+        self._workflows_protocol = workflows_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -98,6 +108,7 @@ class AppConsoleShellBridge:
         self._installed_route_guard = False
         self._kanban_unsubscribe: Callable[[], None] | None = None
         self._schedules_unsubscribe: Callable[[], None] | None = None
+        self._workflows_unsubscribe: Callable[[], None] | None = None
 
     @classmethod
     def from_environment(
@@ -112,6 +123,7 @@ class AppConsoleShellBridge:
         plugins_service: PluginsViewService | None = None,
         kanban_service: KanbanViewService | None = None,
         schedules_service: SchedulesViewService | None = None,
+        workflows_service: WorkflowsViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -177,6 +189,17 @@ class AppConsoleShellBridge:
             else None
         )
 
+        workflows_protocol = (
+            WorkflowsProtocolHostHandler(workflows_service)
+            if workflows_service is not None
+            else None
+        )
+        workflows_handler = (
+            workflows_protocol.handle_message
+            if workflows_protocol is not None
+            else None
+        )
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -189,6 +212,7 @@ class AppConsoleShellBridge:
             plugins_handler=plugins_handler,
             kanban_handler=kanban_handler,
             schedules_handler=schedules_handler,
+            workflows_handler=workflows_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -214,6 +238,10 @@ class AppConsoleShellBridge:
             # Never claim shell ownership of "schedules" unless a real SchedulesViewService is wired
             # so Textual SchedulesWorkbenchScreen stays authoritative and handoff to "schedules" succeeds.
             resolved_guard.rollback_route("schedules")
+        if workflows_service is None:
+            # Never claim shell ownership of "workflows" unless a real WorkflowsViewService is wired
+            # so Textual WorkflowsScreen stays authoritative and handoff to "workflows" succeeds.
+            resolved_guard.rollback_route("workflows")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -225,6 +253,7 @@ class AppConsoleShellBridge:
             plugins_protocol=plugins_protocol,
             kanban_protocol=kanban_protocol,
             schedules_protocol=schedules_protocol,
+            workflows_protocol=workflows_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -252,6 +281,10 @@ class AppConsoleShellBridge:
     @property
     def schedules_protocol(self) -> SchedulesProtocolHostHandler | None:
         return self._schedules_protocol
+
+    @property
+    def workflows_protocol(self) -> WorkflowsProtocolHostHandler | None:
+        return self._workflows_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -340,6 +373,30 @@ class AppConsoleShellBridge:
                     _on_schedules_changed
                 )
 
+            if (
+                self._workflows_protocol is not None
+                and self._workflows_unsubscribe is None
+            ):
+                workflows_proto = self._workflows_protocol
+
+                def _on_workflows_changed(snapshot: WorkflowsViewSnapshot) -> None:
+                    with contextlib.suppress(Exception):
+                        payload = workflows_proto.changed_event_from_snapshot(snapshot)
+                        self._bridge.publish_workflows_changed(
+                            WorkflowsChangedEvent(
+                                revision=payload["revision"],
+                                view=payload["view"],
+                                total_workflows_count=payload["total_workflows_count"],
+                                issue_count=payload["issue_count"],
+                                draft_status=payload["draft_status"],
+                                run_state=payload["run_state"],
+                            )
+                        )
+
+                self._workflows_unsubscribe = workflows_proto.service.subscribe(
+                    _on_workflows_changed
+                )
+
             def _projection_source() -> Any:
                 runtime = getattr(self._app, "console_runtime", None)
                 if runtime is None:
@@ -368,6 +425,11 @@ class AppConsoleShellBridge:
         if callable(unsub_schedules):
             with contextlib.suppress(Exception):
                 unsub_schedules()
+        unsub_workflows = self._workflows_unsubscribe
+        self._workflows_unsubscribe = None
+        if callable(unsub_workflows):
+            with contextlib.suppress(Exception):
+                unsub_workflows()
         try:
             self._route_guard.release_all()
             if self._installed_route_guard:
@@ -466,6 +528,20 @@ def _resolve_app_schedules_service(app: Any) -> SchedulesViewService | None:
         getattr(app, "schedules_view_service", None),
     ):
         if isinstance(candidate, SchedulesViewService):
+            return candidate
+    return None
+
+
+def _resolve_app_workflows_service(app: Any) -> WorkflowsViewService | None:
+    """Resolve an app-owned ``WorkflowsViewService`` without eagerly opening Workflows SQLite."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "workflows_service", None) if services is not None else None,
+        getattr(platform, "workflows_service", None) if platform is not None else None,
+        getattr(app, "workflows_view_service", None),
+    ):
+        if isinstance(candidate, WorkflowsViewService):
             return candidate
     return None
 
@@ -764,6 +840,7 @@ def start_external_shell_host(
             plugins_service=_resolve_app_plugins_service(app),
             kanban_service=_resolve_app_kanban_service(app),
             schedules_service=_resolve_app_schedules_service(app),
+            workflows_service=_resolve_app_workflows_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,
