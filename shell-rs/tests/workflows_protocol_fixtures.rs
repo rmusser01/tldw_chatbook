@@ -65,6 +65,16 @@ fn workflows_command_fixtures_decode_and_roundtrip() {
     )
     .expect("roundtrip");
     assert_eq!(rt_resp, resp);
+
+    let eff_req =
+        WorkflowsCommandRequest::answer_effect("run-7", "step-note", "a".repeat(64), true);
+    let rt_eff = WorkflowsCommandRequest::from_control_message(
+        &eff_req
+            .to_control_message("c2", Some(5000))
+            .expect("encode"),
+    )
+    .expect("roundtrip answer_effect");
+    assert_eq!(rt_eff, eff_req);
 }
 
 #[test]
@@ -82,7 +92,7 @@ fn workflows_changed_fixture_decodes_and_validates() {
 #[test]
 fn workflows_protocol_rejects_invalid_fixtures_and_invariants() {
     let cases: Vec<Value> = serde_json::from_str(INVALID_JSON).expect("parse invalid array");
-    assert!(cases.len() >= 15);
+    assert!(cases.len() >= 25);
     for case in cases {
         let name = case["case"].as_str().expect("case name");
         let expected_code = case["expected_code"].as_str().expect("expected code");

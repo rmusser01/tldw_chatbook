@@ -81,6 +81,9 @@ WORKFLOWS_ACTIONS: frozenset[str] = frozenset(
 WORKFLOWS_STATUSES: frozenset[str] = frozenset({"ok", "declined", "error"})
 WORKFLOWS_SEVERITIES: frozenset[str] = frozenset({"information", "warning", "error"})
 WORKFLOWS_DIRECTIONS: frozenset[str] = frozenset({"up", "down"})
+WORKFLOWS_FIELD_VALUE_TYPES: frozenset[str] = frozenset(
+    {"string", "integer", "boolean", "object", "array"}
+)
 
 
 def _has_control_chars(value: str) -> bool:
@@ -98,9 +101,9 @@ def _has_disallowed_multiline_control_chars(value: str) -> bool:
 
 
 def _clip_utf8_bytes(value: str, max_bytes: int) -> str:
-    encoded = value.encode("utf-8")
+    encoded = value.encode("utf-8", errors="replace")
     if len(encoded) <= max_bytes:
-        return value
+        return encoded.decode("utf-8")
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
@@ -193,6 +196,13 @@ def _validate_enum(
     return value
 
 
+def _encode_utf8_or_raise(value: str, err_code: str) -> bytes:
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ControlProtocolError(err_code) from exc
+
+
 def _validate_id(
     value: Any,
     *,
@@ -201,6 +211,7 @@ def _validate_id(
 ) -> str:
     if type(value) is not str:
         raise ControlProtocolError(err_code)
+    _encode_utf8_or_raise(value, err_code)
     if not value:
         if allow_empty:
             return ""
@@ -219,7 +230,7 @@ def _validate_text(
 ) -> str:
     if type(value) is not str:
         raise ControlProtocolError(err_code)
-    if len(value.encode("utf-8")) > max_bytes:
+    if len(_encode_utf8_or_raise(value, err_code)) > max_bytes:
         raise ControlProtocolError(err_code)
     if allow_multiline:
         if _has_disallowed_multiline_control_chars(value):
@@ -232,6 +243,7 @@ def _validate_text(
 def _validate_query(value: Any) -> str:
     if type(value) is not str:
         raise ControlProtocolError("invalid_payload_field")
+    _encode_utf8_or_raise(value, "invalid_workflows_query")
     if len(value) > MAX_WORKFLOWS_QUERY_CHARS or _has_control_chars(value):
         raise ControlProtocolError("invalid_workflows_query")
     return value
@@ -240,6 +252,7 @@ def _validate_query(value: Any) -> str:
 def _validate_pointer(value: Any) -> str:
     if type(value) is not str:
         raise ControlProtocolError("invalid_payload_field")
+    _encode_utf8_or_raise(value, "invalid_payload_field")
     if (
         not value
         or not value.startswith("/")
@@ -306,6 +319,8 @@ def _serialize_snapshot_payload(snapshot: WorkflowsViewSnapshot) -> dict[str, An
     sel_wf = _sanitize_id(snapshot.selected_workflow_id)
     if sel_wf and sel_wf not in wf_id_set:
         sel_wf = wf_rows[0]["workflow_id"] if wf_rows else ""
+    for row in wf_rows:
+        row["is_selected"] = bool(sel_wf) and row["workflow_id"] == sel_wf
 
     sel_step = _sanitize_id(snapshot.selected_step_id)
     if sel_step and sel_step not in step_id_set:
@@ -362,9 +377,15 @@ def _serialize_snapshot_payload(snapshot: WorkflowsViewSnapshot) -> dict[str, An
                         ),
                         "label": _sanitize_single_line(f.label, max_bytes=128),
                         "value_text": _sanitize_multiline(
-                            f.value_text, max_bytes=MAX_WORKFLOWS_TEXT_BYTES
+                            f.value_text, max_bytes=MAX_WORKFLOWS_BODY_BYTES
+                        ),
+                        "value_type": (
+                            f.value_type
+                            if f.value_type in WORKFLOWS_FIELD_VALUE_TYPES
+                            else "string"
                         ),
                         "required": bool(f.required),
+                        "multiline": bool(f.multiline),
                         "editable": bool(f.editable),
                     }
                     for f in sd.fields[:MAX_WORKFLOWS_FIELDS]
@@ -390,6 +411,7 @@ def _serialize_snapshot_payload(snapshot: WorkflowsViewSnapshot) -> dict[str, An
             "review_text": _sanitize_multiline(rv.review_text),
             "note_id": _sanitize_id(rv.note_id),
             "pending_effect_summary": _sanitize_single_line(rv.pending_effect_summary),
+            "pending_effect_digest": _sanitize_id(rv.pending_effect_digest),
             "can_cancel": bool(rv.can_cancel),
             "can_answer_review": bool(rv.can_answer_review),
             "can_answer_effect": bool(rv.can_answer_effect),
@@ -641,7 +663,7 @@ def _parse_snapshot_payload(raw_payload: Any) -> WorkflowsViewSnapshot:
         raise ControlProtocolError("invalid_payload_field")
 
     wf_detail: WorkflowDetailView | None = None
-    if data.get("selected_workflow_detail") is not None:
+    if "selected_workflow_detail" in data:
         d = _require_exact_keys(
             data["selected_workflow_detail"],
             frozenset(
@@ -700,7 +722,7 @@ def _parse_snapshot_payload(raw_payload: Any) -> WorkflowsViewSnapshot:
         )
 
     step_detail: WorkflowStepDetailView | None = None
-    if data.get("selected_step_detail") is not None:
+    if "selected_step_detail" in data:
         sd = _require_exact_keys(
             data["selected_step_detail"],
             frozenset(
@@ -732,7 +754,17 @@ def _parse_snapshot_payload(raw_payload: Any) -> WorkflowsViewSnapshot:
         for fitem in raw_fields:
             f = _require_exact_keys(
                 fitem,
-                frozenset({"pointer", "label", "value_text", "required", "editable"}),
+                frozenset(
+                    {
+                        "pointer",
+                        "label",
+                        "value_text",
+                        "value_type",
+                        "required",
+                        "multiline",
+                        "editable",
+                    }
+                ),
                 non_object_code="invalid_payload_field",
             )
             field_views.append(
@@ -743,10 +775,14 @@ def _parse_snapshot_payload(raw_payload: Any) -> WorkflowsViewSnapshot:
                     label=_validate_text(f["label"], max_bytes=128),
                     value_text=_validate_text(
                         f["value_text"],
-                        max_bytes=MAX_WORKFLOWS_TEXT_BYTES,
+                        max_bytes=MAX_WORKFLOWS_BODY_BYTES,
                         allow_multiline=True,
                     ),
+                    value_type=_validate_enum(
+                        f["value_type"], WORKFLOWS_FIELD_VALUE_TYPES
+                    ),
                     required=_validate_bool(f["required"]),
+                    multiline=_validate_bool(f["multiline"]),
                     editable=_validate_bool(f["editable"]),
                 )
             )
@@ -773,7 +809,7 @@ def _parse_snapshot_payload(raw_payload: Any) -> WorkflowsViewSnapshot:
         )
 
     run_view: WorkflowRunView | None = None
-    if data.get("run_view") is not None:
+    if "run_view" in data:
         rv = _require_exact_keys(
             data["run_view"],
             frozenset(
@@ -788,6 +824,7 @@ def _parse_snapshot_payload(raw_payload: Any) -> WorkflowsViewSnapshot:
                     "review_text",
                     "note_id",
                     "pending_effect_summary",
+                    "pending_effect_digest",
                     "can_cancel",
                     "can_answer_review",
                     "can_answer_effect",
@@ -814,6 +851,9 @@ def _parse_snapshot_payload(raw_payload: Any) -> WorkflowsViewSnapshot:
             ),
             note_id=_validate_id(rv["note_id"], allow_empty=True),
             pending_effect_summary=_validate_text(rv["pending_effect_summary"]),
+            pending_effect_digest=_validate_id(
+                rv["pending_effect_digest"], allow_empty=True
+            ),
             can_cancel=_validate_bool(rv["can_cancel"]),
             can_answer_review=_validate_bool(rv["can_answer_review"]),
             can_answer_effect=_validate_bool(rv["can_answer_effect"]),
@@ -945,6 +985,7 @@ class WorkflowsCommandRequest:
     run_id: str | None = None
     accept: bool | None = None
     review_text: str | None = None
+    effect_digest: str | None = None
     approved: bool | None = None
 
     def to_payload(self) -> dict[str, Any]:
@@ -965,6 +1006,7 @@ class WorkflowsCommandRequest:
             "run_id",
             "accept",
             "review_text",
+            "effect_digest",
             "approved",
         ):
             val = getattr(self, key)
@@ -1124,12 +1166,16 @@ class WorkflowsCommandRequest:
             )
         if action == "answer_effect":
             data = _require_exact_keys(
-                payload, frozenset({"action", "run_id", "step_id", "approved"})
+                payload,
+                frozenset(
+                    {"action", "run_id", "step_id", "effect_digest", "approved"}
+                ),
             )
             return cls(
                 action=action,
                 run_id=_validate_id(data["run_id"]),
                 step_id=_validate_id(data["step_id"]),
+                effect_digest=_validate_id(data["effect_digest"]),
                 approved=_validate_bool(data["approved"]),
             )
         raise ControlProtocolError("invalid_workflows_action")
@@ -1188,14 +1234,15 @@ class WorkflowsCommandResponse:
         status = _validate_enum(data["status"], WORKFLOWS_STATUSES)
         msg_text = _validate_text(data["message"])
         severity = _validate_enum(data["severity"], WORKFLOWS_SEVERITIES)
-        snap = (
-            _parse_snapshot_payload(data["snapshot"])
-            if data.get("snapshot") is not None
-            else None
-        )
+        if "snapshot" in data:
+            if not isinstance(data["snapshot"], Mapping):
+                raise ControlProtocolError("invalid_payload_field")
+            snap: WorkflowsViewSnapshot | None = _parse_snapshot_payload(data["snapshot"])
+        else:
+            snap = None
         reason = (
             _validate_text(data["reason"], max_bytes=128)
-            if data.get("reason") is not None
+            if "reason" in data
             else None
         )
         return cls(
@@ -1407,9 +1454,13 @@ class WorkflowsProtocolHostHandler:
             assert (
                 cmd.run_id is not None
                 and cmd.step_id is not None
+                and cmd.effect_digest is not None
                 and cmd.approved is not None
             )
             return await self._service.answer_effect(
-                cmd.run_id, cmd.step_id, approved=cmd.approved
+                cmd.run_id,
+                cmd.step_id,
+                approved=cmd.approved,
+                effect_digest=cmd.effect_digest,
             )
         raise ControlProtocolError("invalid_workflows_action")

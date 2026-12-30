@@ -570,6 +570,7 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
                 "run_id",
                 "accept",
                 "review_text",
+                "effect_digest",
                 "approved",
             }
         ),
@@ -694,11 +695,13 @@ def _validate_json(value: object, *, depth: int = 0) -> None:
     if depth > 16:
         raise ControlProtocolError("payload_too_deep")
     if value is None or isinstance(value, (str, bool, int)):
-        if (
-            isinstance(value, str)
-            and len(value.encode("utf-8")) > MAX_CONTROL_VALUE_BYTES
-        ):
-            raise ControlProtocolError("payload_value_too_large")
+        if isinstance(value, str):
+            try:
+                encoded_len = len(value.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise ControlProtocolError("invalid_payload_field") from None
+            if encoded_len > MAX_CONTROL_VALUE_BYTES:
+                raise ControlProtocolError("payload_value_too_large")
         return
     if isinstance(value, list):
         if len(value) > 5000:

@@ -51,7 +51,7 @@
         "step_id": "step_notes_2",
         "index": 1,
         "step_type": "notes",
-        "type_label": "Write note",
+        "type_label": "Create a note",
         "name": "Save Digest Note",
         "summary": "create: Daily Digest",
         "retry": 0,
@@ -115,7 +115,9 @@
           "pointer": "/steps/0/config/template",
           "label": "Template",
           "value_text": "Summarize key findings from {{inputs.topic}}",
+          "value_type": "string",
           "required": true,
+          "multiline": true,
           "editable": true
         }
       ],

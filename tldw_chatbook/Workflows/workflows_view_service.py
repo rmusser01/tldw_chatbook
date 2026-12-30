@@ -8,7 +8,7 @@ and external Ratatui shells share one authoritative domain boundary.
 from __future__ import annotations
 
 import asyncio
-import json
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -32,6 +32,7 @@ from tldw_chatbook.Workflows.session import (
     WorkflowSession,
     admit_definition,
 )
+from tldw_chatbook.Workflows.session_permissions import EffectRequest
 
 WorkflowsViewMode = Literal["library", "steps", "revisions", "run"]
 WORKFLOWS_VIEW_MODES: tuple[str, ...] = ("library", "steps", "revisions", "run")
@@ -54,6 +55,24 @@ AUTHORABLE_STEP_TYPES: tuple[str, ...] = (
 _MAX_LIBRARY_ROWS = 100
 _MAX_REVISIONS = 100
 _MAX_RAW_EXCERPT_CHARS = 8_000
+_MAX_FILTER_CHARS = 512
+_ACTIVE_RUN_STATES: frozenset[str] = frozenset({"ready", "running", "review", "approval"})
+_EFFECT_KIND_SUMMARIES: dict[str, str] = {
+    "file": "file: Read local text file",
+    "model": "model: Call local model",
+    "note": "note: Create local note",
+}
+
+
+def _effect_digest(effect: EffectRequest) -> str:
+    return hashlib.sha256(
+        effect.payload_json.encode("utf-8", errors="replace")
+    ).hexdigest()
+
+
+def _format_effect_summary(effect: EffectRequest) -> str:
+    kind = _safe_str(effect.kind, "effect")
+    return _EFFECT_KIND_SUMMARIES.get(kind, f"{kind}: Approve workflow effect")
 
 
 def _step_label(step: dict[str, Any]) -> str:
@@ -134,7 +153,9 @@ class WorkflowStepFieldView:
     pointer: str
     label: str
     value_text: str
+    value_type: str
     required: bool
+    multiline: bool
     editable: bool
 
 
@@ -217,6 +238,7 @@ class WorkflowRunView:
     review_text: str
     note_id: str
     pending_effect_summary: str
+    pending_effect_digest: str
     can_cancel: bool
     can_answer_review: bool
     can_answer_effect: bool
@@ -279,12 +301,15 @@ class WorkflowsViewService:
         drafts: DraftSession | None = None,
         session: WorkflowSession | None = None,
     ) -> None:
-        if documents is not None and drafts is None:
+        owns_drafts = documents is not None and drafts is None
+        if owns_drafts:
+            assert documents is not None
             drafts = DraftSession(documents)
         if drafts is not None and documents is not None and drafts.documents is not documents:
             raise ValueError("Workflow document and draft owners must match")
         self._documents = documents
         self._drafts = drafts
+        self._owns_drafts = owns_drafts
         self._session = session
 
         self._mutation_lock = asyncio.Lock()
@@ -314,6 +339,11 @@ class WorkflowsViewService:
     @property
     def session(self) -> WorkflowSession | None:
         return self._session
+
+    async def aclose(self) -> None:
+        """Close owned draft session resources cleanly (idempotent)."""
+        if self._owns_drafts and self._drafts is not None:
+            await self._drafts.close()
 
     def subscribe(
         self, listener: Callable[[WorkflowsViewSnapshot], None]
@@ -413,14 +443,12 @@ class WorkflowsViewService:
         state = _safe_str(rv.state, "idle")
         run_id = _safe_str(rv.run_id)
         step_id = _safe_str(rv.step_id)
+        pending_effect = rv.pending_effect
         pending_effect_summary = ""
-        if rv.pending_effect is not None:
-            action_name = _safe_str(getattr(rv.pending_effect, "action", "effect"))
-            summary = _safe_str(getattr(rv.pending_effect, "summary", ""))
-            pending_effect_summary = (
-                f"{action_name}: {summary}" if summary else action_name
-            )
-        active_states = {"running", "waiting_review", "waiting_effect", "paused"}
+        pending_effect_digest = ""
+        if pending_effect is not None:
+            pending_effect_summary = _format_effect_summary(pending_effect)
+            pending_effect_digest = _effect_digest(pending_effect)
         return WorkflowRunView(
             run_id=run_id,
             workflow_id=_safe_str(rv.workflow_id),
@@ -432,9 +460,13 @@ class WorkflowsViewService:
             review_text=_safe_str(rv.review_text),
             note_id=_safe_str(rv.note_id),
             pending_effect_summary=pending_effect_summary,
-            can_cancel=bool(run_id) and state in active_states,
-            can_answer_review=bool(run_id and step_id) and state == "waiting_review",
-            can_answer_effect=bool(run_id and step_id) and state == "waiting_effect",
+            pending_effect_digest=pending_effect_digest,
+            can_cancel=bool(run_id) and state in _ACTIVE_RUN_STATES,
+            can_answer_review=bool(run_id and step_id) and state == "review",
+            can_answer_effect=bool(
+                run_id and step_id and pending_effect is not None
+            )
+            and state == "approval",
         )
 
     async def _load_state_locked(self, *, bump_revision: bool) -> WorkflowsViewSnapshot:
@@ -486,27 +518,50 @@ class WorkflowsViewService:
             self._last_snapshot = snap
             return snap
 
-        # Read matching workflow heads (bounded) and total count cleanly off the loop.
+        # Read matching workflow heads, total count, and revision step counts in one
+        # worker-thread batch so we avoid N+1 event-loop hops.
         query = self._filter_text
-        summaries = await asyncio.to_thread(
-            lambda: docs.list_workflow_summaries(
+
+        def _read_library_batch() -> tuple[
+            tuple[tuple[str, str, str], ...],
+            int,
+            dict[str, tuple[int, str]],
+        ]:
+            matched = docs.list_workflow_summaries(
                 page_size=_MAX_LIBRARY_ROWS, offset=0, query=query
             )
-        )
-        all_summaries = (
-            summaries
-            if not query
-            else await asyncio.to_thread(
-                lambda: docs.list_workflow_summaries(
+            all_rows = (
+                matched
+                if not query
+                else docs.list_workflow_summaries(
                     page_size=_MAX_LIBRARY_ROWS, offset=0, query=""
                 )
             )
-        )
-        total_workflows_count = max(len(summaries), len(all_summaries))
+            rev_meta: dict[str, tuple[int, str]] = {}
+            for _raw_name, wf_id, rev_id in matched:
+                try:
+                    rev_obj = docs.get_revision(wf_id, rev_id)
+                    proj = docs.project(rev_obj.raw_json)
+                    rev_meta[wf_id] = (len(proj.get("steps", ())), rev_obj.raw_json)
+                except (InvalidDraft, RevisionConflict):
+                    rev_meta[wf_id] = (0, "")
+            return matched, max(len(matched), len(all_rows)), rev_meta
 
-        # Reconcile selection against visible rows so cross-field invariants always hold.
+        summaries, total_workflows_count, rev_meta = await asyncio.to_thread(
+            _read_library_batch
+        )
+
+        # Reconcile selection against visible rows without diverging from a locked
+        # or unflushable DraftSession.
         visible_ids = [wf_id for _name, wf_id, _rev_id in summaries]
-        if self._selected_workflow_id not in visible_ids:
+        draft_locked = bool(drafts.editing_locked)
+        if draft_locked:
+            if drafts.current is not None and drafts.current.workflow_id in visible_ids:
+                self._selected_workflow_id = drafts.current.workflow_id
+            else:
+                self._selected_workflow_id = ""
+                self._inspection = None
+        elif self._selected_workflow_id not in visible_ids:
             if drafts.current is not None and drafts.current.workflow_id in visible_ids:
                 self._selected_workflow_id = drafts.current.workflow_id
             elif visible_ids:
@@ -531,7 +586,19 @@ class WorkflowsViewService:
                             selected_head.workflow_id, selected_head.revision_id
                         )
                     except (DraftWriteFailed, RevisionConflict):
-                        pass
+                        # Keep selection aligned with the still-active draft if visible;
+                        # never emit a selected_workflow_id with missing detail.
+                        if (
+                            drafts.current is not None
+                            and drafts.current.workflow_id in visible_ids
+                        ):
+                            self._selected_workflow_id = drafts.current.workflow_id
+                            selected_head = await asyncio.to_thread(
+                                docs.get_head, self._selected_workflow_id
+                            )
+                        else:
+                            self._selected_workflow_id = ""
+                            selected_head = None
             if (
                 self._inspection is not None
                 and self._inspection.workflow_id != self._selected_workflow_id
@@ -540,30 +607,8 @@ class WorkflowsViewService:
         else:
             self._inspection = None
 
-        # Hydrate summary rows with step counts + dirty flag.
-        workflow_rows: list[WorkflowSummaryRowView] = []
-        current_draft = drafts.current
-        for raw_name, wf_id, rev_id in summaries:
-            step_cnt = 0
-            row_dirty = False
-            try:
-                rev_obj = await asyncio.to_thread(docs.get_revision, wf_id, rev_id)
-                proj = docs.project(rev_obj.raw_json)
-                step_cnt = len(proj.get("steps", ()))
-                if current_draft is not None and current_draft.workflow_id == wf_id:
-                    row_dirty = current_draft.raw_text != rev_obj.raw_json
-            except (InvalidDraft, RevisionConflict):
-                step_cnt = 0
-            workflow_rows.append(
-                WorkflowSummaryRowView(
-                    workflow_id=wf_id,
-                    head_revision_id=rev_id,
-                    name=_safe_str(raw_name, "Untitled workflow"),
-                    step_count=step_cnt,
-                    is_dirty=row_dirty,
-                    is_selected=(wf_id == self._selected_workflow_id),
-                )
-            )
+        # Re-read locked flag after any select/flush attempt above.
+        draft_locked = bool(drafts.editing_locked)
 
         # Active draft/inspected revision & issues.
         active_draft = (
@@ -574,6 +619,32 @@ class WorkflowsViewService:
             and active_draft.workflow_id != self._selected_workflow_id
         ):
             active_draft = None
+        if active_draft is None and self._selected_workflow_id:
+            self._selected_workflow_id = ""
+            self._inspection = None
+
+        # Hydrate summary rows with step counts + dirty flag.
+        workflow_rows: list[WorkflowSummaryRowView] = []
+        current_draft = drafts.current
+        for raw_name, wf_id, rev_id in summaries:
+            step_cnt, head_raw = rev_meta.get(wf_id, (0, ""))
+            row_dirty = False
+            if (
+                head_raw
+                and current_draft is not None
+                and current_draft.workflow_id == wf_id
+            ):
+                row_dirty = current_draft.raw_text != head_raw
+            workflow_rows.append(
+                WorkflowSummaryRowView(
+                    workflow_id=wf_id,
+                    head_revision_id=rev_id,
+                    name=_safe_str(raw_name, "Untitled workflow"),
+                    step_count=step_cnt,
+                    is_dirty=row_dirty,
+                    is_selected=(wf_id == self._selected_workflow_id),
+                )
+            )
 
         raw_issues = self._validate_document(active_draft)
         issue_views = tuple(
@@ -592,11 +663,10 @@ class WorkflowsViewService:
         step_detail: WorkflowStepDetailView | None = None
 
         is_inspecting = self._inspection is not None
-        draft_locked = bool(drafts.editing_locked)
-        if not self._selected_workflow_id or active_draft is None:
-            draft_status = "clean"
-        elif draft_locked:
+        if draft_locked:
             draft_status = "locked"
+        elif not self._selected_workflow_id or active_draft is None:
+            draft_status = "clean"
         elif is_inspecting:
             draft_status = "inspecting"
         elif active_draft.error:
@@ -696,7 +766,6 @@ class WorkflowsViewService:
 
             if self._selected_step_id:
                 sel_idx = step_ids.index(self._selected_step_id)
-                sel_step = steps_list[sel_idx]
                 sel_row = step_rows[sel_idx]
                 field_views: list[WorkflowStepFieldView] = []
                 for fspec in FIELDS.get(sel_row.step_type, ()):
@@ -715,16 +784,15 @@ class WorkflowsViewService:
                             pointer=pointer,
                             label=_safe_str(fspec.label, fspec.path),
                             value_text=_safe_str(val_text),
+                            value_type=_safe_str(fspec.value_type, "string"),
                             required=bool(fspec.required),
+                            multiline=bool(fspec.multiline),
                             editable=editable,
                         )
                     )
-                try:
-                    step_excerpt = json.dumps(
-                        sel_step, indent=2, ensure_ascii=False
-                    )[:_MAX_RAW_EXCERPT_CHARS]
-                except Exception:  # noqa: BLE001
-                    step_excerpt = ""
+                step_excerpt = docs.projected_field_text(
+                    projected, f"/steps/{sel_idx}", as_json=True
+                )[:_MAX_RAW_EXCERPT_CHARS]
                 step_detail = WorkflowStepDetailView(
                     step_id=sel_row.step_id,
                     index=sel_row.index,
@@ -804,6 +872,8 @@ class WorkflowsViewService:
                 status_parts.append("inspecting revision")
             elif workflow_detail.is_dirty:
                 status_parts.append("unsaved draft")
+        elif draft_locked:
+            status_parts.append("draft locked")
         if run_view is not None:
             status_parts.append(f"run: {run_view.state}")
 
@@ -872,6 +942,12 @@ class WorkflowsViewService:
 
     async def set_filter(self, filter_text: str) -> WorkflowsCommandResult:
         clean = str(filter_text).strip()
+        if len(clean) > _MAX_FILTER_CHARS:
+            return self._declined(
+                "set_filter",
+                "invalid_workflows_query",
+                f"Filter query exceeds {_MAX_FILTER_CHARS} characters.",
+            )
         async with self._mutation_lock:
             self._filter_text = clean
             snap = await self._load_state_locked(bump_revision=True)
@@ -1069,23 +1145,45 @@ class WorkflowsViewService:
         if target_wf == "":
             target_wf = None
         matched = False
+        failed_snap: WorkflowsViewSnapshot | None = None
+        failed_result: WorkflowsCommandResult | None = None
         async with self._mutation_lock:
-            if view is not None:
-                self._view = view  # type: ignore[assignment]
             if target_wf is not None and self._documents is not None and self._drafts is not None:
                 head = await asyncio.to_thread(self._documents.get_head, target_wf)
                 if head is not None:
                     try:
                         await self._drafts.select(head.workflow_id, head.revision_id)
+                    except (DraftWriteFailed, RevisionConflict) as err:
+                        snap = await self._load_state_locked(bump_revision=True)
+                        failed_snap = snap
+                        failed_result = WorkflowsCommandResult(
+                            action="apply_nav_context",
+                            accepted=False,
+                            revision=snap.revision,
+                            status="declined",
+                            message=_safe_str(
+                                err, "Cannot switch workflow while draft is locked."
+                            ),
+                            severity="warning",
+                            reason="draft_locked",
+                            snapshot=snap,
+                        )
+                    else:
                         self._selected_workflow_id = head.workflow_id
                         self._inspection = None
                         self._selected_step_id = ""
                         self._selected_revision_id = head.revision_id
                         self._filter_text = ""
                         matched = True
-                    except (DraftWriteFailed, RevisionConflict):
-                        matched = False
-            snap = await self._load_state_locked(bump_revision=True)
+
+            if failed_result is None:
+                if view is not None:
+                    self._view = view  # type: ignore[assignment]
+                snap = await self._load_state_locked(bump_revision=True)
+        if failed_result is not None:
+            assert failed_snap is not None
+            self._notify_listeners(failed_snap)
+            return failed_result
         self._notify_listeners(snap)
         if target_wf is not None:
             msg = "Focused workflow." if matched else "Requested workflow not found."
@@ -1113,6 +1211,12 @@ class WorkflowsViewService:
             return self._declined("create_workflow", "invalid_workflow_name", str(err))
 
         async with self._mutation_lock:
+            if self._drafts.editing_locked:
+                return self._declined(
+                    "create_workflow",
+                    "draft_locked",
+                    "Cannot create a workflow while draft editing is locked.",
+                )
             try:
                 if self._drafts.current is not None:
                     await self._drafts.flush()
@@ -1197,7 +1301,12 @@ class WorkflowsViewService:
                 )
             try:
                 await self._drafts.discard_draft()
-            except (DraftConflict, DraftWriteFailed, RevisionConflict) as err:
+            except (
+                InvalidDraft,
+                DraftConflict,
+                DraftWriteFailed,
+                RevisionConflict,
+            ) as err:
                 return self._declined(
                     "discard_draft", "discard_refused", _safe_str(err, "Could not discard draft.")
                 )
@@ -1292,12 +1401,30 @@ class WorkflowsViewService:
                         if sid and sid not in before_ids:
                             self._selected_step_id = sid
                             break
-            except (InvalidDraft, ValueError, DraftConflict, DraftWriteFailed) as err:
+            except DraftWriteFailed as err:
+                snap = await self._load_state_locked(bump_revision=True)
+                err_msg = _safe_str(err, "Could not persist step addition.")
+                failed_snap: WorkflowsViewSnapshot | None = snap
+            except (InvalidDraft, ValueError, DraftConflict) as err:
                 return self._declined(
                     "add_step", "edit_refused", _safe_str(err, "Could not add step.")
                 )
-            snap = await self._load_state_locked(bump_revision=True)
+            else:
+                failed_snap = None
+                err_msg = ""
+                snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
+        if failed_snap is not None:
+            return WorkflowsCommandResult(
+                action="add_step",
+                accepted=False,
+                revision=failed_snap.revision,
+                status="declined",
+                message=err_msg,
+                severity="warning",
+                reason="draft_locked",
+                snapshot=failed_snap,
+            )
         return WorkflowsCommandResult(
             action="add_step",
             accepted=True,
@@ -1346,12 +1473,30 @@ class WorkflowsViewService:
                         if sid and sid not in before_ids:
                             self._selected_step_id = sid
                             break
-            except (InvalidDraft, DraftConflict, DraftWriteFailed) as err:
+            except DraftWriteFailed as err:
+                snap = await self._load_state_locked(bump_revision=True)
+                err_msg = _safe_str(err, "Could not persist duplicated step.")
+                failed_snap: WorkflowsViewSnapshot | None = snap
+            except (InvalidDraft, DraftConflict) as err:
                 return self._declined(
                     "duplicate_step", "edit_refused", _safe_str(err, "Could not duplicate step.")
                 )
-            snap = await self._load_state_locked(bump_revision=True)
+            else:
+                failed_snap = None
+                err_msg = ""
+                snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
+        if failed_snap is not None:
+            return WorkflowsCommandResult(
+                action="duplicate_step",
+                accepted=False,
+                revision=failed_snap.revision,
+                status="declined",
+                message=err_msg,
+                severity="warning",
+                reason="draft_locked",
+                snapshot=failed_snap,
+            )
         return WorkflowsCommandResult(
             action="duplicate_step",
             accepted=True,
@@ -1395,12 +1540,30 @@ class WorkflowsViewService:
                 self._drafts.update(updated_raw)
                 await self._drafts.flush()
                 self._selected_step_id = target
-            except (InvalidDraft, DraftConflict, DraftWriteFailed) as err:
+            except DraftWriteFailed as err:
+                snap = await self._load_state_locked(bump_revision=True)
+                err_msg = _safe_str(err, "Could not persist moved step.")
+                failed_snap: WorkflowsViewSnapshot | None = snap
+            except (InvalidDraft, DraftConflict) as err:
                 return self._declined(
                     "move_step", "edit_refused", _safe_str(err, "Could not move step.")
                 )
-            snap = await self._load_state_locked(bump_revision=True)
+            else:
+                failed_snap = None
+                err_msg = ""
+                snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
+        if failed_snap is not None:
+            return WorkflowsCommandResult(
+                action="move_step",
+                accepted=False,
+                revision=failed_snap.revision,
+                status="declined",
+                message=err_msg,
+                severity="warning",
+                reason="draft_locked",
+                snapshot=failed_snap,
+            )
         return WorkflowsCommandResult(
             action="move_step",
             accepted=True,
@@ -1440,12 +1603,30 @@ class WorkflowsViewService:
                 await self._drafts.flush()
                 if self._selected_step_id == target:
                     self._selected_step_id = ""
-            except (InvalidDraft, DraftConflict, DraftWriteFailed) as err:
+            except DraftWriteFailed as err:
+                snap = await self._load_state_locked(bump_revision=True)
+                err_msg = _safe_str(err, "Could not persist deleted step.")
+                failed_snap: WorkflowsViewSnapshot | None = snap
+            except (InvalidDraft, DraftConflict) as err:
                 return self._declined(
                     "delete_step", "edit_refused", _safe_str(err, "Could not delete step.")
                 )
-            snap = await self._load_state_locked(bump_revision=True)
+            else:
+                failed_snap = None
+                err_msg = ""
+                snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
+        if failed_snap is not None:
+            return WorkflowsCommandResult(
+                action="delete_step",
+                accepted=False,
+                revision=failed_snap.revision,
+                status="declined",
+                message=err_msg,
+                severity="warning",
+                reason="draft_locked",
+                snapshot=failed_snap,
+            )
         return WorkflowsCommandResult(
             action="delete_step",
             accepted=True,
@@ -1500,12 +1681,30 @@ class WorkflowsViewService:
                     )
                     self._drafts.update(updated_raw)
                 await self._drafts.flush()
-            except (InvalidDraft, DraftConflict, DraftWriteFailed) as err:
+            except DraftWriteFailed as err:
+                snap = await self._load_state_locked(bump_revision=True)
+                err_msg = _safe_str(err, "Could not persist field edit.")
+                failed_snap: WorkflowsViewSnapshot | None = snap
+            except (InvalidDraft, DraftConflict) as err:
                 return self._declined(
                     "edit_field", "edit_refused", _safe_str(err, "Field edit rejected.")
                 )
-            snap = await self._load_state_locked(bump_revision=True)
+            else:
+                failed_snap = None
+                err_msg = ""
+                snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
+        if failed_snap is not None:
+            return WorkflowsCommandResult(
+                action="edit_field",
+                accepted=False,
+                revision=failed_snap.revision,
+                status="declined",
+                message=err_msg,
+                severity="warning",
+                reason="draft_locked",
+                snapshot=failed_snap,
+            )
         return WorkflowsCommandResult(
             action="edit_field",
             accepted=True,
@@ -1631,6 +1830,12 @@ class WorkflowsViewService:
                 return self._declined(
                     "cancel_run", "run_not_found", "Active workflow run not found."
                 )
+            if rv.state not in _ACTIVE_RUN_STATES:
+                return self._declined(
+                    "cancel_run",
+                    "run_not_active",
+                    f"Workflow run is already '{rv.state}' and cannot be cancelled.",
+                )
             self._session.cancel(target)
             snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
@@ -1659,16 +1864,36 @@ class WorkflowsViewService:
             )
         async with self._mutation_lock:
             if review_text is not None:
-                self._session.update_review(run_id, step_id, review_text)
-            ok = self._session.answer_review(run_id, step_id, accept=bool(accept))
-            if not ok:
-                return self._declined(
-                    "answer_review",
-                    "review_not_waiting",
-                    "No matching human review gate is waiting.",
-                )
-            snap = await self._load_state_locked(bump_revision=True)
+                updated = self._session.update_review(run_id, step_id, review_text)
+                if not updated:
+                    snap = await self._load_state_locked(bump_revision=True)
+                    failed_snap: WorkflowsViewSnapshot | None = snap
+                else:
+                    failed_snap = None
+            else:
+                failed_snap = None
+
+            if failed_snap is None:
+                ok = self._session.answer_review(run_id, step_id, accept=bool(accept))
+                if not ok:
+                    return self._declined(
+                        "answer_review",
+                        "review_not_waiting",
+                        "No matching human review gate is waiting.",
+                    )
+                snap = await self._load_state_locked(bump_revision=True)
         self._notify_listeners(snap)
+        if failed_snap is not None:
+            return WorkflowsCommandResult(
+                action="answer_review",
+                accepted=False,
+                revision=failed_snap.revision,
+                status="declined",
+                message="Review text was rejected by the active workflow session.",
+                severity="warning",
+                reason="review_invalid",
+                snapshot=failed_snap,
+            )
         return WorkflowsCommandResult(
             action="answer_review",
             accepted=True,
@@ -1684,6 +1909,7 @@ class WorkflowsViewService:
         step_id: str,
         *,
         approved: bool,
+        effect_digest: str,
     ) -> WorkflowsCommandResult:
         if self._session is None:
             return self._declined(
@@ -1691,8 +1917,40 @@ class WorkflowsViewService:
                 "session_unavailable",
                 "Workflow run session is not attached.",
             )
+        expected_digest = str(effect_digest).strip()
+        if not expected_digest:
+            return self._declined(
+                "answer_effect",
+                "effect_mismatch",
+                "Effect approval requires a matching pending_effect_digest.",
+            )
         async with self._mutation_lock:
-            ok = self._session.answer_effect(run_id, step_id, approved=bool(approved))
+            rv = self._session.view()
+            if (
+                rv is None
+                or rv.state != "approval"
+                or rv.run_id != run_id
+                or rv.step_id != step_id
+                or rv.pending_effect is None
+            ):
+                return self._declined(
+                    "answer_effect",
+                    "effect_not_waiting",
+                    "No matching effect approval is waiting.",
+                )
+            actual_digest = _effect_digest(rv.pending_effect)
+            if expected_digest != actual_digest:
+                return self._declined(
+                    "answer_effect",
+                    "effect_mismatch",
+                    "Pending workflow effect changed; refresh and confirm again.",
+                )
+            ok = self._session.answer_effect(
+                run_id,
+                step_id,
+                rv.pending_effect.payload_json,
+                approve=bool(approved),
+            )
             if not ok:
                 return self._declined(
                     "answer_effect",

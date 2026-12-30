@@ -65,6 +65,8 @@ pub const WORKFLOWS_ACTIONS: &[&str] = &[
 pub const WORKFLOWS_STATUSES: &[&str] = &["ok", "declined", "error"];
 pub const WORKFLOWS_SEVERITIES: &[&str] = &["information", "warning", "error"];
 pub const WORKFLOWS_DIRECTIONS: &[&str] = &["up", "down"];
+pub const WORKFLOWS_FIELD_VALUE_TYPES: &[&str] =
+    &["string", "integer", "boolean", "object", "array"];
 
 fn has_control_chars(value: &str) -> bool {
     value
@@ -349,7 +351,9 @@ pub struct WorkflowStepFieldPayload {
     pub pointer: String,
     pub label: String,
     pub value_text: String,
+    pub value_type: String,
     pub required: bool,
+    pub multiline: bool,
     pub editable: bool,
 }
 
@@ -364,8 +368,13 @@ impl WorkflowStepFieldPayload {
         validate_text(&self.label, 128, false, "invalid_payload_field")?;
         validate_text(
             &self.value_text,
-            MAX_WORKFLOWS_TEXT_BYTES,
+            MAX_WORKFLOWS_BODY_BYTES,
             true,
+            "invalid_payload_field",
+        )?;
+        validate_enum(
+            &self.value_type,
+            WORKFLOWS_FIELD_VALUE_TYPES,
             "invalid_payload_field",
         )?;
         Ok(())
@@ -506,6 +515,7 @@ pub struct WorkflowRunPayload {
     pub review_text: String,
     pub note_id: String,
     pub pending_effect_summary: String,
+    pub pending_effect_digest: String,
     pub can_cancel: bool,
     pub can_answer_review: bool,
     pub can_answer_effect: bool,
@@ -538,6 +548,7 @@ impl WorkflowRunPayload {
             false,
             "invalid_payload_field",
         )?;
+        validate_id(&self.pending_effect_digest, true, "invalid_payload_field")?;
         Ok(())
     }
 }
@@ -597,6 +608,14 @@ impl WorkflowsSnapshotRequest {
     pub fn from_control_message(msg: &ControlMessage) -> Result<Self, ProtocolError> {
         validate_envelope(msg, CONTROL_PROTOCOL_VERSION, "workflows.snapshot.request")?;
         validate_payload_keys(&msg.payload, &[], &["refresh"])?;
+        if let Some(refresh_val) = msg.payload.get("refresh") {
+            if !refresh_val.is_boolean() {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "refresh must be boolean",
+                ));
+            }
+        }
         deserialize_field(&msg.payload, "invalid_payload_field")
     }
 }
@@ -893,85 +912,92 @@ impl WorkflowsSnapshotResponse {
             validate_nested_keys(item, &["pointer", "code", "message"], &[])?;
         }
         if let Some(detail) = obj.get("selected_workflow_detail") {
-            if !detail.is_null() {
-                validate_nested_keys(
-                    detail,
-                    &[
-                        "workflow_id",
-                        "head_revision_id",
-                        "name",
-                        "description",
-                        "step_count",
-                        "input_keys",
-                        "is_dirty",
-                        "is_inspecting",
-                        "inspected_revision_id",
-                        "draft_error",
-                        "raw_json_excerpt",
-                        "run_readiness_ok",
-                        "run_readiness_reason",
-                        "can_save",
-                        "can_discard",
-                        "can_edit_steps",
-                    ],
-                    &[],
-                )?;
-            }
+            validate_nested_keys(
+                detail,
+                &[
+                    "workflow_id",
+                    "head_revision_id",
+                    "name",
+                    "description",
+                    "step_count",
+                    "input_keys",
+                    "is_dirty",
+                    "is_inspecting",
+                    "inspected_revision_id",
+                    "draft_error",
+                    "raw_json_excerpt",
+                    "run_readiness_ok",
+                    "run_readiness_reason",
+                    "can_save",
+                    "can_discard",
+                    "can_edit_steps",
+                ],
+                &[],
+            )?;
         }
         if let Some(detail) = obj.get("selected_step_detail") {
-            if !detail.is_null() {
+            validate_nested_keys(
+                detail,
+                &[
+                    "step_id",
+                    "index",
+                    "step_type",
+                    "type_label",
+                    "name",
+                    "retry",
+                    "timeout_seconds",
+                    "fields",
+                    "raw_json_excerpt",
+                    "can_move_up",
+                    "can_move_down",
+                    "can_duplicate",
+                    "can_delete",
+                ],
+                &[],
+            )?;
+            let farr = detail
+                .get("fields")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    ProtocolError::new("invalid_payload_field", "fields must be array")
+                })?;
+            for fitem in farr {
                 validate_nested_keys(
-                    detail,
+                    fitem,
                     &[
-                        "step_id",
-                        "index",
-                        "step_type",
-                        "type_label",
-                        "name",
-                        "retry",
-                        "timeout_seconds",
-                        "fields",
-                        "raw_json_excerpt",
-                        "can_move_up",
-                        "can_move_down",
-                        "can_duplicate",
-                        "can_delete",
+                        "pointer",
+                        "label",
+                        "value_text",
+                        "value_type",
+                        "required",
+                        "multiline",
+                        "editable",
                     ],
                     &[],
                 )?;
-                if let Some(farr) = detail.get("fields").and_then(Value::as_array) {
-                    for fitem in farr {
-                        validate_nested_keys(
-                            fitem,
-                            &["pointer", "label", "value_text", "required", "editable"],
-                            &[],
-                        )?;
-                    }
-                }
             }
         }
         if let Some(rv) = obj.get("run_view") {
-            if !rv.is_null() {
-                validate_nested_keys(
-                    rv,
-                    &[
-                        "run_id",
-                        "workflow_id",
-                        "revision_id",
-                        "step_id",
-                        "state",
-                        "message_code",
-                        "review_instructions",
-                        "review_text",
-                        "note_id",
-                        "pending_effect_summary",
-                        "can_cancel",
-                        "can_answer_review",
-                        "can_answer_effect",
-                    ],
-                    &[],
-                )?;
-            }
+            validate_nested_keys(
+                rv,
+                &[
+                    "run_id",
+                    "workflow_id",
+                    "revision_id",
+                    "step_id",
+                    "state",
+                    "message_code",
+                    "review_instructions",
+                    "review_text",
+                    "note_id",
+                    "pending_effect_summary",
+                    "pending_effect_digest",
+                    "can_cancel",
+                    "can_answer_review",
+                    "can_answer_effect",
+                ],
+                &[],
+            )?;
         }
 
         let parsed: Self = deserialize_field(payload, "invalid_payload_field")?;
@@ -1034,6 +1060,8 @@ pub struct WorkflowsCommandRequest {
     pub accept: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved: Option<bool>,
 }
@@ -1186,12 +1214,14 @@ impl WorkflowsCommandRequest {
     pub fn answer_effect(
         run_id: impl Into<String>,
         step_id: impl Into<String>,
+        effect_digest: impl Into<String>,
         approved: bool,
     ) -> Self {
         Self {
             action: "answer_effect".into(),
             run_id: Some(run_id.into()),
             step_id: Some(step_id.into()),
+            effect_digest: Some(effect_digest.into()),
             approved: Some(approved),
             ..Self::default()
         }
@@ -1413,7 +1443,11 @@ impl WorkflowsCommandRequest {
                 }
             }
             "answer_effect" => {
-                validate_payload_keys(payload, &["action", "run_id", "step_id", "approved"], &[])?;
+                validate_payload_keys(
+                    payload,
+                    &["action", "run_id", "step_id", "effect_digest", "approved"],
+                    &[],
+                )?;
                 let rid = payload
                     .get("run_id")
                     .and_then(Value::as_str)
@@ -1428,6 +1462,13 @@ impl WorkflowsCommandRequest {
                         ProtocolError::new("invalid_payload_field", "step_id must be string")
                     })?;
                 validate_id(sid, false, "invalid_payload_field")?;
+                let digest = payload
+                    .get("effect_digest")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ProtocolError::new("invalid_payload_field", "effect_digest must be string")
+                    })?;
+                validate_id(digest, false, "invalid_payload_field")?;
                 if !payload["approved"].is_boolean() {
                     return Err(ProtocolError::new(
                         "invalid_payload_field",
@@ -1532,8 +1573,20 @@ impl WorkflowsCommandResponse {
             .as_object()
             .ok_or_else(|| ProtocolError::new("invalid_payload", "payload must be object"))?;
         if let Some(snap_val) = obj.get("snapshot") {
-            if !snap_val.is_null() {
-                let _ = WorkflowsSnapshotResponse::from_payload_value(snap_val)?;
+            if !snap_val.is_object() {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "snapshot must be object",
+                ));
+            }
+            let _ = WorkflowsSnapshotResponse::from_payload_value(snap_val)?;
+        }
+        if let Some(reason_val) = obj.get("reason") {
+            if !reason_val.is_string() {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "reason must be string",
+                ));
             }
         }
         let parsed: Self = deserialize_field(&msg.payload, "invalid_payload_field")?;
