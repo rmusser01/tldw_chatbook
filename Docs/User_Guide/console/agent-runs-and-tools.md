@@ -2772,7 +2772,8 @@ unconfigured-provider fallback until you choose settings.
   target is independent of source Stop and can be stopped or closed itself.
   Interrupted work never replays automatically after restart.
 - **Forks retain their existing contract.** A fork copies only the active history
-  already committed when requested, keeps its source workspace/assistant and
+  already committed when requested, keeps its source workspace/assistant and its
+  [Capture and PII choices](semantic-trace-capture.md#what-a-fork-inherits), and
   records parent lineage. The in-progress proposal is excluded. Character forks
   refuse replacement instructions. Unsaved chats or empty histories cannot be
   forked. Fork opening prompts remain drafts; `destination` and `mode` apply only

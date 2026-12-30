@@ -210,8 +210,9 @@ the other. A one-time **Next send** choice stays with the original chat. If the
 original chat's choices cannot be read, **Fork chat** is unavailable and says
 so; open Trace Privacy to read them again.
 
-A chat the agent creates with the `fork_chat` tool does not copy these choices.
-It follows the global default until you set its own.
+A chat the agent creates with the `fork_chat` tool copies these choices the same
+way. If they cannot be read or saved, no chat is created. A chat made with
+`new_chat` is not a fork: it follows the global default until you set its own.
 
 ## Safe and Full are views of one trace
 

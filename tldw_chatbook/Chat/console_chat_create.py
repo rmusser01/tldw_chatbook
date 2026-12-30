@@ -35,7 +35,8 @@ def execute_agent_chat_create(
 
     For ``fork_chat`` the new conversation copies the source's active
     path verbatim (``ChatConversationService.copy_conversation_active_
-    path``) and records fork lineage (``parent_conversation_id`` +
+    path``), keeps the source's own Capture and PII choices, and records
+    fork lineage (``parent_conversation_id`` +
     ``forked_from_message_id`` -- both FK-enforced, so only real
     persisted ids are ever passed). For ``new_chat`` a fresh
     conversation is created in the owning session's workspace scope.
@@ -64,6 +65,10 @@ def execute_agent_chat_create(
         CHAT_CREATE_TITLE_MAX,
     )
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.console_capture_policy_repository import (
+        ConsoleCapturePolicyRepository,
+    )
+    from tldw_chatbook.Chat.console_chat_fork import require_fork_trace_choices
 
     tool = str(payload.get("tool") or "")
     session_id = str(payload.get("session_id") or "")
@@ -291,27 +296,42 @@ def execute_agent_chat_create(
                 "kind": "empty_history",
                 "error": "nothing to fork yet; use new_chat",
             }
+        persistence.validate_workspace_target(
+            scope_type=source_row.get("scope_type") or "global",
+            workspace_id=source_row.get("workspace_id"),
+        )
+        require_fork_trace_choices(session)
+        trace = self.store.capture_policy_state(session_id)
         new_conv = str(host.uuid4())
         saved_producer = self.app.call_from_thread(
             self.store.reserve_saved_creation, new_conv
         )
-        persistence.create_conversation(
-            conversation_id=new_conv,
-            conversation_title=title,
-            scope_type=source_row.get("scope_type") or "global",
-            workspace_id=source_row.get("workspace_id"),
-            system_prompt=instructions or source_row.get("system_prompt"),
-            character_id=source_row.get("character_id"),
-            assistant_kind=source_row.get("assistant_kind"),
-            assistant_id=source_row.get("assistant_id"),
-            assistant_authority_id=source_row.get("assistant_authority_id"),
-            metadata=_handoff_metadata(
-                source_row.get("metadata"),
-                settings_snapshot=routed_settings,
-            ),
-            parent_conversation_id=source_conv,
-            forked_from_message_id=source_leaf,
+        metadata = _handoff_metadata(
+            source_row.get("metadata"), settings_snapshot=routed_settings
         )
+        # One transaction: a fork must never exist without its source's choices
+        # (ADR-337 decision 11). The restore below reads the policy row.
+        with db.transaction(immediate=True) as cursor:
+            persistence.create_conversation(
+                conversation_id=new_conv,
+                conversation_title=title,
+                scope_type=source_row.get("scope_type") or "global",
+                workspace_id=source_row.get("workspace_id"),
+                system_prompt=instructions or source_row.get("system_prompt"),
+                character_id=source_row.get("character_id"),
+                assistant_kind=source_row.get("assistant_kind"),
+                assistant_id=source_row.get("assistant_id"),
+                assistant_authority_id=source_row.get("assistant_authority_id"),
+                metadata=metadata,
+                parent_conversation_id=source_conv,
+                forked_from_message_id=source_leaf,
+            )
+            ConsoleCapturePolicyRepository.insert_for_fork(
+                cursor,
+                new_conv,
+                capture_enabled=trace.conversation_capture_enabled,
+                pii_redaction_enabled=trace.conversation_pii_redaction_enabled,
+            )
         copy_outcome = conversation_service.copy_conversation_active_path(
             str(source_conv), new_conv
         )
