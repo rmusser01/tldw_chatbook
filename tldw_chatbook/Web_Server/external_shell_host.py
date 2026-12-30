@@ -40,6 +40,14 @@ from tldw_chatbook.Logs.shell_host_bridge import (
 )
 from tldw_chatbook.Plugins.plugins_view_service import PluginsViewService
 from tldw_chatbook.Plugins.protocol import PluginsProtocolHandler
+from tldw_chatbook.Scheduling.protocol import (
+    SchedulesChangedEvent,
+    SchedulesProtocolHostHandler,
+)
+from tldw_chatbook.Scheduling.schedules_view_service import (
+    SchedulesViewService,
+    SchedulesViewSnapshot,
+)
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.Web_Server import served_console_app
 from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
@@ -64,6 +72,7 @@ class AppConsoleShellBridge:
         acp_protocol: ACPProtocolHandler | None = None,
         plugins_protocol: PluginsProtocolHandler | None = None,
         kanban_protocol: KanbanProtocolHostHandler | None = None,
+        schedules_protocol: SchedulesProtocolHostHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -79,6 +88,7 @@ class AppConsoleShellBridge:
         self._acp_protocol = acp_protocol
         self._plugins_protocol = plugins_protocol
         self._kanban_protocol = kanban_protocol
+        self._schedules_protocol = schedules_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -87,6 +97,7 @@ class AppConsoleShellBridge:
         self._previous_route_guard: Any = _MISSING
         self._installed_route_guard = False
         self._kanban_unsubscribe: Callable[[], None] | None = None
+        self._schedules_unsubscribe: Callable[[], None] | None = None
 
     @classmethod
     def from_environment(
@@ -100,6 +111,7 @@ class AppConsoleShellBridge:
         acp_service: ACPViewService | None = None,
         plugins_service: PluginsViewService | None = None,
         kanban_service: KanbanViewService | None = None,
+        schedules_service: SchedulesViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -154,6 +166,17 @@ class AppConsoleShellBridge:
             kanban_protocol.handle_message if kanban_protocol is not None else None
         )
 
+        schedules_protocol = (
+            SchedulesProtocolHostHandler(schedules_service)
+            if schedules_service is not None
+            else None
+        )
+        schedules_handler = (
+            schedules_protocol.handle_message
+            if schedules_protocol is not None
+            else None
+        )
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -165,6 +188,7 @@ class AppConsoleShellBridge:
             acp_handler=acp_handler,
             plugins_handler=plugins_handler,
             kanban_handler=kanban_handler,
+            schedules_handler=schedules_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -186,6 +210,10 @@ class AppConsoleShellBridge:
             # Never claim shell ownership of "kanban" unless a real KanbanViewService is wired
             # so Textual KanbanBoardScreen stays authoritative and handoff to "kanban" succeeds.
             resolved_guard.rollback_route("kanban")
+        if schedules_service is None:
+            # Never claim shell ownership of "schedules" unless a real SchedulesViewService is wired
+            # so Textual SchedulesWorkbenchScreen stays authoritative and handoff to "schedules" succeeds.
+            resolved_guard.rollback_route("schedules")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -196,6 +224,7 @@ class AppConsoleShellBridge:
             acp_protocol=acp_protocol,
             plugins_protocol=plugins_protocol,
             kanban_protocol=kanban_protocol,
+            schedules_protocol=schedules_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -219,6 +248,10 @@ class AppConsoleShellBridge:
     @property
     def kanban_protocol(self) -> KanbanProtocolHostHandler | None:
         return self._kanban_protocol
+
+    @property
+    def schedules_protocol(self) -> SchedulesProtocolHostHandler | None:
+        return self._schedules_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -283,6 +316,30 @@ class AppConsoleShellBridge:
                     _on_kanban_changed
                 )
 
+            if (
+                self._schedules_protocol is not None
+                and self._schedules_unsubscribe is None
+            ):
+                schedules_proto = self._schedules_protocol
+
+                def _on_schedules_changed(snapshot: SchedulesViewSnapshot) -> None:
+                    with contextlib.suppress(Exception):
+                        payload = schedules_proto.changed_event_from_snapshot(snapshot)
+                        self._bridge.publish_schedules_changed(
+                            SchedulesChangedEvent(
+                                revision=payload["revision"],
+                                view=payload["view"],
+                                active_count=payload["active_count"],
+                                unread_results_count=payload["unread_results_count"],
+                                open_conflicts_count=payload["open_conflicts_count"],
+                                liveness_state=payload["liveness_state"],
+                            )
+                        )
+
+                self._schedules_unsubscribe = schedules_proto.service.subscribe(
+                    _on_schedules_changed
+                )
+
             def _projection_source() -> Any:
                 runtime = getattr(self._app, "console_runtime", None)
                 if runtime is None:
@@ -306,6 +363,11 @@ class AppConsoleShellBridge:
         if callable(unsub_kanban):
             with contextlib.suppress(Exception):
                 unsub_kanban()
+        unsub_schedules = self._schedules_unsubscribe
+        self._schedules_unsubscribe = None
+        if callable(unsub_schedules):
+            with contextlib.suppress(Exception):
+                unsub_schedules()
         try:
             self._route_guard.release_all()
             if self._installed_route_guard:
@@ -390,6 +452,20 @@ def _resolve_app_kanban_service(app: Any) -> KanbanViewService | None:
         getattr(app, "kanban_view_service", None),
     ):
         if isinstance(candidate, KanbanViewService):
+            return candidate
+    return None
+
+
+def _resolve_app_schedules_service(app: Any) -> SchedulesViewService | None:
+    """Resolve an app-owned ``SchedulesViewService`` without eagerly opening Scheduling SQLite."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "schedules_service", None) if services is not None else None,
+        getattr(platform, "schedules_service", None) if platform is not None else None,
+        getattr(app, "schedules_view_service", None),
+    ):
+        if isinstance(candidate, SchedulesViewService):
             return candidate
     return None
 
@@ -687,6 +763,7 @@ def start_external_shell_host(
             acp_service=_resolve_app_acp_service(app),
             plugins_service=_resolve_app_plugins_service(app),
             kanban_service=_resolve_app_kanban_service(app),
+            schedules_service=_resolve_app_schedules_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,

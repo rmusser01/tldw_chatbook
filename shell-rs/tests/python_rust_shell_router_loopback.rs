@@ -1116,3 +1116,220 @@ fn real_python_host_and_rust_shell_router_drive_live_kanban() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_schedules() {
+    let python = match env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "b".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-schedules-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("schedules-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-schedules-after-ms",
+            "250",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env(
+        "CHATBOOK_SHELL_FLIPPED_ROUTES",
+        "home,acp,plugins,kanban,schedules,chat,logs",
+    );
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn standalone console_shell_host"),
+        probe_dir,
+    );
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(20))
+        .expect("authenticate real Python host");
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+
+    // 1. Switch Console -> Schedules via Ctrl+7 and hydrate live snapshot.
+    let ctrl7_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('7'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Schedules);
+    assert_eq!(
+        ctrl7_intent,
+        ShellUiIntent::SchedulesSnapshot { refresh: true }
+    );
+
+    let init_snap = session
+        .request_schedules_snapshot(true, Duration::from_secs(10))
+        .expect("initial schedules snapshot");
+    assert_eq!(init_snap.view, "queue");
+    assert_eq!(init_snap.unread_results_count, 1);
+    assert!(init_snap
+        .queue_rows
+        .iter()
+        .any(|r| r.title == "Morning standup briefing"));
+    let init_rev = init_snap.revision;
+    app.apply_schedules_snapshot_with_refresh(init_snap, true);
+
+    // 2. Receive live pushed schedules.changed from --emit-schedules-after-ms BEFORE local
+    // mutations so no client command can overtake the emitter's revision under load.
+    let pushed = session
+        .wait_schedules_changed(Duration::from_secs(10))
+        .expect("live schedules.changed");
+    if pushed.revision > init_rev {
+        assert!(app.note_schedules_changed(&pushed));
+        assert!(app.has_runnable_schedules_work());
+        let live_snap = session
+            .request_schedules_snapshot(false, Duration::from_secs(10))
+            .expect("reconcile schedules snapshot");
+        app.apply_schedules_snapshot(live_snap);
+    }
+    assert!(app.schedules.snapshot.as_ref().is_some_and(|s| {
+        s.queue_rows
+            .iter()
+            .any(|r| r.title == "Live pushed scheduled check")
+    }));
+
+    // 3. Toggle selected reminder paused ('p') over real Python host.
+    let toggle_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::SchedulesCommand(toggle_cmd) = toggle_intent else {
+        panic!("expected SchedulesCommand(toggle_enabled), got {toggle_intent:?}");
+    };
+    let toggle_resp = session
+        .send_schedules_command(&toggle_cmd, Duration::from_secs(10))
+        .expect("toggle_enabled response");
+    assert!(toggle_resp.accepted);
+    app.apply_schedules_command_response(toggle_resp);
+    assert!(app
+        .schedules
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.paused_count >= 1));
+
+    // 4. Switch to Results ('2') and mark unread result as read ('m').
+    let res_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::SchedulesCommand(res_cmd) = res_intent else {
+        panic!("expected SchedulesCommand(set_view), got {res_intent:?}");
+    };
+    let res_resp = session
+        .send_schedules_command(&res_cmd, Duration::from_secs(10))
+        .expect("set_view results response");
+    assert!(res_resp.accepted);
+    app.apply_schedules_command_response(res_resp);
+    assert!(app
+        .schedules
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.view == "results" && s.result_rows.len() == 1));
+
+    let read_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::SchedulesCommand(read_cmd) = read_intent else {
+        panic!("expected SchedulesCommand(review_result), got {read_intent:?}");
+    };
+    let read_resp = session
+        .send_schedules_command(&read_cmd, Duration::from_secs(10))
+        .expect("review_result response");
+    assert!(read_resp.accepted);
+    app.apply_schedules_command_response(read_resp);
+    assert!(app
+        .schedules
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.unread_results_count == 0));
+
+    // 5. Switch back to Queue ('1') and render through render_shell_app.
+    let q_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::SchedulesCommand(q_cmd) = q_intent else {
+        panic!("expected SchedulesCommand(set_view queue), got {q_intent:?}");
+    };
+    let q_resp = session
+        .send_schedules_command(&q_cmd, Duration::from_secs(10))
+        .expect("set_view queue response");
+    assert!(q_resp.accepted);
+    app.apply_schedules_command_response(q_resp);
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render schedules");
+    let rendered: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Live pushed scheduled check"),
+        "expected pushed Schedules reminder in rendered buffer:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Morning standup briefing"),
+        "expected seeded Schedules reminder in rendered buffer:\n{rendered}"
+    );
+
+    // 6. Switch Schedules -> Console (Ctrl+2) cleanly and shut down.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}

@@ -20,5 +20,6 @@ pub mod plugins_protocol;
 pub mod plugins_view;
 pub mod protocol;
 pub mod schedules_protocol;
+pub mod schedules_view;
 pub mod shell_router;
 pub mod transport;

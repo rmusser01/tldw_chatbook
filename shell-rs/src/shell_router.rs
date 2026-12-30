@@ -52,6 +52,13 @@ use crate::protocol::{
     validate_handoff_destination, LogsChangedEvent, LogsCommandRequest, LogsCommandResponse,
     LogsSnapshotResponse, ShellHandoffReturnedEvent,
 };
+use crate::schedules_protocol::{
+    SchedulesChangedEvent, SchedulesCommandRequest, SchedulesCommandResponse,
+    SchedulesSnapshotResponse,
+};
+use crate::schedules_view::{
+    render_schedules_view_with_attention, SchedulesUiIntent, SchedulesViewState,
+};
 
 /// Destinations currently native to the Ratatui shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +69,7 @@ pub enum NativeDestination {
     Acp,
     Plugins,
     Kanban,
+    Schedules,
 }
 
 impl NativeDestination {
@@ -73,6 +81,7 @@ impl NativeDestination {
             Self::Acp => "acp",
             Self::Plugins => "plugins",
             Self::Kanban => "kanban",
+            Self::Schedules => "schedules",
         }
     }
 
@@ -84,6 +93,7 @@ impl NativeDestination {
             "acp" => Some(Self::Acp),
             "plugins" => Some(Self::Plugins),
             "kanban" => Some(Self::Kanban),
+            "schedules" => Some(Self::Schedules),
             _ => None,
         }
     }
@@ -120,6 +130,10 @@ pub enum ShellUiIntent {
         refresh: bool,
     },
     KanbanCommand(Box<KanbanCommandRequest>),
+    SchedulesSnapshot {
+        refresh: bool,
+    },
+    SchedulesCommand(Box<SchedulesCommandRequest>),
     /// User requested a destination not yet migrated to Ratatui (Textual handoff boundary).
     UnmigratedDestination(String),
     Quit,
@@ -135,6 +149,7 @@ pub struct ShellAppState {
     pub acp: AcpViewState,
     pub plugins: PluginsViewState,
     pub kanban: KanbanViewState,
+    pub schedules: SchedulesViewState,
     /// Whether the connected host serves `home.*` natively. When `false` (for example
     /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
     /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
@@ -148,6 +163,9 @@ pub struct ShellAppState {
     /// Whether the connected host serves `kanban.*` natively. When `false`, `F9` routes
     /// `"kanban"` through `UnmigratedDestination("kanban")` for terminal handoff.
     pub kanban_available: bool,
+    /// Whether the connected host serves `schedules.*` natively. When `false`, `Ctrl+7` routes
+    /// `"schedules"` through `UnmigratedDestination("schedules")` for terminal handoff.
+    pub schedules_available: bool,
     /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
     /// (preserves deep-link `screen_context` for callers/handoff inspection).
     pub last_navigation_context: Option<HomeNavigationPayload>,
@@ -177,10 +195,12 @@ impl ShellAppState {
             acp: AcpViewState::new(),
             plugins: PluginsViewState::new(),
             kanban: KanbanViewState::new(),
+            schedules: SchedulesViewState::new(),
             home_available: true,
             acp_available: true,
             plugins_available: true,
             kanban_available: true,
+            schedules_available: true,
             last_navigation_context: None,
             last_acp_follow_intent: None,
             pending_console_resume_conversation_id: None,
@@ -214,18 +234,21 @@ impl ShellAppState {
         let had_acp = self.acp.notice.is_some();
         let had_plugins = self.plugins.notice.is_some();
         let had_kanban = self.kanban.notice.is_some();
+        let had_schedules = self.schedules.notice.is_some();
         self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
         self.acp.expire_notice_if_needed(now);
         self.plugins.expire_notice_if_needed(now);
         self.kanban.expire_notice_if_needed(now);
+        self.schedules.expire_notice_if_needed(now);
         (had_home && self.home.notice.is_none())
             || (had_console && self.console.notice.is_none())
             || (had_logs && self.logs.notice.is_none())
             || (had_acp && self.acp.notice.is_none())
             || (had_plugins && self.plugins.notice.is_none())
             || (had_kanban && self.kanban.notice.is_none())
+            || (had_schedules && self.schedules.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -305,6 +328,28 @@ impl ShellAppState {
 
     pub fn apply_kanban_command_response(&mut self, response: KanbanCommandResponse) {
         self.kanban.apply_command_response(response);
+    }
+
+    /// Record a `schedules.changed` push event even when another destination is active.
+    pub fn note_schedules_changed(&mut self, event: &SchedulesChangedEvent) -> bool {
+        self.schedules.note_changed_event(event)
+    }
+
+    pub fn apply_schedules_snapshot(&mut self, snapshot: SchedulesSnapshotResponse) {
+        self.schedules.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_schedules_snapshot_with_refresh(
+        &mut self,
+        snapshot: SchedulesSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.schedules
+            .apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    pub fn apply_schedules_command_response(&mut self, response: SchedulesCommandResponse) {
+        self.schedules.apply_command_response(response);
     }
 
     pub fn apply_acp_snapshot(&mut self, snapshot: AcpSnapshotResponse) {
@@ -412,6 +457,20 @@ impl ShellAppState {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
+            let schedules_task_id = nav
+                .screen_context
+                .get("task_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let schedules_view = nav
+                .screen_context
+                .get("view")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             self.last_navigation_context = Some(nav);
 
             if matches!(
@@ -440,6 +499,20 @@ impl ShellAppState {
                     return ShellUiIntent::KanbanCommand(Box::new(cmd));
                 }
                 return ShellUiIntent::KanbanSnapshot { refresh: true };
+            }
+            if matches!(
+                NativeDestination::from_destination_id(&target_route),
+                Some(NativeDestination::Schedules)
+            ) && self.schedules_available
+                && (schedules_task_id.is_some() || schedules_view.is_some())
+            {
+                self.active = NativeDestination::Schedules;
+                let cmd =
+                    SchedulesCommandRequest::apply_nav_context(schedules_task_id, schedules_view);
+                if cmd.validate().is_ok() {
+                    return ShellUiIntent::SchedulesCommand(Box::new(cmd));
+                }
+                return ShellUiIntent::SchedulesSnapshot { refresh: true };
             }
             return self.route_destination_id(&target_route, contract);
         }
@@ -603,6 +676,15 @@ impl ShellAppState {
                     ShellUiIntent::None
                 }
             }
+            NativeDestination::Schedules => {
+                if self.schedules.snapshot.is_none() || self.schedules.needs_host_refresh {
+                    ShellUiIntent::SchedulesSnapshot { refresh: true }
+                } else if self.schedules.pending_reconcile {
+                    ShellUiIntent::SchedulesSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
         }
     }
 
@@ -654,6 +736,11 @@ impl ShellAppState {
         self.active == NativeDestination::Kanban && self.kanban.pending_reconcile
     }
 
+    /// Whether Schedules has immediate reconcile work runnable now.
+    pub fn has_runnable_schedules_work(&self) -> bool {
+        self.active == NativeDestination::Schedules && self.schedules.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
         self.has_runnable_home_work()
@@ -662,6 +749,7 @@ impl ShellAppState {
             || self.has_runnable_acp_work()
             || self.has_runnable_plugins_work()
             || self.has_runnable_kanban_work()
+            || self.has_runnable_schedules_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -674,6 +762,7 @@ impl ShellAppState {
             NativeDestination::Acp => self.acp.notice = Some(notice),
             NativeDestination::Plugins => self.plugins.notice = Some(notice),
             NativeDestination::Kanban => self.kanban.notice = Some(notice),
+            NativeDestination::Schedules => self.schedules.notice = Some(notice),
         }
     }
 
@@ -687,6 +776,7 @@ impl ShellAppState {
             NativeDestination::Acp => self.acp.notice = Some(notice),
             NativeDestination::Plugins => self.plugins.notice = Some(notice),
             NativeDestination::Kanban => self.kanban.notice = Some(notice),
+            NativeDestination::Schedules => self.schedules.notice = Some(notice),
         }
     }
 
@@ -762,6 +852,17 @@ impl ShellAppState {
                     self.route_destination_id(&dest_id, contract)
                 }
             },
+            NativeDestination::Schedules => match self.schedules.handle_key_event(key, contract) {
+                SchedulesUiIntent::None => ShellUiIntent::None,
+                SchedulesUiIntent::Quit => ShellUiIntent::Quit,
+                SchedulesUiIntent::RequestSnapshot { refresh } => {
+                    ShellUiIntent::SchedulesSnapshot { refresh }
+                }
+                SchedulesUiIntent::SendCommand(cmd) => ShellUiIntent::SchedulesCommand(cmd),
+                SchedulesUiIntent::SwitchDestination(dest_id) => {
+                    self.route_destination_id(&dest_id, contract)
+                }
+            },
         }
     }
 
@@ -773,6 +874,7 @@ impl ShellAppState {
                 NativeDestination::Acp => self.acp_available,
                 NativeDestination::Plugins => self.plugins_available,
                 NativeDestination::Kanban => self.kanban_available,
+                NativeDestination::Schedules => self.schedules_available,
                 NativeDestination::Console | NativeDestination::Logs => true,
             };
             if available {
@@ -834,6 +936,8 @@ impl ShellAppState {
         self.plugins.needs_host_refresh = true;
         self.kanban.pending_reconcile = true;
         self.kanban.needs_host_refresh = true;
+        self.schedules.pending_reconcile = true;
+        self.schedules.needs_host_refresh = true;
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
@@ -843,6 +947,7 @@ impl ShellAppState {
                     NativeDestination::Acp => self.acp_available,
                     NativeDestination::Plugins => self.plugins_available,
                     NativeDestination::Kanban => self.kanban_available,
+                    NativeDestination::Schedules => self.schedules_available,
                     NativeDestination::Console | NativeDestination::Logs => true,
                 };
                 if !native_available {
@@ -882,6 +987,9 @@ impl ShellAppState {
                 }
                 NativeDestination::Kanban => {
                     intents.push(ShellUiIntent::KanbanSnapshot { refresh: true });
+                }
+                NativeDestination::Schedules => {
+                    intents.push(ShellUiIntent::SchedulesSnapshot { refresh: true });
                 }
             }
         }
@@ -1055,6 +1163,15 @@ pub fn render_shell_app(
         NativeDestination::Kanban => {
             render_kanban_view_with_attention(
                 &mut state.kanban,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
+        NativeDestination::Schedules => {
+            render_schedules_view_with_attention(
+                &mut state.schedules,
                 global_badge.as_deref(),
                 contract,
                 palette,
