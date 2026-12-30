@@ -574,7 +574,8 @@ def test_mcp_provider_group_stamp_reaches_its_owner_once_without_a_second_card()
         provider._catalog = [
             ToolCatalogEntry(id=llm_name, name=llm_name, one_line_description="", source="mcp")
         ]
-    group = MCPProviderGroup([owner, other])
+    # The owner goes last, so a group that stamped only its first member fails.
+    group = MCPProviderGroup([other, owner])
     loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
     loop_thread.start()
     try:
