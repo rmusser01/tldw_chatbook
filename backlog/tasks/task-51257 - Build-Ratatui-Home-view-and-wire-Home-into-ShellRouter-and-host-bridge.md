@@ -1,7 +1,7 @@
 ---
 id: task-51257
 title: Build Ratatui Home view and wire Home into ShellRouter and host bridge
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-29 21:00'
