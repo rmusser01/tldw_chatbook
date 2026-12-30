@@ -110,6 +110,9 @@ answer to the same prompt:
 - **<** and **>** buttons appear in the action row. They swipe between
   variants; at either end the button refuses with
   "No response variant in that direction."
+- While a reply is running in the chat, **<** and **>** keep the current branch
+  and say "Stop the running reply or wait for it before changing branch." If
+  another window is writing the reply, they say so and its card appears.
 - Swiping shows **that branch's continuation**, not just a different
   paragraph: if you kept chatting after variant 1, swiping back to it brings
   its follow-up turns with it, and you land at that branch's latest turn —
@@ -171,7 +174,9 @@ the capture in the Layout tour) lists your earlier prompts newest-first as
 
 With no earlier prompts to go back to, `/rewind` just says
 "Nothing to rewind." Restore and Summarize also wait their turn — while a
-reply is still streaming they refuse the same way sending does.
+reply is still streaming they refuse the same way sending does. Restore and
+**Console: Undo last rewind** (Ctrl+P) are also refused while another window is
+writing a reply in the chat; your branch and your draft stay as they were.
 
 ## Common tasks
 
