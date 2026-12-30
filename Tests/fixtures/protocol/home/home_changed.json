@@ -1,0 +1,12 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "active_work_count": 2,
+    "pending_approvals": 1,
+    "revision": 2,
+    "selected_row_id": "run-active-2"
+  },
+  "request_id": "home-evt-1",
+  "type": "home.changed",
+  "version": 3
+}

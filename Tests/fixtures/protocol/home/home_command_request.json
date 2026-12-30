@@ -1,0 +1,10 @@
+{
+  "deadline_ms": 1900000005000,
+  "payload": {
+    "action": "select_row",
+    "row_id": "run-active-2"
+  },
+  "request_id": "home-cmd-1",
+  "type": "home.command.request",
+  "version": 3
+}

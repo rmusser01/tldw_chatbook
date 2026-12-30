@@ -69,6 +69,11 @@ pub const KNOWN_MESSAGE_TYPES: &[&str] = &[
     "logs.command.request",
     "logs.command.response",
     "logs.changed",
+    "home.snapshot.request",
+    "home.snapshot.response",
+    "home.command.request",
+    "home.command.response",
+    "home.changed",
     "console.snapshot.request",
     "console.snapshot.response",
     "console.reply_tail.request",
@@ -417,7 +422,7 @@ pub fn validate_json_value(value: &Value, depth: usize) -> Result<(), ProtocolEr
     }
 }
 
-fn validate_payload_keys<'a>(
+pub(crate) fn validate_payload_keys<'a>(
     payload: &'a Value,
     required: &[&str],
     optional: &[&str],

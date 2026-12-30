@@ -19,27 +19,72 @@ from tldw_chatbook.Constants import (  # noqa: E402
     TAB_STUDY,
     get_tab_display_label,
 )
-from tldw_chatbook.UI.Navigation.shell_destinations import (  # noqa: E402
-    get_shell_destination,
-    resolve_shell_route,
-)
 from tldw_chatbook.Workspaces.conversation_browser_state import (  # noqa: E402
     format_console_relative_age,
 )
 
 
 # C1: human-readable labels for the Home canvas "Opens: <label>" line.
-# `shell_destinations` is a leaf module (no imports back into `Home` or
-# `UI.Screens`), so this stays a pure, cycle-free lookup. Overrides win over
-# the generic shell-destination resolution for routes whose canonical
-# destination label would otherwise be misleading (e.g. "study" resolves to
-# the Library destination via its legacy-route alias, which would read as
-# "Opens: Library" instead of the more specific "Opens: Study").
+# Overrides win over the generic shell-destination label for routes whose
+# canonical destination label would otherwise be misleading (e.g. "study"
+# resolves to the Library destination via its legacy-route alias, which would
+# read as "Opens: Library" instead of the more specific "Opens: Study").
 HOME_ROUTE_LABEL_OVERRIDES = {
     "llm": get_tab_display_label(TAB_LLM),
     TAB_LLM: get_tab_display_label(TAB_LLM),
     "search-rag": "Search/RAG",
     "study": get_tab_display_label(TAB_STUDY),
+}
+
+# Pure Textual-free route -> accessible_label table mirroring
+# ``UI/Navigation/shell_destinations.py`` (pinned by
+# ``Tests/Home/test_home_view_service_and_protocol.py`` so Home stays
+# Textual-free under ADR-250 / ADR-385 without pulling in ``UI.__init__``).
+_HOME_SHELL_ROUTE_LABELS: dict[str, str] = {
+    "home": "Home",
+    "console": "Console",
+    "chat": "Console",
+    "coding": "Console",
+    "library": "Library",
+    "notes": "Library",
+    "media": "Library",
+    "ingest": "Library",
+    "search": "Library",
+    "conversation": "Library",
+    "study": "Library",
+    "chunking_lab": "Library",
+    "prompts": "Library",
+    "skills": "Library",
+    "artifacts": "Library",
+    "chatbooks": "Library",
+    "personas": "Roleplay",
+    "ccp": "Roleplay",
+    "conversations_characters_prompts": "Roleplay",
+    "characters": "Roleplay",
+    "roleplay": "Roleplay",
+    "watchlists_collections": "Watchlists",
+    "subscriptions": "Watchlists",
+    "subscription": "Watchlists",
+    "schedules": "Schedules",
+    "workflows": "Workflows",
+    "acp": "ACP",
+    "lab": "Lab",
+    "llm": "Lab",
+    "llm_management": "Lab",
+    "stts": "Lab",
+    "evals": "Lab",
+    "logs": "Logs",
+    "settings": "Settings",
+    "stats": "Settings",
+    "mcp": "Settings",
+    "tools_settings": "Settings",
+    "research": "Research",
+    "research_workspace": "Research",
+    "meetings": "Meetings",
+    "plugins": "Plugins",
+    "kanban": "Kanban",
+    "writing": "Writing",
+    "calendar": "Calendar",
 }
 
 # M1: cap on the failed-item canvas's status-detail (failure reason) line,
@@ -60,12 +105,9 @@ def _home_route_label(route: str) -> str:
     route = route.strip()
     if route in HOME_ROUTE_LABEL_OVERRIDES:
         return HOME_ROUTE_LABEL_OVERRIDES[route]
-
-    resolved = resolve_shell_route(route)
-    try:
-        return get_shell_destination(resolved.destination_id).accessible_label
-    except KeyError:
-        return route.replace("_", " ").replace("-", " ").title()
+    if route in _HOME_SHELL_ROUTE_LABELS:
+        return _HOME_SHELL_ROUTE_LABELS[route]
+    return route.replace("_", " ").replace("-", " ").title()
 
 
 def _truncate_status_detail(text: str, *, limit: int = _STATUS_DETAIL_MAX_CHARS) -> str:
@@ -882,6 +924,8 @@ def build_home_resume_control(
 def _home_idle_canvas_controls(
     state: HomeDashboardInput,
     next_action: HomeAction,
+    *,
+    now: datetime | None = None,
 ) -> tuple[HomeControl, ...]:
     """Build the T190 idle-canvas controls (resume row + start conversation).
 
@@ -893,12 +937,13 @@ def _home_idle_canvas_controls(
     Args:
         state: Adapter-provided dashboard input.
         next_action: The already-chosen next best action for this canvas.
+        now: Optional reference timestamp for deterministic relative-age copy.
 
     Returns:
         Controls to prepend to the no-selection canvas's actions.
     """
     controls: list[HomeControl] = []
-    resume_control = build_home_resume_control(state)
+    resume_control = build_home_resume_control(state, now=now)
     if resume_control is not None:
         controls.append(resume_control)
     if state.console_ready and next_action.action_id != "start_console":
@@ -1037,10 +1082,16 @@ def _first_chatbook_artifact_item(
     )
 
 
+def home_pending_approval_count(state: HomeDashboardInput) -> int:
+    """Authoritative non-negative pending-approval count shared by Home surfaces."""
+    raw = int(state.pending_approval_count or 0)
+    if raw > 0:
+        return raw
+    return _count_items_for_status(state, _APPROVAL_STATUSES)
+
+
 def _pending_approval_count(state: HomeDashboardInput) -> int:
-    return state.pending_approval_count or _count_items_for_status(
-        state, _APPROVAL_STATUSES
-    )
+    return home_pending_approval_count(state)
 
 
 def _running_run_count(state: HomeDashboardInput) -> int:
@@ -1059,8 +1110,16 @@ def _failed_schedule_count(state: HomeDashboardInput) -> int:
     return state.failed_schedule_count
 
 
+def home_active_work_count(state: HomeDashboardInput) -> int:
+    """Authoritative non-negative active-work count shared by Home surfaces."""
+    raw = int(state.active_run_count or 0)
+    if raw > 0:
+        return raw
+    return len(state.active_work_items)
+
+
 def _active_run_count(state: HomeDashboardInput) -> int:
-    return state.active_run_count or len(state.active_work_items)
+    return home_active_work_count(state)
 
 
 def _active_work_lines(state: HomeDashboardInput) -> tuple[str, ...]:
@@ -1475,7 +1534,9 @@ def build_home_triage_state(
         # control, plus a compact real-content counts line. All three
         # degrade to nothing on an empty/unknown profile, keeping the
         # import-suggestion card exactly as before.
-        idle_controls = _home_idle_canvas_controls(state, next_action)
+        idle_controls = _home_idle_canvas_controls(
+            state, next_action, now=reference_now
+        )
         canvas_actions = idle_controls + controls
         lines = [next_action.reason]
         counts_line = build_home_content_counts_line(state)

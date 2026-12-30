@@ -1,0 +1,15 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": true,
+    "action": "activate_primary",
+    "navigation": {
+      "screen_context": {},
+      "target_route": "chat"
+    },
+    "revision": 2
+  },
+  "request_id": "home-cmd-nav-1",
+  "type": "home.command.response",
+  "version": 3
+}
