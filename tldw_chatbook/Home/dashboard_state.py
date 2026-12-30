@@ -924,6 +924,8 @@ def build_home_resume_control(
 def _home_idle_canvas_controls(
     state: HomeDashboardInput,
     next_action: HomeAction,
+    *,
+    now: datetime | None = None,
 ) -> tuple[HomeControl, ...]:
     """Build the T190 idle-canvas controls (resume row + start conversation).
 
@@ -935,12 +937,13 @@ def _home_idle_canvas_controls(
     Args:
         state: Adapter-provided dashboard input.
         next_action: The already-chosen next best action for this canvas.
+        now: Optional reference timestamp for deterministic relative-age copy.
 
     Returns:
         Controls to prepend to the no-selection canvas's actions.
     """
     controls: list[HomeControl] = []
-    resume_control = build_home_resume_control(state)
+    resume_control = build_home_resume_control(state, now=now)
     if resume_control is not None:
         controls.append(resume_control)
     if state.console_ready and next_action.action_id != "start_console":
@@ -1079,10 +1082,16 @@ def _first_chatbook_artifact_item(
     )
 
 
+def home_pending_approval_count(state: HomeDashboardInput) -> int:
+    """Authoritative non-negative pending-approval count shared by Home surfaces."""
+    raw = int(state.pending_approval_count or 0)
+    if raw > 0:
+        return raw
+    return _count_items_for_status(state, _APPROVAL_STATUSES)
+
+
 def _pending_approval_count(state: HomeDashboardInput) -> int:
-    return state.pending_approval_count or _count_items_for_status(
-        state, _APPROVAL_STATUSES
-    )
+    return home_pending_approval_count(state)
 
 
 def _running_run_count(state: HomeDashboardInput) -> int:
@@ -1101,8 +1110,16 @@ def _failed_schedule_count(state: HomeDashboardInput) -> int:
     return state.failed_schedule_count
 
 
+def home_active_work_count(state: HomeDashboardInput) -> int:
+    """Authoritative non-negative active-work count shared by Home surfaces."""
+    raw = int(state.active_run_count or 0)
+    if raw > 0:
+        return raw
+    return len(state.active_work_items)
+
+
 def _active_run_count(state: HomeDashboardInput) -> int:
-    return state.active_run_count or len(state.active_work_items)
+    return home_active_work_count(state)
 
 
 def _active_work_lines(state: HomeDashboardInput) -> tuple[str, ...]:
@@ -1517,7 +1534,9 @@ def build_home_triage_state(
         # control, plus a compact real-content counts line. All three
         # degrade to nothing on an empty/unknown profile, keeping the
         # import-suggestion card exactly as before.
-        idle_controls = _home_idle_canvas_controls(state, next_action)
+        idle_controls = _home_idle_canvas_controls(
+            state, next_action, now=reference_now
+        )
         canvas_actions = idle_controls + controls
         lines = [next_action.reason]
         counts_line = build_home_content_counts_line(state)

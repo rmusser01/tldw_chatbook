@@ -43,6 +43,8 @@ fn home_snapshot_response_fixture_decodes_and_roundtrips() {
     assert_eq!(snap.rail_sections[0].count, 1);
     assert_eq!(snap.rail_sections[1].section_id, "running");
     assert_eq!(snap.rail_sections[1].count, 1);
+    // Verify controls with both target_id: Some(...) and target_id: None decode cleanly.
+    assert!(snap.canvas.actions.iter().any(|c| c.target_id.is_some()));
 
     let wire = encode_control_frame(&msg).expect("encode");
     let reparsed = decode_control_frame(&wire).expect("decode");
@@ -50,7 +52,18 @@ fn home_snapshot_response_fixture_decodes_and_roundtrips() {
 }
 
 #[test]
-fn home_command_request_and_response_fixtures_decode() {
+fn home_command_request_response_and_navigation_fixtures_decode() {
+    let snap_req = HomeSnapshotRequest {
+        refresh: Some(true),
+    };
+    let snap_req_msg = snap_req
+        .to_control_message("snap-req-1", Some(1_900_000_005_000))
+        .expect("build snap req");
+    assert_eq!(
+        HomeSnapshotRequest::from_control_message(&snap_req_msg).expect("parse snap req"),
+        snap_req
+    );
+
     let req_msg = load_fixture_message("home_command_request.json");
     let req = HomeCommandRequest::from_control_message(&req_msg).expect("valid command request");
     assert_eq!(req.action, "select_row");
@@ -68,20 +81,61 @@ fn home_command_request_and_response_fixtures_decode() {
     assert_eq!(resp.revision, 2);
     let snap = resp.snapshot.expect("snapshot attached");
     assert_eq!(snap.selected_row_id, "run-active-2");
+
+    let nav_msg = load_fixture_message("home_command_activate_primary_response.json");
+    let nav_resp =
+        HomeCommandResponse::from_control_message(&nav_msg).expect("valid navigation response");
+    assert_eq!(nav_resp.action, "activate_primary");
+    assert!(nav_resp.accepted);
+    assert!(nav_resp.snapshot.is_none());
+    let nav = nav_resp.navigation.expect("navigation attached");
+    assert!(!nav.target_route.is_empty());
 }
 
 #[test]
-fn home_changed_fixture_decodes() {
+fn home_changed_fixture_decodes_and_validates() {
     let evt_msg = load_fixture_message("home_changed.json");
     let evt = HomeChangedEvent::from_control_message(&evt_msg).expect("valid home.changed");
     assert_eq!(evt.revision, 2);
     assert_eq!(evt.pending_approvals, 1);
     assert_eq!(evt.active_work_count, 2);
     assert_eq!(evt.selected_row_id, "run-active-2");
+
+    // Reject C1 control character in selected_row_id on home.changed.
+    let bad_evt = ControlMessage::new(
+        "home.changed",
+        "evt-bad",
+        None,
+        json!({
+            "revision": 2,
+            "pending_approvals": 0,
+            "active_work_count": 0,
+            "selected_row_id": "bad\u{009b}csi"
+        }),
+    )
+    .expect("envelope");
+    assert_eq!(
+        HomeChangedEvent::from_control_message(&bad_evt)
+            .unwrap_err()
+            .code,
+        "invalid_home_row_id"
+    );
 }
 
 #[test]
-fn home_protocol_rejects_invalid_requests_and_snapshots() {
+fn home_protocol_rejects_invalid_requests_snapshots_and_responses() {
+    // Multi-byte 128-char identifier passes; 129-char and C1/DEL fail.
+    let ok_128 = "é".repeat(MAX_HOME_ID_CHARS);
+    let ok_req = HomeCommandRequest {
+        action: "select_row".into(),
+        row_id: Some(ok_128),
+        section_id: None,
+        open: None,
+        control_id: None,
+        persist: None,
+    };
+    ok_req.validate().expect("128 unicode scalar values valid");
+
     // Reject null optional refresh on snapshot request.
     let null_refresh = ControlMessage::new(
         "home.snapshot.request",
@@ -97,7 +151,6 @@ fn home_protocol_rejects_invalid_requests_and_snapshots() {
         "invalid_payload_field"
     );
 
-    // Reject invalid action, missing required params, control chars, oversized id, extra params, null optional fields.
     let bad_commands: Vec<(Value, &str)> = vec![
         (json!({"action": "bogus"}), "invalid_home_action"),
         (json!({"action": "select_row"}), "invalid_home_row_id"),
@@ -106,11 +159,19 @@ fn home_protocol_rejects_invalid_requests_and_snapshots() {
             "invalid_home_row_id",
         ),
         (
-            json!({"action": "select_row", "row_id": "a".repeat(MAX_HOME_ID_CHARS + 1)}),
+            json!({"action": "select_row", "row_id": "é".repeat(MAX_HOME_ID_CHARS + 1)}),
             "invalid_home_row_id",
         ),
         (
             json!({"action": "select_row", "row_id": "bad\nrow"}),
+            "invalid_home_row_id",
+        ),
+        (
+            json!({"action": "select_row", "row_id": "bad\x7fdel"}),
+            "invalid_home_row_id",
+        ),
+        (
+            json!({"action": "select_row", "row_id": "bad\u{009b}csi"}),
             "invalid_home_row_id",
         ),
         (
@@ -155,14 +216,53 @@ fn home_protocol_rejects_invalid_requests_and_snapshots() {
         assert_eq!(err.code, expected_code, "payload={payload}");
     }
 
-    // Reject unsupported schema_version and mismatched section count on snapshot response.
-    let mut bad_schema = load_fixture_message("home_snapshot_response.json");
-    bad_schema.payload["schema_version"] = json!(99);
+    // Schema version > u32::MAX still reports unsupported_home_schema_version.
+    let mut huge_schema = load_fixture_message("home_snapshot_response.json");
+    huge_schema.payload["schema_version"] = json!(5_000_000_000u64);
     assert_eq!(
-        HomeSnapshotResponse::from_control_message(&bad_schema)
+        HomeSnapshotResponse::from_control_message(&huge_schema)
             .unwrap_err()
             .code,
         "unsupported_home_schema_version"
+    );
+
+    // Reject "details" inside rail_sections, duplicate section_id, duplicate row_id,
+    // mismatched count, mismatched row.section_id, and non-member selected_row_id.
+    let mut details_in_rail = load_fixture_message("home_snapshot_response.json");
+    details_in_rail.payload["rail_sections"][2]["section_id"] = json!("details");
+    assert_eq!(
+        HomeSnapshotResponse::from_control_message(&details_in_rail)
+            .unwrap_err()
+            .code,
+        "invalid_home_section_id"
+    );
+
+    let mut dup_section = load_fixture_message("home_snapshot_response.json");
+    let first_sec = dup_section.payload["rail_sections"][0].clone();
+    dup_section.payload["rail_sections"][2] = first_sec;
+    assert_eq!(
+        HomeSnapshotResponse::from_control_message(&dup_section)
+            .unwrap_err()
+            .code,
+        "invalid_home_section_id"
+    );
+
+    let mut dup_row = load_fixture_message("home_snapshot_response.json");
+    dup_row.payload["rail_sections"][1]["rows"][0]["row_id"] = json!("run-approval-1");
+    assert_eq!(
+        HomeSnapshotResponse::from_control_message(&dup_row)
+            .unwrap_err()
+            .code,
+        "invalid_home_row_id"
+    );
+
+    let mut bad_selected = load_fixture_message("home_snapshot_response.json");
+    bad_selected.payload["selected_row_id"] = json!("non-existent-row");
+    assert_eq!(
+        HomeSnapshotResponse::from_control_message(&bad_selected)
+            .unwrap_err()
+            .code,
+        "invalid_home_row_id"
     );
 
     let mut bad_count = load_fixture_message("home_snapshot_response.json");
@@ -183,7 +283,7 @@ fn home_protocol_rejects_invalid_requests_and_snapshots() {
         "invalid_home_section_id"
     );
 
-    // Reject null optional fields on command response.
+    // Command response invariants: null optional field, revision mismatch, disallowed persisted/snapshot, bad reason.
     let null_resp = ControlMessage::new(
         "home.command.response",
         "req-null-resp",
@@ -193,6 +293,43 @@ fn home_protocol_rejects_invalid_requests_and_snapshots() {
     .expect("envelope");
     assert_eq!(
         HomeCommandResponse::from_control_message(&null_resp)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    let mut rev_mismatch = load_fixture_message("home_command_response.json");
+    rev_mismatch.payload["revision"] = json!(99);
+    assert_eq!(
+        HomeCommandResponse::from_control_message(&rev_mismatch)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    let bad_rail_resp = ControlMessage::new(
+        "home.command.response",
+        "req-bad-rail",
+        None,
+        json!({"action": "set_rail_section", "accepted": false, "revision": 2, "reason": "denied"}),
+    )
+    .expect("envelope");
+    assert_eq!(
+        HomeCommandResponse::from_control_message(&bad_rail_resp)
+            .unwrap_err()
+            .code,
+        "invalid_payload_field"
+    );
+
+    let bad_reason = ControlMessage::new(
+        "home.command.response",
+        "req-bad-reason",
+        None,
+        json!({"action": "activate_control", "accepted": false, "revision": 2, "reason": "bad\x1bansi"}),
+    )
+    .expect("envelope");
+    assert_eq!(
+        HomeCommandResponse::from_control_message(&bad_reason)
             .unwrap_err()
             .code,
         "invalid_payload_field"

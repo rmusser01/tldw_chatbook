@@ -3,6 +3,8 @@
 //! Mirrors `tldw_chatbook/Home/protocol.py` over the single v3 `ControlMessage`
 //! framing in `crate::protocol`.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -14,8 +16,25 @@ pub const HOME_PROTOCOL_SCHEMA_VERSION: u32 = 1;
 /// Maximum Home identifier length in Unicode scalar values matching `MAX_HOME_ID_CHARS`.
 pub const MAX_HOME_ID_CHARS: usize = 128;
 
-/// Valid Home triage rail section identifiers matching `HOME_RAIL_SECTION_IDS`.
-pub const VALID_HOME_SECTION_IDS: &[&str] = &["attention", "running", "recent", "details"];
+/// Maximum Home reason length in Unicode scalar values matching `MAX_HOME_REASON_CHARS`.
+pub const MAX_HOME_REASON_CHARS: usize = 128;
+
+/// Bounded per-section row ceiling matching `MAX_HOME_SECTION_ROWS`.
+pub const MAX_HOME_SECTION_ROWS: usize = 200;
+
+/// Bounded display collection ceilings matching `Home/protocol.py`.
+pub const MAX_HOME_DETAILS_LINES: usize = 64;
+pub const MAX_HOME_CANVAS_LINES: usize = 128;
+pub const MAX_HOME_CANVAS_ACTIONS: usize = 32;
+
+/// Per-string UTF-8 byte ceiling matching `MAX_HOME_TEXT_BYTES`.
+pub const MAX_HOME_TEXT_BYTES: usize = 4096;
+
+/// Valid triage rail section ids carried in `rail_sections` (excluding `"details"`).
+pub const VALID_HOME_RAIL_SECTION_IDS: &[&str] = &["attention", "running", "recent"];
+
+/// Valid preference section ids accepted by `set_rail_section` / `toggle_rail_section`.
+pub const VALID_HOME_PREF_SECTION_IDS: &[&str] = &["attention", "running", "recent", "details"];
 
 /// Valid Home command action names matching `VALID_HOME_ACTIONS`.
 pub const VALID_HOME_ACTIONS: &[&str] = &[
@@ -27,6 +46,13 @@ pub const VALID_HOME_ACTIONS: &[&str] = &[
     "refresh",
 ];
 
+fn has_control_chars(value: &str) -> bool {
+    value.chars().any(|ch| {
+        let code = ch as u32;
+        code < 0x20 || code == 0x7F || (0x80..=0x9F).contains(&code)
+    })
+}
+
 pub fn validate_home_identifier(value: &str, err_code: &'static str) -> Result<(), ProtocolError> {
     let char_len = value.chars().count();
     if char_len == 0 || char_len > MAX_HOME_ID_CHARS {
@@ -35,13 +61,31 @@ pub fn validate_home_identifier(value: &str, err_code: &'static str) -> Result<(
             format!("identifier must be 1..={MAX_HOME_ID_CHARS} characters"),
         ));
     }
-    if value
-        .chars()
-        .any(|ch| ch == '\0' || (ch as u32) < 0x20 || (ch as u32) == 0x7F)
-    {
+    if has_control_chars(value) {
         return Err(ProtocolError::new(
             err_code,
             "identifier contains control characters",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_home_reason(value: &str) -> Result<(), ProtocolError> {
+    let char_len = value.chars().count();
+    if char_len == 0 || char_len > MAX_HOME_REASON_CHARS || has_control_chars(value) {
+        return Err(ProtocolError::new(
+            "invalid_payload_field",
+            "reason must be 1..=128 control-free characters",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_bounded_text(value: &str) -> Result<(), ProtocolError> {
+    if value.len() > MAX_HOME_TEXT_BYTES {
+        return Err(ProtocolError::new(
+            "invalid_payload_field",
+            format!("display string exceeds {MAX_HOME_TEXT_BYTES} UTF-8 bytes"),
         ));
     }
     Ok(())
@@ -69,6 +113,25 @@ pub struct HomeRailRowPayload {
     pub detail_route: String,
 }
 
+impl HomeRailRowPayload {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        validate_home_identifier(&self.row_id, "invalid_home_row_id")?;
+        if !VALID_HOME_RAIL_SECTION_IDS.contains(&self.section_id.as_str()) {
+            return Err(ProtocolError::new(
+                "invalid_home_section_id",
+                &self.section_id,
+            ));
+        }
+        validate_bounded_text(&self.glyph)?;
+        validate_bounded_text(&self.title)?;
+        validate_bounded_text(&self.age_label)?;
+        validate_bounded_text(&self.source)?;
+        validate_bounded_text(&self.status_category)?;
+        validate_bounded_text(&self.detail_route)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HomeRailSectionPayload {
@@ -88,6 +151,16 @@ pub struct HomeActionPayload {
     pub reason: String,
 }
 
+impl HomeActionPayload {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        validate_bounded_text(&self.action_id)?;
+        validate_bounded_text(&self.label)?;
+        validate_bounded_text(&self.target_route)?;
+        validate_bounded_text(&self.reason)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HomeControlPayload {
@@ -96,6 +169,19 @@ pub struct HomeControlPayload {
     pub target_route: String,
     pub applies_to: String,
     pub target_id: Option<String>,
+}
+
+impl HomeControlPayload {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        validate_home_identifier(&self.control_id, "invalid_home_control_id")?;
+        validate_bounded_text(&self.label)?;
+        validate_bounded_text(&self.target_route)?;
+        validate_bounded_text(&self.applies_to)?;
+        if let Some(target_id) = &self.target_id {
+            validate_bounded_text(target_id)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,11 +195,46 @@ pub struct HomeCanvasPayload {
     pub actions: Vec<HomeControlPayload>,
 }
 
+impl HomeCanvasPayload {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        validate_bounded_text(&self.title)?;
+        if self.lines.len() > MAX_HOME_CANVAS_LINES {
+            return Err(ProtocolError::new(
+                "invalid_payload_field",
+                "canvas.lines exceeds MAX_HOME_CANVAS_LINES",
+            ));
+        }
+        for line in &self.lines {
+            validate_bounded_text(line)?;
+        }
+        if !self.primary_control_id.is_empty() {
+            validate_home_identifier(&self.primary_control_id, "invalid_home_control_id")?;
+        }
+        self.next_action.validate()?;
+        if self.actions.len() > MAX_HOME_CANVAS_ACTIONS {
+            return Err(ProtocolError::new(
+                "invalid_payload_field",
+                "canvas.actions exceeds MAX_HOME_CANVAS_ACTIONS",
+            ));
+        }
+        for ctrl in &self.actions {
+            ctrl.validate()?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HomeNavigationPayload {
     pub target_route: String,
     pub screen_context: Map<String, Value>,
+}
+
+impl HomeNavigationPayload {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        validate_home_identifier(&self.target_route, "invalid_payload_field")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -142,12 +263,6 @@ impl HomeSnapshotRequest {
             ));
         }
         validate_payload_keys(&message.payload, &[], &["refresh"])?;
-        if message.payload.get("refresh").is_some_and(Value::is_null) {
-            return Err(ProtocolError::new(
-                "invalid_payload_field",
-                "refresh must be a boolean, not null",
-            ));
-        }
         serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))
     }
@@ -168,6 +283,25 @@ pub struct HomeSnapshotResponse {
     pub active_work_count: usize,
 }
 
+fn check_snapshot_schema_version_value(payload: &Map<String, Value>) -> Result<(), ProtocolError> {
+    let raw = payload
+        .get("schema_version")
+        .ok_or_else(|| ProtocolError::new("missing_payload_field", "schema_version"))?;
+    let Some(version) = raw.as_u64() else {
+        return Err(ProtocolError::new(
+            "invalid_payload_field",
+            "schema_version must be a non-negative integer",
+        ));
+    };
+    if version != u64::from(HOME_PROTOCOL_SCHEMA_VERSION) {
+        return Err(ProtocolError::new(
+            "unsupported_home_schema_version",
+            format!("unsupported schema_version {version}"),
+        ));
+    }
+    Ok(())
+}
+
 impl HomeSnapshotResponse {
     pub fn validate(&self) -> Result<(), ProtocolError> {
         if self.schema_version != HOME_PROTOCOL_SCHEMA_VERSION {
@@ -176,11 +310,37 @@ impl HomeSnapshotResponse {
                 format!("unsupported schema_version {}", self.schema_version),
             ));
         }
+        validate_bounded_text(&self.header_line)?;
+        if self.details_lines.len() > MAX_HOME_DETAILS_LINES {
+            return Err(ProtocolError::new(
+                "invalid_payload_field",
+                "details_lines exceeds MAX_HOME_DETAILS_LINES",
+            ));
+        }
+        for line in &self.details_lines {
+            validate_bounded_text(line)?;
+        }
+        let mut seen_sections: HashSet<&str> = HashSet::new();
+        let mut seen_rows: HashSet<&str> = HashSet::new();
         for section in &self.rail_sections {
-            if !VALID_HOME_SECTION_IDS.contains(&section.section_id.as_str()) {
+            if !VALID_HOME_RAIL_SECTION_IDS.contains(&section.section_id.as_str()) {
                 return Err(ProtocolError::new(
                     "invalid_home_section_id",
                     &section.section_id,
+                ));
+            }
+            if !seen_sections.insert(section.section_id.as_str()) {
+                return Err(ProtocolError::new(
+                    "invalid_home_section_id",
+                    "duplicate rail section_id",
+                ));
+            }
+            validate_bounded_text(&section.title)?;
+            validate_bounded_text(&section.empty_copy)?;
+            if section.rows.len() > MAX_HOME_SECTION_ROWS {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "rail section rows exceed MAX_HOME_SECTION_ROWS",
                 ));
             }
             if section.count != section.rows.len() {
@@ -190,27 +350,37 @@ impl HomeSnapshotResponse {
                 ));
             }
             for row in &section.rows {
+                row.validate()?;
                 if row.section_id != section.section_id {
                     return Err(ProtocolError::new(
                         "invalid_home_section_id",
                         "rail row section_id disagrees with enclosing section",
                     ));
                 }
-                validate_home_identifier(&row.row_id, "invalid_home_row_id")?;
+                if !seen_rows.insert(row.row_id.as_str()) {
+                    return Err(ProtocolError::new(
+                        "invalid_home_row_id",
+                        "duplicate row_id across rail sections",
+                    ));
+                }
             }
         }
+        if !self.selected_row_id.is_empty() {
+            validate_home_identifier(&self.selected_row_id, "invalid_home_row_id")?;
+            if !seen_rows.contains(self.selected_row_id.as_str()) {
+                return Err(ProtocolError::new(
+                    "invalid_home_row_id",
+                    "selected_row_id does not exist in rail_sections",
+                ));
+            }
+        }
+        self.canvas.validate()?;
         Ok(())
     }
 
-    pub fn from_control_message(message: &ControlMessage) -> Result<Self, ProtocolError> {
-        if message.message_type != "home.snapshot.response" {
-            return Err(ProtocolError::new(
-                "unsupported_type",
-                &message.message_type,
-            ));
-        }
-        validate_payload_keys(
-            &message.payload,
+    pub fn from_payload(payload: &Value) -> Result<Self, ProtocolError> {
+        let obj = validate_payload_keys(
+            payload,
             &[
                 "schema_version",
                 "revision",
@@ -225,10 +395,21 @@ impl HomeSnapshotResponse {
             ],
             &[],
         )?;
-        let parsed: Self = serde_json::from_value(message.payload.clone())
+        check_snapshot_schema_version_value(obj)?;
+        let parsed: Self = serde_json::from_value(payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         parsed.validate()?;
         Ok(parsed)
+    }
+
+    pub fn from_control_message(message: &ControlMessage) -> Result<Self, ProtocolError> {
+        if message.message_type != "home.snapshot.response" {
+            return Err(ProtocolError::new(
+                "unsupported_type",
+                &message.message_type,
+            ));
+        }
+        Self::from_payload(&message.payload)
     }
 }
 
@@ -283,7 +464,7 @@ impl HomeCommandRequest {
                         "set_rail_section requires section_id",
                     )
                 })?;
-                if !VALID_HOME_SECTION_IDS.contains(&sec) {
+                if !VALID_HOME_PREF_SECTION_IDS.contains(&sec) {
                     return Err(ProtocolError::new("invalid_home_section_id", sec));
                 }
                 if self.open.is_none() {
@@ -306,7 +487,7 @@ impl HomeCommandRequest {
                         "toggle_rail_section requires section_id",
                     )
                 })?;
-                if !VALID_HOME_SECTION_IDS.contains(&sec) {
+                if !VALID_HOME_PREF_SECTION_IDS.contains(&sec) {
                     return Err(ProtocolError::new("invalid_home_section_id", sec));
                 }
             }
@@ -370,14 +551,6 @@ impl HomeCommandRequest {
             &["action"],
             &["row_id", "section_id", "open", "control_id", "persist"],
         )?;
-        for opt in ["row_id", "section_id", "open", "control_id", "persist"] {
-            if message.payload.get(opt).is_some_and(Value::is_null) {
-                return Err(ProtocolError::new(
-                    "invalid_payload_field",
-                    format!("{opt} must not be null"),
-                ));
-            }
-        }
         let parsed: Self = serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
         parsed.validate()?;
@@ -406,8 +579,59 @@ impl HomeCommandResponse {
         if !VALID_HOME_ACTIONS.contains(&self.action.as_str()) {
             return Err(ProtocolError::new("invalid_home_action", &self.action));
         }
+        if let Some(reason) = &self.reason {
+            validate_home_reason(reason)?;
+        }
+        if let Some(nav) = &self.navigation {
+            nav.validate()?;
+        }
         if let Some(snap) = &self.snapshot {
             snap.validate()?;
+            if snap.revision != self.revision {
+                return Err(ProtocolError::new(
+                    "invalid_payload_field",
+                    "snapshot.revision disagrees with response revision",
+                ));
+            }
+        }
+        match self.action.as_str() {
+            "refresh" | "select_row" => {
+                if self.navigation.is_some() || self.persisted.is_some() {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_field",
+                        "navigation and persisted are disallowed on refresh/select_row responses",
+                    ));
+                }
+                if self.accepted && self.snapshot.is_none() {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_field",
+                        "accepted refresh/select_row response requires snapshot",
+                    ));
+                }
+            }
+            "set_rail_section" | "toggle_rail_section" => {
+                if self.navigation.is_some() || self.persisted.is_none() {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_field",
+                        "rail section response requires persisted and forbids navigation",
+                    ));
+                }
+                if self.accepted && self.snapshot.is_none() {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_field",
+                        "accepted rail section response requires snapshot",
+                    ));
+                }
+            }
+            "activate_primary" | "activate_control" => {
+                if self.snapshot.is_some() || self.persisted.is_some() {
+                    return Err(ProtocolError::new(
+                        "invalid_payload_field",
+                        "activate_* response forbids snapshot and persisted",
+                    ));
+                }
+            }
+            _ => unreachable!(),
         }
         Ok(())
     }
@@ -419,18 +643,16 @@ impl HomeCommandResponse {
                 &message.message_type,
             ));
         }
-        validate_payload_keys(
+        let obj = validate_payload_keys(
             &message.payload,
             &["action", "accepted", "revision"],
             &["snapshot", "navigation", "persisted", "reason"],
         )?;
-        for opt in ["snapshot", "navigation", "persisted", "reason"] {
-            if message.payload.get(opt).is_some_and(Value::is_null) {
-                return Err(ProtocolError::new(
-                    "invalid_payload_field",
-                    format!("{opt} must not be null"),
-                ));
-            }
+        if let Some(snap_val) = obj.get("snapshot") {
+            let snap_obj = snap_val.as_object().ok_or_else(|| {
+                ProtocolError::new("invalid_payload_field", "snapshot must be object")
+            })?;
+            check_snapshot_schema_version_value(snap_obj)?;
         }
         let parsed: Self = serde_json::from_value(message.payload.clone())
             .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
@@ -449,6 +671,13 @@ pub struct HomeChangedEvent {
 }
 
 impl HomeChangedEvent {
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        if !self.selected_row_id.is_empty() {
+            validate_home_identifier(&self.selected_row_id, "invalid_home_row_id")?;
+        }
+        Ok(())
+    }
+
     pub fn from_control_message(message: &ControlMessage) -> Result<Self, ProtocolError> {
         if message.message_type != "home.changed" {
             return Err(ProtocolError::new(
@@ -466,7 +695,9 @@ impl HomeChangedEvent {
             ],
             &[],
         )?;
-        serde_json::from_value(message.payload.clone())
-            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))
+        let parsed: Self = serde_json::from_value(message.payload.clone())
+            .map_err(|err| ProtocolError::new("invalid_payload_field", err.to_string()))?;
+        parsed.validate()?;
+        Ok(parsed)
     }
 }
