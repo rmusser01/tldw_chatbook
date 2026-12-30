@@ -528,6 +528,78 @@ def test_mcp_sibling_stamp_isolation_and_verdict_coercion() -> None:
         loop.close()
 
 
+def test_mcp_provider_group_stamp_reaches_its_owner_once_without_a_second_card() -> None:
+    """TASK-58139: with a plugin MCP component active, the review hooks stamp
+    through ``MCPProviderGroup``, and the row names the server's tool, not the
+    LLM name the group routes by. The owning member must still find the stamp
+    at dispatch, so the approved call runs without asking again, and only once.
+    """
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
+
+    def _tool(server_key: str, name: str) -> HubTool:
+        return HubTool(
+            server_key=server_key,
+            server_label=server_key,
+            source="local",
+            name=name,
+            description=name,
+            input_schema={"type": "object"},
+            tags=("destructive",),
+            stale=False,
+            executable=True,
+        )
+
+    asked: list[str] = []
+
+    def _callback(pending_rows: list[MCPPendingCall]) -> dict[str, str]:
+        asked.extend(row.call_id for row in pending_rows)
+        return {row.call_id or row.llm_name: "deny" for row in pending_rows}
+
+    ask = EffectiveToolState(state="ask", origin="global_default")
+    owner_tool = _tool("local:github", "delete_release")
+    other_tool = _tool("local:cache", "purge_cache")
+    owner, owner_service, loop = _make_mcp_provider(
+        [owner_tool], states={("local:github", "delete_release"): ask}, approval_callback=_callback
+    )
+    other, other_service, other_loop = _make_mcp_provider(
+        [other_tool], states={("local:cache", "purge_cache"): ask}, approval_callback=_callback
+    )
+    other_loop.close()
+    # As in production, the LLM-facing names differ from the server's tool names.
+    for provider, tool, llm_name in (
+        (owner, owner_tool, "mcp__github__delete_release"),
+        (other, other_tool, "mcp__cache__purge_cache"),
+    ):
+        provider._entry_by_llm_name = {llm_name: (tool, ask)}
+        provider._catalog = [
+            ToolCatalogEntry(id=llm_name, name=llm_name, one_line_description="", source="mcp")
+        ]
+    group = MCPProviderGroup([owner, other])
+    loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+    loop_thread.start()
+    try:
+        group.stamp_one_way_door_call(
+            RUN_ID, "call-g", "delete_release", {"tag": "v1"}, "approve_once"
+        )
+        with use_run_id(RUN_ID), use_tool_call_id("call-g"):
+            first = group.invoke("mcp__github__delete_release", {"tag": "v1"})
+        assert first.ok is True
+        assert asked == []
+        assert owner_service.execute_calls == [("local:github", "delete_release", {"tag": "v1"})]
+
+        # Single use: the same call asks again, and the card's Deny holds.
+        with use_run_id(RUN_ID), use_tool_call_id("call-g"):
+            second = group.invoke("mcp__github__delete_release", {"tag": "v1"})
+        assert second.ok is False
+        assert asked == ["call-g"]
+        assert len(owner_service.execute_calls) == 1
+        assert other_service.execute_calls == []
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(timeout=2)
+        loop.close()
+
+
 def test_mcp_explicit_deny_and_persona_disallowed_win_over_one_way_door() -> None:
     destructive_tool = HubTool(
         server_key="local:github",

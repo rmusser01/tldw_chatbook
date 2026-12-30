@@ -477,8 +477,8 @@ class MCPProviderGroup:
     ) -> None:
         # TASK-58139: review rows pass the server's tool name, not the LLM name
         # `owners` is keyed by, so stamp every member as apply_batch_decisions
-        # does. A stamp is single-use and bound to this call id and these args,
-        # so a member that never dispatches the call never uses it.
+        # does. A stamp is single-use per member and bound to this call id and
+        # these args, so a member that never dispatches the call never uses it.
         for provider in self.providers:
             provider.stamp_one_way_door_call(
                 run_id, call_id, tool_name, args, verdict, unanswered=unanswered
