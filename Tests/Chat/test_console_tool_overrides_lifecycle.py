@@ -601,32 +601,54 @@ async def test_resume_hydration_and_lifecycle_preserve_overrides(tmp_path):
             assert hydrated.disabled_tools == frozenset({"local:fs_write"})
             assert resumed.tool_overrides_durable_revision == 1
 
-            # Corrupt DB row fails closed via prepare_console_session_data + hydrate_console_session
+            # The row is damaged while the chat is open.
             with db.transaction() as cur:
                 cur.execute(
                     "UPDATE console_tool_override_preferences SET overrides_json=? WHERE conversation_id=?",
                     ('{"v":1,"disabled":["runtime:find_tools"]}', cid),
                 )
             tree = {"conversation": db.get_conversation_by_id(cid), "root_threads": []}
-            prepared = await prepare_console_session_data(
-                app=SimpleNamespace(chachanotes_db=db),
-                store=store2,
-                conversation_id=cid,
-                tree=tree,
-            )
-            corrupt_session = await hydrate_console_session(
-                app=SimpleNamespace(chachanotes_db=db),
-                store=store2,
-                conversation_id=cid,
-                tree=tree,
-                settings=None,
-                prepared_data=prepared,
-                activate=False,
-            )
-            assert corrupt_session.tool_overrides.read_status is ToolOverrideReadStatus.CORRUPT
-            assert corrupt_session.tool_overrides.blocks_send is True
+
+            async def resume(target, *, prepare):
+                app = SimpleNamespace(chachanotes_db=db)
+                prepared = (
+                    await prepare_console_session_data(
+                        app=app, store=target, conversation_id=cid, tree=tree
+                    )
+                    if prepare
+                    else None
+                )
+                return await hydrate_console_session(
+                    app=app,
+                    store=target,
+                    conversation_id=cid,
+                    tree=tree,
+                    settings=None,
+                    prepared_data=prepared,
+                    activate=False,
+                )
+
+            # Resuming an open chat joins its session (ADR-244), whose own
+            # restrictions stay in force whatever the row now holds.
+            reopened = await resume(store2, prepare=True)
+            assert reopened is resumed
+            assert reopened.tool_overrides.disabled_tools == frozenset({"local:fs_write"})
         finally:
             _close_case(None, store2)
+
+        # The next cold open reads the damaged row and fails closed: with the
+        # bulk reads handed in, and with the read the Console's own resume does.
+        for prepare in (True, False):
+            cold_store = ConsoleChatStore(persistence=persistence)
+            try:
+                corrupt_session = await resume(cold_store, prepare=prepare)
+                assert (
+                    corrupt_session.tool_overrides.read_status
+                    is ToolOverrideReadStatus.CORRUPT
+                )
+                assert corrupt_session.tool_overrides.blocks_send is True
+            finally:
+                _close_case(None, cold_store)
     finally:
         _close_case(db, store)
 

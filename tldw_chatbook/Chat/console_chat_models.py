@@ -1318,11 +1318,12 @@ def message_dom_token(message_id: str) -> str:
     """Return the token the transcript puts in widget ids for ``message_id``.
 
     Every Console widget id and ``#...`` selector derived from a message id
-    goes through this one mapping (TASK-33620.1.18.1.5). A Console id that is
-    not a Textual identifier raised BadIdentifier while its row was built:
-    the durable hook row's old live ``hook:<preparation id>``, and on reopen
-    any thinking reply, whose stored (caller-supplied) id restore keeps as
-    its Console id.
+    goes through this one mapping (TASK-33620.1.18.1.5), and so does a session
+    tab's session id, which is the conversation id for a reopened chat
+    (TASK-51157). An id that is not a Textual identifier raised BadIdentifier
+    while its row was built: the durable hook row's old live
+    ``hook:<preparation id>``, and on reopen any thinking reply, whose
+    stored (caller-supplied) id restore keeps as its Console id.
 
     An id made only of ``[A-Za-z0-9_-]`` that does not start with
     ``MESSAGE_DOM_TOKEN_ESCAPE`` is returned byte-identical, so every uuid,
@@ -1334,7 +1335,7 @@ def message_dom_token(message_id: str) -> str:
     (``hook:abc`` and ``hook-abc`` stay apart). The mapping never raises.
 
     Args:
-        message_id: A Console message id, any string.
+        message_id: A Console message or session id, any string.
 
     Returns:
         A token that is a valid Textual identifier after any letter-led prefix.

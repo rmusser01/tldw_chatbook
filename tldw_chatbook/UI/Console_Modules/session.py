@@ -122,6 +122,7 @@ from ...Chat.console_chat_models import (
     ConsoleLifecycleRevisionChanged,
     ConsoleMessageRole,
     ConsoleChatMessage,
+    message_id_from_dom_token,
 )
 from ...Chat.console_chat_fork import (
     ConsoleChatForkSnapshot,
@@ -3580,17 +3581,16 @@ class ConsoleSessionController:
         """Activate a tab, or rename it when it is already the active one.
 
         Moved verbatim out of `ChatScreen.on_button_pressed`'s
-        `console-session-tab-` branch (wave-4 task 2). Small, but it
-        reaches nothing outside this cluster: the store's active session,
-        this controller's rename modal, and this controller's activation
-        path.
+        `console-session-tab-` branch (wave-4 task 2).
 
         Args:
             pressed: The session tab's ``Button.Pressed``. Its session is
-                the button id's suffix; the record its own click took, if any
-                (TASK-35640), goes to this activation and no other.
+                the button id's suffix. The record its own click took goes to
+                this activation and no other (TASK-35640).
         """
-        session_id = str(pressed.button.id).removeprefix("console-session-tab-")
+        session_id = message_id_from_dom_token(
+            str(pressed.button.id).removeprefix("console-session-tab-")
+        )
         controller = self._ensure_console_chat_controller()
         if controller.store.active_session_id == session_id:
             self._open_console_session_rename_modal(session_id)

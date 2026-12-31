@@ -28,6 +28,7 @@ from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     ResolvedLocalCharacterKey,
 )
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
 from tldw_chatbook.Chat.console_conversation_activation import (
     ConsoleActivationResultKind,
 )
@@ -473,6 +474,37 @@ async def test_history_reuse_preserves_exact_saved_identity(activation_library, 
         assert (
             len([s for s in store.sessions() if s.persisted_conversation_id == target])
             == 1
+        )
+
+
+@pytest.mark.asyncio
+async def test_tab_of_a_chat_whose_id_is_not_a_widget_id_activates_and_closes(
+    activation_library,  # noqa: F811
+):
+    """TASK-51157: both tab buttons route back to the exact session id."""
+    owner, _, db = activation_library
+    _seed(owner, db)
+    owner.local_chat_conversation_service = ChatConversationService(db)
+    target = "native:synced/chat"
+    db.add_conversation({"id": target, "title": "Synced chat"})
+    host = ConsoleHarness(owner)
+    async with host.run_test(size=(120, 50)):
+        chat = host.screen
+        store = chat._ensure_console_chat_store()
+        prior = store.active_session_id
+        assert await chat._workspace._resume_console_workspace_conversation(target)
+        assert store.active_session_id == target
+        await chat._session._activate_native_console_session(prior)
+        token = message_dom_token(target)
+        tab, close = f"#console-session-tab-{token}", f"#console-close-session-tab-{token}"
+        await _until_stage(lambda: chat.query(tab) and chat.query(close), "saved tab")
+
+        chat.query_one(tab, Button).press()
+        await _until_stage(lambda: store.active_session_id == target, "tab press")
+        await _until_stage(lambda: chat.query(close), "close button")
+        chat.query_one(close, Button).press()
+        await _until_stage(
+            lambda: target not in {s.id for s in store.sessions()}, "tab close"
         )
 
 
