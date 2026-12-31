@@ -112,6 +112,7 @@ def _managed_package(
         AudioCppManagedArtifactIdentity,
     )
     from tldw_chatbook.TTS.audio_cpp_package_scanner import (
+        AudioCppScanLimits,
         scan_audio_cpp_package_root,
     )
 
@@ -122,7 +123,10 @@ def _managed_package(
         revision=AUDIO_CPP_ARTIFACT_COMMIT,
         variant=variant,
     )
-    scan = scan_audio_cpp_package_root(root)
+    # The default 0.25 s a file is short enough for a busy machine to exceed.
+    scan = scan_audio_cpp_package_root(
+        root, limits=AudioCppScanLimits(max_entry_seconds=60.0, max_total_seconds=60.0)
+    )
     return scan.discoveries[0].match.candidates[0].accept(managed_artifact=identity)
 
 
@@ -1346,6 +1350,27 @@ async def _wait_for(condition, pilot, *, attempts: int = 160) -> bool:
     return condition()
 
 
+async def _choose_guided_audio_cpp(screen, pilot) -> None:
+    """Pick the managed, guided audio.cpp setup in the open Speech/TTS panel.
+
+    The provider change rebuilds its card on the panel's own queue, so one
+    pause can end before the new mode Select, or its overlay, is mounted.
+    """
+
+    from textual.widgets import Select
+
+    from Tests.UI.test_destination_shells import _wait_for_selector
+
+    screen.query_one("#settings-speech-configure-provider", Select).value = "audio_cpp"
+    mode = "#settings-speech-audio_cpp-mode"
+    source = "#settings-speech-audio_cpp-managed-setup-source"
+    await _wait_for_selector(screen, pilot, f"{mode} SelectOverlay")
+    await _wait_for_selector(screen, pilot, f"{source} SelectOverlay")
+    screen.query_one(mode, Select).value = "managed"
+    await pilot.pause()
+    screen.query_one(source, Select).value = "guided"
+
+
 async def _open_speech_tts_category(screen, pilot) -> None:
     """Click the current mounted Speech/TTS rail action and await activation."""
 
@@ -2262,7 +2287,7 @@ async def test_mounted_settings_snapshot_preserves_complete_speech_tts_draft(
 async def test_mounted_settings_stages_exact_request_after_collecting_widgets() -> None:
     """The explicit Library action captures the post-collection draft revision."""
 
-    from textual.widgets import Button, Input, Select
+    from textual.widgets import Button, Input
 
     from Tests.UI.test_destination_shells import (
         DestinationHarness,
@@ -2285,15 +2310,7 @@ async def test_mounted_settings_stages_exact_request_after_collecting_widgets() 
         await _wait_for_selector(
             screen, pilot, "#settings-speech-tts-panel", timeout=8.0
         )
-        screen.query_one(
-            "#settings-speech-configure-provider", Select
-        ).value = "audio_cpp"
-        await pilot.pause()
-        screen.query_one("#settings-speech-audio_cpp-mode", Select).value = "managed"
-        await pilot.pause()
-        screen.query_one(
-            "#settings-speech-audio_cpp-managed-setup-source", Select
-        ).value = "guided"
+        await _choose_guided_audio_cpp(screen, pilot)
         await pilot.pause()
         panel = screen.query_one(SpeechTTSSettingsPanel)
         screen.query_one(
@@ -2853,7 +2870,7 @@ async def test_model_library_leave_bypass_is_fifo_route_exclusive(
 ) -> None:
     """Only the exact queued curated audio route bypasses dirty confirmation."""
 
-    from textual.widgets import Button, Select
+    from textual.widgets import Button
 
     from Tests.UI.test_destination_shells import (
         DestinationHarness,
@@ -2876,15 +2893,7 @@ async def test_model_library_leave_bypass_is_fifo_route_exclusive(
         await _wait_for_selector(
             screen, pilot, "#settings-speech-tts-panel", timeout=8.0
         )
-        screen.query_one(
-            "#settings-speech-configure-provider", Select
-        ).value = "audio_cpp"
-        await pilot.pause()
-        screen.query_one("#settings-speech-audio_cpp-mode", Select).value = "managed"
-        await pilot.pause()
-        screen.query_one(
-            "#settings-speech-audio_cpp-managed-setup-source", Select
-        ).value = "guided"
+        await _choose_guided_audio_cpp(screen, pilot)
         await pilot.pause()
         panel = screen.query_one(SpeechTTSSettingsPanel)
         panel.confirm_leave = AsyncMock(return_value=False)
@@ -2920,7 +2929,7 @@ async def test_mounted_settings_reviews_and_merges_return_under_exact_lease(
     from types import SimpleNamespace
 
     from textual.screen import Screen
-    from textual.widgets import Button, Input, Select, Switch
+    from textual.widgets import Button, Input, Switch
 
     from Tests.UI.test_destination_shells import (
         DestinationHarness,
@@ -3004,15 +3013,7 @@ async def test_mounted_settings_reviews_and_merges_return_under_exact_lease(
         await _wait_for_selector(
             screen, pilot, "#settings-speech-tts-panel", timeout=8.0
         )
-        screen.query_one(
-            "#settings-speech-configure-provider", Select
-        ).value = "audio_cpp"
-        await pilot.pause()
-        screen.query_one("#settings-speech-audio_cpp-mode", Select).value = "managed"
-        await pilot.pause()
-        screen.query_one(
-            "#settings-speech-audio_cpp-managed-setup-source", Select
-        ).value = "guided"
+        await _choose_guided_audio_cpp(screen, pilot)
         screen.query_one(
             "#settings-speech-audio_cpp-base-url", Input
         ).value = "http://127.0.0.1:18083"
@@ -3088,7 +3089,7 @@ async def test_mounted_return_is_stale_after_edits_in_every_draft_family(
     """Post-Library edits make the exact result terminal without scanning."""
 
     from textual.screen import Screen
-    from textual.widgets import Button, Input, Select, Switch
+    from textual.widgets import Button, Input, Switch
 
     from Tests.UI.test_destination_shells import (
         DestinationHarness,
@@ -3114,15 +3115,7 @@ async def test_mounted_return_is_stale_after_edits_in_every_draft_family(
         await _wait_for_selector(
             screen, pilot, "#settings-speech-tts-panel", timeout=8.0
         )
-        screen.query_one(
-            "#settings-speech-configure-provider", Select
-        ).value = "audio_cpp"
-        await pilot.pause()
-        screen.query_one("#settings-speech-audio_cpp-mode", Select).value = "managed"
-        await pilot.pause()
-        screen.query_one(
-            "#settings-speech-audio_cpp-managed-setup-source", Select
-        ).value = "guided"
+        await _choose_guided_audio_cpp(screen, pilot)
         await pilot.pause()
         screen.query_one(
             "#settings-speech-audio-cpp-open-model-library", Button
@@ -3480,6 +3473,7 @@ async def test_transaction_failure_rolls_back_and_requeues_exact_result(
         AudioCppManagedArtifactIdentity,
     )
     from tldw_chatbook.TTS.audio_cpp_package_scanner import (
+        AudioCppScanLimits,
         scan_audio_cpp_package_root,
     )
     from tldw_chatbook.UI.Screens import settings_screen as settings_module
@@ -3501,6 +3495,7 @@ async def test_transaction_failure_rolls_back_and_requeues_exact_result(
         root,
         expected_managed_artifact=identity,
         expected_canonical_root=str(root),
+        limits=AudioCppScanLimits(max_entry_seconds=60.0, max_total_seconds=60.0),
     )
     package = scan.discoveries[0].match.candidates[0].accept(managed_artifact=identity)
 
@@ -3514,15 +3509,7 @@ async def test_transaction_failure_rolls_back_and_requeues_exact_result(
         await _wait_for_selector(
             screen, pilot, "#settings-speech-tts-panel", timeout=8.0
         )
-        screen.query_one(
-            "#settings-speech-configure-provider", Select
-        ).value = "audio_cpp"
-        await pilot.pause()
-        screen.query_one("#settings-speech-audio_cpp-mode", Select).value = "managed"
-        await pilot.pause()
-        screen.query_one(
-            "#settings-speech-audio_cpp-managed-setup-source", Select
-        ).value = "guided"
+        await _choose_guided_audio_cpp(screen, pilot)
         await pilot.pause()
         panel = screen.query_one(SpeechTTSSettingsPanel)
         if transaction_failure == "duplicate":
@@ -4055,7 +4042,7 @@ async def test_review_merge_undo_keeps_a_pipeline_voice_edit(
 
     import struct
 
-    from textual.widgets import Input, Select
+    from textual.widgets import Input
 
     from Tests.UI.test_destination_shells import (
         DestinationHarness,
@@ -4070,6 +4057,7 @@ async def test_review_merge_undo_keeps_a_pipeline_voice_edit(
         AudioCppManagedArtifactIdentity,
     )
     from tldw_chatbook.TTS.audio_cpp_package_scanner import (
+        AudioCppScanLimits,
         scan_audio_cpp_package_root,
     )
     from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
@@ -4089,6 +4077,7 @@ async def test_review_merge_undo_keeps_a_pipeline_voice_edit(
         root,
         expected_managed_artifact=identity,
         expected_canonical_root=str(root),
+        limits=AudioCppScanLimits(max_entry_seconds=60.0, max_total_seconds=60.0),
     )
     package = scan.discoveries[0].match.candidates[0].accept(managed_artifact=identity)
 
@@ -4102,15 +4091,7 @@ async def test_review_merge_undo_keeps_a_pipeline_voice_edit(
         await _wait_for_selector(
             screen, pilot, "#settings-speech-tts-panel", timeout=8.0
         )
-        screen.query_one(
-            "#settings-speech-configure-provider", Select
-        ).value = "audio_cpp"
-        await pilot.pause()
-        screen.query_one("#settings-speech-audio_cpp-mode", Select).value = "managed"
-        await pilot.pause()
-        screen.query_one(
-            "#settings-speech-audio_cpp-managed-setup-source", Select
-        ).value = "guided"
+        await _choose_guided_audio_cpp(screen, pilot)
         await pilot.pause()
         panel = screen.query_one(SpeechTTSSettingsPanel)
         before = panel.draft_snapshot()
