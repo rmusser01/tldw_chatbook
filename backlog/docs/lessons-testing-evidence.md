@@ -54,6 +54,7 @@
 
 - **Close backing app stores and retire captured owners before tearing down a prepared profile (TASK-32108.6, TASK-33664.2).** Warning-free tests can still leak open SQLite descriptors into later shards.
 - **Watch for workflow/package imports that initialize the real user profile (TASK-32691).** UI lifecycle tests must stop before optional native backends (TASK-21201) and never touch real user dirs.
+- **A test can depend on what its imports do (TASK-59483).** Importing `tldw_chatbook.config` enrols the process for storage and creates the user's data folder. One backup test demanded the enrolment, another needed the folder, and they got them only because their helpers happened to load `config`. PR 3345 removed that import on purpose, and both tests failed every night from then on; no pull request runs them. When you make an import lazy, run the suites that reach it, the nightly ones too. In a fixture, create what the test needs yourself.
 - **Understand pytest runner quirks:**
   - `pytest node node -n 4` runs a duplicated node ID once under xdist — repeat in separate processes (TASK-40324).
   - An interrupted pytest run leaves stale later-suite nodes in `lastfailed` (TASK-19520).
