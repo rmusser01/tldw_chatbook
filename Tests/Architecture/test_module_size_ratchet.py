@@ -651,9 +651,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
     # lines): 29116 -> 29194, exact.
     # A queued prompt keeps the agent picked for it.
-    # 2026-12-29, TASK-58147 (owner rule: raise by the change's own lines): +37,
-    # every exit of a send settles its question: 29,231, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29229,
+    # 2027-01-01 batch merge (wave 7 on PR #4367): measured exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29255,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -793,9 +792,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
     # lines): 22427 -> 22502, exact.
     # A queued request, its agent and its wakes keep their branch.
-    # 2026-12-29, TASK-58147 (same rule): +5, a question whose own save fails stays
-    # unsent: 22,506, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22506,
+    # 2027-01-01 batch merge (wave 7 on PR #4367), and +2, TASK-57812: a new attempt
+    # remembers the text it replaces. Measured exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22496,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2357,7 +2356,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-06, TASK-45600..45608: Roleplay dictionary/lore prompt transform
     # wiring (RP-04): 7222 -> 7264 (+42).
-    "tldw_chatbook/Chat/console_runtime.py": 7264,
+    # 2026-12-31, TASK-55621 + TASK-57812 (owner rule: raise by the change's own
+    # lines): +3, seen marks acknowledged once and stopped replies saved on close:
+    # 7262 -> 7265, exact.
+    "tldw_chatbook/Chat/console_runtime.py": 7265,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
@@ -2541,7 +2543,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): a package
     # scan interrupted while it repaints finishes the repaint, and the repaint no longer
     # cancels its own scan: 6085 -> 6097.
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6097,
+    # 2026-12-29, TASK-63587 (owner rule: raise by the change's own lines):
+    # +12 -- fields that still show a replaced draft are not read: 6,097 -> 6,109.
+    # 2026-12-29, TASK-59371 (owner rule: raise by the change's own lines):
+    # +16 -- the Realtime block names a saved model OpenAI ends: 6,109 -> 6,125.
+    # 2026-12-31, Wave 7 (#4631 TASK-63587 + #4617 TASK-59371 + review fixes): 6,137, exact.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6137,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
