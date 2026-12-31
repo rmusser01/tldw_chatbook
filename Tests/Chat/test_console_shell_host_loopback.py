@@ -53,6 +53,132 @@ def test_console_shell_host_runs_without_textual_app_and_touches_zero_profile_fi
         asyncio.run(host.aclose())
 
 
+@pytest.mark.unit
+def test_demo_console_host_receipts_and_db_lifecycle_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DemoConsoleHost round-trips ticket->command->receipt and always closes AgentRunsDB."""
+    import asyncio
+
+    from tldw_chatbook.Canvas.control_protocol import CONTROL_PROTOCOL_VERSION, ControlMessage
+    from tldw_chatbook.Chat.console_remote_models import ConsoleHostIdentity, ConsoleTarget
+    from tldw_chatbook.Chat.console_shell_host import DemoConsoleHost
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+
+    async def _exercise_receipts() -> None:
+        identity = ConsoleHostIdentity(server_epoch="epoch-rcpt-1", console_id="console-rcpt-1")
+        host = DemoConsoleHost(identity, seed_demo=True)
+        try:
+            target = ConsoleTarget(
+                server_epoch=identity.server_epoch,
+                console_id=identity.console_id,
+                session_id=host.session.id,
+                incarnation_id=host.session.incarnation_id,
+            ).model_dump(mode="json", exclude_none=True)
+            targeted_resp = await host.handle_control_message(
+                ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "console.snapshot.request",
+                    "req-snap-target",
+                    1_900_000_000_000,
+                    {"request": {"target": target}},
+                )
+            )
+            revs = targeted_resp.payload["snapshot"]["chats"][0]["expected_revisions"]
+            send_payload = {
+                "text": "hello via AgentRunsDB",
+                "expected_revisions": revs,
+            }
+
+            ticket_resp = await host.handle_control_message(
+                ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "console.ticket.request",
+                    "req-ticket",
+                    1_900_000_000_001,
+                    {
+                        "request": {
+                            "action": "send",
+                            "target": target,
+                            "payload": send_payload,
+                        }
+                    },
+                )
+            )
+            ticket = ticket_resp.payload["ticket"]
+
+            cmd_resp = await host.handle_control_message(
+                ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "console.command.request",
+                    "req-cmd",
+                    1_900_000_000_002,
+                    {
+                        "request": {
+                            "ticket": ticket["token"],
+                            "payload": send_payload,
+                        }
+                    },
+                )
+            )
+            assert cmd_resp.payload["receipt"]["state"] in {"pending", "accepted", "completed"}
+
+            rcpt_resp = await host.handle_control_message(
+                ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "console.receipt.request",
+                    "req-rcpt",
+                    1_900_000_000_003,
+                    {"request": {"command_id": ticket["command_id"]}},
+                )
+            )
+            assert rcpt_resp.payload["receipt"]["command_id"] == ticket["command_id"]
+
+            # Verify aclose() still closes self._db even if commands.aclose() raises.
+            closed_flags: list[bool] = []
+            orig_close = host._db.close
+
+            def _tracked_close() -> None:
+                closed_flags.append(True)
+                orig_close()
+
+            async def _boom() -> None:
+                raise RuntimeError("simulated cancel/error during commands.aclose")
+
+            monkeypatch.setattr(host._db, "close", _tracked_close)
+            monkeypatch.setattr(host.commands, "aclose", _boom)
+            with pytest.raises(RuntimeError, match="simulated cancel/error"):
+                await host.aclose()
+            assert closed_flags == [True]
+        finally:
+            host._db.close()
+
+    asyncio.run(_exercise_receipts())
+
+    # Verify partial __init__ failure still closes self._db.
+    init_closed: list[bool] = []
+    orig_agent_close = AgentRunsDB.close
+
+    def _spy_close(self: AgentRunsDB) -> None:
+        init_closed.append(True)
+        orig_agent_close(self)
+
+    def _fail_receipts(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("boom during init")
+
+    monkeypatch.setattr(AgentRunsDB, "close", _spy_close)
+    monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_shell_host.ConsoleRemoteReceipts",
+        _fail_receipts,
+    )
+    with pytest.raises(RuntimeError, match="boom during init"):
+        DemoConsoleHost(
+            ConsoleHostIdentity(server_epoch="epoch-fail", console_id="console-fail"),
+            seed_demo=True,
+        )
+    assert init_closed == [True]
+
+
 def _run_cargo_loopback_test(test_target: str) -> None:
     """Run a cross-language Rust<->Python cargo integration test with CHATBOOK_LOOPBACK_PYTHON."""
     cargo_bin = shutil.which("cargo")
