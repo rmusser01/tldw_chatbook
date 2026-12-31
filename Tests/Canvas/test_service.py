@@ -8,7 +8,10 @@ from uuid import uuid4
 
 import pytest
 
-from tldw_chatbook.Canvas.compiler import compile_canvas_document
+from tldw_chatbook.Canvas.compiler import (
+    CanvasCompileError,
+    compile_canvas_document,
+)
 from tldw_chatbook.Canvas.limits import (
     MAX_CANVAS_DURABLE_ACTIVE_PATH_MESSAGES,
     CanvasRepositoryLimits,
@@ -182,6 +185,26 @@ def test_controller_import_preparation_sanitizes_service_compiler_failure(db):
     assert "COMPILER_SOURCE_SENTINEL" not in str(error.value)
     assert error.value.__context__ is None
     assert service.list_canvases(_scope(conversation, message)) == ()
+
+
+def test_controller_reports_a_refused_document_alike_for_saved_and_temporary(db):
+    """TASK-74633: the Console repairs a CanvasCompileError, whatever the chat."""
+    from tldw_chatbook.Chat.console_canvas_controller import ConsoleCanvasController
+
+    controller = ConsoleCanvasController(durable_service=CanvasService(db))
+    issues = []
+    for temporary in (True, False):
+        with pytest.raises(CanvasCompileError) as error:
+            controller.prepare_import(
+                "<script src='https://example.test/SENTINEL.js'></script>",
+                temporary=temporary,
+            )
+        issues.append(error.value.issues)
+        assert "SENTINEL" not in repr(error.value) + repr(error.value.issues)
+    assert issues[0] == issues[1]
+    # The saved refusal: not even its context may lead back to the source.
+    assert error.value.__cause__ is None
+    assert error.value.__context__ is None
 
 
 @pytest.mark.parametrize("different_policy", [False, True])
@@ -666,6 +689,7 @@ def test_scope_shape_is_exact_immutable_and_list_resolution_ignores_clocks(db) -
         "selected_canvas_id",
         "selected_revision_id",
         "run_id",
+        "ephemeral",
     ]
     conversation_id = _conversation(db)
     root_message_id = _message(db, conversation_id, "root")

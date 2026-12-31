@@ -73,6 +73,12 @@ separate identity. Successful assistant creates open automatically when
 create** is enabled. Updates hot-reload an already-open preview but do not force
 a closed preview to open.
 
+If Canvas refuses a code block, the Console replaces the composer's draft with
+an unsent request to rewrite that block. The request names the compatibility
+issues. This works alike in saved and temporary chats. Any other failure to open
+a block, or a chat that changed in the meantime, shows a short notice and leaves
+the draft alone.
+
 The revision selector and transcript Canvas cards open exact immutable
 revisions. **Pin revision** stops following newer changes and starts a fresh
 authorized preview, resetting page-local interaction state. **Follow latest**
