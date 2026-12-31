@@ -57,6 +57,16 @@ def _run_segment(console) -> tuple[bool, str]:
 async def test_actual_send_receives_intent_before_original_configuration_read(
     route, monkeypatch
 ):
+    from tldw_chatbook.Chat.console_send_diagnostics import SendDiagnostic
+
+    stages = []
+    original = SendDiagnostic.record
+
+    def observe(self, phase, status="entered", **fields):
+        stages.append((self.attempt_id, phase, status))
+        return original(self, phase, status, **fields)
+
+    monkeypatch.setattr(SendDiagnostic, "record", observe)
     async with _received_console_case(monkeypatch, f"admission-{route}") as case:
         _send(case, route)
         record = await _held_received_record(case)
@@ -64,6 +74,15 @@ async def test_actual_send_receives_intent_before_original_configuration_read(
         assert case.runtime.has_custodied_turns(case.session.id)
         assert case.store.preparation_for_session(case.session.id) is None
         assert record.store is case.store and record.session_id == case.session.id
+        assert [
+            (phase, status) for _, phase, status in stages if phase.startswith("ui_")
+        ] == [
+            ("ui_action", "entered"),
+            ("ui_dispatch", "entered"),
+            ("ui_dispatch", "preparing"),
+            ("ui_action", "preparing"),
+        ]
+        assert len({attempt for attempt, _, _ in stages}) == 1
 
 
 class _NaturalPreparingFrame:

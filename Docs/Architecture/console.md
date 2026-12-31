@@ -321,6 +321,25 @@ per-session lookup have retired (TASK-35311).
 
 Streaming details, transforms (skills → chat dictionaries → world info), swipes/branching, and the non-agent plain path are covered in [chat-pipeline.md](./chat-pipeline.md).
 
+### Reading Console send diagnostics
+
+Follow one `attempt_id` across `console_send_stage` events. For a native
+composer send, `ui_dispatch` and `ui_action` finish with `preparing` once
+the runtime has the draft. The `preparation` phase starts at receipt. Only
+a request for hook consent emits `awaiting_review`. Approval emits `resumed`
+before the permissions are checked again.
+
+A continuous 10 seconds of preparation schedules one `pending` event. The
+timer pauses for review and starts fresh on resume. It never cancels the
+send. As with other stages, `duration_ms` measures elapsed time since the
+attempt started, including any review time.
+
+Before `controller_submit`, look for `cancelled`, `refused`, `failed` or
+`queued` to explain why this attempt did not reach the provider. Once
+`controller_submit` starts, it owns the outcome. `provider_entry` records
+the start of provider work. The legacy review path continues to report
+its result through `hook_review_continuation`.
+
 ## First-send onboarding persistence (ADR-285)
 
 A successful manual parent updates the app's onboarding flag immediately. The
