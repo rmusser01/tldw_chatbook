@@ -42,6 +42,7 @@ from tldw_chatbook.Model_Artifacts.machine_memory import (
     format_gib,
     ram_working_budget_bytes,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 if TYPE_CHECKING:
     from textual.worker import Worker
@@ -190,7 +191,7 @@ class LlamaCppFitControls(Collapsible):
         self._service = service
         self._invalidate_preview = invalidate_preview
         self._requested_draft = requested_draft
-        self._mode = Select(
+        self._mode = PruneSafeSelect(
             _FIT_LABELS[:1],
             value="default",
             allow_blank=False,

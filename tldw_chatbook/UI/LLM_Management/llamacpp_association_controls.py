@@ -43,6 +43,7 @@ from tldw_chatbook.Model_Artifacts import (
     ArtifactRef,
     ModelArtifactService,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
 if TYPE_CHECKING:
@@ -101,7 +102,7 @@ class LlamaCppAssociationControls(Collapsible):
         model_choices: Callable[[], tuple[ManagedGGUFChoice, ...]],
         artifact_service: Callable[[], ModelArtifactService],
     ) -> None:
-        self._entries = Select(
+        self._entries = PruneSafeSelect(
             [],
             prompt="Saved model setup",
             id="llamacpp-association-model",

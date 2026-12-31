@@ -43,6 +43,7 @@ from tldw_chatbook.Model_Artifacts.gguf_admission import (
     GGUFSourceIdentity,
     open_local_gguf,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 if TYPE_CHECKING:
     from textual.app import App
@@ -115,7 +116,7 @@ class LlamaCppProjectorControls(Collapsible):
             classes="gguf-source-status",
             markup=False,
         )
-        self._managed = Select(
+        self._managed = PruneSafeSelect(
             [],
             prompt="Choose a managed projector",
             id="llamacpp-projector-managed",

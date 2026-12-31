@@ -21,6 +21,7 @@ from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
     RuntimeRegistryError,
     RuntimeRepository,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 
 _PHASES = frozenset(
     (
@@ -42,7 +43,7 @@ class LlamaCppRuntimeInstallPanel(Collapsible):
         repository: RuntimeRepository,
         on_installed: Callable[[RuntimeCatalog], None],
     ) -> None:
-        self._release = Select(
+        self._release = PruneSafeSelect(
             [],
             prompt="Choose a reviewed release",
             id="llamacpp-install-pin",
@@ -94,7 +95,7 @@ class LlamaCppRuntimeInstallPanel(Collapsible):
             return
         with suppress(RuntimeRegistryError):
             await asyncio.to_thread(self._installer.recover_installs)
-        if not self.is_attached:
+        if is_retired(self):
             return
         self._releases = {pin.pin_id: pin for pin in pins}
         self._release.set_options(
