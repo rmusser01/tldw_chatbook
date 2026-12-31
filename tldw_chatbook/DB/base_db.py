@@ -44,10 +44,11 @@ def switch_to_wal(conn: sqlite3.Connection, timeout: float = 5.0) -> None:
 
     Args:
         conn: Connection that is not in a transaction.
-        timeout: Seconds to wait for the other user of the file.
+        timeout: Seconds after which it stops trying again. The last try can take
+            as long as the busy timeout of the connection on top.
 
     Raises:
-        sqlite3.OperationalError: If the file stays locked, or cannot be switched.
+        sqlite3.OperationalError: If the file is still locked, or is read-only.
     """
     deadline = time.monotonic() + timeout
     while True:
@@ -57,7 +58,7 @@ def switch_to_wal(conn: sqlite3.Connection, timeout: float = 5.0) -> None:
             return
         except sqlite3.OperationalError as error:
             if (
-                error.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY
                 or time.monotonic() >= deadline
             ):
                 raise

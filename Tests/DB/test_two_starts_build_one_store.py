@@ -124,7 +124,7 @@ def test_a_start_survives_a_rival_at_every_unlocked_moment(
         moments = 0
         rival_error = None
 
-        def before_statement(_sql: str) -> None:
+        def before_statement(_sql: str, path: Path = path, stop: int = stop) -> None:
             nonlocal moments, rival_error, watch
             if watch is None or not _is_unlocked(path):
                 return
@@ -163,3 +163,30 @@ def test_a_start_waits_for_a_file_that_is_not_in_wal_mode_yet(
             store.build(path)
         finally:
             release.join()
+
+
+@pytest.mark.parametrize(
+    ("store_name", "database"),
+    [
+        ("media", Client_Media_DB_v2.MediaDatabase),
+        ("prompts", Prompts_DB.PromptsDatabase),
+    ],
+)
+def test_a_start_refuses_a_file_that_a_newer_app_upgraded_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store_name: str, database: type
+) -> None:
+    path = tmp_path / "store.db"
+    build = _STORES[store_name].build
+    transaction = database.transaction
+
+    def late_transaction(self, *args, **kwargs):
+        monkeypatch.setattr(database, "transaction", transaction)
+        build(path)
+        with closing(sqlite3.connect(path)) as newer:
+            newer.execute("UPDATE schema_version SET version = 99")
+            newer.commit()
+        return transaction(self, *args, **kwargs)
+
+    monkeypatch.setattr(database, "transaction", late_transaction)
+    with pytest.raises(Exception, match="No migration path defined from version 99"):
+        build(path)

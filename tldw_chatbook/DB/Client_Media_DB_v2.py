@@ -2291,7 +2291,7 @@ class MediaDatabase:
                 # reads the version under the write lock it commits with (TASK-69545).
                 with self.transaction(immediate=True):
                     current_db_version = self._get_db_version(conn)
-                    if current_db_version >= target_version:
+                    if current_db_version == target_version:
                         break
                     migration = self._MIGRATIONS.get(current_db_version)
                     if not migration:

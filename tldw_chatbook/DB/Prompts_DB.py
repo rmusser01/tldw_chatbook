@@ -1151,7 +1151,7 @@ class PromptsDatabase:
                     f"DB schema version ({current_db_version}) is newer than supported ({target_version})."
                 )
 
-            while current_db_version < target_version:
+            while current_db_version != target_version:
                 migration = self._MIGRATIONS.get(current_db_version)
                 if not migration:
                     raise SchemaError(
