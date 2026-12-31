@@ -523,8 +523,13 @@ back from another engine, makes an installed Parakeet model, or a model folder
 you set up before, your default when you continue, as long as Console dictation
 could load it now. A model that is active but cannot be loaded says so and
 offers **Activate** again; when only its voice detection files are missing or
-damaged, **Review and install…** downloads just those (about 2 MB) and keeps the
-model; a second installed Parakeet model then needs **Activate** once. Your saved language is kept when the step has a model for it. When it has
+damaged, **Review and install…** downloads just those (about 2 MB). Your models,
+and a model folder of your own if you use one, stay as they are. Nothing is
+replaced before you confirm the install. Installing a Parakeet model from
+**Lab ▸ Models** or the Library repairs those files too. If the install says a
+file is in use, stop dictation and any transcription and try again. A model
+that is installed but not ready to use offers **Activate**, which checks its
+files first. Your saved language is kept when the step has a model for it. When it has
 none (`auto`, Chinese), picking Parakeet in the list changes nothing, but
 installing or activating it, choosing a model folder, picking a language or
 pressing **Use … as my default** also replaces the saved language with the one

@@ -34,6 +34,7 @@ from tldw_chatbook.Utils.egress import (
     same_origin,
 )
 
+from .dependency_repair import damaged_dependencies
 from .fetch import (
     FetchRestartRequired,
     FetchResult,
@@ -43,7 +44,12 @@ from .fetch import (
     stream_fetch,
 )
 from .descriptors import _validate_url
-from .leases import ArtifactLeaseTimeoutError, ArtifactOperationLease, LeaseMode
+from .leases import (
+    ArtifactLeaseError,
+    ArtifactLeaseTimeoutError,
+    ArtifactOperationLease,
+    LeaseMode,
+)
 from .maintenance import acquisition_call, staged_read
 from .service import (
     ACQUISITION_SESSION_LEASE_KEY,
@@ -988,17 +994,39 @@ class ArtifactAcquisitionService:
                 credential-free ``http(s)`` URLs (see
                 ``_resolve_file_sources``).
         """
+        damaged = await self._damaged_dependencies(
+            resolve_catalog_closure(root, catalog)
+        )
         _closure, report, gating_targets, _resolved_sources = self._aggregate_closure(
-            root, catalog, sources
+            root, catalog, sources, damaged
         )
         gating_errors = await self._probe_gating(gating_targets.values())
         return replace(report, gating_errors=tuple(gating_errors))
+
+    async def _damaged_dependencies(
+        self, closure: Iterable[ArtifactDescriptor]
+    ) -> frozenset[ArtifactRef]:
+        """Installed dependencies this install has to download again.
+
+        Verifies files, so it runs in the executor. ``preflight()`` lists
+        them for consent; ``provision()`` looks again under its session
+        lease, and a different answer is a different closure fingerprint.
+        """
+        read = functools.partial(
+            self._maintenance_core_read, lease=self._maintenance_lease()
+        )
+        check = functools.partial(
+            damaged_dependencies, self._core, tuple(closure), read=read
+        )
+        loop = asyncio.get_running_loop()
+        return await self._settle_native(loop.run_in_executor(None, check))
 
     def _aggregate_closure(
         self,
         root: ArtifactRef,
         catalog: ArtifactCatalog,
         sources: ArtifactSourceMap | None = None,
+        damaged: frozenset[ArtifactRef] = frozenset(),
     ) -> tuple[
         tuple[ArtifactDescriptor, ...],
         PreflightReport,
@@ -1024,6 +1052,8 @@ class ArtifactAcquisitionService:
             catalog: Catalog supplying descriptors for the closure walk.
             sources: TASK-1695: an optional ``ArtifactSourceMap``; see
                 ``preflight()``'s ``Args`` for the resolution contract.
+            damaged: Installed artifacts to download again, counted as not
+                installed (see ``_damaged_dependencies``).
 
         Returns:
             A tuple of: the closure descriptors in stable sorted order; a
@@ -1056,7 +1086,7 @@ class ArtifactAcquisitionService:
             item.descriptor.reference
             for item in installed
             if item.descriptor is not None
-        }
+        } - damaged
         # The prior active version of THIS artifact_id, only when an upgrade
         # would leave it behind under a different reference than root (the
         # same-ref case is just "already installed", not a retained extra).
@@ -1460,8 +1490,11 @@ class ArtifactAcquisitionService:
                     )
                 )
                 self._maintenance_session = (asyncio.current_task(), lease)
+                damaged = await self._damaged_dependencies(
+                    resolve_catalog_closure(root, catalog)
+                )
                 closure, report, _gating_targets, resolved_sources = (
-                    self._aggregate_closure(root, catalog, sources)
+                    self._aggregate_closure(root, catalog, sources, damaged)
                 )
                 if report.closure_fingerprint != consent.closure_fingerprint:
                     raise ConsentMismatchError(
@@ -1479,7 +1512,7 @@ class ArtifactAcquisitionService:
                     item.descriptor.reference
                     for item in installed
                     if item.descriptor is not None
-                }
+                } - damaged
 
                 progress_state = _ProvisionProgressState(
                     callback=progress,
@@ -1621,7 +1654,7 @@ class ArtifactAcquisitionService:
                 item.descriptor.reference
                 for item in self._maintenance_core_read(self._core.list_installed)
                 if item.descriptor is not None
-            }
+            } - await self._damaged_dependencies(scope.touched)
         except (ArtifactError, OSError):
             now_installed = set(installed_refs)
         scope.installed = tuple(
@@ -2414,7 +2447,8 @@ class ArtifactAcquisitionService:
         Raises:
             TransferError: ``func`` raised ``ArtifactIntegrityError``,
                 ``ArtifactConflictError``, ``ArtifactPathError``, or
-                ``ArtifactStateError`` (or a subclass of any of these).
+                ``ArtifactStateError`` (or a subclass of any of these), or
+                the store's lease on the artifact was not free.
         """
 
         loop = asyncio.get_running_loop()
@@ -2437,7 +2471,7 @@ class ArtifactAcquisitionService:
                 retryable=False,
                 code=TransferFailureCode.LOCAL_STATE,
             ) from exc
-        except ArtifactStateError as exc:
+        except (ArtifactStateError, ArtifactLeaseError) as exc:
             raise TransferError(
                 f"{operation} failed for {ref.artifact_id}@{ref.revision}: {exc}",
                 retryable=True,

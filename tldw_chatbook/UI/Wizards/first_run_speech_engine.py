@@ -544,6 +544,28 @@ def parakeet_download_bytes(model_id: str, precision: str) -> int:
         return 0
 
 
+def voice_detector_bytes() -> int:
+    """The download that repairs the voice detector alone; 0 when unknown."""
+    from tldw_chatbook.Local_Ingestion import parakeet_v2_artifact as artifact
+
+    try:
+        return int(artifact.parakeet_vad_descriptor().expected_installed_bytes)
+    except Exception:  # noqa: BLE001 - the copy then names no size
+        return 0
+
+
+def installs_the_model(report: Any) -> bool:
+    """Whether an install brings the model itself, not just its voice detector.
+
+    Only then is the managed copy the user's new pick: a repair of the shared
+    detector leaves a model folder of their own the one in use.
+    """
+    return any(
+        entry.ref == report.root and not entry.already_installed
+        for entry in report.entries
+    )
+
+
 def voice_detector_ready() -> bool:
     """Whether the voice detector every managed Parakeet needs is intact (disk I/O)."""
     from tldw_chatbook.STT.parakeet_sources import managed_vad_ready

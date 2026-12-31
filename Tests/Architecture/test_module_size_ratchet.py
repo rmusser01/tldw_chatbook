@@ -1485,7 +1485,9 @@ _BUDGETS: dict[str, int] = {
     # first_run_speech_engine.py. 2026-12-29: 1,723 -> 1,722, exact measurement.
     # 2026-12-30, fifth review: -> 1,727. The step offers an install when only
     # the voice detector is damaged; its size sum moved to the engine module.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1727,
+    # 2026-12-30, sixth review (same owner decision): -> 1,738. A detector repair
+    # names its own size and keeps Delete; a model that is not ready can be activated.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1738,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained
@@ -2590,7 +2592,10 @@ _BUDGETS: dict[str, int] = {
     # +2 -- ArtifactFormat gains MLX and NEMO for managed speech models.
     # 2026-12-20, dev 25b29cdea8 after #4151 (+394): lease managed models and projectors for local launches.
     # PR #4301 (5292 -> 4648): move immutable descriptor validation to descriptors.py.
-    "tldw_chatbook/Model_Artifacts/service.py": 4648,
+    # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 +11 -- the
+    # finalizer lets a verified download replace a damaged shared dependency;
+    # what counts as damage lives in dependency_repair.py.
+    "tldw_chatbook/Model_Artifacts/service.py": 4659,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758

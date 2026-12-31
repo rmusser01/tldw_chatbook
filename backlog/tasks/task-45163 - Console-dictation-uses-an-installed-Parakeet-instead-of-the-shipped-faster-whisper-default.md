@@ -46,8 +46,8 @@ A user (2026-12-04) could not dictate in the Console: it reported a model downlo
 - [x] #21 The Speech Recognition view opens with any saved dictation.language without changing it, and uses and saves the language the user picks
 - [x] #22 `auto`, a regional spelling, a locale encoding and the English name of a language the setup wizard lists work with faster-whisper, Canary, Parakeet, batch routing and process-based hands-free alike
 - [x] #23 Parakeet stands in for a configured engine that is not installed only when a model for the language is there or no other engine is installed, and never for meetings or process-based hands-free while another engine is installed
-- [x] #24 Missing or damaged voice detection files are replaced by installing again, without downloading the model again
-- [x] #25 Start in the Speech Recognition view chooses the engine off the UI loop, and pressing it again before the microphone opens cancels
+- [x] #24 Missing or damaged voice detection files are replaced by installing again from any install screen, after consent, without downloading the model again and without disabling another installed model; files that could not be read are left alone
+- [x] #25 Start in the Speech Recognition view chooses the engine off the UI loop, pressing it again before the microphone opens cancels, and a setting changed meanwhile counts
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -135,6 +135,22 @@ Fifth review, 2026-12-30 (eight bugs, none of them a crash or data loss; AC 19 a
 - Evidence: 18 parts of the fixes were undone one at a time, and each turned a test red. The detector repair runs against a local HTTP server with tiny files, three kinds of damage and three install paths.
 - Test changes to existing files: `test_resolve_fallback_prefers_the_first_declared_provider` expected Parakeet without a model; view tests await the start, which is now asynchronous.
 - Checks (Windows, 2026-12-30, before a rebase): 120 related test files and all of `Tests/Architecture`, each in its own process. Failures were compared with `33f5514f01`: each also fails there, fails at random on both or under load, or is the local `raw_resources_not_retired` profile knock-on that stops later tests in a long file; the same tests pass in small groups. One was real and is the expected-result change named above. ruff, mypy, markup and worker gates pass; preflight fails only "Canvas Mermaid generated assets" (needs Python 3.12.11).
+- Not run: a real Parakeet model, a microphone, a meeting, Linux.
+
+Sixth review, 2026-12-30 (eight bugs, five of them new in the fifth round; AC 19 and 24 had been ticked too early, AC 24 and 25 are reworded):
+- Detector repair, reworked. It deleted the detector while the install plan was still being made, for any file it could not read. So a working Parakeet whose detector another program had open was switched off before the user agreed to anything. It now belongs to the shared install (`Model_Artifacts/dependency_repair.py`): the plan only lists a detector proven damaged; the verified download takes its place after consent, under the store's writer leases. `discard_damaged_parakeet_vad()` is gone.
+- Lab > Models never repaired the detector: delete and install downloaded the model and then failed. Every install screen uses the same repair now.
+- A repair switched off every other installed Parakeet, and the wizard then offered only Delete. Readiness is kept, because the replacement has the contents it was checked with. A model that is not ready for another reason (the store's reconcile found the damage first) can be activated in the wizard.
+- With the detector in use the install names that, not the application log. A lease timeout while staging is a typed, retryable `TransferError` now.
+- Speech Recognition view: Auto gave faster-whisper another engine's `default_model`, and `whisper-1` counted as a local Whisper model. It uses `base` then.
+- Speech Recognition view: a setting changed while the view said "Initializing…", local-only included, did not count for that capture. The engine is chosen again.
+- Wizard: the saved-language warning was missing without the Parakeet runtime, where a model from disk still saves its own, and with no saved engine.
+- Wizard: a detector repair announced the whole model's size, hid Delete, and moved a user with a model folder of their own to the managed copy.
+- Behaviour kept: a detector with an extra file in its folder still counts as damaged, as the store refuses to load it.
+- Size budgets: `service.py` 4,648 -> 4,659, `first_run_speech_step.py` 1,727 -> 1,738.
+- Test changes to existing files: `test_broken_or_not_ready_artifact_still_offers_activation_controls` expected Activate disabled, `test_replacing_a_language_the_step_cannot_keep_is_said` and `test_runtime_absent_states_the_config_without_directing_to_a_button` expected no language warning without the runtime, and `test_only_a_damaged_detector_is_removed` went with its function.
+- Evidence: 17 parts of the fixes were undone one at a time, and each turned a test red. The repair tests run against a local HTTP server with tiny files: several kinds of damage, a file held open by another handle, a failed and a cancelled download, and damage that appears after the plan.
+- Checks (Windows, 2026-12-30, before a rebase): 145 related test files, `Tests/Model_Artifacts` and all of `Tests/Architecture`, compared with `fc208430ce`. One failure was real, the runtime-absent copy test named above, now updated. Every other failure also happens there, or passes when repeated on both. `test_vllm_handoff_stages_only_current_target_and_uses_normal_navigation` gives no result here on either commit. UI and profile-bound files ran with the `bootstrap_profile` marker added from outside. The ruff, mypy, markup and worker gates pass; preflight fails only "Canvas Mermaid generated assets" (needs Python 3.12.11).
 - Not run: a real Parakeet model, a microphone, a meeting, Linux.
 
 Verification (branch `claude/console-dictation-prefers-parakeet` on dev `c760598803`, Windows, 2026-12-04):

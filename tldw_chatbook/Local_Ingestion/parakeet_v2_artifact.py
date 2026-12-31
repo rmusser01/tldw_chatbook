@@ -50,12 +50,10 @@ from .stt_batch_routing import (
     PARAKEET_V3_MODEL as _PARAKEET_V3_MODEL_ID,
 )
 from tldw_chatbook.Model_Artifacts.service import (
-    ArtifactDependencyError,
     ArtifactDescriptor,
     ArtifactError,
     ArtifactFile,
     ArtifactFormat,
-    ArtifactIntegrityError,
     ArtifactRef,
     ArtifactRole,
     ModelArtifactService,
@@ -546,36 +544,6 @@ def active_managed_parakeet_dir(
     return None
 
 
-def discard_damaged_parakeet_vad(service: ModelArtifactService) -> bool:
-    """Remove the managed voice detector when its files are missing or altered.
-
-    An install skips every artifact whose manifest is there, so a damaged
-    detector stayed for good: no reinstall of a model replaced it, and no
-    Parakeet source loads without it (TASK-45163). Nothing can use the files
-    this removes, and the preflight that follows lists them for download.
-    Every model that needs the detector is deactivated with it: the install
-    activates its own again, a second model needs Activate once more.
-
-    Args:
-        service: The managed store.
-
-    Returns:
-        Whether a damaged detector was removed.
-
-    Raises:
-        ArtifactError: If the store is busy, or the files cannot be removed.
-    """
-    reference = parakeet_vad_reference()
-    if not service.artifact_path(reference).exists():
-        return False
-    try:
-        service.acquire_dependencies((reference,)).close()
-    except (ArtifactIntegrityError, ArtifactDependencyError):
-        service.delete(reference)
-        return True
-    return False
-
-
 async def run_parakeet_preflight(
     model: str,
     precision: str = "int8",
@@ -592,7 +560,6 @@ async def run_parakeet_preflight(
     )
 
     service = core if core is not None else parakeet_v2_managed_service()
-    discard_damaged_parakeet_vad(service)
     resolver = (
         credential_resolver
         if credential_resolver is not None
@@ -626,7 +593,6 @@ async def run_parakeet_vad_preflight(
     )
 
     service = core if core is not None else parakeet_v2_managed_service()
-    discard_damaged_parakeet_vad(service)
     resolver = (
         credential_resolver
         if credential_resolver is not None
@@ -777,7 +743,6 @@ async def run_parakeet_v2_preflight(
     )
 
     service = core if core is not None else parakeet_v2_managed_service()
-    discard_damaged_parakeet_vad(service)
     resolver = (
         credential_resolver
         if credential_resolver is not None

@@ -208,8 +208,10 @@ The Speech Recognition view has its own **Language**, saved as
 engine while the local-only switch is on, the view runs the engine the rules
 above give for its own language, skipping the first. If that is faster-whisper,
 it loads the `[transcription] default_model` you set for faster-whisper, where
-Console uses the smaller, faster `base` and says so. Pressing **Start
+Console uses the smaller, faster `base` and says so; if `default_model` names
+another engine's model, the view uses `base` too. Pressing **Start
 Dictation** again while the view still says "Initializing…" cancels the start.
+A setting you change during that time already counts for this dictation.
 
 `[dictation] model` picks the model for that engine. A Whisper model name
 there keeps dictation on faster-whisper, unless `[dictation] provider` names

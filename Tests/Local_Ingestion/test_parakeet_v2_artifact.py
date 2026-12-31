@@ -717,22 +717,6 @@ async def test_an_install_replaces_a_damaged_detector_and_keeps_the_model(
         assert artifact.active_managed_parakeet_v2_dir(service=core) == root
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_only_a_damaged_detector_is_removed(tmp_path: Path, monkeypatch, present) -> None:
-    core = ModelArtifactService(tmp_path / "root")
-    folder = core.artifact_path(artifact.parakeet_vad_reference())
-    if present:
-        from Tests.Model_Artifacts.test_service import installed_root_and_dependency
-
-        core, _root, dependency = installed_root_and_dependency(tmp_path)
-        monkeypatch.setattr(
-            artifact, "parakeet_vad_reference", lambda: dependency.reference
-        )
-        folder = core.artifact_path(dependency.reference)
-    assert artifact.discard_damaged_parakeet_vad(core) is False
-    assert folder.exists() is present
-
-
 def test_vad_catalog_rejects_every_parakeet_root_reference() -> None:
     catalog = artifact.ParakeetVadCatalog()
 

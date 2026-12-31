@@ -162,6 +162,8 @@ def _model_family(model: str) -> str | None:
         return "canary"
     if "qwen2-audio" in name:
         return "qwen2audio"
+    if name == "whisper-1":  # OpenAI's service; no local engine can load it
+        return "openai"
     if "whisper" in name or _WHISPER_SIZE_NAME.match(name):
         return "whisper"
     return None

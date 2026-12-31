@@ -396,7 +396,11 @@ class TestSpeechPrefillStatus:
         text = speech_prefill_status(
             prefill, installed_active=True, runtime_installed=False
         )
-        assert text == "Currently configured: remote-whisper."
+        # A model from disk is still a choice there, and saves its language.
+        assert text == (
+            "Currently configured: remote-whisper. Using a model from here "
+            "changes your saved language (auto)."
+        )
         assert "below" not in text and "installing" not in text
 
     def test_different_provider_reports_current_default_and_consequence(self):
@@ -534,5 +538,18 @@ def test_replacing_a_language_the_step_cannot_keep_is_said(provider, language, s
         selection_differs=True,
         **state,
     )
-    said = f"also changes your saved language ({language})" in text
-    assert said is (language in ("zh", "auto") and state.get("runtime_installed", True))
+    said = f"changes your saved language ({language})" in text
+    assert said is (language in ("zh", "auto"))
+
+
+@pytest.mark.parametrize("runtime", [True, False])
+def test_a_lost_language_is_said_with_no_saved_engine(runtime):
+    """Nothing is saved but the language, and any pick here replaces it."""
+    text = speech_prefill_status(
+        SpeechPrefill(language="auto"),
+        selection_differs=True,
+        runtime_installed=runtime,
+    )
+    assert "changes your saved language (auto)" in text
+    # "That also" would point at a sentence that is not there.
+    assert "also" not in text

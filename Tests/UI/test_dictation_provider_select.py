@@ -500,6 +500,10 @@ async def test_a_new_device_leaves_the_controls_and_unsaved_edits_alone(saved):
         ("faster-whisper", None, "base"),
         # The default belongs to the engine it was set for.
         ("remote-whisper", "whisper-1", "base"),
+        # Another engine's model, left behind when the engine was changed.
+        ("faster-whisper", "nemo-parakeet-tdt-0.6b-v3", "base"),
+        ("", "mlx-community/parakeet-tdt-0.6b-v2", "base"),
+        ("faster-whisper", "whisper-1", "base"),
     ],
 )
 async def test_auto_runs_the_configured_whisper_model(
@@ -550,6 +554,43 @@ async def test_start_chooses_the_engine_off_the_ui_thread(built, slow_choice):
         slow_choice.release.set()
         await _until(pilot, lambda: built.own)
         window.dictation_service = None
+
+
+@pytest.mark.parametrize(
+    ("change", "provider", "language"),
+    [
+        ({"provider": "faster-whisper", "language": "fr"}, "faster-whisper", "fr"),
+        ({"local_only": True}, "faster-whisper", "en"),
+    ],
+)
+async def test_a_setting_changed_while_the_engine_is_chosen_counts(
+    built, slow_choice, monkeypatch, change, provider, language
+):
+    """The capture used the settings from before, privacy mode included."""
+    built.installed = ("faster-whisper",)
+    async with _Host().run_test() as pilot:
+        window, _select = await _ready(pilot)
+        privacy = {"local_only": False}
+        monkeypatch.setattr(window, "_privacy_to_apply", lambda: dict(privacy))
+        window.settings["provider"] = "remote-whisper"
+        choose = window._choose_engine
+
+        def slow(*inputs):
+            slow_choice.entered.set()
+            assert slow_choice.release.wait(20)
+            return choose(*inputs)
+
+        monkeypatch.setattr(window, "_choose_engine", slow)
+        starting = asyncio.ensure_future(window._initialize_service())
+        await _until(pilot, slow_choice.entered.is_set)
+        privacy["local_only"] = change.get("local_only", False)
+        window.settings.update({k: v for k, v in change.items() if k != "local_only"})
+        slow_choice.release.set()
+        assert await starting, window.initialization_error
+        window.dictation_service = None
+    [service] = built.own
+    assert service["transcription_provider"] == provider
+    assert service["language"] == language
 
 
 async def test_a_second_press_before_the_microphone_opens_cancels(built, slow_choice):

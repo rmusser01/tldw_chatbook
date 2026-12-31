@@ -562,9 +562,8 @@ async def test_installed_but_not_active_shows_activation_controls():
 @pytest.mark.asyncio
 async def test_broken_or_not_ready_artifact_still_offers_activation_controls():
     """Important 5: a broken/not-ready installed item must not be a dead
-    end -- ModelActivationControls(ready=False) already keeps Delete
-    enabled while disabling Activate, so wire it instead of returning no
-    action widget at all."""
+    end. Delete stays, and so does Activate, which checks the files and
+    makes an intact model ready again (TASK-45163)."""
     step = _step(
         installed=[_installed_item(active=False, ready=False, error="corrupt manifest")]
     )
@@ -576,11 +575,9 @@ async def test_broken_or_not_ready_artifact_still_offers_activation_controls():
         controls = step.query_one(ModelActivationControls)
         assert controls.ready is False
         assert controls.active is False
-        # The 596 widget itself keeps Delete enabled and Activate disabled
-        # for ready=False -- confirm the real rendered buttons agree.
         activate = step.query_one(".model-activate", Button)
         delete = step.query_one(".model-delete", Button)
-        assert activate.disabled is True
+        assert activate.disabled is False
         assert delete.disabled is False
 
 

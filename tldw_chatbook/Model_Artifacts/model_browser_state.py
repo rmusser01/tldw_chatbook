@@ -800,6 +800,19 @@ def inventory_rows(
     return tuple(rows)
 
 
+def _waited_for_a_user(exc: BaseException) -> bool:
+    """Whether an install stopped because something is using the files."""
+    from tldw_chatbook.Model_Artifacts.leases import ArtifactLeaseTimeoutError
+    from tldw_chatbook.Model_Artifacts.service import ArtifactInUseError
+
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, (ArtifactInUseError, ArtifactLeaseTimeoutError)):
+            return True
+        cause = cause.__cause__
+    return False
+
+
 def install_failure_message(exc: BaseException, *, model_label: str) -> str:
     """Map acquisition failures to stable, sanitized user-visible text.
 
@@ -864,6 +877,11 @@ def install_failure_message(exc: BaseException, *, model_label: str) -> str:
                 "install when connectivity returns."
             )
         if exc.code is TransferFailureCode.LOCAL_STATE:
+            if _waited_for_a_user(exc):
+                return (
+                    "A file this install replaces is in use. Stop dictation and "
+                    "any transcription, then try the install again."
+                )
             if not exc.retryable:
                 return (
                     "Package install found conflicting or invalid local state. "

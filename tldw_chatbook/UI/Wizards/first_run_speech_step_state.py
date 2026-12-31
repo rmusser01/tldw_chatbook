@@ -430,7 +430,8 @@ def speech_prefill_status(prefill: SpeechPrefill, **state: Any) -> str:
     """``_default_status``, and what a new default does to the saved language.
 
     A language the step has no row for (``auto``, Chinese) cannot be kept:
-    every pick here saves its own. That was never said (TASK-45163).
+    every pick here saves its own. That was never said (TASK-45163). Without
+    the runtime a model from disk is still a pick, and saves it too.
 
     Args:
         prefill: The currently persisted transcription defaults.
@@ -440,10 +441,12 @@ def speech_prefill_status(prefill: SpeechPrefill, **state: Any) -> str:
         The status line, or "" when nothing is persisted.
     """
     status = _default_status(prefill, **state)
-    offered = prefill.language in ("", *LANGUAGE_DISPLAY_NAMES)
-    if not status or offered or not state.get("runtime_installed", True):
+    if prefill.language in ("", *LANGUAGE_DISPLAY_NAMES):
         return status
-    return f"{status} That also changes your saved language ({prefill.language})."
+    changes = f"changes your saved language ({prefill.language})."
+    if status and state.get("runtime_installed", True):
+        return f"{status} That also {changes}"
+    return f"{status} Using a model from here {changes}".lstrip()
 
 
 def _default_status(

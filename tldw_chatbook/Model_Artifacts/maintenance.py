@@ -170,6 +170,8 @@ def provision_continuation(core, lease, function):
         ModelArtifactService._discard_download_stage_for,
         ModelArtifactService._finalize_download_stage,
         ModelArtifactService.activate,
+        # TASK-45163: a provision checks the shared dependencies it would skip.
+        ModelArtifactService.acquire_dependencies,
         ModelArtifactService.list_installed,
         ModelArtifactService.disk_usage,
     }

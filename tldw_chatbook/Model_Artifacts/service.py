@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Generic, Literal, NoReturn, Self, TypeVar
 from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 from . import leases as _leases
+from .dependency_repair import is_damaged_dependency
 from .descriptors import (
     ArtifactDescriptor,
     ArtifactDescriptorError,
@@ -2973,8 +2974,10 @@ class ModelArtifactService:
                         descriptor.files,
                         allowed_files=frozenset({"manifest.json"}),
                     )
-                    if self._managed_path_exists(destination):
-                        self._verify_existing_destination(destination, descriptor)
+                    installed = self._managed_path_exists(destination)
+                    if installed and not is_damaged_dependency(
+                        self, destination, descriptor
+                    ):
                         self._discard_download_stage(checked)
                         return descriptor.reference
                     if self._local_server_artifact_pinned(
@@ -2996,6 +2999,14 @@ class ModelArtifactService:
                         allowed_files=frozenset({"manifest.json"}),
                     )
                     self._ensure_final_parent(destination.parent)
+                    if installed:
+                        # One rename moves the damaged files aside, or nothing.
+                        # Readiness stays: the replacement has the contents the
+                        # models that need it were checked with.
+                        shutil.rmtree(
+                            self._retire_download_stage_operation(destination),
+                            ignore_errors=True,
+                        )
                     if self._managed_path_exists(destination):
                         raise ArtifactConflictError(
                             "immutable artifact destination already exists"

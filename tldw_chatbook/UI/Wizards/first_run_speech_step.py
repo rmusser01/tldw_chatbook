@@ -21,6 +21,7 @@ from typing import (
 from loguru import logger
 from textual import on
 from textual.app import ComposeResult
+from textual.containers import VerticalGroup
 from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import (
@@ -125,9 +126,8 @@ class SpeechSetupStep(SetupStep):
     Skip and failures never trap the user (AC#6): Next/commit never blocks
     on install state, and a failed download still refreshes the step's own
     installed-state read so it never gets stuck showing a stale
-    "installing…" affordance. A broken/not-ready installed item still shows
-    ModelActivationControls(ready=False) so Delete (recovery) stays
-    reachable (review Important 5).
+    "installing…" affordance. A not-ready installed item keeps Activate and
+    Delete reachable (review Important 5).
     """
 
     def __init__(
@@ -309,7 +309,10 @@ class SpeechSetupStep(SetupStep):
         return engines.parakeet_download_bytes(selection.model_id, selection.precision)
 
     def _parakeet_mib(self) -> int:
-        return round(self._parakeet_bytes() / 1048576)
+        """What an install downloads now: the detector alone when only it is missing."""
+        only_detector = self._lacks_detector and self._installed_item is not None
+        size = engines.voice_detector_bytes() if only_detector else self._parakeet_bytes()
+        return round(size / 1048576)
 
     @on(RadioSet.Changed, "#setup-speech-precision-choice")
     def _on_speech_precision_changed(self, event: RadioSet.Changed) -> None:
@@ -486,25 +489,25 @@ class SpeechSetupStep(SetupStep):
                     self._install_outcome, detector_only=item is not None
                 )
             )
-            return status, Button(
+            install = Button(
                 "Review and install…",
                 id="setup-speech-install",
                 variant="primary",
                 disabled=self._lifecycle_pending,
             )
+            if item is None:
+                return status, install
+            delete = self._activation_controls(item, active=False, allow=False)
+            return status, VerticalGroup(
+                install, delete, disabled=self._lifecycle_pending
+            )
         if item.error is not None or not item.ready:
-            # Review Important 5: reuse the SAME 596 control instead of a
-            # dead end -- ready=False already keeps Delete enabled (the
-            # only real recovery path) while disabling Activate.
+            # Not a dead end (review Important 5): activating checks the files
+            # and makes an intact model ready; Delete is there if they are not.
             return (
-                "This model needs attention — delete it below and install "
-                "again, or manage it from Lab ▸ Models ▸ Installed.",
-                ModelActivationControls(
-                    self._reference,
-                    active=item.active,
-                    ready=item.ready,
-                    pending=self._lifecycle_pending,
-                ),
+                "This model is not ready to use — activate it to check its files. "
+                "If that fails, delete it below and install again.",
+                self._activation_controls(item, active=False, allow=True),
             )
         # Active, but the source Console would use is another one that is gone,
         # or the model's own files are: the first is cured by activating again.
@@ -517,11 +520,18 @@ class SpeechSetupStep(SetupStep):
             if item.active
             else "Installed, not yet active."
         )
-        return status, ModelActivationControls(
+        return status, self._activation_controls(item, active=item.active and not stuck)
+
+    def _activation_controls(
+        self, item: Any, *, active: bool, allow: Optional[bool] = None
+    ) -> ModelActivationControls:
+        """The 596 controls for the pick; ``allow=False`` leaves only Delete."""
+        return ModelActivationControls(
             self._reference,
-            active=item.active and not stuck,
+            active=active,
             ready=item.ready,
             pending=self._lifecycle_pending,
+            allow_activation=allow,
         )
 
     # -- user-owned external roots ---------------------------------------
@@ -1295,7 +1305,8 @@ class SpeechSetupStep(SetupStep):
             )
             return
         try:
-            self._source_service().prefer_managed(self._source_key())
+            if engines.installs_the_model(report):
+                self._source_service().prefer_managed(self._source_key())
         except Exception as exc:
             logger.warning(
                 "Speech model source preference failed after installation; "

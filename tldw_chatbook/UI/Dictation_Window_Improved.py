@@ -518,13 +518,24 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
         return LazyLiveDictationService(**kwargs)
 
     async def _engine_to_run(self) -> tuple[str, str | None, str]:
-        """The provider, model and language the next capture should use."""
+        """The provider, model and language the next capture should use.
+
+        The controls stay live while the files are read, so a setting changed
+        meanwhile, privacy mode above all, starts the choice again.
+        """
+        while True:
+            inputs = self._engine_inputs()
+            engine = await asyncio.to_thread(self._choose_engine, *inputs)
+            if self._retired or inputs == self._engine_inputs():
+                return engine
+
+    def _engine_inputs(self) -> tuple[str, str | None, str, bool]:
+        """The settings the engine is chosen by, as they are now."""
         # The service reads the file too, which may be newer than the view.
         local_only = self._privacy_to_apply().get(
             "local_only", get_cli_setting("dictation.privacy.local_only", True)
         )
-        return await asyncio.to_thread(
-            self._choose_engine,
+        return (
             self.settings.get("provider") or "auto",
             self.settings.get("model"),
             str(self.settings.get("language") or "en"),
@@ -544,7 +555,8 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
 
         The model is Console's too, except that Console replaces a configured
         faster-whisper model by the small `base` and says so. This view has no
-        such notice and runs the configured one, as when that engine is picked.
+        such notice and runs the configured one, as when that engine is picked,
+        unless it is another engine's, left behind when the engine was changed.
         """
         # Deferred, TASK-22504 follow-up (PR #3089): see `_load_settings`.
         from tldw_chatbook.Chat.console_voice_input import (  # noqa: PLC0415
@@ -564,6 +576,9 @@ class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
                 if (
                     effective.fast_default_displaced_configured_model
                     and effective.configured_provider in ("", effective.provider)
+                    and model_fits_provider(
+                        effective.provider, effective.configured_model or ""
+                    )
                 ):
                     chosen = effective.configured_model
                 return effective.provider, chosen, language

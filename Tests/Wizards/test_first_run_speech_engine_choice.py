@@ -1979,3 +1979,79 @@ async def test_a_model_that_loads_never_has_its_detector_checked(monkeypatch) ->
             step.query_one("#setup-speech-status", Static).render()
         )
     assert asked == []
+
+
+# -- sixth review of TASK-45163 --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_intact_model_that_is_not_ready_can_be_activated(monkeypatch) -> None:
+    """Repairing the shared detector elsewhere left it here with Delete only."""
+    _wizard, step = _outranked_step(monkeypatch, dictation="", active=True, loads=False)
+    [item] = step._service_factory().list_installed()
+    item.ready = item.active = False
+    pressed: list[bool] = []
+    monkeypatch.setattr(step, "_activate_model", lambda: pressed.append(True))
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        status = str(step.query_one("#setup-speech-status", Static).render())
+        assert "activate it" in status.lower()
+        assert not step.query_one(".model-delete", Button).disabled
+        activate = step.query_one(".model-activate", Button)
+        assert not activate.disabled
+        activate.press()
+        await pilot.pause(0.1)
+    assert pressed == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_detector_repair_names_its_own_size_and_leaves_delete(
+    monkeypatch,
+) -> None:
+    """The card still announced the whole model: 633 MiB for 2."""
+    _wizard, step = _outranked_step(monkeypatch, dictation="", active=True, loads=False)
+    monkeypatch.setattr(engines, "voice_detector_ready", lambda: False)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        card = str(step.query_one("#setup-speech-recommendation", Static).render())
+        assert "One-time 2 MiB download" in card
+        assert not step.query_one(".model-delete", Button).disabled
+        assert not step.query(".model-activate")
+        assert not step.query_one("#setup-speech-install", Button).disabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_installed", [True, False])
+async def test_a_detector_repair_keeps_the_users_own_folder(
+    monkeypatch, model_installed
+) -> None:
+    """Installing the model picks the managed copy; repairing its detector does not."""
+    from tldw_chatbook.UI.Wizards import first_run_speech_step as module
+
+    wizard, step = _outranked_step(monkeypatch, dictation="", folder=True)
+    preferred: list[object] = []
+    wizard.app_instance._ensure_parakeet_source_service = lambda: SimpleNamespace(
+        prefer_managed=preferred.append
+    )
+
+    async def provision(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(module, "run_parakeet_provision", provision)
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        step._pending_report = SimpleNamespace(
+            root=step._reference,
+            entries=[
+                SimpleNamespace(ref=step._reference, already_installed=model_installed)
+            ],
+        )
+        step._provision_install()
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if step._acted_this_run:
+                break
+        assert step._acted_this_run
+    assert bool(preferred) is not model_installed
