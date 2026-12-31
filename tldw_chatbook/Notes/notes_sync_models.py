@@ -132,6 +132,37 @@ def _is_bounded_root_label(label: str) -> bool:
     )
 
 
+class NotesSyncRootRefused(RuntimeError):
+    """A named lasting-root refusal that carries its own machine-readable cause.
+
+    TASK-32243: the refusal a Check reaches (``root_lease_unavailable``,
+    ``root_discovery_incomplete``) says only which gate closed. ``reason_code``
+    names *why* -- the coordinator's admission reason, or the dominant per-file
+    refusal -- so the UI can answer with a next action instead of "try again".
+    Both are bounded machine codes: no path, note or user content.
+    """
+
+    def __init__(self, code: str, *, reason_code: str | None = None) -> None:
+        self.reason_code = reason_code or code
+        super().__init__(code)
+
+
+def named_sync_refusal(error: BaseException | None) -> tuple[str, int | None]:
+    """Return the ``(reason code, limit)`` a refusal names, else ``("", None)``.
+
+    Only the two classes whose ``reason_code`` is a machine code by contract:
+    any other exception's text can carry a path.
+    """
+
+    if error is None:
+        return "", None
+    from tldw_chatbook.Notes.note_import_discovery import ImportSelectionError
+
+    if isinstance(error, (ImportSelectionError, NotesSyncRootRefused)):
+        return error.reason_code, getattr(error, "limit", None)
+    return "", None
+
+
 @dataclass(frozen=True, slots=True)
 class NotesSyncRootRuntimeSnapshot:
     """Path-free status projection for one lasting-sync root.
@@ -155,6 +186,11 @@ class NotesSyncRootRuntimeSnapshot:
     one of the owner's honest fallbacks for a root that has no folder yet.
     A bounded non-path label, never a path: ``""`` only for a snapshot
     built by hand.
+
+    ``reason_code`` (TASK-66197) is the machine code of the refusal that stopped
+    this root, with ``reason_limit`` the limit it hit, if it hit one. ``""``
+    for a healthy root and for a failure that names no code. In memory only: at
+    start the runtime lists a folder stored as ``failed`` again to name it.
     """
 
     root_id: str
@@ -164,10 +200,15 @@ class NotesSyncRootRuntimeSnapshot:
     published_at: float | None = None
     watching: bool = True
     display_name: str = ""
+    reason_code: str = ""
+    reason_limit: int | None = None
 
     def __post_init__(self) -> None:
         validate_notes_sync_opaque_id(self.root_id, field_name="root_id")
         _validate_projection(self.status, self.next_action)
+        validate_notes_sync_reason_code(self.reason_code or None)
+        if self.reason_limit is not None and type(self.reason_limit) is not int:
+            raise TypeError("reason_limit must be an int or None")
         if self.action_id is not None:
             validate_notes_sync_opaque_id(self.action_id, field_name="action_id")
         if self.published_at is not None and type(self.published_at) is not float:

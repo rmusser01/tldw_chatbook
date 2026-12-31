@@ -87,6 +87,7 @@ Restoring a File Note from a deletion or retained revision stages its exact byte
 | Stale review plan | Token mismatch; re-check required before apply |
 | Root not available / overlapping | PAUSE with reason code and next-action copy |
 | Oversized file / xattr bounds | Refused at the FS boundary |
+| Folder over a walk limit (1,000 files, 10,000 entries, 32 levels, `recovery_capacity_bytes` in total) | The walk raises `ImportSelectionError` with its `reason_code` and `limit`. Check shows both; a background pass blocks the root as `failed` and publishes them on the root snapshot. The state database keeps only the word `failed`, so a start lists such a folder once more to name the reason |
 | Second process claims a root | Lease refusal |
 
 ## Governing decisions

@@ -622,7 +622,11 @@ def _project_root(
     """
     import tldw_chatbook.UI.Library_Modules.library_notes_sync_controller as host
 
-    failure, failed_action = self._root_failures.get(root.root_id, ("", ""))
+    # The last action the user pressed says more than the pass before it; with
+    # none, the reason the running sync stopped this folder for (TASK-66197).
+    failure, failed_action = self._root_failures.get(
+        root.root_id
+    ) or host.stopped_sync_row(root.reason_code, root.reason_limit)
     status, next_action = root.status, root.next_action
     action_label = failed_action or next_action
     # Fix round 1: the overlay owns the LABELS only. Rewriting ``status``
