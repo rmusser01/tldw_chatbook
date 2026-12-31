@@ -29,7 +29,9 @@ function that launches it.
 
 TASK-42018 adds ``probe_g``/``probe_h`` for the shared ChaChaNotes database's
 unseen Console receipts. Their launcher is in a file a PR lane runs,
-``Tests/UI/test_console_send_without_mcp_store.py``.
+``Tests/UI/test_console_send_without_mcp_store.py``. TASK-57038 adds
+``probe_k``/``probe_l`` for the shared workspace database's active workspace,
+launched from the same file.
 """
 
 from __future__ import annotations
@@ -236,6 +238,46 @@ def probe_j_runs_after_a_file_that_is_not_a_database() -> None:
     from tldw_chatbook import config
 
     assert config.get_chachanotes_db_path().read_bytes() == _NOT_A_DATABASE
+
+
+def _open_registries() -> list:
+    """The shared profile's workspace registries: the app's own database, and
+    the one ``Tests/UI/app_factory.py`` opens there for a test that passes it
+    the shared ``user_data_dir``."""
+    from tldw_chatbook import config
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryService
+
+    return [
+        LocalWorkspaceRegistryService(WorkspaceDB(path, client_id="probe"))
+        for path in (
+            config.get_workspaces_db_path(),
+            config.get_user_data_dir() / "workspaces.sqlite",
+        )
+    ]
+
+
+@pytest.mark.bootstrap_profile
+def probe_k_leaves_a_workspace_active() -> None:
+    """What a test that works in a workspace leaves behind (TASK-57038)."""
+    for registry in _open_registries():
+        registry.create_workspace(workspace_id="left-active", name="Left active")
+        registry.set_active_workspace("left-active")
+        assert registry.get_active_workspace().workspace_id == "left-active"
+        registry.db.close()
+    Path(os.environ[_STASH_ENV]).with_suffix(".workspace-planted").write_text("ran")
+
+
+@pytest.mark.bootstrap_profile
+def probe_l_sees_no_active_workspace() -> None:
+    """The next app would open no workspace; the workspaces themselves stay."""
+    marker = Path(os.environ[_STASH_ENV]).with_suffix(".workspace-planted")
+    assert marker.is_file(), "the workspace probe must run first in this process"
+
+    for registry in _open_registries():
+        assert registry.get_active_workspace() is None
+        assert registry.get_workspace("left-active") is not None
+        registry.db.close()
 
 
 def _run_probes(tmp_path: Path, selection: str) -> subprocess.CompletedProcess:

@@ -51,6 +51,7 @@ from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     WIZARD_STATE_SECTION,
 )
 from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SetupWizardContainer
+from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID
 
 _SETTLE_TIMEOUT_SECONDS = 30.0
 
@@ -155,6 +156,44 @@ async def test_start_chatting_through_consoles_first_mount_warns_nothing(
             store = console._console_chat_store
             tabs = [s.title for s in store.sessions() if not s.ephemeral]
             assert len(tabs) == 1, tabs
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_start_chatting_keeps_its_chat_when_a_workspace_was_active(
+    monkeypatch: pytest.MonkeyPatch, request
+) -> None:
+    """TASK-57038: setup run again by a user who has a workspace open. The
+    first chat is a global one, so the workspace follows it (task-15120), as
+    for every other way to open a chat. It did not: Console's next resume saw
+    the old workspace and replaced the first chat with a workspace chat."""
+    app = _first_mount_app(monkeypatch, [])
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="earlier-work", name="Earlier work")
+    registry.set_active_workspace("earlier-work")
+
+    with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _wait_until(pilot, lambda: type(app.screen).__name__ == "HomeScreen")
+            assert SetupWizardContainer(app)._stage_console_first_chat_handoff()
+            claim = app.pending_handoffs.claim(HandoffChannel.CONSOLE_FIRST_CHAT)
+            assert claim is not None and app.pending_handoffs.release(claim)
+
+            app.handle_first_run_wizard_result(
+                {"completed": True, "exit_route": TAB_CHAT}
+            )
+            await _wait_until(
+                pilot,
+                lambda: isinstance(app.screen, ChatScreen) and app.screen.is_mounted,
+            )
+            await _wait_until(
+                pilot, lambda: _handoff_status(app, claim.revision) == "settled"
+            )
+            await pilot.pause(1.0)
+
+            store = app.screen._console_chat_store
+            assert store.active_session_id == claim.value.session_id
+            assert registry.get_active_workspace().workspace_id == DEFAULT_WORKSPACE_ID
 
 
 @pytest.mark.asyncio

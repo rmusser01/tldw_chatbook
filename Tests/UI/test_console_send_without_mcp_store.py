@@ -609,3 +609,15 @@ def test_an_unseen_console_receipt_never_reaches_the_next_bootstrap_test(tmp_pat
     assert result.returncode == 0, output[-6000:]
     assert "4 passed" in output, output[-6000:]
     assert "error" not in output.strip().splitlines()[-1], output[-6000:]
+
+
+def test_an_active_workspace_never_reaches_the_next_bootstrap_test(tmp_path):
+    """TASK-57038: the shared profile's active workspace is deselected between
+    bootstrap-profile tests, so the next app does not open its Console there."""
+    from Tests.test_bootstrap_profile_config_reset import _run_probes
+
+    result = _run_probes(tmp_path, "probe_k or probe_l")
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output[-6000:]
+    assert "2 passed" in output, output[-6000:]

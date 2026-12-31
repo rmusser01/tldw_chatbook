@@ -1743,6 +1743,8 @@ MINIMUM_FILES = 3492
 MINIMUM_FILES = 3493
 # TASK-57183: +1, a quit landing while the start-up splash closes.
 MINIMUM_FILES = 3494
+# TASK-57038: append three Console files, two sync coalescers and headless wakes; 3494 + 3.
+MINIMUM_FILES = 3497
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
