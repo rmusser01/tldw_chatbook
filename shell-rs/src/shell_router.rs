@@ -66,6 +66,13 @@ use crate::schedules_protocol::{
 use crate::schedules_view::{
     render_schedules_view_with_attention, SchedulesUiIntent, SchedulesViewState,
 };
+use crate::watchlists_protocol::{
+    WatchlistsChangedEvent, WatchlistsCommandRequest, WatchlistsCommandResponse,
+    WatchlistsSnapshotResponse, WATCHLISTS_BACKENDS, WATCHLISTS_SECTIONS,
+};
+use crate::watchlists_view::{
+    render_watchlists_view_with_attention, WatchlistsUiIntent, WatchlistsViewState,
+};
 use crate::workflows_protocol::{
     WorkflowsChangedEvent, WorkflowsCommandRequest, WorkflowsCommandResponse,
     WorkflowsSnapshotResponse,
@@ -86,6 +93,7 @@ pub enum NativeDestination {
     Schedules,
     Workflows,
     Calendar,
+    Watchlists,
 }
 
 impl NativeDestination {
@@ -100,6 +108,7 @@ impl NativeDestination {
             Self::Schedules => "schedules",
             Self::Workflows => "workflows",
             Self::Calendar => "calendar",
+            Self::Watchlists => "watchlists_collections",
         }
     }
 
@@ -114,6 +123,9 @@ impl NativeDestination {
             "schedules" => Some(Self::Schedules),
             "workflows" => Some(Self::Workflows),
             "calendar" => Some(Self::Calendar),
+            "watchlists_collections" | "watchlists" | "subscriptions" | "subscription" => {
+                Some(Self::Watchlists)
+            }
             _ => None,
         }
     }
@@ -162,6 +174,10 @@ pub enum ShellUiIntent {
         refresh: bool,
     },
     CalendarCommand(Box<CalendarCommandRequest>),
+    WatchlistsSnapshot {
+        refresh: bool,
+    },
+    WatchlistsCommand(Box<WatchlistsCommandRequest>),
     /// User requested a destination not yet migrated to Ratatui (Textual handoff boundary).
     UnmigratedDestination(String),
     Quit,
@@ -180,6 +196,7 @@ pub struct ShellAppState {
     pub schedules: SchedulesViewState,
     pub workflows: WorkflowsViewState,
     pub calendar: CalendarViewState,
+    pub watchlists: WatchlistsViewState,
     /// Whether the connected host serves `home.*` natively. When `false` (for example
     /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
     /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
@@ -202,6 +219,9 @@ pub struct ShellAppState {
     /// Whether the connected host serves `calendar.*` natively. When `false`, `F11` routes
     /// `"calendar"` through `UnmigratedDestination("calendar")` for terminal handoff.
     pub calendar_available: bool,
+    /// Whether the connected host serves `watchlists.*` natively. When `false`, `Ctrl+5` routes
+    /// `"watchlists_collections"` through `UnmigratedDestination("watchlists_collections")` for terminal handoff.
+    pub watchlists_available: bool,
     /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
     /// (preserves deep-link `screen_context` for callers/handoff inspection).
     pub last_navigation_context: Option<HomeNavigationPayload>,
@@ -236,6 +256,7 @@ impl ShellAppState {
             schedules: SchedulesViewState::new(),
             workflows: WorkflowsViewState::new(),
             calendar: CalendarViewState::new(),
+            watchlists: WatchlistsViewState::new(),
             home_available: true,
             acp_available: true,
             plugins_available: true,
@@ -243,6 +264,7 @@ impl ShellAppState {
             schedules_available: true,
             workflows_available: true,
             calendar_available: true,
+            watchlists_available: true,
             last_navigation_context: None,
             last_calendar_navigation: None,
             last_acp_follow_intent: None,
@@ -280,6 +302,7 @@ impl ShellAppState {
         let had_schedules = self.schedules.notice.is_some();
         let had_workflows = self.workflows.notice.is_some();
         let had_calendar = self.calendar.notice.is_some();
+        let had_watchlists = self.watchlists.notice.is_some();
         self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
@@ -289,6 +312,7 @@ impl ShellAppState {
         self.schedules.expire_notice_if_needed(now);
         self.workflows.expire_notice_if_needed(now);
         self.calendar.expire_notice_if_needed(now);
+        self.watchlists.expire_notice_if_needed(now);
         (had_home && self.home.notice.is_none())
             || (had_console && self.console.notice.is_none())
             || (had_logs && self.logs.notice.is_none())
@@ -298,6 +322,7 @@ impl ShellAppState {
             || (had_schedules && self.schedules.notice.is_none())
             || (had_workflows && self.workflows.notice.is_none())
             || (had_calendar && self.calendar.notice.is_none())
+            || (had_watchlists && self.watchlists.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -478,6 +503,28 @@ impl ShellAppState {
         ShellUiIntent::None
     }
 
+    /// Record a `watchlists.changed` push event even when another destination is active.
+    pub fn note_watchlists_changed(&mut self, event: &WatchlistsChangedEvent) -> bool {
+        self.watchlists.note_changed(event)
+    }
+
+    pub fn apply_watchlists_snapshot(&mut self, snapshot: WatchlistsSnapshotResponse) {
+        self.watchlists.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_watchlists_snapshot_with_refresh(
+        &mut self,
+        snapshot: WatchlistsSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.watchlists
+            .apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    pub fn apply_watchlists_command_response(&mut self, response: WatchlistsCommandResponse) {
+        self.watchlists.apply_command_response(response);
+    }
+
     pub fn apply_acp_snapshot(&mut self, snapshot: AcpSnapshotResponse) {
         self.acp.apply_snapshot(snapshot);
     }
@@ -637,6 +684,42 @@ impl ShellAppState {
                 .get("calendar_item_id")
                 .and_then(Value::as_i64)
                 .filter(|&v| v > 0);
+            let watchlists_section = nav
+                .screen_context
+                .get("section")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .map(|s| {
+                    if s == "briefings" {
+                        "artifacts".to_string()
+                    } else {
+                        s
+                    }
+                })
+                .filter(|s| WATCHLISTS_SECTIONS.contains(&s.as_str()));
+            let watchlists_backend = nav
+                .screen_context
+                .get("backend")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| WATCHLISTS_BACKENDS.contains(&s.as_str()));
+            let watchlists_wl_id = nav
+                .screen_context
+                .get("watchlist_id")
+                .and_then(Value::as_i64)
+                .filter(|&v| v > 0);
+            let watchlists_run_id = nav
+                .screen_context
+                .get("run_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let watchlists_briefing_id = nav
+                .screen_context
+                .get("briefing_id")
+                .and_then(Value::as_i64)
+                .filter(|&v| v > 0);
             self.last_navigation_context = Some(nav);
 
             if matches!(
@@ -717,6 +800,32 @@ impl ShellAppState {
                     return ShellUiIntent::CalendarCommand(Box::new(cmd));
                 }
                 return ShellUiIntent::CalendarSnapshot { refresh: true };
+            }
+            if matches!(
+                NativeDestination::from_destination_id(&target_route),
+                Some(NativeDestination::Watchlists)
+            ) && self.watchlists_available
+                && (watchlists_section.is_some()
+                    || watchlists_backend.is_some()
+                    || watchlists_wl_id.is_some()
+                    || watchlists_run_id.is_some()
+                    || watchlists_briefing_id.is_some())
+            {
+                self.watchlists.reset_transient_modals();
+                self.active = NativeDestination::Watchlists;
+                let cmd = WatchlistsCommandRequest {
+                    action: "apply_nav_context".to_string(),
+                    section: watchlists_section,
+                    backend: watchlists_backend,
+                    watchlist_id: watchlists_wl_id,
+                    run_id: watchlists_run_id,
+                    briefing_id: watchlists_briefing_id,
+                    ..WatchlistsCommandRequest::default()
+                };
+                if cmd.validate().is_ok() {
+                    return ShellUiIntent::WatchlistsCommand(Box::new(cmd));
+                }
+                return ShellUiIntent::WatchlistsSnapshot { refresh: true };
             }
             return self.route_destination_id(&target_route, contract);
         }
@@ -818,6 +927,9 @@ impl ShellAppState {
         if self.active == dest {
             return ShellUiIntent::None;
         }
+        if self.active == NativeDestination::Watchlists {
+            self.watchlists.reset_transient_modals();
+        }
         self.active = dest;
         match dest {
             NativeDestination::Home => {
@@ -907,6 +1019,15 @@ impl ShellAppState {
                     ShellUiIntent::None
                 }
             }
+            NativeDestination::Watchlists => {
+                if self.watchlists.snapshot.is_none() || self.watchlists.needs_host_refresh {
+                    ShellUiIntent::WatchlistsSnapshot { refresh: true }
+                } else if self.watchlists.pending_reconcile {
+                    ShellUiIntent::WatchlistsSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
         }
     }
 
@@ -973,6 +1094,11 @@ impl ShellAppState {
         self.active == NativeDestination::Calendar && self.calendar.pending_reconcile
     }
 
+    /// Whether Watchlists has immediate reconcile work runnable now.
+    pub fn has_runnable_watchlists_work(&self) -> bool {
+        self.active == NativeDestination::Watchlists && self.watchlists.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
         self.has_runnable_home_work()
@@ -984,6 +1110,7 @@ impl ShellAppState {
             || self.has_runnable_schedules_work()
             || self.has_runnable_workflows_work()
             || self.has_runnable_calendar_work()
+            || self.has_runnable_watchlists_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -999,6 +1126,7 @@ impl ShellAppState {
             NativeDestination::Schedules => self.schedules.notice = Some(notice),
             NativeDestination::Workflows => self.workflows.notice = Some(notice),
             NativeDestination::Calendar => self.calendar.notice = Some(notice),
+            NativeDestination::Watchlists => self.watchlists.notice = Some(notice),
         }
     }
 
@@ -1015,6 +1143,7 @@ impl ShellAppState {
             NativeDestination::Schedules => self.schedules.notice = Some(notice),
             NativeDestination::Workflows => self.workflows.notice = Some(notice),
             NativeDestination::Calendar => self.calendar.notice = Some(notice),
+            NativeDestination::Watchlists => self.watchlists.notice = Some(notice),
         }
     }
 
@@ -1128,6 +1257,22 @@ impl ShellAppState {
                     }
                 }
             }
+            NativeDestination::Watchlists => {
+                match self
+                    .watchlists
+                    .handle_key_event(key, contract, Instant::now())
+                {
+                    WatchlistsUiIntent::None => ShellUiIntent::None,
+                    WatchlistsUiIntent::Quit => ShellUiIntent::Quit,
+                    WatchlistsUiIntent::RequestSnapshot { refresh } => {
+                        ShellUiIntent::WatchlistsSnapshot { refresh }
+                    }
+                    WatchlistsUiIntent::SendCommand(cmd) => ShellUiIntent::WatchlistsCommand(cmd),
+                    WatchlistsUiIntent::SwitchDestination(dest_id) => {
+                        self.route_destination_id(&dest_id, contract)
+                    }
+                }
+            }
         }
     }
 
@@ -1142,6 +1287,7 @@ impl ShellAppState {
                 NativeDestination::Schedules => self.schedules_available,
                 NativeDestination::Workflows => self.workflows_available,
                 NativeDestination::Calendar => self.calendar_available,
+                NativeDestination::Watchlists => self.watchlists_available,
                 NativeDestination::Console | NativeDestination::Logs => true,
             };
             if available {
@@ -1154,6 +1300,9 @@ impl ShellAppState {
                 crate::logs_view::sanitize_display_line(dest_id)
             ));
             return ShellUiIntent::None;
+        }
+        if self.active == NativeDestination::Watchlists {
+            self.watchlists.reset_transient_modals();
         }
         let resolved_dest = contract
             .routes
@@ -1209,6 +1358,9 @@ impl ShellAppState {
         self.workflows.needs_host_refresh = true;
         self.calendar.pending_reconcile = true;
         self.calendar.needs_host_refresh = true;
+        self.watchlists.pending_reconcile = true;
+        self.watchlists.needs_host_refresh = true;
+        self.watchlists.reset_transient_modals();
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
@@ -1221,6 +1373,7 @@ impl ShellAppState {
                     NativeDestination::Schedules => self.schedules_available,
                     NativeDestination::Workflows => self.workflows_available,
                     NativeDestination::Calendar => self.calendar_available,
+                    NativeDestination::Watchlists => self.watchlists_available,
                     NativeDestination::Console | NativeDestination::Logs => true,
                 };
                 if !native_available {
@@ -1269,6 +1422,9 @@ impl ShellAppState {
                 }
                 NativeDestination::Calendar => {
                     intents.push(ShellUiIntent::CalendarSnapshot { refresh: true });
+                }
+                NativeDestination::Watchlists => {
+                    intents.push(ShellUiIntent::WatchlistsSnapshot { refresh: true });
                 }
             }
         }
@@ -1469,6 +1625,15 @@ pub fn render_shell_app(
         NativeDestination::Calendar => {
             render_calendar_view_with_attention(
                 &mut state.calendar,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
+        NativeDestination::Watchlists => {
+            render_watchlists_view_with_attention(
+                &mut state.watchlists,
                 global_badge.as_deref(),
                 contract,
                 palette,

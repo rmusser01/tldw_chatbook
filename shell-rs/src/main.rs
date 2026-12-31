@@ -43,6 +43,10 @@ use tldw_shell::schedules_protocol::SchedulesSnapshotResponse;
 use tldw_shell::schedules_view::{render_schedules_view, SchedulesUiIntent, SchedulesViewState};
 use tldw_shell::shell_router::{render_shell_app, NativeDestination, ShellAppState, ShellUiIntent};
 use tldw_shell::transport::ShellControlBroker;
+use tldw_shell::watchlists_protocol::WatchlistsSnapshotResponse;
+use tldw_shell::watchlists_view::{
+    render_watchlists_view, WatchlistsUiIntent, WatchlistsViewState,
+};
 use tldw_shell::workflows_protocol::WorkflowsSnapshotResponse;
 use tldw_shell::workflows_view::{render_workflows_view, WorkflowsUiIntent, WorkflowsViewState};
 
@@ -64,6 +68,8 @@ const DEMO_WORKFLOWS_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/workflows/workflows_snapshot_response.json");
 const DEMO_CALENDAR_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/calendar/calendar_snapshot_response.json");
+const DEMO_WATCHLISTS_SNAPSHOT_JSON: &str =
+    include_str!("../../Tests/fixtures/protocol/watchlists/watchlists_snapshot_response.json");
 
 struct TerminalGuard;
 
@@ -1699,6 +1705,93 @@ fn run_demo_calendar(contract: &ShellContract) -> Result<i32, String> {
     Ok(0)
 }
 
+fn run_demo_watchlists(contract: &ShellContract) -> Result<i32, String> {
+    let palette = contract.resolved_palette()?;
+    let msg: ControlMessage = serde_json::from_str(DEMO_WATCHLISTS_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo watchlists fixture: {err}"))?;
+    let snapshot = WatchlistsSnapshotResponse::from_control_message(&msg)
+        .map_err(|err| format!("invalid demo watchlists snapshot: {err}"))?;
+
+    let mut state = WatchlistsViewState::new();
+    state.apply_snapshot(snapshot);
+    state.notice = Some(TransientNotice::sticky(
+        "Demo Watchlists mode (offline fixture; no host attached)",
+        false,
+    ));
+
+    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let _guard = TerminalGuard;
+    let mut dirty = true;
+    loop {
+        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            let _ = terminal.clear();
+            dirty = true;
+        }
+        let had_notice = state.notice.is_some();
+        state.expire_notice_if_needed(Instant::now());
+        if had_notice && state.notice.is_none() {
+            dirty = true;
+        }
+        if dirty {
+            terminal
+                .draw(|frame| render_watchlists_view(&mut state, contract, &palette, frame))
+                .map_err(|e| e.to_string())?;
+            dirty = false;
+        }
+        let poll_ready = match event::poll(Duration::from_millis(50)) {
+            Ok(ready) => ready,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        if poll_ready {
+            let ev = match event::read() {
+                Ok(ev) => ev,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            match ev {
+                Event::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    dirty = true;
+                    match state.handle_key_event(key, contract, Instant::now()) {
+                        WatchlistsUiIntent::Quit => break,
+                        WatchlistsUiIntent::SendCommand(cmd) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: command '{}' requires live host",
+                                cmd.action
+                            )));
+                        }
+                        WatchlistsUiIntent::RequestSnapshot { .. } => {
+                            state.notice = Some(TransientNotice::info(
+                                "Demo mode: refresh requires live host",
+                            ));
+                        }
+                        WatchlistsUiIntent::SwitchDestination(dest) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: use --demo-shell to switch to '{dest}'"
+                            )));
+                        }
+                        WatchlistsUiIntent::None => {}
+                    }
+                }
+                Event::Resize(_, _) => dirty = true,
+                _ => {}
+            }
+        }
+    }
+    drop(_guard);
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
+    Ok(0)
+}
+
 fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<i32, String> {
     let palette = contract.resolved_palette()?;
     let logs_msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
@@ -1737,6 +1830,10 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
         .map_err(|err| format!("failed to parse demo calendar fixture: {err}"))?;
     let calendar_snap = CalendarSnapshotResponse::from_control_message(&calendar_msg)
         .map_err(|err| format!("invalid demo calendar snapshot: {err}"))?;
+    let watchlists_msg: ControlMessage = serde_json::from_str(DEMO_WATCHLISTS_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo watchlists fixture: {err}"))?;
+    let watchlists_snap = WatchlistsSnapshotResponse::from_control_message(&watchlists_msg)
+        .map_err(|err| format!("invalid demo watchlists snapshot: {err}"))?;
 
     let mut state = ShellAppState::new(start);
     state.apply_home_snapshot(home_snap);
@@ -1748,8 +1845,9 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
     state.apply_schedules_snapshot(schedules_snap);
     state.apply_workflows_snapshot(workflows_snap);
     state.apply_calendar_snapshot(calendar_snap);
+    state.apply_watchlists_snapshot(watchlists_snap);
     state.set_active_info(
-        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / Ctrl+7 Schedules / Ctrl+8 Workflows / F8 Plugins / F9 Kanban / F11 Calendar / Ctrl+0 ACP; offline)",
+        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / Ctrl+5 Watchlists / Ctrl+7 Schedules / Ctrl+8 Workflows / F8 Plugins / F9 Kanban / F11 Calendar / Ctrl+0 ACP; offline)",
     );
 
     let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
@@ -1867,6 +1965,17 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                         ShellUiIntent::CalendarSnapshot { refresh: true } => {
                             state.set_active_info("Demo mode: Calendar refresh requires live host");
                         }
+                        ShellUiIntent::WatchlistsCommand(cmd) => {
+                            state.set_active_info(format!(
+                                "Demo mode: Watchlists command '{}' requires live host",
+                                cmd.action
+                            ));
+                        }
+                        ShellUiIntent::WatchlistsSnapshot { refresh: true } => {
+                            state.set_active_info(
+                                "Demo mode: Watchlists refresh requires live host",
+                            );
+                        }
                         ShellUiIntent::HomeSnapshot { refresh: false }
                         | ShellUiIntent::AcpSnapshot { refresh: false }
                         | ShellUiIntent::PluginsSnapshot { refresh: false }
@@ -1874,6 +1983,7 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                         | ShellUiIntent::SchedulesSnapshot { refresh: false }
                         | ShellUiIntent::WorkflowsSnapshot { refresh: false }
                         | ShellUiIntent::CalendarSnapshot { refresh: false }
+                        | ShellUiIntent::WatchlistsSnapshot { refresh: false }
                         | ShellUiIntent::ConsoleSnapshot(_)
                         | ShellUiIntent::ConsoleReplyTail(_)
                         | ShellUiIntent::LogsSnapshot { .. }
@@ -1910,6 +2020,7 @@ struct ReconcileSchedule {
     schedules: Instant,
     workflows: Instant,
     calendar: Instant,
+    watchlists: Instant,
 }
 
 impl ReconcileSchedule {
@@ -1925,6 +2036,7 @@ impl ReconcileSchedule {
             schedules: now,
             workflows: now,
             calendar: now,
+            watchlists: now,
         }
     }
 }
@@ -2207,6 +2319,29 @@ fn execute_shell_intent(
                 )),
             }
         }
+        ShellUiIntent::WatchlistsSnapshot { refresh } => {
+            match session.request_watchlists_snapshot(refresh, HOST_RPC_TIMEOUT) {
+                Ok(snap) => {
+                    state.apply_watchlists_snapshot_with_refresh(snap, refresh);
+                    if state.watchlists.pending_reconcile {
+                        schedule.watchlists = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    schedule.watchlists = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Watchlists snapshot failed: {err}"));
+                }
+            }
+        }
+        ShellUiIntent::WatchlistsCommand(cmd_req) => {
+            match session.send_watchlists_command(&cmd_req, HOST_RPC_TIMEOUT) {
+                Ok(resp) => state.apply_watchlists_command_response(resp),
+                Err(err) => state.set_active_error(format!(
+                    "Watchlists command '{}' failed: {err}",
+                    cmd_req.action
+                )),
+            }
+        }
         ShellUiIntent::None => {}
     }
     ShellLoopAction::Continue
@@ -2246,7 +2381,7 @@ fn run_live_shell(
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
         cmd.env(
             "CHATBOOK_SHELL_FLIPPED_ROUTES",
-            "home,acp,plugins,kanban,schedules,workflows,calendar,chat,logs",
+            "home,acp,plugins,kanban,schedules,workflows,calendar,watchlists_collections,chat,logs",
         );
         cmd.spawn()
     };
@@ -2473,6 +2608,13 @@ fn run_live_shell(
             Ok(())
         };
 
+    let hydrate_watchlists =
+        |state: &mut ShellAppState| -> Result<(), tldw_shell::protocol::ProtocolError> {
+            let snap = session.request_watchlists_snapshot(true, HOST_RPC_TIMEOUT)?;
+            state.apply_watchlists_snapshot_with_refresh(snap, true);
+            Ok(())
+        };
+
     let probe_optional_acp = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_acp(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -2521,6 +2663,14 @@ fn run_live_shell(
         }
     };
 
+    let probe_optional_watchlists = |state: &mut ShellAppState| {
+        if let Err(err) = hydrate_watchlists(state) {
+            if err.code == "host_control_error" && err.detail == "authority_unavailable" {
+                state.watchlists_available = false;
+            }
+        }
+    };
+
     let probe_optional_home = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_home(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -2542,6 +2692,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2556,6 +2707,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2570,6 +2722,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2585,6 +2738,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2600,6 +2754,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2615,6 +2770,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2630,6 +2786,7 @@ fn run_live_shell(
                 probe_optional_kanban(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2645,6 +2802,7 @@ fn run_live_shell(
                 probe_optional_kanban(&mut state);
                 probe_optional_schedules(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2660,6 +2818,23 @@ fn run_live_shell(
                 probe_optional_kanban(&mut state);
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
+                probe_optional_watchlists(&mut state);
+            }
+            res.err()
+        }
+        NativeDestination::Watchlists => {
+            let res = hydrate_watchlists(&mut state)
+                .map_err(|err| format!("initial watchlists snapshot failed: {err}"));
+            if res.is_ok() {
+                let _ = hydrate_console(&mut state, false);
+                let _ = hydrate_logs(&mut state);
+                probe_optional_home(&mut state);
+                probe_optional_acp(&mut state);
+                probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
+                probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
+                probe_optional_calendar(&mut state);
             }
             res.err()
         }
@@ -2742,6 +2917,13 @@ fn run_live_shell(
             }
             if let Some(evt) = session.take_calendar_changed() {
                 if state.note_calendar_changed(&evt) && state.active == NativeDestination::Calendar
+                {
+                    dirty = true;
+                }
+            }
+            if let Some(evt) = session.take_watchlists_changed() {
+                if state.note_watchlists_changed(&evt)
+                    && state.active == NativeDestination::Watchlists
                 {
                     dirty = true;
                 }
@@ -2951,6 +3133,26 @@ fn run_live_shell(
                 }
             }
 
+            if state.has_runnable_watchlists_work() && now >= schedule.watchlists {
+                let do_refresh = state.watchlists.needs_host_refresh;
+                match session.request_watchlists_snapshot(do_refresh, HOST_RPC_TIMEOUT) {
+                    Ok(snap) => {
+                        state.apply_watchlists_snapshot_with_refresh(snap, do_refresh);
+                        if state.watchlists.pending_reconcile {
+                            schedule.watchlists = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        }
+                        dirty = true;
+                    }
+                    Err(err) => {
+                        schedule.watchlists = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        state.watchlists.notice = Some(TransientNotice::error(format!(
+                            "Failed to refresh Watchlists: {err}"
+                        )));
+                        dirty = true;
+                    }
+                }
+            }
+
             if session.is_closed() {
                 break;
             }
@@ -2984,6 +3186,8 @@ fn run_live_shell(
                 state.has_runnable_workflows_work() && now_after >= schedule.workflows;
             let runnable_calendar =
                 state.has_runnable_calendar_work() && now_after >= schedule.calendar;
+            let runnable_watchlists =
+                state.has_runnable_watchlists_work() && now_after >= schedule.watchlists;
             let poll_budget = if runnable_home
                 || runnable_console
                 || runnable_logs
@@ -2993,6 +3197,7 @@ fn run_live_shell(
                 || runnable_schedules
                 || runnable_workflows
                 || runnable_calendar
+                || runnable_watchlists
             {
                 Duration::ZERO
             } else {
@@ -3254,12 +3459,12 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         }
         if arg == "--start" {
             let val = args.get(idx + 1).ok_or_else(|| {
-                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar)"
+                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists)"
                     .to_string()
             })?;
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists)"
                 )
             })?;
             idx += 2;
@@ -3268,7 +3473,7 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         if let Some(val) = arg.strip_prefix("--start=") {
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists)"
                 )
             })?;
             idx += 1;
@@ -3303,12 +3508,13 @@ fn main() {
         eprintln!("  tldw-shell --demo-schedules");
         eprintln!("  tldw-shell --demo-workflows");
         eprintln!("  tldw-shell --demo-calendar");
+        eprintln!("  tldw-shell --demo-watchlists");
         eprintln!("  tldw-shell --demo-console");
-        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar]");
+        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists]");
         eprintln!("  tldw-shell --live-logs -- <host-command> [args...]");
         eprintln!("  tldw-shell --live-console -- <host-command> [args...]");
         eprintln!(
-            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar] -- <host-command> [args...]"
+            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists] -- <host-command> [args...]"
         );
         std::process::exit(0);
     }
@@ -3385,6 +3591,16 @@ fn main() {
 
     if args[0] == "--demo-calendar" && args.len() == 1 {
         match run_demo_calendar(&contract) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tldw-shell: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args[0] == "--demo-watchlists" && args.len() == 1 {
+        match run_demo_watchlists(&contract) {
             Ok(code) => std::process::exit(code),
             Err(err) => {
                 eprintln!("tldw-shell: {err}");
@@ -3472,7 +3688,7 @@ fn main() {
     }
 
     eprintln!(
-        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-schedules, --demo-workflows, --demo-calendar, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
+        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-schedules, --demo-workflows, --demo-calendar, --demo-watchlists, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
     );
     std::process::exit(1);
 }

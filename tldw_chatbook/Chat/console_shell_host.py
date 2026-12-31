@@ -16,11 +16,10 @@ import asyncio
 import contextlib
 import hashlib
 import os
-import sqlite3
 import sys
 import tempfile
 import threading
-from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,11 +63,10 @@ from tldw_chatbook.Chat.console_remote_receipts import (
     ExpiredConsoleCommand,
 )
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.DB.Workflows_DB import WorkflowsDB
-from tldw_chatbook.DB.console_command_receipts import (
-    COMMAND_RECEIPT_MIGRATION,
-    ConsoleCommandReceiptRepository,
-)
+from tldw_chatbook.DB.console_command_receipts import ConsoleCommandReceiptRepository
 from tldw_chatbook.Home.dashboard_state import (
     HOME_RESUME_KIND_CONVERSATION,
     HomeActiveWorkItem,
@@ -87,6 +85,7 @@ from tldw_chatbook.Logs.shell_host_bridge import (
     LogsShellHostBridge,
     _build_demo_logs_service,
 )
+from tldw_chatbook.Notifications.client_notifications_db import ClientNotificationsDB
 from tldw_chatbook.Plugins.plugins_view_service import PluginsViewService
 from tldw_chatbook.Plugins.protocol import PluginsChangedEvent, PluginsProtocolHandler
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
@@ -97,44 +96,20 @@ from tldw_chatbook.Scheduling.protocol import (
 from tldw_chatbook.Scheduling.scheduler_heartbeat import SchedulerHeartbeat
 from tldw_chatbook.Scheduling.schedules_view_service import SchedulesViewService
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
+from tldw_chatbook.Subscriptions.local_watchlists_service import LocalWatchlistsService
+from tldw_chatbook.Subscriptions.protocol import (
+    WatchlistsChangedEvent,
+    WatchlistsProtocolHostHandler,
+)
+from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundleService
+from tldw_chatbook.Subscriptions.watchlist_scope_service import WatchlistScopeService
+from tldw_chatbook.Subscriptions.watchlists_view_service import WatchlistsViewService
 from tldw_chatbook.Workflows.document_service import DocumentService
 from tldw_chatbook.Workflows.protocol import (
     WorkflowsChangedEvent,
     WorkflowsProtocolHostHandler,
 )
 from tldw_chatbook.Workflows.workflows_view_service import WorkflowsViewService
-
-
-class _InMemoryReceiptsDB:
-    """Minimal ``AgentRunsDB`` connection/transaction adapter over ``sqlite3(':memory:')``."""
-
-    def __init__(self) -> None:
-        self._conn = sqlite3.connect(":memory:", isolation_level=None)
-        self._conn.row_factory = sqlite3.Row
-        with self.transaction(immediate=True) as conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)"
-            )
-            for statement in COMMAND_RECEIPT_MIGRATION:
-                conn.execute(statement)
-
-    @contextlib.contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
-        yield self._conn
-
-    @contextlib.contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
-        self._conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
-        try:
-            yield self._conn
-        except BaseException:
-            self._conn.rollback()
-            raise
-        else:
-            self._conn.commit()
-
-    def close(self) -> None:
-        self._conn.close()
 
 
 class _DemoConsoleCommands(ConsoleRemoteCommands):
@@ -219,27 +194,36 @@ class DemoConsoleHost:
             self.runtime, host_identity, self.events
         )
         self.runtime._remote_projection = self.projection
-        self._db = _InMemoryReceiptsDB()
-        self._repo = ConsoleCommandReceiptRepository(self._db)  # type: ignore[arg-type]
-        self.commands = _DemoConsoleCommands(self.runtime, host_identity)
-        self.receipts = ConsoleRemoteReceipts(
-            self.commands, self._repo, host_identity
-        )
-        self.runtime._remote_receipts = self.receipts
-        self.seed_message_id: str | None = None
-        if seed_demo:
-            self.store.append_message(
-                self.session.id,
-                role=ConsoleMessageRole.USER,
-                content="Hello from demo seed",
+        self._db = AgentRunsDB(":memory:", "shell-demo", reconcile_on_init=False)
+        try:
+            self._repo = ConsoleCommandReceiptRepository(self._db)
+            self.commands = _DemoConsoleCommands(self.runtime, host_identity)
+            self.receipts = ConsoleRemoteReceipts(
+                self.commands, self._repo, host_identity
             )
-            assistant_msg = self.store.append_message(
-                self.session.id,
-                role=ConsoleMessageRole.ASSISTANT,
-                content="",
-            )
-            self.store.append_stream_chunk(assistant_msg.id, "Initial — ")
-            self.seed_message_id = assistant_msg.id
+            self.runtime._remote_receipts = self.receipts
+            self.seed_message_id: str | None = None
+            if seed_demo:
+                self.store.append_message(
+                    self.session.id,
+                    role=ConsoleMessageRole.USER,
+                    content="Hello from demo seed",
+                )
+                assistant_msg = self.store.append_message(
+                    self.session.id,
+                    role=ConsoleMessageRole.ASSISTANT,
+                    content="",
+                )
+                self.store.append_stream_chunk(assistant_msg.id, "Initial — ")
+                self.seed_message_id = assistant_msg.id
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self.projection.close()
+            with contextlib.suppress(Exception):
+                self.events.close()
+            with contextlib.suppress(Exception):
+                self._db.close()
+            raise
 
     async def handle_control_message(self, request: ControlMessage) -> ControlMessage:
         """Dispatch ``console.*`` RPCs with the exact wire contract of ``served_console_app``."""
@@ -412,10 +396,14 @@ class DemoConsoleHost:
             raise ControlProtocolError("authority_unavailable") from error
 
     async def aclose(self) -> None:
-        self.projection.close()
-        self.events.close()
-        await self.commands.aclose()
-        self._db.close()
+        try:
+            with contextlib.suppress(Exception):
+                self.projection.close()
+            with contextlib.suppress(Exception):
+                self.events.close()
+            await self.commands.aclose()
+        finally:
+            self._db.close()
 
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
@@ -429,6 +417,7 @@ _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
         "schedules",
         "workflows",
         "calendar",
+        "watchlists_collections",
     }
 )
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
@@ -445,6 +434,8 @@ def _canonicalize_route(route_id: str) -> str:
     normalized = str(route_id).strip().lower()
     if normalized in {"console", "coding"}:
         return "chat"
+    if normalized in {"watchlists", "subscriptions", "subscription"}:
+        return "watchlists_collections"
     return normalized
 
 
@@ -1092,6 +1083,103 @@ async def _build_demo_calendar_service(
         raise
 
 
+async def _build_demo_watchlists_service(
+    *, seed_demo: bool
+) -> tuple[WatchlistsViewService, WatchlistsProtocolHostHandler]:
+    """Build an in-memory profile-free WatchlistsViewService for loopback testing."""
+    subs_db: SubscriptionsDB | None = None
+    notif_db: ClientNotificationsDB | None = None
+    service: WatchlistsViewService | None = None
+    try:
+        subs_db = SubscriptionsDB(":memory:", "shell-demo")
+        notif_db = ClientNotificationsDB(":memory:", "shell-demo")
+
+        def _demo_executor(_ctx: Any) -> dict[str, Any]:
+            return {
+                "items": [
+                    {
+                        "title": "Rust Loopback Engineering Notes",
+                        "url": "https://example.test/rust-loopback",
+                        "content": "# Rust Loopback\nDeterministic demo check item.",
+                        "content_hash": "demo-hash-rust-loopback-1",
+                        "author": "Systems Bot",
+                    }
+                ],
+                "stats": {"items_found": 1, "items_ingested": 1},
+            }
+
+        local_svc = LocalWatchlistsService(
+            db_factory=lambda: subs_db,
+            run_executor=_demo_executor,
+        )
+        scope = WatchlistScopeService(local_service=local_svc, server_service=None)
+        bundles = WatchlistBundleService(subs_db)
+        fixed_now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        service = WatchlistsViewService(
+            scope,
+            bundle_service=bundles,
+            notifications_db=notif_db,
+            backend="local",
+            section="items",
+            server_configured=False,
+            now_provider=lambda: fixed_now,
+            owns_service=True,
+        )
+        if seed_demo:
+            wl_res = await service.apply_command(
+                "create_watchlist",
+                {"name": "Systems", "description": "Core Rust and OS feeds"},
+            )
+            wl_id = (
+                wl_res.snapshot.watchlists[0].watchlist_id
+                if wl_res.snapshot.watchlists
+                else None
+            )
+            src_res = await service.apply_command(
+                "create_source",
+                {
+                    "name": "Systems Weekly",
+                    "url": "https://example.test/feed.xml",
+                    "source_type": "rss",
+                    "tags": ["rust", "systems"],
+                    **({"watchlist_id": wl_id} if wl_id is not None else {}),
+                },
+            )
+            if src_res.snapshot.sources:
+                src_item_id = src_res.snapshot.sources[0].item_id
+                await service.apply_command(
+                    "check_source_now", {"source_id": src_item_id}
+                )
+            notif_db.insert_notification(
+                title="Systems Weekly check complete",
+                message="1 new item ingested from Systems Weekly.",
+                category="watchlists",
+                severity="info",
+                source_backend="local",
+            )
+            if wl_id is not None:
+                bid = subs_db.insert_briefing(wl_id, status="complete")
+                subs_db.update_briefing(
+                    bid,
+                    body_markdown="# Systems Daily\nKey updates from Systems Weekly.",
+                )
+            await service.get_snapshot(refresh=True)
+        handler = WatchlistsProtocolHostHandler(service)
+        return service, handler
+    except BaseException:
+        if service is not None:
+            with contextlib.suppress(Exception):
+                await service.aclose()
+        else:
+            if notif_db is not None:
+                with contextlib.suppress(Exception):
+                    notif_db.close()
+            if subs_db is not None:
+                with contextlib.suppress(Exception):
+                    subs_db.close()
+        raise
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
@@ -1104,6 +1192,7 @@ async def _run_standalone_console_host(
     emit_schedules_after_ms: int | None = None,
     emit_workflows_after_ms: int | None = None,
     emit_calendar_after_ms: int | None = None,
+    emit_watchlists_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
@@ -1207,6 +1296,28 @@ async def _run_standalone_console_host(
         _svc, proto = await _ensure_calendar_ready()
         return await proto.handle_message(request)
 
+    watchlists_lock = asyncio.Lock()
+    watchlists_state: dict[str, Any] = {}
+
+    async def _ensure_watchlists_ready() -> tuple[
+        WatchlistsViewService, WatchlistsProtocolHostHandler
+    ]:
+        existing = watchlists_state.get("pair")
+        if existing is not None:
+            return existing
+        async with watchlists_lock:
+            existing = watchlists_state.get("pair")
+            if existing is not None:
+                return existing
+            svc, proto = await _build_demo_watchlists_service(seed_demo=seed_demo)
+            pair = (svc, proto)
+            watchlists_state["pair"] = pair
+            return pair
+
+    async def _watchlists_handler(request: ControlMessage) -> ControlMessage:
+        _svc, proto = await _ensure_watchlists_ready()
+        return await proto.handle_message(request)
+
     snapshot_id = hashlib.sha256(
         f"console-shell-host-{os.getpid()}".encode("utf-8")
     ).hexdigest()
@@ -1262,6 +1373,7 @@ async def _run_standalone_console_host(
         schedules_handler=_schedules_handler,
         workflows_handler=_workflows_handler,
         calendar_handler=_calendar_handler,
+        watchlists_handler=_watchlists_handler,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -1533,6 +1645,27 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_calendar_later()))
 
+        if emit_watchlists_after_ms is not None and emit_watchlists_after_ms >= 0:
+
+            async def _emit_watchlists_later() -> None:
+                await asyncio.sleep(emit_watchlists_after_ms / 1000.0)
+                watchlists_service, _watchlists_protocol = (
+                    await _ensure_watchlists_ready()
+                )
+                created = await watchlists_service.apply_command(
+                    "create_source",
+                    {
+                        "name": "Live Pushed Watchlists Feed",
+                        "url": "https://pushed.example.test/rss",
+                        "source_type": "rss",
+                    },
+                )
+                bridge.publish_watchlists_changed(
+                    WatchlistsChangedEvent.from_snapshot(created.snapshot)
+                )
+
+            emitter_tasks.append(asyncio.create_task(_emit_watchlists_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -1540,9 +1673,12 @@ async def _run_standalone_console_host(
                 task.cancel()
         if emitter_tasks:
             await asyncio.gather(*emitter_tasks, return_exceptions=True)
-        if host is not None:
-            await host.aclose()
-        await bridge.close()
+        host_holder.pop("host", None)
+        try:
+            await bridge.close()
+        finally:
+            if host is not None:
+                await host.aclose()
         kanban_tmpdir = kanban_state.get("tmpdir")
         if kanban_tmpdir is not None:
             with contextlib.suppress(Exception):
@@ -1563,6 +1699,10 @@ async def _run_standalone_console_host(
         if calendar_pair is not None:
             with contextlib.suppress(Exception):
                 await calendar_pair[0].aclose()
+        watchlists_pair = watchlists_state.get("pair")
+        if watchlists_pair is not None:
+            with contextlib.suppress(Exception):
+                await watchlists_pair[0].aclose()
     return 0
 
 
@@ -1631,6 +1771,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: create a live Calendar event and emit calendar.changed after N ms.",
     )
     parser.add_argument(
+        "--emit-watchlists-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: create a live Watchlists source and emit watchlists.changed after N ms.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -1650,6 +1796,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_schedules_after_ms=args.emit_schedules_after_ms,
                 emit_workflows_after_ms=args.emit_workflows_after_ms,
                 emit_calendar_after_ms=args.emit_calendar_after_ms,
+                emit_watchlists_after_ms=args.emit_watchlists_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )
