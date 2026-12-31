@@ -8407,7 +8407,7 @@ class ConsoleChatController:
             return
         self._pause_prepared_commit(
             preparation_id,
-            # Only its own card gives a compaction hold's text and files back.
+            # Only its own card offers a compaction hold's choices again.
             ConsolePreparationPauseKind.CONTEXT_COMPACTION
             if preparation_id in self._context_compaction_holds
             else pause_kind,

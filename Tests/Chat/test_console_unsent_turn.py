@@ -292,7 +292,7 @@ def test_a_release_that_fails_still_keeps_the_composers_draft(monkeypatch):
         (ConsolePreparationPauseKind.TEMPORARY_CAPTURE, True),
         (ConsolePreparationPauseKind.TRACE_CALL, True),
         (ConsolePreparationPauseKind.TRACE_PROVENANCE, True),
-        # TASK-67411: the hold's card stops covering the turn at its press.
+        # TASK-67411: its card settles the turn, also after a refused press.
         (ConsolePreparationPauseKind.CONTEXT_COMPACTION, True),
         # The shelf's own pauses stay offered there (TASK-33621.20).
         (ConsolePreparationPauseKind.RETRIEVAL, False),
