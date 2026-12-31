@@ -635,7 +635,9 @@ async def test_original_recovery_probe_retains_tree_after_turn_return(
     finally:
         release.touch()
         await task
-        await until(lambda: not h.case.runtime.execution_capacity.snapshot().executions)
+        # The claim outlives the execution: the probe's thread first finishes its
+        # operation, then closes the turn's storage, and only then retires the turn.
+        await until(lambda: not h.case.runtime._ordinary_turns)
         if disposal is not None:
             await disposal
     direct = [

@@ -14,7 +14,11 @@ from Tests.UI.test_settings_configuration_hub import (
     _build_test_app,
     _open_settings_category,
 )
-from Tests.UI.test_settings_tool_profiles import _profile, _WorkflowService
+from Tests.UI.test_settings_tool_profiles import (
+    _profile,
+    _settle_workers,
+    _WorkflowService,
+)
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.MCP.permission_store import MCPPermissionStore
 from tldw_chatbook.Tool_Packs.catalog_snapshot import PermissionInventoryRegistry
@@ -91,7 +95,7 @@ async def test_export_corrects_destination_without_repeating_review(
 
     async with host.run_test(size=(120, 35)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         profile_ids = settings._tool_profiles_listing.profiles
         index = next(
@@ -177,7 +181,7 @@ async def test_terminal_publication_outcomes_do_not_offer_another_destination(
     monkeypatch.setattr(service, "publish_export", publish)
     async with host.run_test(size=(120, 35)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         settings.query_one("#tool-profile-export-0", Button).focus()
         await pilot.pause()
@@ -190,7 +194,7 @@ async def test_terminal_publication_outcomes_do_not_offer_another_destination(
         filename.focus()
         await pilot.press("enter")
         await _wait(pilot, lambda: outcome in settings._tool_profiles_result)
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         assert len(pickers) == 1
         assert host.screen is settings
         if outcome == "durability_uncertain":

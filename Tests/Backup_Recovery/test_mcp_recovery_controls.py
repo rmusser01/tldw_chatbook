@@ -23,8 +23,8 @@ service.capture_recovery_review=capture;service.approve_recovery_review=approve
 if mode=='cancel_accepted':
  from tldw_chatbook.Backup_Recovery import native_files
  entered=Event(); release=Event(); flushed=native_files._flush_private_tree
- def hold(path,*args):
-  result=flushed(path,*args)
+ def hold(path,*args,**kwargs):
+  result=flushed(path,*args,**kwargs)
   if not entered.is_set():
    entered.set();assert release.wait(5)
   return result
