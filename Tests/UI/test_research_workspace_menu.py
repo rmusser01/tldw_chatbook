@@ -89,7 +89,7 @@ async def test_local_workspace_menu_mutates_canonical_registry_and_restores_arch
             await _action(app, screen, pilot, "archived")
             await _until(
                 pilot,
-                lambda: bool(list(app.screen.query("#research-archived-picker"))),
+                lambda: bool(app.screen.query("#research-archived-picker SelectCurrent #label")),
                 "archived owner list",
             )
             app.screen.query_one("#research-archived-picker", Select).value = ref
