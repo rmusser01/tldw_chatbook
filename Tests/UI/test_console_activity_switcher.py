@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from textual.events import Key
 from textual.widgets import Button, Input, Static
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
@@ -28,6 +29,8 @@ from tldw_chatbook.Chat.console_switcher_state import (
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Widgets.Console.console_session_switcher_modal import (
     ACTIVE_PROJECTION_POLL_SECONDS,
+    ENTER_NOT_APPLIED_COPY,
+    RESULT_DISAPPEARED_COPY,
     SEARCH_DEBOUNCE_SECONDS,
     ConsoleSessionSwitcherModal,
     ConsoleSwitcherChoice,
@@ -1546,3 +1549,196 @@ async def test_switchboard_chrome_and_literal_state_fit_terminal(size):
             == "Active (20)"
         )
         assert "Enter switches to:" in str(status.renderable)
+
+
+class _HeldHistory:
+    """Serve one page per load, each only once the test releases it."""
+
+    def __init__(self, *pages) -> None:  # type: ignore[no-untyped-def]
+        self.pages = pages
+        self.gates = [asyncio.Event() for _ in pages]
+        self.gates[0].set()
+        self.calls = 0
+
+    async def __call__(self, *, query: str, offset: int, limit: int):
+        index = min(self.calls, len(self.pages) - 1)
+        self.calls += 1
+        await self.gates[index].wait()
+        rows = self.pages[index]
+        return ConsoleSwitcherHistoryPage(rows, offset, limit, len(rows))
+
+
+async def _eventually(predicate) -> None:  # type: ignore[no-untyped-def]
+    async with asyncio.timeout(30):  # Only stops a hang.
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+def _reload(modal: ConsoleSessionSwitcherModal, generation: int) -> None:
+    modal.reconcile_active_results(
+        (),
+        profile_authority="profile-a",
+        authority_token="runtime-a",
+        projection_generation=generation,
+    )
+
+
+_HISTORY_ROWS = tuple(
+    _history_entry(f"conversation:{name}", name.title())
+    for name in ("one", "two", "three")
+)
+
+
+async def _select_second_history_row(app, pilot) -> None:  # type: ignore[no-untyped-def]
+    modal = app.screen
+    await pilot.press("shift+f3")
+    await _eventually(lambda: len(modal._entries) == 3 and not modal._query_pending)
+    await pilot.press("down", "down")
+    assert modal._candidate_key() == "conversation:two"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case", ["reordered", "gone", "typed", "view", "escape", "covered"]
+)
+async def test_enter_survives_a_reload_that_overtakes_its_refresh(case):
+    """TASK-50118: the list that settles applies the Enter, once, to its own row."""
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    one, two, three = _HISTORY_ROWS
+    settled = (three, one) if case == "gone" else (three, two, one)
+    # Loads: first page, reload, Enter's own refresh, the reload that overtakes it.
+    history = _HeldHistory((one, two, three), settled, settled, settled)
+    app = _ActivitySwitcherApp(history_loader=history)
+    async with app.run_test(size=(90, 30)) as pilot:
+        modal = app.screen
+        await _select_second_history_row(app, pilot)
+        modal.query_one("#console-switcher-query", Input).focus()
+        await pilot.pause()
+        _reload(modal, 8)
+        await _eventually(lambda: history.calls == 2)
+        # Loads 2 and 3 stay held: the outcome may not wait for either.
+        await pilot.press("enter")
+        await _eventually(lambda: history.calls == 3)
+        await pilot.press("enter", "enter")  # Key repeat must not restart it.
+        assert history.calls == 3
+        _reload(modal, 9)
+        await _eventually(lambda: history.calls == 4)
+
+        cover = ConfirmationDialog(title="Quit Chatbook?")
+        if case == "typed":
+            query = modal.query_one("#console-switcher-query", Input)
+            query.value = "x"
+            query.value = ""
+            await pilot.pause()
+        elif case == "view":
+            await pilot.press("shift+f3", "shift+f3", "shift+f3")
+        elif case == "escape":
+            await pilot.press("escape")
+        elif case == "covered":
+            await app.push_screen(cover)
+        history.gates[3].set()
+
+        if case in ("reordered", "escape"):
+            await _eventually(lambda: app.result != "unset" and not modal.is_running)
+            if case == "escape":
+                assert app.result is None
+            else:
+                assert isinstance(app.result, ConsoleSwitcherChoice)
+                assert app.result.entry is two
+                assert history.calls == 4
+            return
+        await _eventually(lambda: modal._entries and not modal._query_pending)
+        await pilot.pause()
+        assert app.result == "unset"
+        assert modal._pending_enter is None
+        status = str(modal.query_one("#console-switcher-status", Static).renderable)
+        if case == "gone":
+            assert status == RESULT_DISAPPEARED_COPY
+            assert history.calls == 4, "a lost row must not start another reload"
+        elif case == "covered":
+            assert app.screen is cover
+            assert status == ENTER_NOT_APPLIED_COPY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("present", [True, False])
+async def test_enter_on_a_row_its_reload_disabled_still_opens_that_row(present):
+    """TASK-50118: disabling the focused row sends its Enter to the modal."""
+    one, two, three = _HISTORY_ROWS
+    history = _HeldHistory(
+        (one, two, three), (three, two, one) if present else (three, one)
+    )
+    app = _ActivitySwitcherApp(history_loader=history)
+    async with app.run_test(size=(90, 30)) as pilot:
+        modal = app.screen
+        await _select_second_history_row(app, pilot)
+        _reload(modal, 8)
+        await _eventually(lambda: history.calls == 2)
+        await pilot.press("enter")
+        assert app.result == "unset"
+        history.gates[1].set()
+        await _eventually(lambda: app.result != "unset" or not modal._query_pending)
+        await pilot.pause()
+        if present:
+            assert isinstance(app.result, ConsoleSwitcherChoice)
+            assert app.result.entry is two
+        else:
+            assert app.result == "unset"
+            assert RESULT_DISAPPEARED_COPY == str(
+                modal.query_one("#console-switcher-status", Static).renderable
+            )
+            # An Enter still queued when the row vanished may not press its stand-in.
+            modal.set_focus(None)
+            late = Key("enter", None)
+            modal.on_key(late)
+            assert late._stop_propagation
+            _reload(modal, 9)
+            await app.workers.wait_for_complete()
+            assert "Waiting" not in str(
+                modal.query_one("#console-switcher-hints", Static).renderable
+            )
+
+
+@pytest.mark.asyncio
+async def test_enter_on_a_row_of_the_view_just_left_opens_nothing():
+    """The new view has no selected row yet, so no row may be opened for it."""
+    history = _HeldHistory(_HISTORY_ROWS)
+    history.gates[0].clear()
+    active = tuple(
+        _active_entry(f"session:{name}", name, session_id=name) for name in "abc"
+    )
+    app = _ActivitySwitcherApp(active_results=active, history_loader=history)
+    async with app.run_test(size=(90, 30)) as pilot:
+        modal = app.screen
+        await pilot.press("down", "down", "down")
+        assert modal._candidate_key() == "session:c"
+        await pilot.press("shift+f3")
+        await _eventually(lambda: history.calls == 1)
+        await pilot.press("enter")
+        history.gates[0].set()
+        await _eventually(lambda: app.result != "unset" or not modal._query_pending)
+        await pilot.pause()
+        assert app.result == "unset"
+
+
+@pytest.mark.asyncio
+async def test_enter_right_after_typing_opens_the_overtaking_lists_first_match():
+    """No row of a new query is selected yet, so Enter means its first match."""
+    one, two, three = _HISTORY_ROWS
+    history = _HeldHistory((one, two, three), (two,), (two, one))
+    app = _ActivitySwitcherApp(history_loader=history)
+    async with app.run_test(size=(90, 30)) as pilot:
+        modal = app.screen
+        await _select_second_history_row(app, pilot)
+        query = modal.query_one("#console-switcher-query", Input)
+        query.focus()
+        query.value = "t"
+        await pilot.press("enter")
+        await _eventually(lambda: history.calls == 2)
+        _reload(modal, 8)
+        await _eventually(lambda: history.calls == 3)
+        history.gates[2].set()
+        await _eventually(lambda: app.result != "unset" and not modal.is_running)
+        assert isinstance(app.result, ConsoleSwitcherChoice)
+        assert app.result.entry is two
