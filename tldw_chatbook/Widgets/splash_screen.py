@@ -417,7 +417,7 @@ class SplashScreen(Container):
         # Progress bar (if enabled)
         if self.show_progress:
             yield PausableProgressBar(
-                total=100,
+                total=1.0,  # `progress` is a 0.0-1.0 fraction
                 show_eta=False,
                 show_percentage=True,
                 id="splash-progress",
@@ -656,7 +656,8 @@ class SplashScreen(Container):
         """Update progress bar and text.
 
         Args:
-            value: Progress value (0-100)
+            value: Progress as a fraction (0.0-1.0), the unit cards read
+                from ``progress``
             text: Progress text to display
         """
         self.progress = value

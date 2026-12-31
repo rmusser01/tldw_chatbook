@@ -527,8 +527,8 @@ def update_progress(self, value: float, text: Optional[str] = None) -> None:
     
     if self.show_progress:
         try:
-            progress_bar = self.query_one("#splash-progress-bar", ProgressBar)
-            progress_bar.update(progress=self.progress * 100)
+            progress_bar = self.query_one("#splash-progress", ProgressBar)
+            progress_bar.update(progress=self.progress)
         except Exception as e:
             logger.warning(f"Could not update progress: {e}")
 ```

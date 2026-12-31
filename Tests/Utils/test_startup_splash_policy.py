@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from textual.app import ComposeResult
+from textual.color import Color
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
@@ -165,6 +166,11 @@ async def test_the_progress_bar_and_its_text_are_drawn(size: tuple[int, int]) ->
         bar = rows[bar_row]
         margins = len(bar) - len(bar.lstrip()), len(bar) - len(bar.rstrip())
         assert abs(margins[0] - margins[1]) <= 3, "the bar is not centred"
+        assert "50%" in bar
+        assert not any("│" in row for row in rows), "the focus outline shows"
+        success = Color.parse(pilot.app.theme_variables["success"]).rgb
+        painted = splash.query_one("#splash-progress #bar")
+        assert painted.get_component_rich_style("bar--bar").color.triplet == success
 
 
 @pytest.mark.parametrize("extras", [True, False])

@@ -188,6 +188,31 @@ async def test_keypress_skips_splash():
         assert app.closed, "keypress should skip the splash screen"
 
 
+@pytest.mark.bootstrap_profile
+async def test_progress_bar_shows_the_percentage_of_each_startup_call():
+    """``app.py`` passes fractions; the bar once read them out of 100 (0-1%)."""
+    from textual.app import App
+
+    class SplashApp(App):
+        def compose(self):
+            yield SplashScreen(card_name="default", duration=30.0, show_progress=True)
+
+        def on_mount(self) -> None:  # app.py makes its first call from here
+            self.query_one(SplashScreen).update_progress(0.5, "Loading...")
+
+    app = SplashApp()
+    async with app.run_test() as pilot:
+        splash = app.query_one(SplashScreen)
+        shown = app.query_one("#splash-progress #percentage")
+        await pilot.pause()
+        assert str(shown.render()) == "50%"
+        splash.update_progress(1.0)
+        await pilot.pause()
+        assert str(shown.render()) == "100%"
+        # Cards such as loading_bar read this attribute as a 0.0-1.0 fraction.
+        assert splash.progress == 1.0
+
+
 def test_old_import_path_keeps_ui_module_spec_so_reload_works(tmp_path, cards):
     from Tests.Packaging.test_app_import_diet_closure import _run_isolated_python
 

@@ -14,6 +14,12 @@ SplashScreen, .splash-screen {
     dock: top;
 }
 
+/* The splash fills the screen and any key ends it, so the app-wide focus
+   outline says nothing here; it showed in the rows its children leave free. */
+SplashScreen:focus {
+    outline: none;
+}
+
 /* Center container for splash content */
 #splash-center {
     width: $ds-width-full;
@@ -79,7 +85,8 @@ SplashScreen, .splash-screen {
     align: center middle;
 }
 
-#splash-progress Bar {
+/* The bar paints from this, not from its own color. */
+#splash-progress .bar--bar {
     color: $success;
 }
 
