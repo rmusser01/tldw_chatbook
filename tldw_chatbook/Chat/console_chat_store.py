@@ -2629,16 +2629,11 @@ class ConsoleChatStore(
                 )
             ),
         )
-        if ephemeral and self.canvas_promotion_participant is not None:
-            self.canvas_promotion_participant.activate_session(session.id)
+        if ephemeral:
+            for owner in self._canvas_session_owners():
+                owner.activate_session(session.id)
         if ephemeral and self.response_rule_store is not None:
             self.response_rule_store.register_temporary(session.id)
-        if (
-            ephemeral
-            and self.canvas_turn_controller is not None
-            and self.canvas_turn_controller is not self.canvas_promotion_participant
-        ):
-            self.canvas_turn_controller.activate_session(session.id)
         self._record_console_settings_binding_revision(
             session.id,
             session.conversation_binding_revision,
@@ -2673,6 +2668,12 @@ class ConsoleChatStore(
                         "Workspace default Persona notice could not be shown"
                     )
         return session
+
+    def _canvas_session_owners(self) -> tuple[Any, ...]:
+        """Return each object that holds the temporary chats' live Canvas sessions."""
+        owners = (self.canvas_promotion_participant, self.canvas_turn_controller)
+        distinct = {id(owner): owner for owner in owners if owner is not None}
+        return tuple(distinct.values())
 
     def _activate_session(self, session_id: str | None) -> None:
         """Publish one activation transition behind a monotonic process fence."""
@@ -5326,13 +5327,8 @@ class ConsoleChatStore(
         if self.response_rule_store is not None:
             self.response_rule_store.discard_temporary(session_id)
 
-        if self.canvas_promotion_participant is not None:
-            self.canvas_promotion_participant.discard_session(session_id)
-        if (
-            self.canvas_turn_controller is not None
-            and self.canvas_turn_controller is not self.canvas_promotion_participant
-        ):
-            self.canvas_turn_controller.discard_session(session_id)
+        for owner in self._canvas_session_owners():
+            owner.discard_session(session_id)
 
         # Purge EVERY message the session owns, not just the active-path view:
         # off-path tree nodes and dropped display-only TOOL markers both live in
@@ -8901,6 +8897,9 @@ class ConsoleChatStore(
                     session.library_policy_holder,
                 )
                 coordinator_registered = True
+            if session.ephemeral:
+                for owner in self._canvas_session_owners():
+                    owner.activate_session(session.id)
             if session.ephemeral and self.response_rule_store is not None:
                 self.response_rule_store.register_temporary(session.id)
             self._sessions[session.id] = session
@@ -8934,6 +8933,8 @@ class ConsoleChatStore(
                 self._message_completion_generations.pop(message.id, None)
             if self.active_session_id == session.id:
                 self.active_session_id = prior_active_session_id
+            for owner in self._canvas_session_owners():
+                owner.discard_session(session.id)
             if self.response_rule_store is not None:
                 self.response_rule_store.discard_temporary(session.id)
             if coordinator is not None and coordinator_registered:
@@ -10877,13 +10878,8 @@ class ConsoleChatStore(
         if self.library_policy_coordinator is not None:
             for replaced_session_id in tuple(self._sessions):
                 self.library_policy_coordinator.unregister_holder(replaced_session_id)
-        if self.canvas_promotion_participant is not None:
-            self.canvas_promotion_participant.discard_all()
-        if (
-            self.canvas_turn_controller is not None
-            and self.canvas_turn_controller is not self.canvas_promotion_participant
-        ):
-            self.canvas_turn_controller.discard_all()
+        for owner in self._canvas_session_owners():
+            owner.discard_all()
         with self._progress_identity_lock:
             for previous in self._sessions.values():
                 if (
@@ -10958,17 +10954,9 @@ class ConsoleChatStore(
                 applied_settings_submission_ids=deque(maxlen=32),
                 library_policy_holder=restored_holder,
             )
-            if (
-                restored_session.ephemeral
-                and self.canvas_promotion_participant is not None
-            ):
-                self.canvas_promotion_participant.activate_session(restored_session.id)
-            if (
-                restored_session.ephemeral
-                and self.canvas_turn_controller is not None
-                and self.canvas_turn_controller is not self.canvas_promotion_participant
-            ):
-                self.canvas_turn_controller.activate_session(restored_session.id)
+            if restored_session.ephemeral:
+                for owner in self._canvas_session_owners():
+                    owner.activate_session(restored_session.id)
             with self._progress_identity_lock:
                 sibling = next(
                     (
@@ -19021,6 +19009,8 @@ class ConsoleChatStore(
                     message.trace_turn_id,
                 )
                 if session.fork_projection
+                # A copied reply has no Canvas cards: this one was made in the fork.
+                and not (message.metadata and message.metadata.canvas_cards)
                 else None
             )
             if message.video_metadata is not None:
