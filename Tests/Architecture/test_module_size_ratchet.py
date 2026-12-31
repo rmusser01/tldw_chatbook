@@ -635,7 +635,11 @@ _BUDGETS: dict[str, int] = {
     # send: 28,971, exact (after Batch 4 TOCTOU guard: 28,971, exact).
     # 2026-12-30 (TASK-58463): +9, Save & Send only sends the last question
     # shown: 28,980, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28980,
+    # 2026-12-30 (TASK-59129): +126, a held send is not sent or compacted while its
+    # question is off the branch shown, and its refused retry ends: 29,106, exact.
+    # 2026-12-30, TASK-71384 (owner rule: raise by the change's own lines): +1, a
+    # reply goes under its own question after a branch change: 29,107, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29107,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -767,7 +771,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +45, a
     # question whose send is still checked is left out of a save; 22,439 measured.
     # 2026-12-30 (TASK-58463): the excluded-question argument is gone: 22,411, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22411,
+    # 2026-12-30, TASK-71384 (same rule): +11 for the same change: 22,422, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22422,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2182,7 +2187,9 @@ _BUDGETS: dict[str, int] = {
     # merge-base file was 6,974, and both sides used the 6 lines the 6,980 row had over it).
     # 2026-12-28, TASK-51217 +4 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): pressing a tab whose chat is gone no longer ends the screen.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7073,
+    # 2026-12-29 (TASK-59129): +10, a refused card action that closes its card
+    # says why in a notice: 7,083, exact.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7083,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

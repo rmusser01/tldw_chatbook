@@ -5921,8 +5921,8 @@ class ConsoleChatStore(
             session = self._sessions.get(session_id)
             if session is not None:
                 if restore_draft and current.origin == "manual" and (
-                    current.input_draft_revision is None
-                    or session.draft_revision == current.input_draft_revision
+                    not session.draft.strip() if current.input_draft_revision is None
+                    else session.draft_revision == current.input_draft_revision
                 ):
                     _replace_session_draft_locked(session, current.executed_draft)
                     if current.input_draft_revision is not None:
@@ -7607,6 +7607,7 @@ class ConsoleChatStore(
         try:
             assistant = self._message_or_raise(commit.assistant_message_id)
         except KeyError:
+            self.show_question_branch(session_id, user.id)
             self.append_message(
                 session_id,
                 role=ConsoleMessageRole.ASSISTANT,
@@ -14346,6 +14347,16 @@ class ConsoleChatStore(
         if not self._persist_active_leaf(session_id, message_id):
             raise RuntimeError("Conversation cursor change was refused.")
         self._apply_active_leaf(session_id, message_id)
+
+    def show_question_branch(self, session_id: str, question_id: str) -> None:
+        """Go back to a question's branch, so that its reply goes under it.
+
+        TASK-71384: ``<`` / ``>`` can leave it while its turn is being accepted.
+        No cursor write: accepting the turn owns that.
+        """
+        self._message_or_raise(question_id)
+        if question_id not in self.active_path_message_ids(session_id):
+            self._apply_active_leaf(session_id, self._leaf_under(question_id))
 
     def _apply_active_leaf(self, session_id: str, message_id: str | None) -> None:
         """``set_active_leaf``'s in-memory half: the view and the branch-change

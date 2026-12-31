@@ -72,6 +72,22 @@ async def test_a_missing_trace_request_at_dispatch_pauses_with_a_card(
     assert entries[0]["capture_mode_override"] is ConsoleTraceCaptureMode.CAPTURE_OFF
 
 
+@pytest.mark.asyncio
+async def test_a_saved_send_goes_on_from_another_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-59129: a committed send keeps its own request, whatever is shown."""
+    store, controller, entries, paused = await _paused_on_a_missing_request(
+        tmp_path, monkeypatch, _never_builds
+    )
+    store._apply_active_leaf("session-1", None)  # as another window's cursor does
+
+    resumed = await controller.send_without_capture(paused.preparation_id)
+
+    assert resumed.accepted is True and resumed.provider_started is True
+    assert len(entries) == 1
+
+
 async def _paused_on_a_missing_request(tmp_path: Path, monkeypatch, build):
     """Send once with Capture On while the durable trace build yields nothing."""
     _db, store, controller, _gateway = _controller(tmp_path)

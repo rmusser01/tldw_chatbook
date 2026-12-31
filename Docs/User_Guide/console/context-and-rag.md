@@ -1317,7 +1317,7 @@ local server that is down, or a model you switched to meanwhile), the send
 pauses again and the card says so ("Provider not ready or changed; your
 message was not sent", chip **Blocked — check provider**). It then offers
 **Retry send** and **Cancel send**. If the message cannot be saved to the
-conversation on its way out, the send pauses the same way ("Send could not be
+conversation on its way out, or the app is busy at that moment, the send pauses the same way ("Send could not be
 saved; your message was not sent", chip **Blocked — send not saved**) with
 the same two actions; either one ends it, so your next send goes through.
 
@@ -1346,6 +1346,18 @@ Library** has sent the message and its reply is arriving, closing the card
 ends that reply as failed: your message stays in the conversation, it is not
 listed again, and your next send goes through. Nothing is silently
 downgraded to an ungrounded send.
+
+A held message is sent only while it is in the chat shown. If you go to another
+branch with `<` / `>`, use `/rewind`, or delete the message while its card waits,
+nothing goes out and the card says why. Go back to the message with `<` / `>`, or
+with **Console: Undo last rewind** (Ctrl+P), and choose again; or choose **Cancel
+send**. **Save & Send**, **Compact and send** and **Send without compacting** keep
+their card as it was. The other send buttons change it to "Held question is not
+shown; your message was not sent" (chip **Blocked — question hidden**), with
+**Retry send** and **Cancel send**. After you go back, **Compact and send** can
+still refuse ("Conversation changed before compaction could start."); use **Send
+without compacting** then. The "Held question" card also comes up if you change the
+branch while a message you just sent is still being prepared.
 
 The Inspector tray is not the only place staged evidence shows up: a
 **staged-evidence strip** sits on the main surface itself, at the top of

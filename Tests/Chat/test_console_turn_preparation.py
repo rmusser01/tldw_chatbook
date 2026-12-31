@@ -717,6 +717,7 @@ def test_pause_actions_are_the_exact_frozen_data_matrix() -> None:
         ConsolePreparationPauseKind.RETRIEVAL: ("retry", "bypass", "cancel"),
         ConsolePreparationPauseKind.PERSISTENCE: ("retry", "cancel"),
         ConsolePreparationPauseKind.DESTINATION_CHANGED: ("retry", "cancel"),
+        ConsolePreparationPauseKind.QUESTION_NOT_SHOWN: ("retry", "cancel"),
         ConsolePreparationPauseKind.TRACE_PROVENANCE: (
             "retry",
             "send_without_capture",
@@ -1755,6 +1756,28 @@ _LEGAL_TRANSITION_SHAPES = frozenset(
         (
             ConsoleTurnPreparationState.PAUSED,
             ConsolePreparationPauseKind.TEMPORARY_CAPTURE,
+            ConsoleTurnPreparationState.CANCELLED,
+            None,
+            False,
+        ),
+        # TASK-59129: the held question is off the branch shown, or deleted.
+        (
+            ConsoleTurnPreparationState.COMMITTING,
+            None,
+            ConsoleTurnPreparationState.PAUSED,
+            ConsolePreparationPauseKind.QUESTION_NOT_SHOWN,
+            False,
+        ),
+        (
+            ConsoleTurnPreparationState.PAUSED,
+            ConsolePreparationPauseKind.QUESTION_NOT_SHOWN,
+            ConsoleTurnPreparationState.COMMITTING,
+            None,
+            False,
+        ),
+        (
+            ConsoleTurnPreparationState.PAUSED,
+            ConsolePreparationPauseKind.QUESTION_NOT_SHOWN,
             ConsoleTurnPreparationState.CANCELLED,
             None,
             False,
