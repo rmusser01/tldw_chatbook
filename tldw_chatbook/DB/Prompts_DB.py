@@ -24,6 +24,7 @@ from loguru import logger as logging
 from tldw_chatbook.DB import declare_store
 from .keyword_store import KeywordStore, KeywordStoreSpec
 from .library_search_engine import LibrarySearchSpec, library_search_page
+from .sql_validation import split_migration_statements
 from .sql_validation import validate_table_name, validate_column_name
 from .sql_logging import preview_params
 from tldw_chatbook.Backup_Recovery.participants import (
@@ -33,6 +34,7 @@ from tldw_chatbook.Backup_Recovery.participants import (
     core_transaction,
     register_core_connection,
 )
+from .base_db import switch_to_wal
 from .private_sqlite import backup_connection_to_private, connect_private_sqlite
 from ..Metrics.metrics_logger import log_counter, log_histogram
 from tldw_chatbook.Utils.private_paths import PrivatePathError, lexical_path
@@ -516,7 +518,7 @@ class PromptsDatabase:
                     raise
                 conn.row_factory = sqlite3.Row
                 if not self.is_memory_db:
-                    conn.execute("PRAGMA journal_mode=WAL;")
+                    switch_to_wal(conn)
                 # NORMAL is safe under WAL (app-crash-safe; only an OS/power
                 # crash can lose the last commit or two, acceptable for this
                 # local prompt library) and avoids an fsync on every commit --
@@ -817,6 +819,12 @@ class PromptsDatabase:
 
         prompt_replica_rows.migrate_artifact_sync(self, conn)
 
+    @staticmethod
+    def _run_script(conn: sqlite3.Connection, script: str) -> None:
+        """Run a script in the open transaction, which executescript() would commit."""
+        for statement in split_migration_statements(script, error_type=SchemaError):
+            conn.execute(statement)
+
     def _apply_schema_v1(self, conn: sqlite3.Connection):
         logging.info(
             f"Applying initial schema (Version 1) to DB: {self.db_path_str}..."
@@ -828,12 +836,11 @@ class PromptsDatabase:
                 {self._TRIGGERS_SQL_V1}
                 {self._SCHEMA_UPDATE_VERSION_SQL_V1}
             """
-            with self.transaction():
+            with self.transaction(immediate=True):
+                if self._get_db_version(conn) != 0:
+                    return  # Another start was faster.
                 logging.debug("[Schema V1] Applying Core Schema + Version Update...")
-                conn.executescript(core_schema_script_with_version_update)
-                logging.debug(
-                    "[Schema V1] Core Schema script (incl. version update) executed."
-                )
+                self._run_script(conn, core_schema_script_with_version_update)
                 # Validation
                 cursor = conn.execute("PRAGMA table_info(Prompts)")
                 columns = {row["name"] for row in cursor.fetchall()}
@@ -867,16 +874,6 @@ class PromptsDatabase:
             logging.info(
                 f"[Schema V1] Core Schema V1 applied and committed for DB: {self.db_path_str}."
             )
-            try:
-                logging.debug("[Schema V1] Applying FTS Tables...")
-                conn.executescript(self._FTS_TABLES_SQL)
-                conn.commit()  # Commit FTS creation separately
-                logging.info("[Schema V1] FTS Tables created successfully.")
-            except sqlite3.Error as fts_err:
-                logging.opt(exception=True).error(
-                    f"[Schema V1] Failed to create FTS tables: {fts_err}"
-                )
-                # This might not be fatal if FTS is optional or can be rebuilt.
         except sqlite3.Error as e:
             logging.opt(exception=True).error(f"[Schema V1] Application failed: {e}")
             raise DatabaseError(f"DB schema V1 setup failed: {e}") from e
@@ -893,8 +890,10 @@ class PromptsDatabase:
         """
 
         try:
-            with self.transaction():
-                conn.executescript(migration_sql)
+            with self.transaction(immediate=True):
+                if self._get_db_version(conn) != 1:
+                    return  # Another start was faster.
+                self._run_script(conn, migration_sql)
 
                 cursor = conn.execute("PRAGMA table_info(Prompts)")
                 columns = {row["name"] for row in cursor.fetchall()}
@@ -933,7 +932,9 @@ class PromptsDatabase:
             f"Applying prompts migration from version 2 to 3 for DB: {self.db_path_str}..."
         )
         try:
-            with self.transaction():
+            with self.transaction(immediate=True):
+                if self._get_db_version(conn) != 2:
+                    return  # Another start was faster.
                 conn.execute(
                     """
                     ALTER TABLE Prompts
@@ -968,7 +969,9 @@ class PromptsDatabase:
             f"Applying prompts migration from version 3 to 4 for DB: {self.db_path_str}..."
         )
         try:
-            with self.transaction():
+            with self.transaction(immediate=True):
+                if self._get_db_version(conn) != 3:
+                    return  # Another start was faster.
                 conn.execute(f"DROP INDEX IF EXISTS {self._PROMPT_HISTORY_INDEX_NAME}")
                 conn.execute(self._PROMPT_HISTORY_INDEX_SQL)
 
@@ -1030,7 +1033,9 @@ class PromptsDatabase:
         """Add local-only Console Prompt Draft Shelf storage."""
         logging.info("Applying prompts migration from version 4 to 5.")
         try:
-            with self.transaction():
+            with self.transaction(immediate=True):
+                if self._get_db_version(conn) != 4:
+                    return  # Another start was faster.
                 conn.execute(
                     """
                     CREATE TABLE LocalPromptDrafts (
@@ -1103,19 +1108,14 @@ class PromptsDatabase:
         foreign_keys = conn.execute("PRAGMA foreign_keys").fetchone()[0]
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
-            with self.transaction():
+            with self.transaction(immediate=True):
+                if self._get_db_version(conn) != 5:
+                    return  # Another start was faster.
                 objects = conn.execute(
                     "SELECT sql FROM sqlite_master WHERE tbl_name = 'Prompts' "
                     "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name"
                 ).fetchall()
-                statement = ""
-                for line in sql.splitlines(keepends=True):
-                    statement += line
-                    if sqlite3.complete_statement(statement):
-                        conn.execute(statement)
-                        statement = ""
-                if statement.strip():
-                    raise SchemaError("Incomplete mix-in migration statement.")
+                self._run_script(conn, sql)
                 for row in objects:
                     conn.execute(row[0])
                 if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
@@ -1171,7 +1171,7 @@ class PromptsDatabase:
                 migration_func(conn)
 
                 current_db_version = self._get_db_version(conn)
-                if current_db_version != next_version:
+                if current_db_version < next_version:
                     raise SchemaError(
                         f"Migration {migration['function']} failed. Expected version {next_version}, got {current_db_version}."
                     )

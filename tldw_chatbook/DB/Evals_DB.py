@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
 from tldw_chatbook.DB import declare_store
 from tldw_chatbook.Metrics.metrics_logger import log_counter, log_histogram
+from tldw_chatbook.DB.base_db import switch_to_wal
 from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 from tldw_chatbook.Backup_Recovery.participants import (
     core_access,
@@ -261,9 +262,10 @@ class EvalsDB:
         ``with conn:`` blocks to share one implicit transaction -- explicit
         BEGIN cannot nest); there is no explicit-BEGIN transaction
         manager here, so flipping to autocommit would silently strip their
-        atomicity. The degradation this store risks instead is bounded: no
-        code path issues an explicit BEGIN on this connection, so the
-        borrow/"cannot start a transaction" failure modes cannot fire.
+        atomicity. The degradation this store risks instead is bounded: only
+        ``_init_schema`` issues an explicit BEGIN, on the connection it has
+        just opened, so the borrow/"cannot start a transaction" failure modes
+        cannot fire.
         Converting this store to the template idiom means giving it an
         explicit-BEGIN manager and auditing all ~20 ``with conn:`` writes
         (including un-nesting the nested pair) -- do that as its own task,
@@ -280,7 +282,7 @@ class EvalsDB:
                 core_access(self)
                 conn.row_factory = sqlite3.Row
                 conn.execute("PRAGMA foreign_keys = ON")
-                conn.execute("PRAGMA journal_mode = WAL")
+                switch_to_wal(conn)
                 conn.execute("PRAGMA synchronous = NORMAL")
                 core_access(self)
             except BaseException:
@@ -307,8 +309,13 @@ class EvalsDB:
             try:
                 with conn:
                     # Check current schema version
-                    cursor = conn.execute("PRAGMA user_version")
-                    current_version = cursor.fetchone()[0]
+                    version_sql = "PRAGMA user_version"
+                    current_version = conn.execute(version_sql).fetchone()[0]
+                    if current_version < SCHEMA_VERSION:
+                        # Another copy of the app may be building the same file:
+                        # look again under the write lock (TASK-69545).
+                        conn.execute("BEGIN IMMEDIATE")
+                        current_version = conn.execute(version_sql).fetchone()[0]
 
                     if current_version == 0:
                         self._create_schema(conn)

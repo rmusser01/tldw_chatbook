@@ -36,6 +36,34 @@ SEMANTIC_MUTATION_GUARD_FUNCTION = "console_semantic_mutation_authorized"
 TRACE_GC_DELETE_GUARD_FUNCTION = "console_trace_gc_delete_authorized"
 
 
+def switch_to_wal(conn: sqlite3.Connection, timeout: float = 5.0) -> None:
+    """Put a database in WAL mode, waiting for another start that uses it.
+
+    SQLite does not apply its busy timeout to this switch: two copies of the app
+    that open a new file together would fail with "database is locked".
+
+    Args:
+        conn: Connection that is not in a transaction.
+        timeout: Seconds to wait for the other user of the file.
+
+    Raises:
+        sqlite3.OperationalError: If the file stays locked, or cannot be switched.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            # Fetched, or the open statement would refuse the next COMMIT.
+            conn.execute("PRAGMA journal_mode = WAL").fetchall()
+            return
+        except sqlite3.OperationalError as error:
+            if (
+                error.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                or time.monotonic() >= deadline
+            ):
+                raise
+        time.sleep(0.01)
+
+
 class SqliteRetirementIncomplete(RuntimeError):
     """An owner stayed in use at quit; its handles close with the process (ADR225).
 

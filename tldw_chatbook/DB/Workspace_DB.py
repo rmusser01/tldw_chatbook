@@ -14,7 +14,8 @@ from typing import Union
 
 from tldw_chatbook.DB import declare_store
 from . import store_kernel as _store_kernel
-from .base_db import BaseDB
+from .base_db import BaseDB, switch_to_wal
+from .sql_validation import split_migration_statements
 from .store_kernel import SQLiteStoreKernel
 
 
@@ -401,8 +402,10 @@ COMMIT;
             )
         try:
             execute("PRAGMA foreign_keys = ON")
-            if not self.is_memory_db:
+            if operation_deadline is not None and not self.is_memory_db:
                 execute("PRAGMA journal_mode = WAL")
+            elif not self.is_memory_db:
+                switch_to_wal(conn)
             execute("PRAGMA synchronous = NORMAL")
             conn.isolation_level = None
             if (
@@ -524,156 +527,104 @@ COMMIT;
             )
             conn.commit()
 
-            # v2 migration: add case-insensitive unique index on non-archived
-            # names. task-19565: this runner is the single source (the
-            # decorative workspaces_v1_to_v2 .sql twin was deleted).
-            version_row = conn.execute(
-                "SELECT MAX(version) FROM schema_version"
-            ).fetchone()
-            version = int(version_row[0] or 0) if version_row is not None else 0
-            v2_index_exists = (
-                conn.execute(
-                    """
-                SELECT 1 FROM sqlite_master
-                WHERE type = 'index' AND name = 'idx_workspace_records_name_ci'
+            pending = self._pending_steps(conn)
+
+        for step in sorted(pending):
+            # Up to version 10 no store could stop short of a step.
+            if step <= max(10, self._CURRENT_SCHEMA_VERSION):
+                getattr(self, f"_migrate_v{step - 1}_to_v{step}")()
+
+    @staticmethod
+    def _pending_steps(conn: sqlite3.Connection) -> set[int]:
+        """Return the versions whose migration this file still needs.
+
+        A step also counts as pending when what it creates is missing. Every step
+        up to version 10 asks again under the write lock, because another copy of
+        the app may be building the same file (TASK-69545).
+        """
+        version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        objects = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('index', 'table')"
+            )
+        }
+        receipts, records = (
+            {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            for table in ("research_quick_note_receipts", "workspace_records")
+        )
+        built = {
+            2: "idx_workspace_records_name_ci" in objects,
+            3: "research_source_operations" in objects,
+            4: "research_quick_note_receipts" in objects,
+            5: "owner_proof" in receipts,
+            6: "abandon_after" in receipts,
+            7: "workspace_agent_backfill" in objects,
+            8: "assistant_defaults_explicit_none" in records,
+            10: {"archived_at", "archive_revision"} <= records,
+        }
+        return {
+            step
+            for step in range(2, 17)
+            if (version or 0) < step or not built.get(step, True)
+        }
+
+    def _run_step(self, version: int, script: str) -> None:
+        """Run a migration script whose own BEGIN and COMMIT stay out of the way."""
+        with self.transaction(immediate=True) as conn:
+            if version not in self._pending_steps(conn):
+                return
+            for statement in split_migration_statements(
+                script, error_type=sqlite3.DatabaseError
+            )[1:-1]:
+                conn.execute(statement)
+
+    def _migrate_v1_to_v2(self) -> None:
+        """Make names unique, and add the case-insensitive index that keeps them so.
+
+        task-19565: this runner is the single source (the decorative
+        workspaces_v1_to_v2 .sql twin was deleted). One transaction, so a failure
+        halfway (e.g. the index meeting an unresolved collision) leaves no
+        half-migrated database.
+        """
+        with self.transaction(immediate=True) as write_conn:
+            if 2 not in self._pending_steps(write_conn):
+                return
+            rows: list[tuple[str, str]] = write_conn.execute(
                 """
-                ).fetchone()
-                is not None
-            )
-            v3_table_exists = (
-                conn.execute(
-                    """
-                SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'research_source_operations'
+                SELECT workspace_id, name
+                FROM workspace_records
+                WHERE archived = 0
+                ORDER BY created_at ASC, workspace_id ASC
                 """
-                ).fetchone()
-                is not None
-            )
-            v4_table_exists = (
-                conn.execute(
-                    """
-                SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'research_quick_note_receipts'
-                """
-                ).fetchone()
-                is not None
-            )
-            v5_receipt_exists = False
-            if v4_table_exists:
-                v5_receipt_exists = "owner_proof" in {
-                    str(row[1])
-                    for row in conn.execute(
-                        "PRAGMA table_info(research_quick_note_receipts)"
-                    ).fetchall()
-                }
-            v6_receipt_exists = False
-            if v4_table_exists:
-                v6_receipt_exists = "abandon_after" in {
-                    str(row[1])
-                    for row in conn.execute(
-                        "PRAGMA table_info(research_quick_note_receipts)"
-                    ).fetchall()
-                }
-            needs_v9 = version < 9
-            needs_v2 = version < 2 or not v2_index_exists
-            needs_v3 = version < 3 or not v3_table_exists
-            needs_v4 = version < 4 or not v4_table_exists
-            needs_v5 = version < 5 or not v5_receipt_exists
-            needs_v6 = version < 6 or not v6_receipt_exists
-            v7_backfill_exists = (
-                conn.execute(
-                    """
-                SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'workspace_agent_backfill'
-                """
-                ).fetchone()
-                is not None
-            )
-            needs_v7 = version < 7 or not v7_backfill_exists
-            with self.transaction() as read_conn:
-                needs_v8 = version < 8 or "assistant_defaults_explicit_none" not in {
-                    row[1]
-                    for row in read_conn.execute("PRAGMA table_info(workspace_records)")
-                }
-            needs_v10 = version < 10 or not {
-                "archived_at",
-                "archive_revision",
-            }.issubset(
-                row[1] for row in conn.execute("PRAGMA table_info(workspace_records)")
-            )
-            rows: list[tuple[str, str]] = []
-            if needs_v2:
-                # Reads only here; all v2 writes happen below inside self.transaction().
-                rows = conn.execute(
-                    """
-                    SELECT workspace_id, name
-                    FROM workspace_records
-                    WHERE archived = 0
-                    ORDER BY created_at ASC, workspace_id ASC
-                    """
-                ).fetchall()
+            ).fetchall()
 
-        if not needs_v2:
-            if needs_v3:
-                self._migrate_v2_to_v3()
-            if needs_v4:
-                self._migrate_v3_to_v4()
-            if needs_v5:
-                self._migrate_v4_to_v5()
-            if needs_v6:
-                self._migrate_v5_to_v6()
-            if needs_v7:
-                self._migrate_v6_to_v7()
-            if needs_v8:
-                self._migrate_v7_to_v8()
-            if needs_v9:
-                self._migrate_v8_to_v9()
-            if needs_v10:
-                self._migrate_v9_to_v10()
-            if version < 11 and self._CURRENT_SCHEMA_VERSION >= 11:
-                self._migrate_v10_to_v11()
-            if version < 12 and self._CURRENT_SCHEMA_VERSION >= 12:
-                self._migrate_v11_to_v12()
-            if version < 13 and self._CURRENT_SCHEMA_VERSION >= 13:
-                self._migrate_v12_to_v13()
-            if version < 14 and self._CURRENT_SCHEMA_VERSION >= 14:
-                self._migrate_v13_to_v14()
-            if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
-                self._migrate_v14_to_v15()
-            if version < 16 and self._CURRENT_SCHEMA_VERSION >= 16:
-                self._migrate_v15_to_v16()
-            return
+            # Reserve every existing non-archived name up front (stripped, casefolded)
+            # so renames below can never collide with a retained first-of-group row,
+            # nor with a pre-existing unrelated name that already looks like a
+            # generated suffix (e.g. a real "Foo (2)").
+            reserved = {name.strip().casefold() for _, name in rows}
 
-        # Reserve every existing non-archived name up front (stripped, casefolded)
-        # so renames below can never collide with a retained first-of-group row,
-        # nor with a pre-existing unrelated name that already looks like a
-        # generated suffix (e.g. a real "Foo (2)").
-        reserved = {name.strip().casefold() for _, name in rows}
+            groups: dict[str, list[tuple[str, str]]] = {}
+            for workspace_id, name in rows:
+                groups.setdefault(name.strip().casefold(), []).append((workspace_id, name))
 
-        groups: dict[str, list[tuple[str, str]]] = {}
-        for workspace_id, name in rows:
-            groups.setdefault(name.strip().casefold(), []).append((workspace_id, name))
+            # For groups with >1 row, keep the first (earliest-created) row as-is
+            # and rename the rest against the shared `reserved` set.
+            renames: list[tuple[str, str]] = []  # (workspace_id, new_name)
+            for group in groups.values():
+                if len(group) <= 1:
+                    continue
+                for idx, (workspace_id, orig_name) in enumerate(group[1:], start=2):
+                    base = orig_name.strip()
+                    candidate = f"{base} ({idx})"
+                    suffix = idx
+                    while candidate.casefold() in reserved:
+                        suffix += 1
+                        candidate = f"{base} ({suffix})"
+                    reserved.add(candidate.casefold())
+                    renames.append((workspace_id, candidate))
 
-        # For groups with >1 row, keep the first (earliest-created) row as-is
-        # and rename the rest against the shared `reserved` set.
-        renames: list[tuple[str, str]] = []  # (workspace_id, new_name)
-        for group in groups.values():
-            if len(group) <= 1:
-                continue
-            for idx, (workspace_id, orig_name) in enumerate(group[1:], start=2):
-                base = orig_name.strip()
-                candidate = f"{base} ({idx})"
-                suffix = idx
-                while candidate.casefold() in reserved:
-                    suffix += 1
-                    candidate = f"{base} ({suffix})"
-                reserved.add(candidate.casefold())
-                renames.append((workspace_id, candidate))
-
-        # All v2 writes run inside one transaction so a mid-migration failure
-        # (e.g. the unique index hitting an unresolved collision) rolls back
-        # atomically instead of leaving the database half-migrated.
-        with self.transaction() as write_conn:
             for workspace_id, candidate in renames:
                 write_conn.execute(
                     "UPDATE workspace_records SET name = ? WHERE workspace_id = ?",
@@ -690,35 +641,6 @@ COMMIT;
             write_conn.execute(
                 "INSERT OR IGNORE INTO schema_version (version) VALUES (2)"
             )
-
-        if needs_v3:
-            self._migrate_v2_to_v3()
-        if needs_v4:
-            self._migrate_v3_to_v4()
-        if needs_v5:
-            self._migrate_v4_to_v5()
-        if needs_v6:
-            self._migrate_v5_to_v6()
-        if needs_v7:
-            self._migrate_v6_to_v7()
-        if needs_v8:
-            self._migrate_v7_to_v8()
-        if needs_v9:
-            self._migrate_v8_to_v9()
-        if needs_v10:
-            self._migrate_v9_to_v10()
-        if version < 11 and self._CURRENT_SCHEMA_VERSION >= 11:
-            self._migrate_v10_to_v11()
-        if version < 12 and self._CURRENT_SCHEMA_VERSION >= 12:
-            self._migrate_v11_to_v12()
-        if version < 13 and self._CURRENT_SCHEMA_VERSION >= 13:
-            self._migrate_v12_to_v13()
-        if version < 14 and self._CURRENT_SCHEMA_VERSION >= 14:
-            self._migrate_v13_to_v14()
-        if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
-            self._migrate_v14_to_v15()
-        if version < 16 and self._CURRENT_SCHEMA_VERSION >= 16:
-            self._migrate_v15_to_v16()
 
     def hold_imported_bindings(
         self,
@@ -748,42 +670,22 @@ COMMIT;
     def _migrate_v2_to_v3(self) -> None:
         """Add durable Research source-operation intent and stage receipts."""
 
-        with self.connection() as conn:
-            try:
-                conn.executescript(self._MIGRATE_V2_TO_V3_SQL)
-            except Exception:
-                conn.rollback()
-                raise
+        self._run_step(3, self._MIGRATE_V2_TO_V3_SQL)
 
     def _migrate_v3_to_v4(self) -> None:
         """Add payload-free durable receipts for Local Quick Notes."""
 
-        with self.connection() as conn:
-            try:
-                conn.executescript(self._MIGRATE_V3_TO_V4_SQL)
-            except Exception:
-                conn.rollback()
-                raise
+        self._run_step(4, self._MIGRATE_V3_TO_V4_SQL)
 
     def _migrate_v4_to_v5(self) -> None:
         """Replace unverifiable receipts with proof- and lease-bound intents."""
 
-        with self.connection() as conn:
-            try:
-                conn.executescript(self._MIGRATE_V4_TO_V5_SQL)
-            except Exception:
-                conn.rollback()
-                raise
+        self._run_step(5, self._MIGRATE_V4_TO_V5_SQL)
 
     def _migrate_v5_to_v6(self) -> None:
         """Add lease-fenced recovery stages and durable abandonment grace."""
 
-        with self.connection() as conn:
-            try:
-                conn.executescript(self._MIGRATE_V5_TO_V6_SQL)
-            except Exception:
-                conn.rollback()
-                raise
+        self._run_step(6, self._MIGRATE_V5_TO_V6_SQL)
 
     def _migrate_v6_to_v7(self) -> None:
         """Add per-workspace reference-backed assistant defaults.
@@ -793,7 +695,9 @@ COMMIT;
         source; the decorative workspaces_v6_to_v7 .sql twin was deleted.)
         """
 
-        with self.transaction() as write_conn:
+        with self.transaction(immediate=True) as write_conn:
+            if 7 not in self._pending_steps(write_conn):
+                return
             columns = {
                 row[1]
                 for row in write_conn.execute("PRAGMA table_info(workspace_records)")
@@ -816,7 +720,9 @@ COMMIT;
 
     def _migrate_v7_to_v8(self) -> None:
         """Retain deliberate None defaults across provisioning and restart (ADR-139)."""
-        with self.transaction() as conn:
+        with self.transaction(immediate=True) as conn:
+            if 8 not in self._pending_steps(conn):
+                return
             columns = {
                 row[1] for row in conn.execute("PRAGMA table_info(workspace_records)")
             }
@@ -831,6 +737,8 @@ COMMIT;
     def _migrate_v8_to_v9(self) -> None:
         """Install non-cascading binding authority witnesses atomically (ADR-241)."""
         with self.transaction(immediate=True) as conn:
+            if 9 not in self._pending_steps(conn):
+                return
             for statement in self._MIGRATE_V8_TO_V9_STATEMENTS:
                 conn.execute(statement)
             conn.execute(
@@ -846,6 +754,8 @@ COMMIT;
             / "workspaces_v9_to_v10_archive_chronology.sql"
         )
         with self.transaction(immediate=True) as conn:
+            if 10 not in self._pending_steps(conn):
+                return
             for statement in migration_path.read_text(encoding="utf-8").split(";"):
                 if statement.strip():
                     conn.execute(statement)
