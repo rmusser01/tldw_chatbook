@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "type": "calendar.command.request",
+  "request_id": "cal-cmd-001",
+  "deadline_ms": 5000,
+  "payload": {
+    "action": "update_item",
+    "calendar_item_id": 101,
+    "scope": "single",
+    "occurrence_start": "2026-12-30T10:00:00+00:00",
+    "title": "Architecture Review (Rescheduled)"
+  }
+}

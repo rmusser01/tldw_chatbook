@@ -1,0 +1,9 @@
+{
+  "version": 3,
+  "type": "calendar.snapshot.request",
+  "request_id": "cal-snap-001",
+  "deadline_ms": 5000,
+  "payload": {
+    "refresh": true
+  }
+}

@@ -31,6 +31,10 @@ use serde_json::json;
 use crate::acp_protocol::{
     AcpChangedEvent, AcpCommandRequest, AcpCommandResponse, AcpSnapshotRequest, AcpSnapshotResponse,
 };
+use crate::calendar_protocol::{
+    CalendarChangedEvent, CalendarCommandRequest, CalendarCommandResponse, CalendarSnapshotRequest,
+    CalendarSnapshotResponse,
+};
 use crate::console_protocol::{
     ConsoleChangedEvent, ConsoleCommandRequest, ConsoleEventBatch, ConsoleEventsRequest,
     ConsoleReceipt, ConsoleReceiptRequest, ConsoleReplyTail, ConsoleReplyTailRequest,
@@ -446,6 +450,7 @@ pub struct ShellControlSession {
     coalesced_kanban_changed: Arc<Mutex<Option<KanbanChangedEvent>>>,
     coalesced_schedules_changed: Arc<Mutex<Option<SchedulesChangedEvent>>>,
     coalesced_workflows_changed: Arc<Mutex<Option<WorkflowsChangedEvent>>>,
+    coalesced_calendar_changed: Arc<Mutex<Option<CalendarChangedEvent>>>,
     latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>>,
     closed: Arc<AtomicBool>,
     logs_notify_rx: Receiver<()>,
@@ -456,6 +461,7 @@ pub struct ShellControlSession {
     kanban_notify_rx: Receiver<()>,
     schedules_notify_rx: Receiver<()>,
     workflows_notify_rx: Receiver<()>,
+    calendar_notify_rx: Receiver<()>,
     handoff_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
@@ -493,6 +499,8 @@ impl ShellControlSession {
             Arc::new(Mutex::new(None));
         let coalesced_workflows_changed: Arc<Mutex<Option<WorkflowsChangedEvent>>> =
             Arc::new(Mutex::new(None));
+        let coalesced_calendar_changed: Arc<Mutex<Option<CalendarChangedEvent>>> =
+            Arc::new(Mutex::new(None));
         let latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>> =
             Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
@@ -504,6 +512,7 @@ impl ShellControlSession {
         let (kanban_notify_tx, kanban_notify_rx) = mpsc::channel::<()>();
         let (schedules_notify_tx, schedules_notify_rx) = mpsc::channel::<()>();
         let (workflows_notify_tx, workflows_notify_rx) = mpsc::channel::<()>();
+        let (calendar_notify_tx, calendar_notify_rx) = mpsc::channel::<()>();
         let (handoff_notify_tx, handoff_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
@@ -516,6 +525,7 @@ impl ShellControlSession {
         let coalesced_kanban_bg = Arc::clone(&coalesced_kanban_changed);
         let coalesced_schedules_bg = Arc::clone(&coalesced_schedules_changed);
         let coalesced_workflows_bg = Arc::clone(&coalesced_workflows_changed);
+        let coalesced_calendar_bg = Arc::clone(&coalesced_calendar_changed);
         let handoff_bg = Arc::clone(&latest_handoff_returned);
         let closed_bg = Arc::clone(&closed);
 
@@ -665,6 +675,23 @@ impl ShellControlSession {
                             }
                             continue;
                         }
+                        if msg.message_type == "calendar.changed" {
+                            match CalendarChangedEvent::from_control_message(&msg) {
+                                Ok(evt) => {
+                                    if let Ok(mut slot) = coalesced_calendar_bg.lock() {
+                                        // Latest-wins coalescing preserving highest revision (ADR-385 Rule 4).
+                                        let merged = match slot.take() {
+                                            Some(prev) if prev.revision > evt.revision => prev,
+                                            _ => evt,
+                                        };
+                                        *slot = Some(merged);
+                                    }
+                                    let _ = calendar_notify_tx.send(());
+                                }
+                                Err(err) => break err,
+                            }
+                            continue;
+                        }
                         if msg.message_type == "shell.handoff.returned" {
                             match ShellHandoffReturnedEvent::from_control_message(&msg) {
                                 Ok(evt) => {
@@ -762,6 +789,7 @@ impl ShellControlSession {
             let _ = kanban_notify_tx.send(());
             let _ = schedules_notify_tx.send(());
             let _ = workflows_notify_tx.send(());
+            let _ = calendar_notify_tx.send(());
             let _ = handoff_notify_tx.send(());
         });
 
@@ -779,6 +807,7 @@ impl ShellControlSession {
             coalesced_kanban_changed,
             coalesced_schedules_changed,
             coalesced_workflows_changed,
+            coalesced_calendar_changed,
             latest_handoff_returned,
             closed,
             logs_notify_rx,
@@ -789,6 +818,7 @@ impl ShellControlSession {
             kanban_notify_rx,
             schedules_notify_rx,
             workflows_notify_rx,
+            calendar_notify_rx,
             handoff_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
@@ -1354,6 +1384,64 @@ impl ShellControlSession {
         let msg = command.to_control_message(req_id, Some(deadline_ms))?;
         let reply = self.send_request(msg, timeout)?;
         WorkflowsCommandResponse::from_control_message(&reply)
+    }
+
+    /// Take the latest coalesced `calendar.changed` event, if any arrived since last check.
+    pub fn take_calendar_changed(&self) -> Option<CalendarChangedEvent> {
+        while self.calendar_notify_rx.try_recv().is_ok() {}
+        self.coalesced_calendar_changed
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Wait up to `timeout` for a coalesced `calendar.changed` event.
+    pub fn wait_calendar_changed(&self, timeout: Duration) -> Option<CalendarChangedEvent> {
+        if let Some(evt) = self.take_calendar_changed() {
+            return Some(evt);
+        }
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_calendar_changed();
+            }
+            if self.calendar_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_calendar_changed();
+            }
+            if let Some(evt) = self.take_calendar_changed() {
+                return Some(evt);
+            }
+        }
+    }
+
+    /// Send one `calendar.snapshot.request` and return the validated `CalendarSnapshotResponse`.
+    pub fn request_calendar_snapshot(
+        &self,
+        refresh: bool,
+        timeout: Duration,
+    ) -> Result<CalendarSnapshotResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req = CalendarSnapshotRequest {
+            refresh: if refresh { Some(true) } else { None },
+        };
+        let req_id = self.next_request_id("calendar-snap");
+        let msg = req.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        CalendarSnapshotResponse::from_control_message(&reply)
+    }
+
+    /// Send one `calendar.command.request` and return the validated `CalendarCommandResponse`.
+    pub fn send_calendar_command(
+        &self,
+        command: &CalendarCommandRequest,
+        timeout: Duration,
+    ) -> Result<CalendarCommandResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("calendar-cmd");
+        let msg = command.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        CalendarCommandResponse::from_control_message(&reply)
     }
 
     /// Drain any queued `shell.handoff.returned` event without blocking.

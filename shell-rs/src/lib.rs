@@ -7,6 +7,7 @@
 
 pub mod acp_protocol;
 pub mod acp_view;
+pub mod calendar_protocol;
 pub mod chrome;
 pub mod console_protocol;
 pub mod console_view;

@@ -1,0 +1,12 @@
+{
+  "version": 3,
+  "type": "calendar.changed",
+  "request_id": "cal-evt-001",
+  "deadline_ms": null,
+  "payload": {
+    "revision": 6,
+    "view_mode": "week",
+    "source_mode": "local",
+    "visible_item_count": 3
+  }
+}
