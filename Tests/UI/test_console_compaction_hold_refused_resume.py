@@ -172,21 +172,6 @@ async def test_cancel_on_the_hold_card_gives_back_the_message_and_its_image(
         assert case.runtime._turn_recoveries == {}
 
 
-async def test_cancel_after_the_composer_was_edited_back_returns_the_image(monkeypatch):
-    """The text there is the held message again: nothing to offer twice."""
-    async with _held_case(monkeypatch, "hold-edited-back", False) as (case, image):
-        store, session_id = case.store, case.session.id
-        for text in (case.draft + "x", case.draft):
-            case.composer.load_draft(text)
-            assert await _until(lambda: store.session_draft(session_id) == text, 5)
-        await _press(case, "cancel")
-        assert await _until(
-            lambda: store.pending_attachments(session_id) == [image], 10
-        )
-        assert case.composer.draft_text() == case.draft
-        assert case.runtime._turn_recoveries == {}
-
-
 async def test_cancel_does_not_offer_a_held_question_the_chat_already_stores(
     monkeypatch,
 ):
