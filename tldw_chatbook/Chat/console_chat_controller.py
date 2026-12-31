@@ -8158,6 +8158,7 @@ class ConsoleChatController:
         if not committed and (
             preparation_id in self._durable_postcommit_continuations
             or current is None
+            or current.attempt_id != preparation.attempt_id
             or current.state
             not in {
                 ConsoleTurnPreparationState.PAUSED,
@@ -12102,10 +12103,18 @@ class ConsoleChatController:
             )
             if stop is not None:
                 return stop
-        if library_authority.policy.source == "temporary" and not session.ephemeral:
+        from .console_ephemeral import (
+            temporary_save_running,
+            wait_for_temporary_save,
+        )
+
+        if library_authority.policy.source == "temporary" and (
+            not session.ephemeral or temporary_save_running(self.store, session.id)
+        ):
             # The chat was saved since this send began: commit it as a saved
             # chat's send, with that chat's authority under the same attempt.
             try:
+                await wait_for_temporary_save(self.store, session.id)  # TASK-58637
                 saved_authority = await self._capture_turn_library_authority(
                     session.id, configuration
                 )
@@ -12121,7 +12130,7 @@ class ConsoleChatController:
                 ),
             )
             staged_title = session.title
-            durable_turn = origin in {
+            durable_turn = not session.ephemeral and origin in {
                 ConsoleSubmissionOrigin.MANUAL,
                 ConsoleSubmissionOrigin.QUEUED,
                 ConsoleSubmissionOrigin.AGENT_CHAT_START,
@@ -12157,7 +12166,7 @@ class ConsoleChatController:
         ):
             from .console_automatic_submission import refuse_stale_continuation
 
-            return refuse_stale_continuation(self, _shown_question, queue_entry_id)
+            return refuse_stale_continuation(self, session.id, _shown_question, queue_entry_id)
         committed_context_epoch = self.store.conversation_context_epoch(session.id)
         if durable_turn and preparation is not None and echoed_user is not None:
             return await self._accept_durable_turn(
@@ -12207,6 +12216,7 @@ class ConsoleChatController:
             and machine_input is None
         ):
             await self._record_prompt_history(clean_draft, session.id)
+        await wait_for_temporary_save(self.store, session.id)  # TASK-58637
         if self._disposed or (
             self._shutdown_requested.is_set()
             and origin
@@ -12261,7 +12271,7 @@ class ConsoleChatController:
             except PermissionError:
                 from .console_automatic_submission import refuse_stale_continuation
 
-                return refuse_stale_continuation(self, _shown_question, queue_entry_id)
+                return refuse_stale_continuation(self, session.id, _shown_question, queue_entry_id)
         # TASK-485: the turn is confirmed to proceed — flush the deferred USER
         # echo to durable storage now (creating the conversation), BEFORE the
         # assistant row, so a reload shows the user's prompt ahead of its reply.
@@ -18994,6 +19004,9 @@ class ConsoleChatController:
         earlier = resend_cleanup is None and continues_earlier_message(
             self, session_id, message_id
         )
+        from .console_ephemeral import wait_for_temporary_save
+
+        await wait_for_temporary_save(self.store, session_id)
         capture, trace_refusal = freeze_action_capture(
             self, session_id, resolution, prefill, earlier=earlier
         )
@@ -19205,6 +19218,9 @@ class ConsoleChatController:
                 return admitted
             turn_context = admitted
             prefill = self._pinned_prefill_for_session(session_id)
+            from .console_ephemeral import wait_for_temporary_save
+
+            await wait_for_temporary_save(self.store, session_id)
             capture, trace_refusal = freeze_action_capture(
                 self, session_id, resolution, prefill
             )
@@ -20354,6 +20370,9 @@ class ConsoleChatController:
                 return admitted
             turn_context = admitted
             prefill = self._pinned_prefill_for_session(session_id)
+            from .console_ephemeral import wait_for_temporary_save
+
+            await wait_for_temporary_save(self.store, session_id)
             capture, trace_refusal = freeze_action_capture(
                 self, session_id, resolution, prefill
             )
