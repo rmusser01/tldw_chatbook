@@ -1540,7 +1540,7 @@ EXPECTED_ROLLBACK_CONTRACT = tuple(
         + [
             (
                 "_release_queued_echo_held_by_stop",
-                ("echoed_user is not None",),
+                ("echoed_user is not None", "else preparation is not None"),
                 _HELD_ROLLBACK_CALL,
             )
         ]
