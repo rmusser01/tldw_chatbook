@@ -240,6 +240,35 @@ class ConsoleCapturePolicyRepository:
             return CapturePolicyWriteResult(CapturePolicyWriteStatus.UNAVAILABLE, None)
 
     @staticmethod
+    def insert_for_fork(
+        cursor: sqlite3.Cursor,
+        conversation_id: str,
+        *,
+        capture_enabled: bool | None,
+        pii_redaction_enabled: bool | None,
+    ) -> None:
+        """Write a new fork's own trace choices in its commit's transaction.
+
+        A failure must raise and undo the fork: a fork saved without its
+        source's Capture Off would record traces under the global default.
+
+        Args:
+            cursor: Cursor of the transaction that creates the fork.
+            conversation_id: The new fork's conversation id.
+            capture_enabled: The source's Capture choice, or None to inherit.
+            pii_redaction_enabled: The source's PII choice, or None to inherit.
+        """
+        if capture_enabled is None and pii_redaction_enabled is None:
+            return
+        ConsoleCapturePolicyRepository._upsert(
+            cursor,
+            conversation_id=conversation_id,
+            detail=None,
+            capture_enabled=capture_enabled,
+            pii_redaction_enabled=pii_redaction_enabled,
+        )
+
+    @staticmethod
     def _upsert(
         cursor: sqlite3.Cursor,
         *,

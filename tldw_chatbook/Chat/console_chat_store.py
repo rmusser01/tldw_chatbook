@@ -174,6 +174,7 @@ from tldw_chatbook.Chat.console_chat_fork import (
     fork_saved_settings_kwargs,
     normalize_fork_title,
     project_console_fork_message,
+    require_fork_trace_choices,
     validate_console_fork_image_payload,
     validate_console_fork_image_selections,
     validate_console_fork_video_projection,
@@ -7688,6 +7689,7 @@ class ConsoleChatStore(
         from .console_tool_override_store import validate_fork_source_tool_overrides
 
         validate_fork_source_tool_overrides(session.tool_overrides)
+        require_fork_trace_choices(session)
         endpoint_policy = session.ephemeral_endpoint_policy
         persisted_settings = replace(
             settings,
@@ -7716,6 +7718,8 @@ class ConsoleChatStore(
             thinking_history_policy=session.thinking_history_policy,
             ephemeral_endpoint_policy=endpoint_policy,
             tool_overrides=session.tool_overrides,
+            capture_enabled=session.capture_enabled_override,
+            pii_redaction_enabled=session.pii_redaction_enabled_override,
         )
 
     def _fork_configuration_fingerprint(
@@ -8869,6 +8873,8 @@ class ConsoleChatStore(
             character_system_template=configuration.character_system_template,
             speech_preferences=configuration.speech_preferences,
             project_instruction_state=configuration.project_instruction_state,
+            capture_enabled_override=configuration.capture_enabled,
+            pii_redaction_enabled_override=configuration.pii_redaction_enabled,
             thinking_history_policy=configuration.thinking_history_policy,
             ephemeral=not snapshot.durable,
             prompt_mixin_history=history,
@@ -10211,22 +10217,13 @@ class ConsoleChatStore(
             capture_enabled=session.capture_enabled_override,
             pii_redaction_enabled=session.pii_redaction_enabled_override,
         )
-        if (
-            result.status
-            in {
-                CapturePolicyWriteStatus.STORED,
-                CapturePolicyWriteStatus.UNCHANGED,
-            }
-            and session.capture_detail_override is not None
-        ):
+        saved = {CapturePolicyWriteStatus.STORED, CapturePolicyWriteStatus.UNCHANGED}
+        if result.status in saved and session.capture_detail_override is not None:
             result = repository.replace(
                 session.persisted_conversation_id,
                 session.capture_detail_override,
             )
-        session.capture_policy_save_pending = result.status not in {
-            CapturePolicyWriteStatus.STORED,
-            CapturePolicyWriteStatus.UNCHANGED,
-        }
+        session.capture_policy_save_pending = result.status not in saved
 
     def set_session_next_capture_detail(
         self,

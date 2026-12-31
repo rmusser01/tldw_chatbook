@@ -212,6 +212,26 @@ that cannot be verified still require recovery rather than automatic dispatch.
 Models may include planning text before a tool call. That text stays in the
 captured request alongside the tool call.
 
+### What a fork inherits
+
+A chat made with **Fork chat** starts with the **This conversation** choices of
+the chat it was forked from, for both Capture and **Mask detected PII in
+traces**. Fork a chat with Capture Off, and the fork records no traces either,
+even when the global default is On. A temporary fork has the same choices and
+keeps them when you save it.
+
+A chat that has no choice of its own gives its fork none. A saved fork then
+follows the global default; a temporary one records no traces until you save it,
+like any temporary chat.
+
+The choices are copied once: changing them later in one chat does not change
+the other. A one-time **Next send** choice stays with the original chat. If the
+original chat's choices cannot be read, **Fork chat** is unavailable and says
+so; open Trace Privacy to read them again.
+
+A chat the agent creates with the `fork_chat` tool does not copy these choices.
+It follows the global default until you set its own.
+
 ## Safe and Full are views of one trace
 
 **Safe** and **Full** no longer choose how much history is stored. They are local
