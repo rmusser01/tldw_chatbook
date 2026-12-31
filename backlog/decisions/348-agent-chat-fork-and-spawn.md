@@ -42,7 +42,8 @@ afterthought.
   workstream framing in `opening_prompt` instead. Mid-conversation forks
   compose with existing rewind rather than inventing a message-addressing
   scheme the model could not use reliably. The lineage columns are finally
-  written; no schema migration in either database.
+  written; no schema migration in either database. The source's own Capture
+  and PII choices are copied too (ADR-337 decision 11).
 - **Args are `title`, `opening_prompt`, `instructions` — and nothing else.**
   No provider/preset/model args in v1: those land in a dedicated integration
   PR after ADR-344 merges to dev. `instructions` replace the source's system
