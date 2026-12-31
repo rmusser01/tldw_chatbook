@@ -319,6 +319,55 @@ async def test_mounted_review_discloses_aliases_and_retains_accepted_delete(
 
 
 @pytest.mark.asyncio
+async def test_a_slow_database_check_is_named_in_the_list_and_the_review(
+    selected_media, monkeypatch
+):
+    """TASK-49520: a busy computer does not read as an unavailable catalog."""
+    from textual.widgets import Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.DB import private_sqlite_process as process
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    service, _, asset, _ = selected_media
+
+    class Host(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    def slow(*_args, **_options):
+        raise process.HelperTimeoutError()
+
+    async def shows(app, widget, text):
+        async with asyncio.timeout(10):
+            while text not in str(app.screen.query_one(widget, Static).render()):
+                await asyncio.sleep(0.02)
+
+    app = Host()
+    async with app.run_test(size=(120, 48)) as pilot:
+        await pilot.click("#backup-open-profiles")
+        async with asyncio.timeout(10):
+            while not list(app.screen.query("#backup-open-media")):
+                await asyncio.sleep(0.02)
+        with monkeypatch.context() as busy:
+            busy.setattr(process.HelperLease, "start", staticmethod(slow))
+            await pilot.click("#backup-open-media")
+            await shows(app, "#backup-media-summary", "too busy")
+        app.screen._open_media()
+        async with asyncio.timeout(10):
+            while not list(app.screen.query(".backup-review-media")):
+                await asyncio.sleep(0.02)
+        with monkeypatch.context() as busy:
+            busy.setattr(process.HelperLease, "start", staticmethod(slow))
+            next(
+                row
+                for row in app.screen.query(".backup-review-media")
+                if row.name == asset
+            ).press()
+            await shows(app, "#backup-media-review", "too busy")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dismiss", ["cancel", "navigate"])
 async def test_late_owner_review_is_discarded_after_dismissal(
     selected_media, monkeypatch, dismiss

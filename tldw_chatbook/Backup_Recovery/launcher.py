@@ -773,7 +773,12 @@ def _wait(service, operation, *, show=True):
         except KeyboardInterrupt:
             service.cancel(operation)
     if show:
+        from .recovery_service import BUSY_COMPUTER_CODES, issue_message
+
         _show(status)
+        for code in status.get("issues", ()):
+            if code in BUSY_COMPUTER_CODES:
+                print(issue_message(code))
     return status
 
 
@@ -1000,13 +1005,13 @@ def recovery_main(argv: Sequence[str] | None = None) -> int:
         return 0 if _wait(service, operation)["state"] == "succeeded" else 1
     except (OSError, ValueError, RuntimeError, EOFError) as error:
         from .qualification import SQLITE_VERSION_UNSUPPORTED
-        from .recovery_service import issue_message
+        from .recovery_service import BUSY_COMPUTER_CODES, issue_message
 
         code = service.issue_code(error)
         print("Recovery refused: " + code)
-        # TASK-42546: name the versions. Only this code: the plugin removal
+        # TASK-42546: name the versions. Only these codes: the plugin removal
         # review has already printed its own help before it raises here.
-        if code == SQLITE_VERSION_UNSUPPORTED:
+        if code in (SQLITE_VERSION_UNSUPPORTED, *BUSY_COMPUTER_CODES):
             print(issue_message(code))
         return 1
     except KeyboardInterrupt:

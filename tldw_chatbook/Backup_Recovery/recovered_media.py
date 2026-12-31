@@ -1309,6 +1309,7 @@ class _RecoveredAdapter:
     def validate_restore_dependencies(self, item, candidate, candidates, *, topology):
         """Match ready catalog entries to declared archive-local payload IDs."""
         from tldw_chatbook.DB.private_sqlite import open_recovery_validation
+        from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 
         from .storage_admission import _digest_recovery_file
 
@@ -1343,6 +1344,8 @@ class _RecoveredAdapter:
                     ) != (size, digest):
                         return ("recovered_payload_missing",)
             return ()
+        except HelperTimeoutError:  # not a missing payload (TASK-49520)
+            raise
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             return ("recovered_payload_missing",)
 

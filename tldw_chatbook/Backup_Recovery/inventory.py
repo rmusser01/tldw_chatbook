@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.Utils.platform_files import os
 
 from . import bootstrap, profile_paths
@@ -943,7 +944,8 @@ def discover(
                     (config_id,),
                 )
             )
-        except _TraceReadLimit:
+        except (_TraceReadLimit, HelperTimeoutError):
+            # A slow computer says nothing about the profile (TASK-49520).
             raise
         except (OSError, ValueError, TypeError, RuntimeError):
             items.append(

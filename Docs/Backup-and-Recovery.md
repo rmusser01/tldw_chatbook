@@ -59,6 +59,24 @@ restarts, and the status says to restart Chatbook, then run Backup. "The
 application could not pause background work in time" is kept for other work
 that did not finish in time.
 
+Chatbook checks each database before it opens it, and gives each check a few
+seconds. On a very busy computer that can be too short, and a backup, restore or
+later rollback then stops with "The computer was too busy: checking a database
+took too long". Nothing you have saved was changed, so try again when the
+computer is less busy.
+
+A **Replace** restore or a later rollback also checks the restored data once it
+is in place. If that check runs out of time, Chatbook normally puts your previous
+data back, and the message says so. Review the restore or rollback again before
+you start it again.
+
+If a check runs out of time at another point after the restore or rollback has
+begun to write, the status says that recovery is required. This can happen before
+anything was replaced, and also after the restored data is in place, for example
+at the last check of a restore to an isolated profile. Open **Recovery copies**
+and use an action it offers: Abort, Roll back or Finish. See
+[Interrupted recovery and retained copies](#interrupted-recovery-and-retained-copies).
+
 Groups contain whole data stores. Conversations, notes, and personas share a
 database and are backed up together. Required linked groups appear in the review.
 **Complete selected coverage** means the chosen groups and their required data
