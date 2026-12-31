@@ -574,9 +574,22 @@ A refresh of the Notes list also leaves alone a control outside the list
 that you clicked or Tabbed to: a pane grip, or **Library notes** / **Folder
 files** on the source strip, keeps focus when the list repaints beside it.
 Your newest move counts: a click, **Tab**, **/** or **F6** that comes after the
-list was told to refresh, but before it has repainted, is not undone. A key
-pressed while the list repaints acts right after that, on the control you were on;
-only **Shift+F6** acts at once.
+list was told to refresh, but before it has repainted, is not undone. (A click
+into the list can be missed in the moment it repaints; click again then. What
+you type before that goes to the control that has focus, which can be the open
+note.) Keys pressed while the list repaints act right after that, one after the
+other, starting on the control you were on; only **Ctrl+Q** acts at once. If
+focus is somewhere else by then, **Enter** does nothing, such as a second one
+on a "more" pager while its rows load. The same goes for **Enter** and **Space**
+right after **n**, until the new note's title has focus, and right after
+**Undo** for a deleted note, until its row has: they close no pane. Letters
+typed right after **n** are not commands of the list, but they can be lost, so
+start typing when the cursor is in the title. What you type at the list while a note
+opens does not end up in the note: **Enter** twice opens it and adds no line to
+it. A letter such as **n** can be lost then, while **Escape** and **Ctrl+N**
+still act. If one of these keys starts something, such as **n** for a new note,
+the ones after it are dropped, and a click on another control that can take
+focus drops those that still wait.
 
 **Ctrl+S** saves the open note now, without waiting for the 2-second autosave,
 from anywhere in the note's pane: the body, Title, Keywords, the
@@ -1198,7 +1211,9 @@ repeat**, **Uncertain match**, **Unsupported**, **Skipped**, **Empty**,
 the group can create notes, **Create all on this page** — both act on exactly
 the rows that page's heading counts, so a later page keeps its own choices.
 **Unchanged repeat** has nothing to create, so its header carries **Skip all
-on this page** alone.
+on this page** alone. After a choice, focus stays on the control you used, or
+goes to the rows if that control is gone, so a second **Enter** does not start
+the import.
 
 Importing the same folder twice recognises every source you already
 imported, whichever kind it is: a `.md` file, and equally a `notes.csv`, a
@@ -1223,7 +1238,8 @@ page break through the middle of it. When there is more than one page,
 three lines close the page under its last group — **Previous page**, "Page 1
 of 4", **Next page** — and the button at either end says which end you are at
 ("Previous page unavailable — this is the first page", "Next page unavailable
-— this is the last page") rather than merely greying out; a group that
+— this is the last page") rather than merely greying out. Focus is on the rows
+then, so one more **Enter** does not start the import. A group that
 continues on another page says so in its header ("New (25 of 73 on this
 page)"). A single-page review has no pager at all.
 A `.git` folder is never walked, whatever the source and whatever the Obsidian
@@ -1275,7 +1291,8 @@ running (use **Cancel import** to stop it): it returns to the Notes list, as
 **‹ Notes** does, and the footer reads `esc back to notes`, as it does
 before the import starts. While the
 selection is still being checked, Escape cancels the check instead (`esc
-cancel`) and keeps you on the import with your selection. Progress counts *planned
+cancel`) and keeps you on the import with your selection. **Enter** does the
+same: focus is on **Cancel check** meanwhile. Progress counts *planned
 changes* — one per note a source creates, one per source otherwise — so a
 two-note CSV is two of them; the line says so ("67 of 67 planned changes
 complete").
@@ -1659,7 +1676,7 @@ clears when the import ends.
 | **Escape** | Focus the rail (in **Recently deleted**, go back to the list). In the filter: leave the field, keeping what you typed; the applied filter is unchanged. |
 | **r** (in **Recently deleted**) | Restore the focused row |
 | **x** (in **Recently deleted**) | Delete the focused row forever, after a confirm that names it |
-| Enter (in "Filter notes… (Enter)") | Apply the filter; Enter again on the same filter opens the first result |
+| Enter (in "Filter notes… (Enter)") | Apply the filter; Enter again on the same filter opens the first result. The cursor stays in the text, so what you type next is added to it. |
 | ↓ (in the filter) | Focus the first result row. Text you have not applied yet is applied first, the way Enter applies it, and focus lands on the first row of the new result; with no result, focus stays in the filter. An emptied box clears the filter, as Enter does, and focus lands on the first folder or note of the list — the same row ↓ reaches from an empty box with no filter applied. Any key or click while the result is still loading — including F6, Shift+F6 and Tab — or a dialog opening over Library cancels that move to the first row. A mouse-wheel scroll that moves a pane does not: the pane takes the wheel, and focus still lands on the first row when the result paints. |
 | **‹ \<note\>** (note heading) | After following a link or a backlink, returns to the note you came from (one hop) |
 | ↑ / ↓ (New note view) | Move between **Blank note**, **From a template…** and the template rows it opens |

@@ -16,7 +16,7 @@ from textual.css.query import QueryError
 from textual.geometry import Region
 from textual.screen import Screen
 from textual.containers import Container
-from textual.widgets import Static
+from textual.widgets import Input, Static
 
 from .main_navigation import MainNavigationBar
 
@@ -383,7 +383,9 @@ class BaseAppScreen(Screen):
 
         A write that lands also becomes ``focus_place`` (TASK-49587), and so
         does one refused while focus is parked: a key asked for it just before
-        a repaint took its target. Clearing focus leaves that alone.
+        a repaint took its target. Clearing focus leaves that alone. A text box
+        that a repaint has made anew keeps its cursor: focus selects all of its
+        text, and the next letter would replace that.
 
         Args:
             widget: The widget to focus, or ``None`` to clear focus.
@@ -400,9 +402,19 @@ class BaseAppScreen(Screen):
             if self.focused is not self.focus_place:
                 self.focus_place = widget
             return
-        super().set_focus(widget, scroll_visible, from_app_focus)
+        old = self.focus_place
+        anew = (
+            isinstance(widget, Input)
+            and isinstance(old, Input)
+            and widget.id is not None
+            and widget.id == old.id
+            and not old.is_attached
+        )
+        super().set_focus(widget, scroll_visible, from_app_focus or anew)
         if widget is not None and self.focused is widget:  # it can be refused
             self.focus_place = widget
+            if anew:
+                widget.selection = old.selection
 
     def _reset_focus(
         self, widget: "Widget", avoiding: "list[Widget] | None" = None
@@ -410,6 +422,12 @@ class BaseAppScreen(Screen):
         """Park focus as Textual does, but leave ``focus_place`` (TASK-49587)."""
         place = self.focus_place
         super()._reset_focus(widget, avoiding)
+        self.focus_place = place
+
+    def park_focus(self, widget: "Widget") -> None:
+        """Park focus on ``widget``: what has it now is about to be replaced."""
+        place = self.focus_place
+        self.set_focus(widget, scroll_visible=False)
         self.focus_place = place
 
     def _queue_focus_restore_after_recompose(self, previous: Optional[str]) -> None:

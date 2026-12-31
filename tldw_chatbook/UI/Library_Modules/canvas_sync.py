@@ -56,7 +56,9 @@ from ...Widgets.Library import (
     LibrarySkillsListCanvas,
     LibraryStudyHandoffCanvas,
 )
-from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback, follow_notes_focus
+from ...Widgets.Library.library_canvas_sync import (
+    PostRecomposeCallback, follow_notes_focus, repainting_notes_canvas, sync_notes_layout
+)
 from .screen_constants import (
     LIBRARY_NOTES_SOURCE_FILES,
     _LIBRARY_LIST_ROW_CLASSES,
@@ -878,7 +880,7 @@ def _sync_library_canvas(
             # AFTER the residency refusal above: an off-route canvas has no
             # `.library-notes-route` shell to resolve, and the route swap's
             # adopt-sync re-enters here once the canvas is displayed.
-            screen._sync_library_notes_reader_layout_from_shell()
+            sync_notes_layout(screen)
             sync_kwargs = screen._library_notes_list_canvas_kwargs()
             sync_kwargs["deferred_guard"] = deferred_guard
             # (wave-8 task 3) `focus_intent_generation` moved to
@@ -1154,7 +1156,7 @@ def _sync_library_canvas(
             # children recompose in the retained Work pane. Follow-ups that
             # arm or focus those children must ride the widget doing that
             # recompose, not the unrelated list canvas.
-            follow_up_canvas = note_work
+            follow_up_canvas = repainting_notes_canvas(note_work, canvas)
         if prompt_work is not None and (
             prompt_work_kwargs.get("mode") != "list"
             or prompt_work_kwargs.get("import_open")

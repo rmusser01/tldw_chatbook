@@ -18,6 +18,7 @@ from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_GLYPH_SELECTED,
 )
 from tldw_chatbook.Library.library_note_import_state import (
+    UNIFORM_RUN_MIN,
     LibraryNoteImportItemSnapshot,
     LibraryNoteImportSnapshot,
 )
@@ -404,6 +405,78 @@ async def test_collision_controls_post_choice_and_proposed_name() -> None:
     )
     assert choice.choice == "unique_sibling"
     assert name.name == "Work 2"
+
+
+@pytest.mark.parametrize(
+    ("box_id", "field"),
+    (
+        ("note-import-destination", "destination"),
+        ("note-import-collision-name", "collision_rename_input"),
+    ),
+)
+async def test_a_name_box_and_the_state_agree_when_the_state_is_letters_behind(
+    box_id: str, field: str
+) -> None:
+    """TASK-49587: an older text written into the box counted as typing."""
+    app = _CanvasApp(
+        _snapshot(phase="destination", selection_kind="files")
+        if field == "destination"
+        else _snapshot(phase="review", collision_kind="root", collision_name="Work")
+    )
+
+    def told() -> list[str]:
+        return [
+            message.destination if field == "destination" else message.name
+            for message in app.messages
+        ]
+
+    async with app.run_test(size=(80, 30)) as pilot:
+        page = app.query_one(LibraryNoteImportCanvas)
+        box = app.query_one(f"#{box_id}", Input)
+        box.focus()
+        app.screen.focus_place = box  # which the real screens keep by themselves
+        await pilot.press("a", "b")
+        page.sync_state(replace(page.snapshot, **{field: "a"}))
+        await pilot.pause()
+        assert (box.value, told()) == ("ab", ["a", "ab"])
+
+        # The new box takes the text over, and tells, in case the old one could not.
+        await page.recompose()
+        await pilot.pause()
+        assert app.query_one(f"#{box_id}", Input) is not box
+        box = app.query_one(f"#{box_id}", Input)
+        assert (box.value, told()) == ("ab", ["a", "ab", "ab"])
+
+        # The user has gone on: what the page writes now does not count as typed.
+        app.screen.focus_place = None
+        for text in ("a", "ab"):
+            page.sync_state(replace(page.snapshot, **{field: text}))
+        await page.recompose()
+        await pilot.pause()
+        box = app.query_one(f"#{box_id}", Input)
+        assert (box.value, told()) == ("ab", ["a", "ab", "ab"])
+
+
+@pytest.mark.parametrize(
+    "changes",
+    (
+        dict(
+            phase="review",
+            preview_items=tuple(
+                _item(item_id=f"item-{n}", name=f"{n}.md")
+                for n in range(UNIFORM_RUN_MIN)
+            ),
+        ),
+        dict(phase="receipt", skipped_count=1, skipped_items=(("a.bin", "No note."),)),
+    ),
+    ids=("equal rows", "skipped files"),
+)
+async def test_a_repaint_can_find_the_title_of_a_fold_by_its_id(changes) -> None:
+    """TASK-49587: Textual does not find an id that was set after mounting."""
+    app = _CanvasApp(_snapshot(**changes))
+    async with app.run_test(size=(80, 30)):
+        title = app.query_one("CollapsibleTitle")
+        assert app.query_one(f"#{title.id}") is title
 
 
 async def test_uncertain_update_requires_explicit_match_confirmation() -> None:

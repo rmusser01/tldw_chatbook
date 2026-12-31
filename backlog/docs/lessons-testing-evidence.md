@@ -72,6 +72,7 @@
 
 ## Static Censuses, Benchmarks & Assertions
 
+- **Choose the tests to run by what reaches the changed code, not by their names (TASK-49587).** Two tests in `test_screen_navigation.py` call `LibraryScreen.on_key` with a stand-in for the key, and a change that read one more attribute of it broke them. The pull request was green, because the light CI tier does not run them; only a reviewer's search of the whole test tree found it. The next change, to the focus of "Load more", passed its own tests and all of the tree's key tests, and broke four paging tests in `test_library_notes_folder_navigator.py`. Search `Tests/` for the changed names and also for the ids and classes of the controls, and run every file that comes up.
 - **A static census that matches only literal names misses dynamic lookups and scheduled references (TASK-36953.1, TASK-1378.2, TASK-39053).** When a census row "disappears", verify the code path actually retired rather than becoming invisible to the scanner.
 - **Keep predictive checks coupled to the real oracle's ceiling and inputs (TASK-34100.5.3, PR3496).** A matching manifest hash cannot reconcile an obsolete semantic oracle, and an operation counter cannot see inside regex backtracking (TASK-38226).
 - **Do not trust idle single-shard timings as universal lane budgets (TASK-40724, TASK-36532).** Check current CI job durations and time reclaim/cleanup cost as well as steady-state leaks (TASK-33620.15.3).

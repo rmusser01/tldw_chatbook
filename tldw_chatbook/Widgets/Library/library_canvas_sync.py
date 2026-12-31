@@ -28,12 +28,16 @@ anywhere else goes stale the moment a widget is replaced.
 from __future__ import annotations
 
 import dataclasses
+from bisect import insort
+from functools import partial
 from typing import Any, Callable, Optional
 
 from loguru import logger
 from textual.css.query import NoMatches
 from textual.events import Key
-from textual.widgets import Button
+from textual.widgets import Button, Input, TextArea
+
+from ..adaptive_pane_shell import AdaptivePaneGrip
 
 
 class PostRecomposeCallback:
@@ -218,7 +222,12 @@ class PostRecomposeCallback:
             logger.debug("Library post-recompose callback failed")
 
 
-def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
+def _focus_name(screen: Any, control: Any) -> Any:
+    """Return what a repaint finds a Notes control by: its focus role, or its id."""
+    return screen._library_notes_semantic_role(control) or getattr(control, "id", None)
+
+
+def follow_notes_focus(screen: Any, asked_on: Any = None) -> Callable[[Any], Any]:
     """Return a function that moves a Notes focus identity along with the focus.
 
     TASK-49587: a Notes repaint captures an identity when it is asked for and
@@ -231,6 +240,8 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
 
     Args:
         screen: The Library screen, or a controller that holds it.
+        asked_on: What had focus when the user asked for the repaint, if focus
+            can have moved since. Without it, what has focus now.
 
     Returns:
         A function from the captured identity to the one to restore. It returns
@@ -238,12 +249,7 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
         if nobody moved, except that it completes one that has no role.
     """
     owner = getattr(screen, "_screen", screen)
-    asked_on = getattr(owner, "focus_place", None)
-
-    def name(control: Any) -> Any:
-        return owner._library_notes_semantic_role(control) or getattr(
-            control, "id", None
-        )
+    asked_on = asked_on or getattr(owner, "focus_place", None)
 
     def follow(identity: Any) -> Any:
         place = getattr(owner, "focus_place", None)
@@ -251,7 +257,7 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
             return identity
         # By name: if two requests share a repaint, the newer one's restore has
         # just put focus on the widget that replaced ``asked_on``.
-        moved = name(place) != name(asked_on)
+        moved = _focus_name(owner, place) != _focus_name(owner, asked_on)
         # Nobody moved. An identity without a role goes on, to be completed:
         # its control has none, or focus was parked when it was captured.
         if not moved and (
@@ -285,41 +291,320 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
     return follow
 
 
-def key_waits_for_notes_repaint(screen: Any, event: Key) -> bool:
-    """Hold a key back while a Notes repaint has focus parked.
+def sync_notes_layout(screen: Any) -> None:
+    """Fit the Notes panes to the window, which is no move of the user's focus.
 
-    TASK-49587: such a key is meant for the control the repaint gives focus
-    back to, not for the neighbour Textual parked focus on. So it is sent again
-    once the repaint is done, unless the user clicked something in the
-    meantime. Every key the screen gets waits, or the next one would overtake a
-    waiting Tab. Shift+F6 never comes here: it is a priority binding.
+    In a small window ``n`` closes the list, and the layout then moves focus to
+    the list's grip. Nobody chose that grip (TASK-51367).
 
     Args:
-        screen: The Library screen, from its ``on_key`` or its Tab action.
-        event: The key. It is stopped if it has to wait.
+        screen: The Library screen, or a controller that holds it.
+    """
+    owner = getattr(screen, "_screen", screen)
+    place = getattr(owner, "focus_place", None)
+    screen._sync_library_notes_reader_layout_from_shell()
+    if isinstance(getattr(owner, "focused", None), AdaptivePaneGrip):
+        owner.focus_place = place
+
+
+#: Keys that only move focus or tick a row, so the next key can follow at once.
+_QUICK_KEYS = frozenset(
+    "up down left right home end pageup pagedown tab shift+tab slash f6 shift+f6 space"
+    .split()
+)
+#: How long Enter does nothing on a grip that has focus although nobody chose it.
+_UNCHOSEN_GRIP_SECONDS = 1.0
+_NOTES_PANES = (
+    "library-note-work-pane",
+    "library-notes-canvas",
+    "library-note-import-canvas",
+)
+
+
+def repaints(canvas: Any) -> bool:
+    """Return whether ``canvas`` is about to replace its controls, or does so now."""
+    return canvas._recompose_required or getattr(canvas, "recompose_in_flight", False)
+
+
+def repainting_notes_canvas(note_work: Any, listing: Any) -> Any:
+    """Return the canvas whose repaint a follow-up in the work pane has to wait for.
+
+    That is the pane, unless it keeps the import page. That page repaints by
+    itself, and only if it has something new to show. A focus restore queued on
+    the pane then ran one repaint late: after Enter on Import, focus went back to
+    Cancel (TASK-49587).
+
+    Args:
+        note_work: The work pane, already synced.
+        listing: The list, which every sync repaints.
 
     Returns:
-        Whether the key waits; ``False`` leaves it to the caller.
+        The work pane, the import page, or the list if neither of them repaints.
     """
-    if screen.focused is screen.focus_place:
-        return False
-    clicked = screen._library_input_focus
+    for page in note_work.query("#library-note-import-canvas"):
+        if page._pruning or note_work._recompose_required:
+            break  # the pane replaces it
+        if repaints(page):
+            return page
+        if not repaints(note_work):
+            return listing
+    return note_work
 
-    def send_again() -> None:
-        if screen.is_active and screen._library_input_focus in (None, clicked):
-            # From the app, as the driver does it: a message stops bubbling at
-            # its sender, and here that would be the canvas.
-            screen.app.post_message(event.copy().set_sender(screen.app))
 
-    for canvas in screen.query("#library-note-work-pane, #library-notes-canvas"):
-        if not canvas._pruning and (  # else it may never run the callback
-            canvas._recompose_required or getattr(canvas, "recompose_in_flight", False)
-        ):
-            canvas.call_next(send_again)
+class WaitingKeys:
+    """Has the keys typed in Library Notes act one after the other (TASK-49587).
+
+    The app hands a key to the control that has focus at that moment. That can
+    be the wrong one:
+
+    - A repaint removes the focused control, and Textual parks focus on a
+      neighbour until the repaint is done. A key typed then, or just before, is
+      meant for the control that gets focus back.
+    - ``focus()`` only queues the move, so a key that comes right behind Down
+      or ``/`` still goes to the old control.
+
+    So a key waits until the repaint is done and the key before it has taken
+    effect. A click on a control drops the keys that wait and the one they wait
+    for, and a dialog those that wait. A key is dropped too if it would do what
+    nobody asked for: what is typed at the list while a note opens must not end
+    up in that note.
+    """
+
+    def __init__(self, screen: Any) -> None:
+        self._screen = screen
+        self._keys: list[Key] = []
+        self._sent: Optional[Key] = None  # on its way, no longer in the line
+        #: The control that the first key is for, or got the one on its way.
+        self._aim: Any = None
+        #: What had focus when the key that came up last was handed out. A click
+        #: or another key can be faster than that key's way up.
+        self.typed_on: Any = None
+        #: A grip nobody chose, what had focus before, and when a key was first
+        #: dropped there with nothing running.
+        self._parked: Optional[tuple[Any, Any, float]] = None
+
+    def drop(self, clicked: Any) -> None:
+        """Drop the keys if the user clicked a control after them."""
+        if clicked is None:
+            return
+        self._keys.clear()
+        if self._sent:  # still on its way up, it would act on that control
+            self._sent.stop().prevent_default()
+            self._sent = None
+
+    def hold(self, event: Key) -> bool:
+        """Keep a key back if it has to wait.
+
+        Args:
+            event: The key. The app asks before it hands the key out, so none
+                overtakes a waiting one. The screen's ``on_key`` asks again, and
+                so does the app when the key has come up to it: a repaint can
+                start in between.
+
+        Returns:
+            Whether the key waits. The caller must then leave it alone.
+        """
+        if event.key == "ctrl+q" or event._no_default_action:  # or dropped
+            return False
+        screen, waiting = self._screen, bool(self._keys or self._sent)
+        came_up, again = event.is_forwarded, event is self._sent
+        if came_up:
+            self.typed_on = getattr(event, "typed_on", None)
+        else:
+            # Noted as it is handed out: focus can be elsewhere when it has
+            # come up. Once more if it waited: focus can have moved by then.
+            event.typed_on = screen.focus_place
+            if not waiting:
+                self._aim = self._name(event.typed_on)
+        # Typed before all that wait, if any do.
+        first = came_up or again or not waiting
+        if first and not self._wait(event):
+            if again and came_up and self._misses(event):
+                event.stop().prevent_default()
+                return True
+            if self._comes_too_early(event):
+                event.stop().prevent_default()
+                return True
+            # It acts now. The next key waits until it has, except in a field,
+            # where keys act in order anyway. If this one came up while others
+            # wait, it was typed before them: then they wait for it.
+            ahead = waiting if came_up else not self._in_a_field()
+            if ahead and not again and screen._library_notes_workflow_active():
+                self._follow(event)
+            return False
+        if again:
+            self._sent = None
+        if came_up:
             event.stop()
             event.prevent_default()
+            # From the app, as the driver does it: a message stops bubbling at
+            # its sender, and here that would be the screen.
+            typed = event.time
+            event = event.copy().set_sender(screen.app)
+            event.time = typed
+        insort(self._keys, event, key=lambda key: key.time)
+        return True
+
+    def _wait(self, event: Key) -> bool:
+        """Have ``_send`` run after the repaint that ``event`` has to wait for.
+
+        Returns:
+            Whether there is one. A canvas that is closing takes no callback.
+        """
+        screen, focused = self._screen, self._screen.focused
+        if focused is not screen.focus_place:  # parked
+            panes = screen.query(", ".join(f"#{pane}" for pane in _NOTES_PANES))
+        elif event.key in ("f6", "shift+f6") or (
+            event.key == "slash" and not self._in_a_field()
+        ):  # these need a control of the list
+            panes = screen.query("#library-notes-canvas")
+        else:
+            panes = getattr(focused, "ancestors", ())
+        for pane in panes:
+            if (
+                pane.id in _NOTES_PANES
+                and repaints(pane)
+                # Behind the keys that this repaint keeps in the pane's queue.
+                and self._after(pane, partial(self._behind, pane.ancestors, self._send))
+            ):
+                return True
+        return False
+
+    def _comes_too_early(self, key: Key) -> bool:
+        """Return whether ``key`` was typed before its control has focus.
+
+        TASK-51367: after ``n`` or Undo there are moments without a repaint in
+        which focus is still parked on a pane's grip. Enter closed that pane, for
+        good, and a letter of the new note's title ran a command of the list.
+
+        If nothing runs any more and focus stays on that grip, it works again
+        after a second: a key must not be dead for good.
+        """
+        screen, press = self._screen, key.key in ("enter", "space")
+        if (
+            not (press or key.is_printable)
+            or self._in_a_field()
+            or not screen._library_notes_workflow_active()
+        ):
+            return False
+        running = {worker.group for worker in screen.workers if not worker.is_finished}
+        changing = "library_note_mutation" in running
+        # "n" first goes to the New note page, like a press on a rail row.
+        switching = "library_rail_row_switch" in running
+        if not press:
+            return switching or (changing and screen._notes_state.create_running)
+        grip, place = screen.focused, screen.focus_place
+        if grip is place or not isinstance(grip, AdaptivePaneGrip):
+            return False
+        if changing or switching:
+            self._parked = None
             return True
-    return False
+        if self._parked is None or self._parked[:2] != (grip, place):
+            self._parked = (grip, place, key.time)
+        return key.time - self._parked[2] < _UNCHOSEN_GRIP_SECONDS
+
+    def _in_a_field(self) -> bool:
+        return isinstance(self._screen.focused, (Input, TextArea))
+
+    def _name(self, control: Any) -> tuple[Any, Any]:
+        # With the note: the rows of the Trash are named by their position.
+        name = _focus_name(self._screen, control) or control
+        return name, getattr(control, "note_id", None)
+
+    def _misses(self, key: Key) -> bool:
+        """Return whether focus has moved and ``key`` would act on what has it now."""
+        focused = self._screen.focused
+        if self._name(focused) == self._aim:
+            return False
+        if self._in_a_field():
+            # Not for this text: that of a note which has opened since, for
+            # example. Keys it has no use for still act.
+            uses = focused._bindings.key_to_bindings
+            return key.is_printable or key.key == "enter" or key.key in uses
+        # r and x restore and delete the note of a focused Trash row.
+        return key.key in ("enter", "space", "r", "x")
+
+    def _behind(self, queues: list[Any], then: Callable[[], Any]) -> None:
+        """Go up queue by queue, behind all that is on its way, then call."""
+        while queues:
+            if self._after(queues.pop(0), partial(self._behind, queues, then)):
+                return
+        self._screen.app.call_later(then)
+
+    @staticmethod
+    def _after(queue: Any, step: Callable[[], Any]) -> bool:
+        """Call ``step`` once ``queue`` has worked through what it holds.
+
+        Or once it has ended: an error in a handler, which the app survives
+        (TASK-33621.13), leaves a queue that takes callbacks but never runs them.
+        The keys would then wait for good.
+
+        Returns:
+            Whether the queue took it. One that is closing or has ended does not.
+        """
+        task = queue._task
+
+        def once(_ended: Any = None) -> None:
+            if task is not None:
+                task.remove_done_callback(once)
+            step()
+
+        if not queue.is_running or not queue.call_later(once):
+            return False
+        if task is not None:  # the app has none outside of tests
+            task.add_done_callback(once)
+        return True
+
+    async def _send(self) -> None:
+        """Send the first key, unless a repaint is in the way again."""
+        screen, keys = self._screen, self._keys
+        app = screen.app
+        if not screen.is_active:
+            keys.clear()
+        if self._sent or not keys or self._wait(keys[0]):
+            return
+        field = self._in_a_field()
+        if field:
+            keys[:] = [key for key in keys if not self._misses(key)]
+        while keys and self._misses(keys[0]):
+            keys.pop(0)
+        while keys:
+            key = self._sent = keys.pop(0)
+            # Text needs no following: it all goes to the field, in order.
+            text = field and (
+                key.is_printable
+                or (key.key == "enter" and isinstance(screen.focused, TextArea))
+            )
+            if not text:
+                # What was typed after any other key is for what that key
+                # brings, such as a note or a dialog, and that is not there yet.
+                if key.key in ("escape", "ctrl+n") or not (
+                    field or key.key in _QUICK_KEYS
+                ):
+                    keys.clear()
+                self._follow(key)
+            await app.on_event(key)  # in the app's own queue, like any key
+            if not text or key is not self._sent:  # else it waits again
+                return
+            self._sent = None
+
+    def _follow(self, key: Key) -> None:
+        """Send the next key once ``key``, handed out now, has taken effect.
+
+        That is twice up: a key goes up to the app, which runs its binding, and
+        the press of a button that follows from it goes up to its handler.
+        """
+        screen = self._screen
+
+        async def next_key() -> None:
+            if key is self._sent:  # else it waits again
+                self._sent = None
+                self._aim = self._name(screen.focus_place)
+                await self._send()
+
+        self._sent, self._aim = key, self._name(screen.focused)
+        queues = 2 * (screen.focused or screen).ancestors_with_self
+        screen.app.call_later(self._behind, queues, next_key)
 
 
 def library_row_button(*args: Any, **kwargs: Any) -> Button:

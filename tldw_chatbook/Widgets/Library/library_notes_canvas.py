@@ -1433,10 +1433,7 @@ class _LibraryNotesTreePagerButton(Button):
     def retain_semantic_focus(self) -> None:
         """Restore focus without making a disabled pager activatable."""
         self._retain_disabled_focus = True
-        self.focus()
-        self.app.call_later(self._clear_disabled_focus_override)
-
-    def _clear_disabled_focus_override(self) -> None:
+        self.screen.set_focus(self)
         self._retain_disabled_focus = False
 
 
@@ -1546,8 +1543,9 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self.sort_mode = sort_mode
         self.filter_value = filter_value
         #: TASK-34000.40 (N-31): unsubmitted filter text carried across a
-        #: recompose (see ``sync_state``); ``None`` shows the applied filter.
+        #: recompose (see ``compose``); ``None`` shows the applied filter.
         self._filter_draft: str | None = None
+        self._filter_box: Input | None = None  # the last one composed
         self.mode = mode
         self.presentation_state = presentation_state
         self.import_snapshot = import_snapshot
@@ -1588,6 +1586,8 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self._tree_pager_focus_id: str | None = None
         self._tree_pager_focus_guard: Callable[[], bool] | None = None
         self._tree_pager_focus_generation = 0
+        #: The loading pager this recompose mounted, if it is to get focus.
+        self._loading_pager: Any = None
         #: Which backlink rows the mounted Info panel currently holds, so a
         #: sync only remounts them when the set actually changed (task-32145).
         self._rendered_backlinks: tuple[tuple[str, str], ...] = ()
@@ -1639,9 +1639,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             return
         pager = matches.first(_LibraryNotesTreePagerButton)
         if pager.disabled:
-            self.call_after_refresh(
-                self._retain_tree_pager_focus, pager, guard, generation
-            )
+            self._loading_pager = pager, guard, generation  # see ``recompose``
         elif self._tree_pager_authority_is_current(guard, generation, focus_id):
             # Restore before this recompose's navigation callback focuses its row.
             self.screen.set_focus(pager)
@@ -1719,10 +1717,15 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             if focused_child is not None and self in focused_child.ancestors
             else None
         )
+        self._loading_pager = None
         try:
             await super().recompose()
         finally:
             self.focus_before_prune = None
+        if self._loading_pager is not None:
+            # After this recompose's callbacks, but before the next key: Enter
+            # would press the grip that has focus until then (TASK-49587).
+            self._retain_tree_pager_focus(*self._loading_pager)
         # Review R0 M-3: a list resync's refocus yields to the user's own
         # move inside this window -- the generation advanced for anything but
         # Textual's reset landing. (The editor-mode refocus is TASK-34000.29
@@ -1795,6 +1798,20 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             screen.set_focus(matches.first())
 
     def compose(self) -> ComposeResult:
+        # TASK-34000.40 (N-31) AC#2: a recompose rebuilds the filter box, so
+        # text the user typed and did not submit (Escape in the box ends in a
+        # sync) went with the old widget. A box that differs from the filter
+        # IT was composed for (declared on the widget) AND from the applied one
+        # is a draft and is carried; the APPLIED filter is never touched here.
+        # Clear filter empties the box before it syncs, so it never returns.
+        # Read only now: the old box takes letters until it is removed, after
+        # the sync that asked for this recompose (TASK-49587).
+        box, self._filter_box = self._filter_box, None
+        typed = box.value if box is not None else None
+        applied = getattr(box, "_library_applied_filter", None)
+        self._filter_draft = (
+            typed if typed not in (None, applied, self.filter_value) else None
+        )
         yield Static(
             self._authority_copy(),
             id=self.authority_id,
@@ -2499,22 +2516,6 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         else:
             self._tree_pager_focus_id = None
             self._tree_pager_focus_guard = None
-        # TASK-34000.40 (N-31) AC#2: the recompose below rebuilds the filter
-        # box, so text the user typed and did not submit (Escape in the box
-        # ends in this sync) went with the old widget. A box that differs
-        # from the filter IT was composed for (declared on the widget: a
-        # second sync before the first recompose has moved ``filter_value``
-        # on) AND from the incoming one is a draft and is carried; the
-        # APPLIED filter is never touched here. Clear filter empties the box
-        # before it syncs, so it never returns.
-        boxes = self.query("#library-notes-filter")
-        box = boxes.first(Input) if boxes else None
-        typed = box.value if box is not None else None
-        applied = getattr(box, "_library_applied_filter", None)
-        composed_for = typed if applied is None else applied
-        self._filter_draft = (
-            typed if typed not in (None, composed_for, filter_value) else None
-        )
         self.list_state = list_state
         self.sort_mode = sort_mode
         self.filter_value = filter_value
@@ -2679,6 +2680,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 swallow_slash_on_focus=False,
             )
             filter_box._library_applied_filter = self.filter_value
+            self._filter_box = filter_box
             yield filter_box
         select_mode = list_state.select_mode
         # Gate/label off the RENDERED rows, not any total-count field -- only

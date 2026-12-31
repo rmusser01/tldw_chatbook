@@ -579,7 +579,7 @@ from ...Widgets.Library import (
     LibraryNotesCanvas,
     LibraryRail,
 )
-from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback
+from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback, repaints
 from ...Widgets.Library.library_file_notes_events import (
     FileNotesEditableOpened,
     FileNotesIdentityCleared,
@@ -2290,7 +2290,8 @@ class LibraryNotesController:
             "import-destination": "#note-import-destination",
             "import-check": "#note-import-check",
             "import-execute": "#note-import-import",
-            "import-cancel": "#note-import-cancel",
+            # What the check that is over or cancelled was started with.
+            "import-cancel": "#note-import-cancel, #note-import-check, .note-import-checked-again",
             "import-retry": "#note-import-retry",
             "import-back": "#library-notes-import-back",
             "create-template:blank": "#library-notes-create-blank",
@@ -2375,9 +2376,10 @@ class LibraryNotesController:
             return None
         if selector is not None:
             try:
-                return self.query_one(selector, Widget)
+                target = self.query_one(selector, Widget)
             except (NoMatches, QueryError):
                 return None
+            return None if identity.region == "import" and target not in self.focus_chain else target
 
         if role.startswith("library-row:"):
             row_id = role.removeprefix("library-row:")
@@ -2530,7 +2532,7 @@ class LibraryNotesController:
             return self._library_notes_role_target(
                 dataclasses.replace(identity, semantic_role="lasting-roots-back")
             )
-        if region == "import":
+        if region == "import" and not any(map(repaints, self.query("#library-note-import-canvas"))):
             phase = self._library_note_import_controller.snapshot.phase
             role = {
                 NoteImportPhase.SELECT: "import-add-source",
@@ -2541,6 +2543,8 @@ class LibraryNotesController:
                 NoteImportPhase.INTERRUPTED: "import-body",
                 NoteImportPhase.RECEIPT: "import-retry",
             }[phase]
+            if role == "import-execute" and identity.semantic_role.startswith("context-action:"):
+                role = "import-body"  # Next on the last page: one more Enter must not import
             return (
                 self._library_notes_role_target(
                     dataclasses.replace(identity, semantic_role=role)
@@ -6219,7 +6223,7 @@ class LibraryNotesController:
             self._library_notes_workflow_active()
             and self._library_notes_view == "editor"
         ):
-            await self._exit_library_note_editor_guarded()
+            await self._exit_library_note_editor_guarded(event.button)
     @on(Button.Pressed, "#library-notes-source-database")
     async def _show_library_database_notes(self, event: Button.Pressed) -> None:
         """Return to Database Notes only after the File Notes leave guard."""
@@ -8063,7 +8067,7 @@ class LibraryNotesController:
             event: Button press event emitted by the "‹ Back to list" action.
         """
         event.stop()
-        await self._exit_library_note_editor_guarded()
+        await self._exit_library_note_editor_guarded(event.button)
     async def action_library_note_editor_back(self) -> None:
         """Escape: leave the note editor while honoring the dirty guard."""
         await self._exit_library_note_editor_guarded()
@@ -8452,6 +8456,9 @@ class LibraryNotesController:
         note_id = getattr(button, "note_id", "")
         if not note_id:
             return
+        pending = getattr(self, "_trash_purge_preview_pending", "")
+        if note_id == pending or LibraryNotesController._library_notes_purge_confirm_open(self):
+            return  # typed after Delete forever, so it was for that question
         receipt = LibraryNoteDeleteReceipt(
             note_id=note_id,
             title=getattr(button, "note_title", "") or "Untitled",
@@ -8517,9 +8524,9 @@ class LibraryNotesController:
         enrolled = getattr(trash, "enrolled_server", False)
         server_source = uses_server_notes_source(self)
         if callable(preview) and db is not None:
-            if getattr(self, "_trash_purge_preview_pending", False):
+            if getattr(self, "_trash_purge_preview_pending", ""):
                 return
-            self._trash_purge_preview_pending = True
+            self._trash_purge_preview_pending = note_id
 
             async def prepare():
                 try:
@@ -8585,7 +8592,7 @@ class LibraryNotesController:
                         message += " Select the enrolled Server in Settings and reopen Recently deleted for cross-device deletion."
                     self.app_instance.notify(message, severity="warning", markup=False)
                 finally:
-                    self._trash_purge_preview_pending = False
+                    self._trash_purge_preview_pending = ""
 
             self.run_worker(
                 prepare(), exclusive=True, group="library_note_purge_preview"
