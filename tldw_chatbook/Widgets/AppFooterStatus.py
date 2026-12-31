@@ -3,6 +3,7 @@
 # Imports
 #
 # Standard Library
+import re
 from typing import TYPE_CHECKING
 
 #
@@ -28,6 +29,11 @@ if TYPE_CHECKING:  # Type-only: the runtime import stays inside the opt-in gate.
 #: key hints don't sit flush against the debug memory stats at the boundary.
 #: Below `hints + word + token + stats + this`, the memory stats hide.
 _FOOTER_STATS_HEADROOM = 10
+
+_GLOBAL_KEY_TOKEN_PATTERNS: dict[str, re.Pattern[str]] = {
+    key: re.compile(rf"(?i)(?:^|[\s·|/]){re.escape(key)}(?:$|[\s·|/])")
+    for key in ("f1", "f6", "ctrl+p", "ctrl+q")
+}
 
 
 class AppFooterStatus(Widget):
@@ -367,6 +373,19 @@ class AppFooterStatus(Widget):
         covered = {action.key.lower() for action in visible_actions if action.available}
         # A key the screen lists as unavailable does nothing there: no hint.
         covered |= {a.key.lower() for a in self._context_actions if not a.available}
+        available_labels = tuple(
+            action.label
+            for action in visible_actions
+            if action.available and action.label
+        )
+        for key, _label in items:
+            if key in covered:
+                continue
+            pattern = _GLOBAL_KEY_TOKEN_PATTERNS.get(key)
+            if pattern is not None and any(
+                pattern.search(text) for text in available_labels
+            ):
+                covered.add(key)
         return " · ".join(label for key, label in items if key not in covered)
 
     @staticmethod

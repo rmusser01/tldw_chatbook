@@ -48,6 +48,7 @@ class PluginsScreen(BaseAppScreen):
         self._scope_generation = None
         self._source_service = None
         self._restore_focus = False
+        self._initial_focus_applied = False
 
     @property
     def sources(self):
@@ -170,11 +171,38 @@ class PluginsScreen(BaseAppScreen):
                     yield Button("Back", id="plugins-form-back")
                 yield Static("", id="plugins-form-result", markup=False)
 
+    def _sync_footer_shortcuts(self) -> None:
+        form = self.browse.entry_action is not None
+        narrow_detail = self.size.width < 100 and self.browse.details_open
+        if form:
+            shortcuts: tuple[tuple[str, str], ...] = (("Esc", "back"),)
+        elif narrow_detail:
+            shortcuts = (("1-3", "view"), ("/", "search"), ("Esc", "back"))
+        else:
+            shortcuts = (("1-3", "view"), ("/", "search"))
+        self.register_footer_shortcuts(source="plugins", shortcuts=shortcuts)
+
+    def _apply_initial_focus(self) -> None:
+        focus = self.query(f"#{self.browse.focus_id}")
+        focused_id = getattr(self.focused, "id", None) or ""
+        on_nav_bar = focused_id.startswith("nav-")
+        if focus and (
+            self._restore_focus
+            or self.focused is None
+            or (not self._initial_focus_applied and on_nav_bar)
+        ):
+            focus.first().focus()
+            self._initial_focus_applied = True
+        elif self.focused is not None and not on_nav_bar:
+            self._initial_focus_applied = True
+        self._restore_focus = False
+
+    @staticmethod
+    def _is_keyring_unavailable_error(error: BaseException) -> bool:
+        return "secure plugin marker unavailable" in str(error).lower()
+
     def on_mount(self):
-        self.register_footer_shortcuts(
-            source="plugins",
-            shortcuts=(("1-3", "view"), ("/", "search"), ("Esc", "back")),
-        )
+        self._sync_footer_shortcuts()
         app_owner = self.app_instance
         try:
             registry = app_owner.workspace_registry_service
@@ -205,6 +233,7 @@ class PluginsScreen(BaseAppScreen):
             not narrow or self.browse.details_open
         )
         self.query_one("#plugins-back").display = narrow
+        self._sync_footer_shortcuts()
         if form:
             self._render_form()
         elif narrow and self.browse.details_open and list_focused:
@@ -330,18 +359,24 @@ class PluginsScreen(BaseAppScreen):
             if not await self._current(token):
                 return
             self._publish(rows)
-        except (OSError, ValueError, PermissionError):
+        except (OSError, ValueError, PermissionError) as error:
             if self.is_running and accept_response(
                 generation, self.browse.request_generation
             ):
                 self.rows = ()
                 self.query_one("#plugins-list", OptionList).clear_options()
-                self._status(
-                    "Plugin metadata unavailable. Unlock plugin authority or resolve recovery, then reopen this view."
-                )
+                if self._is_keyring_unavailable_error(error):
+                    self._status(
+                        "OS keyring is unavailable, so plugin authority cannot unlock or save protected markers. Enable or unlock your system keyring, then reopen Plugins."
+                    )
+                else:
+                    self._status(
+                        "Plugin metadata unavailable. Unlock plugin authority or resolve recovery, then reopen this view."
+                    )
                 self.query_one("#plugins-detail", Static).update(
                     "No current details. Cached display state cannot authorize an operation."
                 )
+                self._apply_initial_focus()
         finally:
             if generation == self._load_generation:
                 self._load_generation = None
@@ -428,10 +463,7 @@ class PluginsScreen(BaseAppScreen):
                 "No cached entries. Select Marketplaces to inspect status and refresh a source."
             )
         self._render_details()
-        focus = self.query(f"#{self.browse.focus_id}")
-        if focus and (self._restore_focus or self.focused is None):
-            focus.first().focus()
-        self._restore_focus = False
+        self._apply_initial_focus()
 
     def _status(self, message):
         if not self.is_running:
@@ -557,6 +589,11 @@ class PluginsScreen(BaseAppScreen):
         self.query_one("#plugins-search").focus()
 
     def action_plugins_back(self):
+        if (
+            self.browse.entry_action is None
+            and not (self.size.width < 100 and self.browse.details_open)
+        ):
+            return
         self.browse.request_generation += 1
         self.browse.entry_action = None
         self.browse.details_open = False
@@ -618,6 +655,12 @@ class PluginsScreen(BaseAppScreen):
             and not self._action_busy
         ):
             self._capture_form()
+            if action == "submit" and not self.browse.location.strip():
+                message = "Enter a repository URL or absolute local directory."
+                self.query_one("#plugins-form-result", Static).update(message)
+                self._status(message)
+                self.query_one("#plugins-location", Input).focus()
+                return
             self.run_exclusive_worker(
                 self._perform(
                     action,
@@ -676,6 +719,10 @@ class PluginsScreen(BaseAppScreen):
                     self._status(
                         "Plugin authority needs recovery: its protected marker is missing or does not match the plugin files here, as after the OS keyring was reset. Chatbook cannot recover these plugins without a restored backup. They stay off, and their files and saved data stay on disk."
                     )
+                elif posture == "unavailable":
+                    self._status(
+                        "OS keyring is unavailable, so plugin authority cannot unlock here. Enable or unlock your system keyring (macOS Keychain or Secret Service), then retry Authority…."
+                    )
                 else:
                     self._status(
                         f"Authority: {posture}. Restore the protected backend or wait for the owning instance; no automatic reset or takeover."
@@ -684,10 +731,15 @@ class PluginsScreen(BaseAppScreen):
                 self.app.push_screen(
                     PluginStatusModal(self.sources, candidates=action == "candidates")
                 )
-        except (OSError, ValueError, RuntimeError):
-            self._status(
-                "Authority unavailable. Check the protected backend and retry."
-            )
+        except (OSError, ValueError, RuntimeError) as error:
+            if self._is_keyring_unavailable_error(error):
+                self._status(
+                    "OS keyring is unavailable, so plugin authority cannot unlock or save protected markers. Enable or unlock your system keyring, then retry."
+                )
+            else:
+                self._status(
+                    "Authority unavailable. Check the protected backend and retry."
+                )
 
     @on(Input.Changed, "#plugins-location")
     @on(Input.Changed, "#plugins-ref")
@@ -782,11 +834,20 @@ class PluginsScreen(BaseAppScreen):
                 )
             elif action == "submit":
                 state = draft
+                location = state.location.strip()
+                if not location:
+                    message = "Enter a repository URL or absolute local directory."
+                    for widget in self.query("#plugins-form-result").results(Static):
+                        widget.update(message)
+                    self._status(message)
+                    for widget in self.query("#plugins-location").results(Input):
+                        widget.focus()
+                    return
                 if state.entry_action == "import":
                     from ...Plugins.imports import inspect_app_import
 
                     result = await asyncio.to_thread(
-                        inspect_app_import, state.import_app, Path(state.location)
+                        inspect_app_import, state.import_app, Path(location)
                     )
                 else:
                     from urllib.parse import urlencode
@@ -796,7 +857,7 @@ class PluginsScreen(BaseAppScreen):
                         select_local_source,
                     )
 
-                    location, ref = state.location.strip(), state.ref.strip() or "HEAD"
+                    ref = state.ref.strip() or "HEAD"
                     locator = (
                         await asyncio.to_thread(
                             select_local_source, Path(location), ref=ref
@@ -865,11 +926,16 @@ class PluginsScreen(BaseAppScreen):
                     if inspection is None
                     else "Preview retained for this session. Installation requires separate review."
                 )
-        except (OSError, ValueError, PermissionError):
+        except (OSError, ValueError, PermissionError) as error:
             if token == self._token():
-                self._status(
-                    "Operation unavailable or source changed. Check the selected location, unlock authority if needed, and preview again."
-                )
+                if self._is_keyring_unavailable_error(error):
+                    self._status(
+                        "OS keyring is unavailable, so plugin authority cannot verify or store protected markers. Enable or unlock your system keyring, then retry."
+                    )
+                else:
+                    self._status(
+                        "Operation unavailable or source changed. Check the selected location, unlock authority if needed, and preview again."
+                    )
         finally:
             self._action_busy = False
             self._update_actions()

@@ -220,6 +220,21 @@ class ConsoleCommandProvider(Provider):
                 "Improve the unsent message with the current provider and model",
             ),
             (
+                "Console: Ask a side question…",
+                screen.action_open_console_side_question,
+                "Ask about this conversation while the main reply continues (/side)",
+            ),
+            (
+                "Console: Export conversation as Markdown…",
+                screen.action_export_console_conversation_markdown,
+                "Save this conversation as a Markdown (.md) file (/export)",
+            ),
+            (
+                "Console: Rewind conversation…",
+                screen.action_open_console_rewind,
+                "Rewind the session to an earlier user prompt (/rewind)",
+            ),
+            (
                 "Console: Undo last rewind",
                 lambda: screen._message.undo_last_rewind(),
                 "Restore the branch position and composer draft from before the last rewind",

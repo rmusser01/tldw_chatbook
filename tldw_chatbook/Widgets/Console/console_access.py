@@ -49,6 +49,7 @@ class ConsoleAccessModal(SafeModalDismissMixin, ModalScreen[str | None]):
                 yield changes
                 yield Static(self.view.details, id="access-details", markup=False)
             with Horizontal(classes="dialog-buttons button-group button-group-right"):
+                yield Button("Workspaces", id="access-workspaces", compact=True)
                 yield Button("Tools & MCP", id="access-tools", compact=True)
                 yield Button("Profiles", id="access-tool-profiles", compact=True)
                 yield Button(
@@ -85,6 +86,7 @@ class ConsoleAccessModal(SafeModalDismissMixin, ModalScreen[str | None]):
         elif event.button.id == "access-close":
             self.dismiss_safe_once(None)
         elif event.button.id in {
+            "access-workspaces",
             "access-tools",
             "access-tool-profiles",
             "access-privacy-security",

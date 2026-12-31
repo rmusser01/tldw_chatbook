@@ -73,6 +73,18 @@ class StudyDashboard(Widget):
         height: auto;
         margin-top: 1;
     }
+
+    Button.study-dashboard-action-btn {
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        margin-right: 1;
+    }
+
+    #study-resume-last {
+        width: auto;
+        min-width: 0;
+    }
     """
 
     def compose(self) -> ComposeResult:
@@ -110,15 +122,25 @@ class StudyDashboard(Widget):
                 yield Button(
                     "Resume last session",
                     id="study-resume-last",
+                    classes="study-dashboard-action-btn",
                     disabled=True,
                     variant="primary",
                     tooltip=RESUME_DISABLED_TOOLTIP,
                 )
-                yield Button("Open flashcards", id="study-open-flashcards")
-                yield Button("Open quizzes", id="study-open-quizzes")
+                yield Button(
+                    "Open flashcards",
+                    id="study-open-flashcards",
+                    classes="study-dashboard-action-btn",
+                )
+                yield Button(
+                    "Open quizzes",
+                    id="study-open-quizzes",
+                    classes="study-dashboard-action-btn",
+                )
                 yield Button(
                     "Generate source pack",
                     id="study-generate-source-pack",
+                    classes="study-dashboard-action-btn",
                     disabled=True,
                     tooltip=SOURCE_GENERATION_DISABLED_TOOLTIP,
                 )
@@ -160,6 +182,7 @@ class StudyDashboard(Widget):
             button.label = "Resume last session"
             button.disabled = True
             button.tooltip = RESUME_DISABLED_TOOLTIP
+        button.refresh(layout=True)
 
     def update_source_generation_action(
         self,

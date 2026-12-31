@@ -1161,7 +1161,7 @@ async def test_watchlists_screen_matches_approved_control_plane_columns():
             >= 0
         )
         visible_text = _visible_static_text(screen)
-        assert screen.query_one("#watchlists-header-bar").region.height == 3
+        assert screen.query_one("#watchlists-header-bar").region.height == 1
         # TASK-2313, AC#3: on Overview (not a `_LOCAL_ONLY_SECTIONS`
         # member), the Select's own value is the only place "Local"
         # appears now -- the old trailing "Backend: local" restated it.
@@ -2406,18 +2406,17 @@ async def test_mcp_forced_loading_state_stays_inside_workbench(request, monkeypa
             )
             inspector = screen.query_one("#mcp-hub-inspector")
             _assert_strip_compact(screen, "#mcp-mode-strip", max_height=2)
-            # task-35151: at 140 columns the Settings detail pane (~61 cols)
-            # sits below the compact triad's minimum width (rail 16 + canvas
-            # 30 + inspector 20), so the ADR-148 stacked layout renders:
-            # rail+canvas share one row and the inspector is the bounded
-            # band below it. (The previous rail < canvas < inspector
-            # x-ordering pinned the pre-task-35151 triad, whose canvas
-            # actually degenerated to ~7x the pane width and ran offscreen
-            # at this size -- nothing here checked horizontal containment,
-            # so it passed vacuously.)
+            # WF5: Settings → Tools & MCP reclaims outer Settings detail chrome,
+            # giving the hosted workbench >=66 cols at 140x42 so the compact
+            # triad (rail 16 + canvas >=30 + inspector 20) renders side-by-side
+            # cleanly inside the viewport without offscreen overflow.
             assert rail.region.x < loading.region.x
             assert rail.region.y == loading.region.y
-            assert inspector.region.y > rail.region.y
+            if inspector.region.y == rail.region.y:
+                assert loading.region.x < inspector.region.x
+                assert inspector.region.right <= 140
+            else:
+                assert inspector.region.y > rail.region.y
             for widget, context in (
                 (rail, "MCP rail"),
                 (loading, "MCP loading canvas"),
@@ -3082,7 +3081,10 @@ VISIBLE_FOCUS_TARGETS = {
 #: adding Writing and Calendar to the nav bar.
 TAB_ORDER_ATTEMPTS = {
     "watchlists_collections": 40,
-    "personas": 29,
+    # WF9: Personas focuses #personas-library-rows on mount (instead of top
+    # nav), so forward Tab wraps through inspector + nav + header to reach
+    # #personas-library-new at stop 34.
+    "personas": 36,
 }
 
 

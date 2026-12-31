@@ -6,7 +6,9 @@ Helps users resolve common microphone and audio issues.
 
 from typing import List, Dict, Any
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import ScrollableContainer, Container
+from textual.css.query import NoMatches
 from textual.widgets import (
     Button,
     Label,
@@ -46,23 +48,33 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
     - Common issue diagnostics
     """
 
+    BINDINGS = [
+        Binding("escape", "dismiss(False)", "Close", show=False),
+    ]
+
     DEFAULT_CSS = """
     AudioTroubleshootingDialog {
         align: center middle;
     }
     
     .dialog-container {
-        width: 80;
-        height: 50;
+        width: 90%;
+        max-width: 80;
+        height: 85%;
+        max-height: 44;
         background: $panel;
         border: thick $primary;
-        padding: 2;
+        padding: 1 2;
     }
     
     .dialog-title {
         text-style: bold;
         text-align: center;
-        margin-bottom: 2;
+        margin-bottom: 1;
+    }
+
+    .dialog-body {
+        height: 1fr;
     }
     
     .status-section {
@@ -134,11 +146,13 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
     .close-buttons {
         layout: horizontal;
         height: auto;
-        margin-top: 2;
+        margin-top: 1;
         align: center middle;
     }
     
     .close-buttons Button {
+        width: auto;
+        min-width: 0;
         margin: 0 1;
     }
     """
@@ -162,7 +176,7 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
         with Container(classes="dialog-container"):
             yield Label("🔧 Audio Troubleshooting", classes="dialog-title")
 
-            with ScrollableContainer():
+            with ScrollableContainer(classes="dialog-body"):
                 # Status Overview
                 with Container(id="status-container", classes="status-section"):
                     yield Label("Checking audio system...", id="status-text")
@@ -224,6 +238,10 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
 
     def on_mount(self):
         """Initialize when dialog is shown."""
+        try:
+            self.query_one("#cancel-btn", Button).focus()
+        except NoMatches:
+            pass
         # _initialize_audio is @work-decorated: calling it already creates
         # and starts the worker. Re-passing that Worker to run_worker always
         # raised WorkerError (TASK-32830), so the device scan never

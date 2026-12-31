@@ -6,7 +6,9 @@ import json
 import math
 import os
 import re
+import shutil
 import stat
+import sys
 import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -386,13 +388,25 @@ class VllmProfileMutation:
     document: VllmProfileDocumentV1
 
 
+def default_vllm_python_environment() -> str:
+    """Resolve a real default Python interpreter for fresh vLLM drafts/profiles."""
+
+    executable = (sys.executable or "").strip()
+    if executable:
+        try:
+            return _python_environment(executable)
+        except VllmProfileValidationError:
+            pass
+    return shutil.which("python3") or "python"
+
+
 def default_vllm_profile() -> VllmLaunchProfileV1:
     """Return the deterministic recoverable initial profile."""
 
     return VllmLaunchProfileV1(
         profile_id=_DEFAULT_PROFILE_ID,
         name=DEFAULT_PROFILE_NAME,
-        python_environment="python",
+        python_environment=default_vllm_python_environment(),
         model_source=VllmModelSource.HUGGING_FACE,
         model_value="Qwen/Qwen2.5-0.5B-Instruct",
         bind_address="127.0.0.1",

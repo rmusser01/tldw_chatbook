@@ -31,6 +31,7 @@ removes only the children it put there (see ``_replace_region``).
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional
 
@@ -108,11 +109,14 @@ from ..Evals.skill_eval_launch import (
     reserved_names_for,
     store_skill_names,
 )
+def _wf13():
+    from ..Evals import evals_screen_helpers
+    return evals_screen_helpers
 from ..Evals.skill_eval_panel import SkillEvalPanel
 from ..Evals.snippet_editor import DatasetRenamed, SnippetEditor
 from ..Workbench.workbench_state import WorkbenchHeaderState
 from ..Lab_Modules.lab_rail_layout import LabRailLayout
-from .lab_frame import LabScreen
+from .lab_frame import LabScreen, LabStatusChip
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
@@ -124,52 +128,9 @@ if TYPE_CHECKING:
 _FRAME_REGION_HEADER_CLASS = "console-rail-header"
 
 
-def _extract_chat_reply_text(response: Any) -> str:
-    """The generated text out of one ``chat_api_call(streaming=False)`` reply.
-
-    ``chat_api_call`` is a thin dispatcher: for a non-streaming call it
-    returns whatever its provider handler returns verbatim, and llama.cpp's
-    handler (``chat_with_llama`` -> ``_chat_with_openai_compatible_local_
-    server``) returns the raw, already-JSON-decoded OpenAI-shaped response
-    body -- never pre-extracted text. This is the one place that extraction
-    happens for a character probe run.
-
-    Per ``character_probe.models.ConversationTurn``'s own docstring, a
-    reply that legitimately generated NO content (``message.content`` is
-    ``""`` or ``None``) must become ``""``, not an error -- "the model said
-    nothing" is a real, recordable observation this eval exists to surface.
-    Anything else that does not have the expected shape (no ``choices``, a
-    non-mapping ``message``, ...) raises instead: that is a genuine
-    extraction failure, and ``CharacterProbeRunner._run_conversation``
-    already catches it per-turn and records it as that conversation's own
-    ``error`` -- silently degrading it to ``""`` here would misrepresent a
-    real failure as an empty-but-successful reply.
-
-    Args:
-        response: Whatever ``chat_api_call`` returned.
-
-    Returns:
-        str: The generated text, or ``""`` for a legitimately contentless
-        reply.
-
-    Raises:
-        ValueError: If ``response`` carries no usable
-            ``choices[0].message.content`` at all.
-    """
-    if isinstance(response, str):
-        return response
-    if isinstance(response, Mapping):
-        choices = response.get("choices")
-        if isinstance(choices, list) and choices:
-            first = choices[0]
-            message = first.get("message") if isinstance(first, Mapping) else None
-            if isinstance(message, Mapping):
-                content = message.get("content")
-                if content is None or isinstance(content, str):
-                    return content or ""
-    raise ValueError(
-        f"llama.cpp chat response had no usable message content: {response!r}"
-    )
+def _hf_datasets_available() -> bool:
+    """Whether the optional HuggingFace ``datasets`` package is installed."""
+    return importlib.util.find_spec("datasets") is not None
 
 
 def _default_character_probe_chat_factory(
@@ -240,7 +201,7 @@ def _default_character_probe_chat_factory(
             seed=seed,
             streaming=False,
         )
-        return _extract_chat_reply_text(response)
+        return _wf13()._extract_chat_reply_text(response)
 
     return _chat
 
@@ -451,6 +412,11 @@ class EvalsScreen(LabScreen):
         #: worker start and settled-path refresh -- one rail rebuild per
         #: run, not one per cell.
         self._rail_shows_active_run: bool = False
+        # Ephemeral narrow-viewport layout state (`width < 100`, never persisted).
+        self._is_narrow: bool = False
+        self._narrow_user_expanded: set[str] = set()
+        self._narrow_user_collapsed: set[str] = set()
+        self._initial_focus_done: bool = False
 
     def _current_app_config(self) -> dict[str, Any]:
         """The app's loaded settings, read fresh on every recompose (not
@@ -886,11 +852,40 @@ class EvalsScreen(LabScreen):
         if shortcuts:
             self.register_footer_shortcuts(source="evals-grid", shortcuts=shortcuts)
         else:
-            self.clear_footer_shortcuts(source="evals-grid")
+            _wf13().restore_lab_footer_shortcuts(self)
+
+    def _effective_rail_layout(self) -> LabRailLayout:
+        return _wf13().effective_rail_layout(self)
+
+    def _sync_narrow_layout(self) -> None:
+        _wf13().sync_narrow_layout(self)
+
+    def toggle_lab_rail(self, rail: str) -> None:
+        if self._is_narrow:
+            _wf13().toggle_narrow_lab_rail(self, rail)
+        else:
+            super().toggle_lab_rail(rail)
+
+    def on_resize(self) -> None:
+        _wf13().sync_narrow_layout(self)
+
+    def _focus_initial_control(self) -> None:
+        _wf13().focus_initial_control(self)
+
+    def _focus_initial_lab_target_if_stranded(self) -> bool:
+        return _wf13().focus_initial_control(self)
 
     def on_lab_body_ready(self) -> None:
         """Refresh support after the selected detail has finished mounting."""
         self._register_grid_shortcuts()
+        if not self._initial_focus_done:
+            self._initial_focus_done = True
+            self.call_after_refresh(self._focus_initial_control)
+
+    def on_screen_resume(self) -> None:
+        """Re-sync narrow layout and initial focus when returning to Evals."""
+        self._sync_narrow_layout()
+        self.call_after_refresh(self._focus_initial_control)
 
     def action_focus_next_workbench_pane(self) -> None:
         """Cycle available Evals panes through the existing global F6 delegate."""
@@ -1325,6 +1320,9 @@ class EvalsScreen(LabScreen):
             group="evals-sample-bench",
         )
 
+    async def _run_group_failure_summary(self, run_group_id: str) -> tuple[bool, int, str]:
+        return await _wf13().async_run_group_failure_summary(self._view_model.db, run_group_id)
+
     async def _create_sample_bench_worker(self) -> None:
         """Creates and runs the one-click sample bench (see
         ``sample_bench.create_and_run_sample_bench``).
@@ -1398,27 +1396,26 @@ class EvalsScreen(LabScreen):
         # group), so the token is the only cancellation signal here.
         was_cancelled = cancel_token.is_cancelled
         if result is not None:
-            if self._selection_unmoved_since_launch(
+            all_failed, total_cells, failure_reason = (
+                (False, 0, "")
+                if was_cancelled
+                else await self._run_group_failure_summary(result.run_group_id)
+            )
+            auto_nav = self._selection_unmoved_since_launch(
                 self._sample_bench_launch_selection, result.task_id
-            ):
-                self.app_instance.notify(
-                    "Sample bench created; run cancelled."
-                    if was_cancelled
-                    else "Sample bench created and run.",
-                    severity="information",
-                    markup=False,
-                )
+            )
+            message, severity = _wf13().format_run_completion_notification(
+                is_sample=True,
+                was_cancelled=was_cancelled,
+                all_failed=all_failed,
+                total_cells=total_cells,
+                failure_reason=failure_reason,
+                auto_navigated=auto_nav,
+            )
+            self.app_instance.notify(message, severity=severity, markup=False)
+            if auto_nav:
                 self.select(kind="run_group", id=result.run_group_id)
             else:
-                # The user navigated elsewhere while the run was in flight
-                # -- see `_selection_unmoved_since_launch`'s own docstring.
-                # The bench and run group both still exist; only the
-                # auto-navigate is skipped.
-                self.app_instance.notify(
-                    "Sample bench created and run — see the Runs section.",
-                    severity="information",
-                    markup=False,
-                )
                 self._refresh_rail_for_settled_run()
         else:
             # task-1510/1512: the failure path never selects, so the rail
@@ -1706,28 +1703,25 @@ class EvalsScreen(LabScreen):
         # token is the only signal distinguishing that from completion.
         was_cancelled = cancel_token.is_cancelled
         if result is not None:
+            all_failed, total_cells, failure_reason = (
+                (False, 0, "")
+                if was_cancelled
+                else await self._run_group_failure_summary(result.run_group_id)
+            )
             launch_selection = EvalsSelection(kind="bench", id=task_id)
-            if self._selection_unmoved_since_launch(launch_selection, task_id):
-                # markup=False for uniformity with the error toast above --
-                # this string is static today, but pinning it keeps the
-                # pair consistent if it ever starts interpolating the
-                # bench name.
-                self.app_instance.notify(
-                    "Bench run cancelled." if was_cancelled else "Bench run finished.",
-                    severity="information",
-                    markup=False,
-                )
+            auto_nav = self._selection_unmoved_since_launch(launch_selection, task_id)
+            message, severity = _wf13().format_run_completion_notification(
+                is_sample=False,
+                was_cancelled=was_cancelled,
+                all_failed=all_failed,
+                total_cells=total_cells,
+                failure_reason=failure_reason,
+                auto_navigated=auto_nav,
+            )
+            self.app_instance.notify(message, severity=severity, markup=False)
+            if auto_nav:
                 self.select(kind="run_group", id=result.run_group_id)
             else:
-                # The user navigated elsewhere while the run was in flight
-                # -- see `_selection_unmoved_since_launch`'s own docstring.
-                # The run group still exists; only the auto-navigate is
-                # skipped.
-                self.app_instance.notify(
-                    "Bench run finished — see the Runs section.",
-                    severity="information",
-                    markup=False,
-                )
                 self._refresh_rail_for_settled_run()
         else:
             # task-1510/1512: the failure path never selects, so the rail
@@ -2412,6 +2406,8 @@ class EvalsScreen(LabScreen):
                         picker.value = saved
                     except Exception:
                         pass
+            if not self._skill_eval_run_running:
+                panel.refresh_run_readiness()
 
         # Both an immediate call and a call_after_refresh scheduled from
         # this swap worker were observed never applying (the refresh
@@ -2497,6 +2493,7 @@ class EvalsScreen(LabScreen):
                 "Results grid commands act on loaded word-bench results. "
                 "Use F6 to reach the detail pane; text fields and open "
                 "selectors keep printable keys for typing or search.",
+                *_wf13().datasets_help_notes(_hf_datasets_available()),
             ),
             shortcuts=(
                 ("←/→ [ ]", "Move mode focus (Enter goes)"),
@@ -2523,6 +2520,8 @@ class EvalsScreen(LabScreen):
         self.bindings_updated_signal.subscribe(
             self, lambda _screen: self._register_grid_shortcuts()
         )
+        self._sync_narrow_layout()
+        _wf13().apply_datasets_chip_tooltip(self, _hf_datasets_available())
         self.run_worker(
             self._probe_store_skills_presence(),
             exclusive=False,
@@ -2619,6 +2618,10 @@ class EvalsScreen(LabScreen):
             stop = None
         if stop is not None:
             stop.disabled = True
+        try:
+            self.query_one("#evals-skill-eval-panel", SkillEvalPanel).refresh_run_readiness()
+        except QueryError:
+            pass
         try:
             again = self.query_one("#skill-eval-run-again", Button)
         except QueryError:
@@ -3349,6 +3352,9 @@ class EvalsScreen(LabScreen):
             subtitle="Run and review evaluation jobs.",
             status="ready",
         )
+
+    def lab_status_chips(self) -> tuple[LabStatusChip, ...]:
+        return _wf13().datasets_status_chips(_hf_datasets_available())
 
     def compose_lab_rail(self) -> ComposeResult:
         """Yield the library rail.

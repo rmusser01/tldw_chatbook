@@ -1512,12 +1512,12 @@ class SpeechCatalogMixin:
         if health.state == "available":
             return f"{display_name} catalog is stale; refresh models"
         if health.state == "not_configured":
-            return f"{display_name} is not configured; open STTS Settings"
+            return f"{display_name} is not configured; open Settings → Speech & TTS"
         if health.state == "reconfiguring":
             return f"{display_name} settings are being applied; retry shortly"
         if health.state == "closed":
             return "The TTS service is unavailable"
-        return f"{display_name} is unavailable; check STTS Settings"
+        return f"{display_name} is unavailable; check Settings → Speech & TTS"
 
     def _provider_display_name(self, provider_id: str) -> str:
         return self._provider_display_names.get(provider_id, "TTS provider")
@@ -1530,13 +1530,13 @@ class SpeechCatalogMixin:
             return "The TTS service is unavailable"
         if isinstance(error, TTSOperationError):
             if error.code in {"configuration_invalid", "not_configured"}:
-                return f"{display_name} is not configured; open STTS Settings"
+                return f"{display_name} is not configured; open Settings → Speech & TTS"
             if error.code == "contract_incompatible":
                 return f"The configured {display_name} service is incompatible"
-            return f"{display_name} is unavailable; check STTS Settings"
+            return f"{display_name} is unavailable; check Settings → Speech & TTS"
         if isinstance(error, ValueError):
-            return f"{display_name} is not configured; open STTS Settings"
-        return f"{display_name} is unavailable; check STTS Settings"
+            return f"{display_name} is not configured; open Settings → Speech & TTS"
+        return f"{display_name} is unavailable; check Settings → Speech & TTS"
 
     def _catalog_failure(
         self,

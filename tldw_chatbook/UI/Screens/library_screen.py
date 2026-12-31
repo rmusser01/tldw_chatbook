@@ -176,6 +176,7 @@ from ...Library.library_ingest_state import (
     library_ingest_analyze_skipped_ids,
     library_ingest_retry_available,
     library_ingest_retry_label,
+    library_semantic_indexing_available,
     parse_keywords,
 )
 from ...Library.library_media_state import (
@@ -341,6 +342,7 @@ from ...Library.library_shell_state import (
     LIBRARY_ROW_INGEST_MEDIA,
     LibraryShellInput,
     LibraryShellState,
+    back_cue_label,
     build_library_shell_state,
 )
 from ...Local_Ingestion.parakeet_v2_artifact import (
@@ -8151,7 +8153,9 @@ class LibraryScreen(BaseAppScreen):
         return self._library_footer_shortcuts_for_current_state()
 
     def _apply_library_notes_footer_context(self) -> None:
-        return self._notes_controller._apply_library_notes_footer_context()
+        self._notes_controller._apply_library_notes_footer_context()
+        from ..Library_Modules.library_ux_helpers import sync_library_skill_editor_hints
+        sync_library_skill_editor_hints(self)
 
     def _rehydrate_library_notes_after_recompose(
         self, restore: _LibraryNotesRecomposeCapture
@@ -19116,11 +19120,10 @@ class LibraryScreen(BaseAppScreen):
         """
         if self._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT:
             return
+        from ..Library_Modules.library_ux_helpers import focus_library_export_initial_control
         await self._apply_library_open_item_surface(
-            lambda: LibraryExportCanvas(
-                self._build_library_export_state(),
-                id="library-export-canvas",
-            )
+            lambda: LibraryExportCanvas(self._build_library_export_state(), id="library-export-canvas"),
+            then=partial(focus_library_export_initial_control, self),
         )
         self._start_library_export_counts_worker()
 
@@ -19426,6 +19429,7 @@ class LibraryScreen(BaseAppScreen):
             titles=self._export_state.preview.titles,
             approx_bytes=self._export_state.preview.approx_bytes,
             item_count=self._export_state.preview.item_count,
+            back_label=back_cue_label("Notes") if self._export_state.origin_row_id == LIBRARY_ROW_BROWSE_NOTES else "",
         )
 
     # ----- Export canvas: execution (Task 3) ------------------------------
@@ -19987,6 +19991,8 @@ class LibraryScreen(BaseAppScreen):
         for retry in self.query("#library-ingest-retry-last"):
             retry.label = library_ingest_retry_label(new_state.retry_confirm_armed)
             retry.refresh(layout=True)
+        for canvas in self.query(LibraryIngestCanvas):
+            canvas.sync_post_import_status(new_state)
         try:
             commit_bar = self.query_one("#library-ingest-commit-bar", Vertical)
         except (NoMatches, QueryError):
@@ -20312,6 +20318,8 @@ class LibraryScreen(BaseAppScreen):
             analysis_action_ready=analysis_action_ready,
             analyze_running=getattr(self._media_state, "analyze_running", False),
             index_preparation_line=getattr(registry, "index_preparation", ""),
+            index_status_notice=getattr(registry, "index_status_notice", ""),
+            semantic_indexing_available=library_semantic_indexing_available(),
         )
 
     # ----- Notes editor: save, autosave, conflict policy -----------------
@@ -20856,25 +20864,9 @@ class LibraryScreen(BaseAppScreen):
     def _refresh_library_onboarding_evidence(self) -> Worker | None:
         return refresh_library_onboarding_evidence(self)
 
-    def _sync_library_rail_state(
-        self, rail: LibraryRail, shell: LibraryShellState | None = None
-    ) -> None:
-        """Re-sync ``rail`` from ``shell`` (default: a fresh one).
-
-        ``LibraryRail.sync_state`` patches it in place when its tree's shape is
-        unchanged and recomposes it otherwise.
-        """
-        rail.sync_state(
-            shell
-            or build_library_shell_state(
-                self._build_library_shell_input(),
-                selected_row_id=self._library_selected_row_id,
-            ),
-            self._library_rail_preferences(),
-            query=self._library_rail_search_value(),
-            lifecycle=self._library_lifecycle,
-            onboarding_all_empty=self._library_onboarding_all_empty,
-        )
+    def _sync_library_rail_state(self, rail: LibraryRail, shell: LibraryShellState | None = None) -> None:
+        from ..Library_Modules.library_ux_helpers import sync_library_rail_state
+        sync_library_rail_state(self, rail, shell)
 
     def _sync_library_rail_lifecycle_presentation(self) -> None:
         """Recompose lifecycle owners and safely restore semantic focus."""
@@ -24989,8 +24981,9 @@ class LibraryScreen(BaseAppScreen):
     async def action_library_ingest_back(self) -> None:
         return await self._ingest_controller.action_library_ingest_back()
 
-    async def action_library_export_back(self) -> None:
-        return await self._export_controller.action_library_export_back()
+    @on(Button.Pressed, "#library-export-back")
+    async def action_library_export_back(self, event: Button.Pressed | None = None) -> None:
+        return await self._export_controller.action_library_export_back(event)
 
     async def action_library_handoff_back(self) -> None:
         """Escape: leave a Study staging canvas for the hub (task-4023 AC#7).
@@ -27010,7 +27003,8 @@ class LibraryScreen(BaseAppScreen):
         self._notes_state.lasting_origin = None
         self._notes_state.view = "lasting_roots"
         self._apply_library_notes_footer_context()
-        _sync_library_canvas(self, "notes")
+        from ..Library_Modules.library_ux_helpers import focus_notes_sync_roots_control
+        _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
         # task-32534 AC#3: the Receipts section is the only trace of the
         # writes lasting sync performs on its own, and this is the route the
         # reader takes to it. Opportunistic: a runtime that cannot answer
@@ -32572,7 +32566,10 @@ class LibraryScreen(BaseAppScreen):
         return await self._rag_search_controller.select_library_rag_result(event)
 
     @on(Button.Pressed, ".library-rag-result-open")
+    @on(Button.Pressed, ".library-rag-result-use-console")
     async def open_library_rag_result(self, event: Button.Pressed) -> None:
+        if event.button.has_class("library-rag-result-use-console"):
+            return await self._rag_search_controller.use_library_rag_result_row_in_console(event)
         return await self._rag_search_controller.open_library_rag_result(event)
 
     def _focused_library_rag_result_card_index(self) -> int | None:

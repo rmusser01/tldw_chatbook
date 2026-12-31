@@ -250,6 +250,87 @@ def console_rag_defaults_copy(extras_installed: bool | None = None) -> str:
     return f"{CONSOLE_RAG_DEFAULTS_COPY} {CONSOLE_AUTOMATIC_KEYWORD_COPY}"
 
 
+#: Compact checkbox label for the Direct-vs-RAG provider mode toggle so it
+#: never right-clips at 120x40 (WF3-02).
+DIRECT_LIBRARY_TOOLS_CHECKBOX_LABEL = "Use direct Library tools (not RAG)"
+
+
+def build_rag_embedding_readiness_line(
+    embedding_model: str,
+    *,
+    embedding_provider: str | None = None,
+    extras_installed: bool | None = None,
+) -> str:
+    """Return a 1-line Embedding readiness summary for the top of Settings ▸ RAG.
+
+    Args:
+        embedding_model: Active RAG profile embedding model name.
+        embedding_provider: Optional explicit embedding provider override; when
+            None, reads ``[Embeddings].embedding_provider`` (defaulting to
+            ``local``).
+        extras_installed: Whether ``embeddings_rag`` extras are installed;
+            None probes lazily via ``find_spec``.
+
+    Returns:
+        Compact summary naming provider, model, and missing-extras note if any.
+    """
+    provider = (embedding_provider or "").strip() if embedding_provider is not None else ""
+    if embedding_provider is None:
+        try:
+            from tldw_chatbook.config import get_cli_setting
+
+            raw_provider = get_cli_setting("Embeddings", "embedding_provider", "")
+            provider = str(raw_provider or "").strip()
+        except (ImportError, OSError, RuntimeError, ValueError):
+            provider = ""
+    provider_label = provider or "local"
+    model_label = str(embedding_model or "").strip() or "not configured"
+    if extras_installed is None:
+        try:
+            from tldw_chatbook.Utils.optional_deps import embeddings_rag_deps_installed
+
+            extras_installed = embeddings_rag_deps_installed()
+        except (ImportError, OSError, RuntimeError, ValueError):
+            extras_installed = False
+    suffix = "" if extras_installed else " — RAG extras not installed"
+    return f"Embedding: {provider_label} · {model_label}{suffix}"
+
+
+def build_rag_readiness_card(
+    embedding_model: str,
+    index_status_text: str,
+    *,
+    embedding_provider: str | None = None,
+    extras_installed: bool | None = None,
+) -> Any:
+    """Build the top-of-pane Embedding & Index Readiness card (WF3-02)."""
+    from textual.containers import Vertical
+    from textual.widgets import Static
+
+    card = Vertical(
+        Static(
+            build_rag_embedding_readiness_line(
+                embedding_model,
+                embedding_provider=embedding_provider,
+                extras_installed=extras_installed,
+            ),
+            id="settings-library-rag-readiness-embedding",
+            classes="settings-detail-row",
+            markup=False,
+        ),
+        Static(
+            index_status_text,
+            id="settings-library-rag-readiness-index",
+            classes="settings-detail-row",
+            markup=False,
+        ),
+        id="settings-library-rag-readiness-card",
+        classes="settings-secondary-card",
+    )
+    card.border_title = "Embedding & Index Readiness"
+    return card
+
+
 #: Visible copy for the provider-mode selector. Rendered below the control as
 #: plain text so Direct/RAG cannot be mistaken for either policy axis.
 CONSOLE_DIRECT_LIBRARY_TOOLS_COPY = (

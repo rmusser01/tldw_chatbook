@@ -526,3 +526,18 @@ def test_cost_for_usage_non_realtime_math_is_unaffected():
     assert cost.audio_output_cost == 0.0
     assert cost.transcription_cost == 0.0
     assert cost.total == 22.05
+
+
+def test_opus_5_5_resolves_opus_5_generation_rates_and_unverified_gemini_is_none():
+    catalog = _catalog()
+    opus_5_5 = catalog.get_pricing("anthropic", "claude-opus-5-5")
+    assert opus_5_5 is not None
+    assert (opus_5_5.input_per_mtok, opus_5_5.output_per_mtok) == (5.00, 25.00)
+    assert (opus_5_5.cache_read_per_mtok, opus_5_5.cache_write_per_mtok) == (
+        0.50,
+        6.25,
+    )
+
+    # Unverified / unreleased Gemini models stay honestly unpriced (None).
+    assert catalog.get_pricing("google", "gemini-neon") is None
+    assert catalog.get_pricing("google", "gemini-3-pro") is None

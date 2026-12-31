@@ -97,7 +97,8 @@ async def test_footer_still_shows_name_required_substring():
         await pilot.click("#personas-editor-save")
         await pilot.pause()
         validation = ed.query_one("#personas-editor-validation", Static)
-        assert "name: required" in str(validation.renderable)
+        assert "Name: required" in str(validation.renderable)
+        assert "personas-editor-name" not in str(validation.renderable)
     assert app.saves == []
 
 
@@ -159,4 +160,5 @@ async def test_blank_new_form_does_not_mark_name_invalid_before_interaction():
         name_input.value = ""
         await _settle(pilot)
         assert row.has_class("is-invalid")
-        assert "personas-editor-name: required" in str(validation.renderable)
+        assert "Name: required" in str(validation.renderable)
+        assert "personas-editor-name" not in str(validation.renderable)

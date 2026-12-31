@@ -621,7 +621,8 @@ $ds-writing-modal-height: 88%;
 .settings-workbench-compact #settings-advanced-saved-models .settings-input-row,
 .settings-workbench-compact #settings-network-card > .settings-input-row,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row,
-.settings-workbench-compact #settings-storage-card .settings-input-row {
+.settings-workbench-compact #settings-storage-card .settings-input-row,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row {
     layout: vertical;
     height: auto;
     min-height: $ds-size-2;
@@ -637,7 +638,9 @@ $ds-writing-modal-height: 88%;
 .settings-workbench-compact #settings-network-card > .settings-input-row > Select,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row > Input,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row > Select,
-.settings-workbench-compact #settings-storage-card .settings-input-row > Input {
+.settings-workbench-compact #settings-storage-card .settings-input-row > Input,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row > Input,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row > Select {
     width: $ds-width-full;
 }
 
@@ -839,6 +842,20 @@ Button.settings-category-group-toggle:focus {
     background: $ds-focus-bg 30%;
     color: $ds-text-primary;
     text-style: bold;
+}
+
+/* WF5 (F1): at compact heights (<=28 rows) on Tools & MCP, reclaim wrapped
+   chrome rows so the embedded MCPWorkbench tables get usable vertical space. */
+#settings-shell.settings-tools-active.settings-compact-height #settings-title,
+#settings-shell.settings-tools-active.settings-compact-height #settings-category-state-banner {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    max-height: $ds-size-1;
+    overflow: hidden;
+}
+
+#settings-shell.settings-tools-active.settings-compact-height .settings-tools-hub-purpose {
+    display: none;
 }
 
 /* ADR-161 task 9: the bare .settings-detail-row definition moved to
@@ -1186,6 +1203,29 @@ Button.settings-category-group-toggle:focus {
     margin: $ds-space-0;
 }
 
+/* Keep the preset list bounded on short terminals (80x24) so the scrollable
+   routing & preset form retains usable rows. */
+.settings-agents-section-nav {
+    height: auto;
+    margin: $ds-space-0;
+}
+
+.settings-agents-definition-list {
+    height: auto;
+    max-height: $ds-size-4;
+    min-height: $ds-size-1;
+}
+
+.settings-agents-form {
+    height: $ds-height-fill;
+    min-height: $ds-size-5;
+}
+
+#settings-library-rag-direct-library-tools {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+}
+
 /* ADR-161 task 9: the .settings-compact-input definitions (base, :focus,
    and its halves of the two .settings-invalid-input rules below) moved to
    components/_forms.tcss as the documented compact variant of form-input
@@ -1449,6 +1489,47 @@ Button.settings-category-group-toggle:focus {
     max-width: $ds-width-full;
     height: auto;
     text-wrap: wrap;
+}
+
+/* SSH folder binding rows and add form: compact fixed label column keeps
+   inputs readable in wide terminals, and compact-mode vertical stacking
+   prevents narrow 80x24 terminals from crushing inputs or clipping buttons. */
+.settings-workspace-ssh-label {
+    width: $ds-size-14;
+    min-width: $ds-size-14;
+}
+
+.settings-workspace-ssh-meta {
+    color: $ds-text-muted;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-field-row {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-2;
+    margin-bottom: $ds-space-stack;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-field-row > .settings-workspace-ssh-label {
+    width: $ds-width-full;
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-field-row > Input {
+    width: $ds-width-full;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-row-actions {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-3;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-actions {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-2;
 }
 
 /* Keep the selected option and its adjacent staging receipt together even
@@ -2021,9 +2102,32 @@ Button.settings-category-group-toggle:focus {
 .settings-imagegen-backend-row {
     width: $ds-width-full;
     height: auto;
-    min-height: $ds-size-3;
-    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-    align: left middle;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    align: left top;
+}
+
+/* Below 101 cols (e.g. 80x24, ~38 content cells per row): arrange each
+   backend row as a 3-column grid (Row 1: label | wrapping status | toggle;
+   Row 2: default marker | Test) so the Test button never clips off-screen
+   even when the status expands to "Unreachable: connection refused". */
+#settings-detail-pane.settings-workbench-compact-pane .settings-imagegen-backend-row {
+    layout: grid;
+    grid-size: 3;
+    grid-columns: auto 1fr auto;
+    grid-rows: auto;
+    height: auto;
+    min-height: $ds-size-2;
+    margin-bottom: $ds-space-1;
+}
+
+/* From 101 cols up (.settings-detail-holds, e.g. 120x40), the 64-col pane
+   has ~58 content cells: restore the compact single-row horizontal layout
+   with a flexing/wrapping status badge. */
+#settings-detail-pane.settings-detail-holds .settings-imagegen-backend-row {
+    layout: horizontal;
+    min-height: $ds-size-1;
+    margin-bottom: $ds-space-0;
 }
 
 /* min-width 6 (not Button's own default 16) + no left margin: at a
@@ -2033,6 +2137,7 @@ Button.settings-category-group-toggle:focus {
    without this, the DEFAULT backend's row -- the one carrying "★
    Default" -- clipped Test entirely off the visible/clickable area). */
 .settings-imagegen-backend-row Button {
+    width: auto;
     height: $ds-size-1;
     min-height: $ds-size-1;
     min-width: $ds-size-6;
@@ -2071,13 +2176,21 @@ Button.settings-category-group-toggle:focus {
     padding: $ds-space-0 $ds-space-1;
 }
 
-/* No horizontal padding (final review): "Not configured" (14 chars) is
-   the longest value this ever holds -- padding just wasted 2 more
-   contested columns in the narrow-terminal row budget above. */
+/* Below the wide tier (80x24 and 120x40), let the status badge flex/wrap
+   within the row's leftover space so a long probe result ("Unreachable:
+   connection refused") wraps cleanly instead of pushing Test off-screen.
+   Under App.-wide-viewport (>= 150 cols), the badge stays auto-sized so
+   the full single-line status displays while the label flexes (TASK-33641.3). */
 .settings-imagegen-badge {
+    width: $ds-width-fill;
+    min-width: $ds-size-6;
+    height: auto;
+    color: $ds-text-muted;
+}
+
+App.-wide-viewport .settings-imagegen-badge {
     width: auto;
     min-width: $ds-size-14;
-    color: $ds-text-muted;
 }
 
 /* No min-width (final review): reserving 10 columns even when this row

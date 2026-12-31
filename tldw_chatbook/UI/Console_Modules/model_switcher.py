@@ -596,7 +596,10 @@ def has_working_new_chat_default(screen: ChatScreen) -> bool:
 
 
 def open_setup_card_switcher(
-    screen: ChatScreen, server: DiscoveredLocalServer | None = None
+    screen: ChatScreen,
+    server: DiscoveredLocalServer | None = None,
+    *,
+    query: str = "",
 ) -> None:
     """Open Switch model from the Get started card (TASK-33008.3).
 
@@ -614,8 +617,10 @@ def open_setup_card_switcher(
     Args:
         screen: The Console screen the card blocks.
         server: The detected local server, for "Use detected <server>".
+        query: Optional initial Find filter text (ignored when ``server`` sets
+            its own provider filter).
     """
-    _open_switcher(screen, card=True, server=server)
+    _open_switcher(screen, query=query, card=True, server=server)
 
 
 def open_card_recovery_switcher(screen: ChatScreen) -> bool:

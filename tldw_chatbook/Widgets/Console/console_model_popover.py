@@ -480,6 +480,35 @@ class ConsoleModelPopover(
         margin: 0 1 0 0;
     }
 
+    #console-popover-values.-compact-values {
+        layout: grid;
+        grid-size: 6 2;
+        grid-columns: auto 9 1fr auto 9 1fr;
+        grid-rows: auto;
+        height: auto;
+    }
+
+    #console-popover-values.-compact-values .console-popover-source {
+        width: 1fr;
+        min-width: 0;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    #console-popover-values.-compact-values #console-popover-streaming-source {
+        column-span: 4;
+    }
+
+    #console-popover-defaults-row.-compact-defaults {
+        layout: vertical;
+        height: auto;
+    }
+
+    #console-popover-defaults-row.-compact-defaults #console-popover-scope {
+        width: auto;
+        content-align: left middle;
+    }
+
     #console-popover-keys {
         layout: horizontal;
         height: auto;
@@ -971,15 +1000,29 @@ class ConsoleModelPopover(
         self.call_after_refresh(self._rebuild_rows)
 
     def _sync_compact_keys(self) -> None:
-        """Wrap the footer key row onto two lines when a narrow viewport would clip Ctrl+O."""
+        """Wrap the footer key row and narrow value/default strips on tight viewports."""
         if self._pick_only or not self.is_mounted:
             return
         try:
             keys = self.query_one("#console-popover-keys")
         except NoMatches:
-            return
-        # Single-row key strip spans ~116 cells plus 4 cells of modal border/padding.
-        keys.set_class(self.size.width < 120, "-compact-keys")
+            keys = None
+        if keys is not None:
+            # Single-row key strip spans ~116 cells plus 4 cells of modal border/padding.
+            keys.set_class(self.size.width < 120, "-compact-keys")
+        narrow = self.size.width <= 96
+        try:
+            values = self.query_one("#console-popover-values")
+        except NoMatches:
+            values = None
+        if values is not None:
+            values.set_class(narrow, "-compact-values")
+        try:
+            defaults_row = self.query_one("#console-popover-defaults-row")
+        except NoMatches:
+            defaults_row = None
+        if defaults_row is not None:
+            defaults_row.set_class(narrow, "-compact-defaults")
 
     def _sync_list_height(self) -> None:
         """Let the pair list fill the box only once its rows outgrow it.

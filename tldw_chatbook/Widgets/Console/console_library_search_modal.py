@@ -29,8 +29,8 @@ class ConsoleLibrarySearchModal(ConsoleRagSettingsModal):
     ConsoleLibrarySearchModal #console-rag-settings {
         width: 64;
         max-width: 96%;
-        height: 20;
-        max-height: 96%;
+        height: auto;
+        max-height: 92%;
     }
     """
 
@@ -54,7 +54,7 @@ class ConsoleLibrarySearchModal(ConsoleRagSettingsModal):
     def _status_copy(self) -> str:
         return (
             "Manual search for this send only. It stages matching evidence "
-            "without changing Automatic retrieval or assistant Library access."
+            "without changing Automatic retrieval or Agent Library access."
         )
 
     def _scope_summary(self) -> str:

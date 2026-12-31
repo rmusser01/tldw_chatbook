@@ -53,6 +53,8 @@ COMMANDS = [
     "/context",
     "/endpoint",
     "/compact",  # TASK-33621.4
+    "/side",
+    "/export",
     "/goal",
     "/workflow",
 ]

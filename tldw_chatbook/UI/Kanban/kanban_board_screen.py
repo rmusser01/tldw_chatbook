@@ -24,10 +24,11 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from textual import on, work
+from textual import events, on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, HorizontalScroll
+from textual.message_pump import NoActiveAppError
 from textual.timer import Timer
 from textual.widgets import Button, Input, Select, Static, TextArea
 
@@ -35,6 +36,10 @@ from tldw_chatbook.Constants import (
     KANBAN_NAV_CONTEXT_BOARD_KEY,
     KANBAN_NAV_CONTEXT_CARD_ID,
     KANBAN_NAV_CONTEXT_COLUMN,
+)
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
 )
 if TYPE_CHECKING:
     from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
@@ -68,6 +73,17 @@ def _board_widgets():
 
 _BOARD_LOADING_MESSAGE = "Loading board..."
 _NO_BOARDS_HINT = "No kanban board yet — press n to create one (To Do / Doing / Done)."
+
+_KANBAN_SHORTCUT_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("n", "new", "new_card"),
+    ("b", "boards", "switch_board"),
+    ("c", "columns", "manage_columns"),
+    ("/", "filter", "focus_filter"),
+    ("Enter", "detail", "focus_inspector"),
+    ("e", "edit", "edit_card"),
+    ("m", "move", "move_card_modal"),
+    ("r", "refresh", "refresh_board"),
+)
 
 _DEFAULT_BOARD_NAME = "Personal"
 _DEFAULT_BOARD_LISTS = ("To Do", "Doing", "Done")
@@ -213,15 +229,66 @@ class KanbanBoardScreen(BaseAppScreen):
                 HorizontalScroll(id="kanban-column-strip"),
             ):
                 yield Static(_BOARD_LOADING_MESSAGE, id="kanban-board-loading")
-            yield widgets.CardInspector(id="kanban-card-inspector")
+            yield widgets.CardInspector(
+                id="kanban-card-inspector",
+                classes="kanban-inspector-compact",
+            )
 
     def on_mount(self) -> None:
+        self._sync_inspector_compact_state(None)
+        self._sync_footer_shortcuts()
         self.refresh_board()
         strip = self.query_one("#kanban-board-columns")
         self.call_after_refresh(lambda: self.set_focus(strip))
 
     def on_screen_resume(self) -> None:
+        self._sync_footer_shortcuts()
         self.refresh_board()
+
+    def on_resize(self, _event: Any = None) -> None:
+        if self.is_mounted:
+            self._sync_inspector_compact_state(self._selected_card())
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        del event
+        if self.is_mounted:
+            self._sync_footer_shortcuts()
+
+    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+        del event
+        if self.is_mounted:
+            self._sync_footer_shortcuts()
+
+    def _sync_inspector_compact_state(self, selected: CardView | None) -> None:
+        """Compact the card inspector to 3 rows when empty so the board keeps room."""
+        try:
+            inspector = self.query_one("#kanban-card-inspector")
+        except Exception:  # noqa: BLE001
+            return
+        inspector.set_class(selected is None, "kanban-inspector-compact")
+
+    def _sync_footer_shortcuts(self) -> None:
+        """Publish truthful ADR-299 Kanban footer shortcuts based on live state."""
+        focused = self.focused
+        if focused is None:
+            try:
+                focused = self.app.focused
+            except NoActiveAppError:
+                focused = None
+        if _is_form_control_focused(focused):
+            self.register_footer_shortcuts(
+                source="kanban",
+                shortcuts=(("Esc", "board"),),
+            )
+            return
+        has_card = self._selected_card() is not None
+        shortcuts = []
+        for key, label, action_name in _KANBAN_SHORTCUT_SPECS:
+            enabled = bool(self.check_action(action_name, ()))
+            if action_name == "focus_inspector":
+                enabled = enabled and has_card
+            shortcuts.append((key, label, enabled))
+        self.register_footer_shortcuts(source="kanban", shortcuts=tuple(shortcuts))
 
     def on_unmount(self) -> None:
         self._stop_filter_debounce()
@@ -570,8 +637,10 @@ class KanbanBoardScreen(BaseAppScreen):
             widget.set_class(widget.card_view.id == self.selection.card_id, "selected")
         selected = self._selected_card()
         self.query_one(widgets.CardInspector).update_card(selected)
+        self._sync_inspector_compact_state(selected)
         self.call_after_refresh(self._reveal_selection)
         self.refresh_bindings()
+        self._sync_footer_shortcuts()
 
         if selected is not None and not selected.details_loaded:
             board_ref = self._current_board_ref()
@@ -740,6 +809,20 @@ class KanbanBoardScreen(BaseAppScreen):
 
     def action_focus_filter(self) -> None:
         self.query_one("#kanban-filter-text", Input).focus()
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across Kanban panes: filter -> columns -> inspector."""
+        target = focus_relative_workbench_pane(
+            self,
+            (
+                WorkbenchPaneTarget("kanban-filter-bar", ("kanban-filter-text",)),
+                WorkbenchPaneTarget("kanban-board-columns", ("kanban-board-columns",)),
+                WorkbenchPaneTarget("kanban-card-inspector", ("kanban-card-inspector",)),
+            ),
+            direction=1,
+        )
+        if target is not None:
+            self._sync_footer_shortcuts()
 
     def action_refresh_board(self) -> None:
         self.refresh_board()

@@ -1090,7 +1090,7 @@ def test_probe_sd_cpp_empty_form_values(tmp_path):
 
 
 def test_comfyui_schema_is_curated_without_workflow_or_model_selector():
-    assert BACKEND_LABELS["comfyui"] == "ComfyUI (H3 image edit)"
+    assert BACKEND_LABELS["comfyui"] == "ComfyUI (image edit)"
     keys = [spec.toml_key for spec in FIELD_SCHEMA["comfyui"]]
     assert keys == [
         "base_url",

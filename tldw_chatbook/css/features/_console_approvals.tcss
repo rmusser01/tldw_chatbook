@@ -143,6 +143,10 @@ ChatApprovalCard.ds-approval-card {
   grid-size: $ds-size-3;
   grid-columns: $ds-width-fill $ds-width-fill $ds-width-fill;
 }
+.approval-compact.approval-two-actions #approval-batch-actions {
+  grid-size: $ds-size-2;
+  grid-columns: $ds-width-fill $ds-width-fill;
+}
 .approval-compact .approval-row-decision {
   column-span: $ds-size-2;
   width: $ds-width-fill;
@@ -213,6 +217,25 @@ ChatApprovalCard.ds-approval-card {
 #approval-count-scope-summary {
   height: auto;
   width: $ds-width-fill;
+}
+#approval-hidden-calls-hint {
+  height: $ds-size-1;
+  width: $ds-width-fill;
+  color: $ds-status-warning-readable;
+  text-wrap: nowrap;
+  text-overflow: ellipsis;
+}
+.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-14;
+}
+.approval-compact.approval-batch.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-3;
+}
+.approval-compact.approval-batch.approval-options-open.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-2;
+}
+.approval-compact.approval-stacked.approval-batch.approval-options-open.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-1;
 }
 
 .approval-single .approval-row-controls {

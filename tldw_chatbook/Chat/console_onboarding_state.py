@@ -104,6 +104,23 @@ class ConsoleDetectedServerAction:
     model_id: str | None = None
 
 
+@dataclass(frozen=True)
+class ConsoleReadyProviderChoice:
+    """Another configured provider that is already ready while the current one is blocked."""
+
+    provider_key: str
+    display_name: str
+
+
+@dataclass(frozen=True)
+class ConsoleReadyProviderAction:
+    """Setup-card affordance to switch to an already-configured ready provider."""
+
+    label: str
+    tooltip: str
+    providers: tuple[ConsoleReadyProviderChoice, ...]
+
+
 def _detected_server_host_display(base_url: str) -> str:
     """Return a compact credential-free ``host:port`` label for card copy.
 
@@ -173,6 +190,213 @@ def build_console_detected_server_action(
         provider_key=provider_key,
         base_url=base_url,
         model_id=model_id,
+    )
+
+
+def configured_ready_other_providers(
+    app_config: Mapping[str, object],
+    current_provider: str,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[ConsoleReadyProviderChoice, ...]:
+    """Return other explicitly configured, ready providers when the current one is blocked.
+
+    Keyed cloud providers qualify whenever their credential resolves (config key,
+    exported env var, or subscription, read with ``background_credentials=True``
+    so UI-thread callers never trigger synchronous Keychain prompts). Keyless
+    local providers qualify only when their saved ``[api_settings.<key>]`` block
+    explicitly customizes the endpoint or model away from the shipped template,
+    preventing virgin installs from false-positiving on baked-in template URLs.
+    Named ``[custom_endpoints.<slug>]`` entries are always user-authored and
+    qualify whenever any declared credential resolves.
+
+    Args:
+        app_config: Loaded application configuration mapping.
+        current_provider: The Console's active provider spelling.
+        environ: Environment mapping (defaults to ``os.environ``).
+
+    Returns:
+        Tuple of ``ConsoleReadyProviderChoice`` entries in catalog order.
+    """
+    import os
+
+    from tldw_chatbook.Chat.console_provider_endpoints import first_configured_endpoint
+    from tldw_chatbook.Chat.console_provider_support import (
+        resolve_console_provider_identity,
+    )
+    from tldw_chatbook.Chat.console_session_settings import (
+        custom_endpoint_missing_key_readiness,
+        settings_provider_catalog,
+    )
+    from tldw_chatbook.Chat.custom_endpoint_registry import (
+        CUSTOM_ENDPOINT_ID_PREFIX,
+        family_execution_key,
+        load_custom_endpoints,
+    )
+    from tldw_chatbook.Chat.provider_readiness import (
+        custom_endpoint_family_readiness,
+        get_provider_readiness,
+    )
+    from tldw_chatbook.config import (
+        DEFAULT_CONFIG_FROM_TOML,
+        ProviderSettingsError,
+        provider_settings_for_key,
+        resolve_provider_api_key,
+    )
+
+    if not isinstance(app_config, Mapping):
+        return ()
+    env = os.environ if environ is None else environ
+    raw_current = str(current_provider or "").strip()
+    if raw_current.startswith(CUSTOM_ENDPOINT_ID_PREFIX):
+        current = raw_current
+    else:
+        try:
+            current = resolve_console_provider_identity(raw_current).readiness_key
+        except (TypeError, ValueError):
+            current = raw_current.lower()
+
+    api_settings = app_config.get("api_settings")
+    shipped_api = DEFAULT_CONFIG_FROM_TOML.get("api_settings")
+    choices: list[ConsoleReadyProviderChoice] = []
+
+    for entry in settings_provider_catalog():
+        facts = entry.setup_facts
+        key = entry.readiness_key
+        if key == current or facts.legacy:
+            continue
+        try:
+            readiness = get_provider_readiness(
+                key, app_config, environ=env, background_credentials=True
+            )
+        except (TypeError, ValueError):
+            continue
+        if not readiness.ready:
+            continue
+        if entry.requires_api_key:
+            if facts.base_url_required:
+                try:
+                    section = provider_settings_for_key(api_settings, key)
+                except ProviderSettingsError:
+                    continue
+                if not first_configured_endpoint(section):
+                    continue
+            choices.append(
+                ConsoleReadyProviderChoice(
+                    provider_key=key,
+                    display_name=provider_display_name(key, app_config),
+                )
+            )
+            continue
+
+        # Keyless local provider: require explicit customization beyond the
+        # shipped template defaults so untouched installs never false-positive.
+        if not isinstance(api_settings, Mapping):
+            continue
+        try:
+            section = provider_settings_for_key(api_settings, key)
+        except ProviderSettingsError:
+            continue
+        if not section:
+            continue
+        try:
+            shipped = provider_settings_for_key(shipped_api, key)
+        except ProviderSettingsError:
+            shipped = {}
+        section_endpoint = first_configured_endpoint(section)
+        shipped_endpoint = first_configured_endpoint(shipped)
+        section_model = str(section.get("model") or "").strip()
+        shipped_model = str(shipped.get("model") or "").strip()
+        customized_endpoint = bool(
+            section_endpoint and section_endpoint != shipped_endpoint
+        )
+        customized_model = bool(section_model and section_model != shipped_model)
+        if not (customized_endpoint or customized_model):
+            continue
+        choices.append(
+            ConsoleReadyProviderChoice(
+                provider_key=key,
+                display_name=provider_display_name(key, app_config),
+            )
+        )
+
+    for slug, ep_entry in load_custom_endpoints(app_config).items():
+        ep_id = f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}"
+        if ep_id == current:
+            continue
+        family_key = family_execution_key(ep_entry.family)
+        if (
+            custom_endpoint_missing_key_readiness(ep_entry, family_key, env)
+            is not None
+        ):
+            continue
+        has_entry_key = bool(resolve_provider_api_key(ep_entry.api_key)) or bool(
+            (ep_entry.api_key_env or "").strip()
+        )
+        if not has_entry_key:
+            try:
+                family_readiness = custom_endpoint_family_readiness(
+                    family_key,
+                    app_config,
+                    environ=env,
+                    background_credentials=True,
+                )
+            except (TypeError, ValueError):
+                continue
+            if not family_readiness.ready:
+                continue
+        choices.append(
+            ConsoleReadyProviderChoice(
+                provider_key=ep_id,
+                display_name=ep_entry.display_name or slug,
+            )
+        )
+
+    return tuple(choices)
+
+
+def build_console_ready_provider_action(
+    ready_providers: tuple[ConsoleReadyProviderChoice, ...],
+    *,
+    card_mode: str,
+) -> ConsoleReadyProviderAction | None:
+    """Build the setup-card affordance for switching to a ready configured provider.
+
+    Args:
+        ready_providers: Other configured providers already ready to send.
+        card_mode: Current ``ConsoleSetupCardState.mode``; only offered while
+            the blocking ``card`` is showing.
+
+    Returns:
+        ``ConsoleReadyProviderAction`` or ``None`` when no ready provider
+        should be offered.
+    """
+    if card_mode != "card" or not ready_providers:
+        return None
+    if len(ready_providers) == 1:
+        first = ready_providers[0].display_name
+        candidate = f"Switch to {first} (Alt+M)"
+        label = (
+            candidate
+            if cell_len(candidate) <= CONSOLE_SETUP_CARD_CONTENT_CELLS - 6
+            else "Switch to ready provider (Alt+M)"
+        )
+        tooltip = (
+            f"Opens Switch model so you can use {first}. "
+            "The model you pick becomes the default for new chats."
+        )
+    else:
+        shown = ", ".join(choice.display_name for choice in ready_providers[:3])
+        extra = len(ready_providers) - 3
+        names = f"{shown} (+{extra} more)" if extra > 0 else shown
+        label = "Switch to ready provider (Alt+M)"
+        tooltip = (
+            f"Opens Switch model to pick from your ready providers ({names}). "
+            "The model you pick becomes the default for new chats."
+        )
+    return ConsoleReadyProviderAction(
+        label=label,
+        tooltip=tooltip,
+        providers=ready_providers,
     )
 
 
@@ -248,12 +472,17 @@ def env_keyed_provider_for_recovery(
     """
     import os
 
+    from tldw_chatbook.Chat.console_provider_endpoints import first_configured_endpoint
     from tldw_chatbook.Chat.console_provider_support import (
         resolve_console_provider_identity,
     )
     from tldw_chatbook.Chat.console_session_settings import settings_provider_catalog
     from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
-    from tldw_chatbook.config import is_valid_provider_api_key
+    from tldw_chatbook.config import (
+        ProviderSettingsError,
+        is_valid_provider_api_key,
+        provider_settings_for_key,
+    )
 
     environ = os.environ if environ is None else environ
     try:
@@ -265,12 +494,42 @@ def env_keyed_provider_for_recovery(
         return None
     if readiness.ready or not readiness.requires_api_key:
         return None
+    api_settings = app_config.get("api_settings")
+
+    def _has_required_endpoint(readiness_key: str) -> bool:
+        if not isinstance(api_settings, Mapping):
+            return False
+        try:
+            section = provider_settings_for_key(api_settings, readiness_key)
+        except ProviderSettingsError:
+            return False
+        return bool(first_configured_endpoint(section))
+
     for entry in settings_provider_catalog():
         facts = entry.setup_facts
         if entry.readiness_key == current or facts.legacy or not entry.requires_api_key:
             continue
+        if facts.base_url_required and not _has_required_endpoint(entry.readiness_key):
+            continue
         if facts.env_var and is_valid_provider_api_key(environ.get(facts.env_var)):
             return entry.readiness_key
+    if isinstance(api_settings, Mapping):
+        for entry in settings_provider_catalog():
+            facts = entry.setup_facts
+            if (
+                entry.readiness_key == current
+                or facts.legacy
+                or not entry.requires_api_key
+            ):
+                continue
+            try:
+                section = provider_settings_for_key(api_settings, entry.readiness_key)
+            except ProviderSettingsError:
+                continue
+            if facts.base_url_required and not first_configured_endpoint(section):
+                continue
+            if is_valid_provider_api_key(section.get("api_key")):
+                return entry.readiness_key
     return None
 
 

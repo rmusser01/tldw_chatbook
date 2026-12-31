@@ -300,7 +300,9 @@ class WorkflowsController:
         if self.drafts.current:
             await self.drafts.flush()
         # Initial JSON is built by the document owner through the same field seam.
-        raw = self.documents.edit_field('{"steps":[],"inputs":{}}', "/name", name)
+        raw = self.documents.edit_field(
+            '{"version": 1, "steps": [], "inputs": {}}', "/name", name
+        )
         revision = await asyncio.to_thread(self.documents.create, raw)
         await self.refresh_library()
         await self.select_workflow(revision.workflow_id, revision.revision_id)

@@ -177,8 +177,13 @@ class VideoGenSettingsPanel(Vertical):
                     row.label,
                     classes="settings-input-label settings-imagegen-backend-label",
                 )
+                status_text = (
+                    "Local (unverified)"
+                    if row.backend_id == "comfyui" and row.configured
+                    else ("Configured" if row.configured else "Not configured")
+                )
                 yield Static(
-                    "Configured" if row.configured else "Not configured",
+                    status_text,
                     id=f"settings-videogen-status-{row.backend_id}",
                     classes="settings-imagegen-badge",
                 )
@@ -192,6 +197,10 @@ class VideoGenSettingsPanel(Vertical):
                     "★ Default" if row.backend_id == selected_backend else "",
                     id=f"settings-videogen-default-marker-{row.backend_id}",
                     classes="settings-imagegen-default-marker",
+                )
+                yield Button(
+                    "Test",
+                    id=f"settings-videogen-test-{row.backend_id}",
                 )
 
         yield Static("Backend settings", classes="destination-section")

@@ -208,7 +208,12 @@ async def test_shipping_cards_restore_parked_round_after_actual_recreation(
             cards.sync_state(state)
             await pilot.pause()
             card = cards.query_one(ChatApprovalCard)
-            await pilot.click(card.query_one(".approval-more-options", Button))
+            await pilot.click(
+                card.query_one(
+                    "#approval-approve-all" if mixed_raw else ".approval-more-options",
+                    Button,
+                )
+            )
             choice = card._batch_selects[0]
             choice.focus()
             await pilot.press("enter", "down", "enter")

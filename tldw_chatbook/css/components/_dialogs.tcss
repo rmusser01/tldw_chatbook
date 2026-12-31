@@ -283,6 +283,22 @@ SkillTrustBootstrapModal {
     margin-bottom: $ds-space-1;
 }
 
+#skill-trust-bootstrap-show {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+    background: $ds-surface-panel;
+}
+
+#skill-trust-bootstrap-modal #skill-trust-bootstrap-hint {
+    height: auto;
+    min-height: $ds-size-1;
+    color: $ds-text-muted;
+    margin-top: $ds-space-0;
+}
+
 #skill-trust-passphrase-modal #skill-trust-passphrase-error,
 #skill-trust-bootstrap-modal #skill-trust-bootstrap-error {
     height: auto;
@@ -308,13 +324,25 @@ Button#skill-trust-bootstrap-submit {
     min-height: $ds-control-height;
 }
 
-/* TASK-32773: shared creation dialog follows the current theme. Keep token
-   rules in the app sheet: the consolidated widget-defaults source has its
-   own variable scope. Python retains the matching standalone fallback. */
+/* TASK-32773: theme tokens for shared creation modal; Python keeps standalone fallback. */
 WorkspaceCreateModal #workspace-create-modal {
+    max-width: $ds-percent-95;
+    height: auto;
+    max-height: $ds-percent-92;
     background: $ds-surface-raised;
     color: $ds-text-primary;
     border: tall $ds-control-edge;
+}
+
+WorkspaceCreateModal #workspace-create-body {
+    height: auto;
+    max-height: $ds-height-fill;
+    min-height: $ds-size-4;
+    scrollbar-size: $ds-size-1 $ds-size-1;
+}
+
+WorkspaceCreateModal #workspace-create-actions {
+    dock: bottom;
 }
 
 WorkspaceCreateModal #workspace-create-error {

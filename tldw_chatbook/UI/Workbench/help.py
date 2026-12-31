@@ -174,3 +174,31 @@ def binding_shortcuts(bindings: Any, *, display_key, binding_type) -> tuple[tupl
             description = str(entry[2]) if len(entry) > 2 else ""
             pairs.append((key, description))
     return tuple(pairs)
+
+
+def generic_screen_help_title(screen: Any, current_tab: Any = "") -> str:
+    """Return a human-readable F1 help title for a screen without custom help."""
+    from ..Navigation.shell_destinations import (
+        get_shell_destination,
+        resolve_shell_route,
+    )
+
+    explicit_title = getattr(screen, "SCREEN_HELP_TITLE", None)
+    if isinstance(explicit_title, str) and explicit_title.strip():
+        return explicit_title.strip()
+    screen_name = type(screen).__name__
+    route_hint = str(
+        getattr(screen, "screen_name", "") or current_tab or ""
+    ).strip()
+    help_label = ""
+    if route_hint:
+        resolved = resolve_shell_route(route_hint)
+        try:
+            help_label = get_shell_destination(
+                resolved.destination_id
+            ).accessible_label
+        except KeyError:
+            help_label = ""
+    if not help_label:
+        help_label = screen_name.removesuffix("Screen") or screen_name
+    return f"{help_label} Shortcuts"

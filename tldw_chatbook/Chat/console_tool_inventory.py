@@ -46,7 +46,10 @@ _DISCONNECTED_MCP_NOTICE = "Not connected — connect in Settings → Tools & MC
 _DEGRADED_GROUP_NOTICE = "Unavailable — retry"
 _AGENT_TOOLS_OFF_DETAIL = "Agent tools are turned off for this mode."
 _KILL_SWITCH_DETAIL = "Global MCP tool kill switch is active."
-_LIGHT_SURFACE_DETAIL = "Requires Full agent tools (Settings → Tools & MCP)."
+_LIGHT_SURFACE_DETAIL = (
+    "Requires Full agent tools "
+    "(Settings ▸ Tools & MCP ▸ Servers ▸ built-in ▸ Tool gates)."
+)
 _PERMISSION_DENY_DETAIL = "Set to Off in Settings → Tools & MCP permissions."
 _PERSONA_DENY_DETAIL = "Disallowed by this workspace's persona policy."
 

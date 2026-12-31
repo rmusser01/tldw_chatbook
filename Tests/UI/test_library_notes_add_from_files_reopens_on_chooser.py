@@ -521,7 +521,7 @@ async def test_a_running_check_is_shown_not_discarded(tmp_path: Path) -> None:
         release.set()
         activate = await _wait_for_selector(screen, pilot, "#notes-sync-activate")
         assert controller.snapshot.phase == "review"
-        assert str(activate.label) == "Activate reviewed root"
+        assert str(activate.label) == "Activate sync folder"
 
         await _leave_with_notes_back(screen, pilot)
         assert abandoned == ["provisional-root"]

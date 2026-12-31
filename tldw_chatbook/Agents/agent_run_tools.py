@@ -1339,28 +1339,53 @@ class AgentRunTools:
             )
             if snapshot is None and resolved.model:
                 child_model = resolved.model
+        from .agent_routing import (
+            execution_provider_for_target,
+            resolve_child_reasoning_replay,
+        )
+
+        child_execution_provider = (
+            fallback_state["active_target"].get("execution_provider", "")
+            if fallback_state
+            else ""
+        ) or execution_provider_for_target(
+            self.service._app_config, child_endpoint
+        )
+        same_provider_and_model = (
+            child_model == self.config.model
+            and child_endpoint == (self.parent_raw_provider or self.api_endpoint)
+            and not (fallback_state and fallback_state["active_index"])
+        )
+        if same_provider_and_model:
+            child_reasoning_replay = self.config.reasoning_replay
+        else:
+            child_reasoning_replay = resolve_child_reasoning_replay(
+                self.service._app_config,
+                provider=child_endpoint,
+                model=child_model,
+                execution_provider=child_execution_provider,
+                base_url=(
+                    child_base_url
+                    or (
+                        self.config.base_url
+                        if child_endpoint
+                        == (self.parent_raw_provider or self.api_endpoint)
+                        else None
+                    )
+                ),
+            )
         child_config = agent_service.AgentConfig(
             model=child_model,
             # Children report provider-level faults against the same
             # provider the parent is using (review minor, 2026-08-31 --
             # previously they reported "unknown provider").
             provider=child_endpoint,
-            execution_provider=(
-                fallback_state["active_target"].get("execution_provider", "")
-                if fallback_state
-                else ""
-            ),
+            execution_provider=child_execution_provider,
             system_prompt=child_system_prompt,
             allowed_tools=child_allowed_tools,
             budget=child_budget,
             native_tools=self.config.native_tools,
-            reasoning_replay=(
-                self.config.reasoning_replay
-                if child_model == self.config.model
-                and child_endpoint == (self.parent_raw_provider or self.api_endpoint)
-                and not (fallback_state and fallback_state["active_index"])
-                else None
-            ),
+            reasoning_replay=child_reasoning_replay,
             workspace_context_note=self.config.workspace_context_note,
             personal_context_block=self.config.personal_context_block,
             response_reserve_tokens=self.config.response_reserve_tokens,

@@ -1740,3 +1740,32 @@ def provider_endpoint_row(screen: SettingsScreen, provider: str) -> str:
         return f"Endpoint key: api_settings.{provider_key}.host and .port"
     endpoint_key = screen._provider_endpoint_setting_key(provider)
     return f"Endpoint key: api_settings.{provider_key}.{endpoint_key}"
+
+
+@dataclass(frozen=True)
+class DomainCategoryOpenAction:
+    """Optional handoff button rendered by a domain-owned Settings overview."""
+
+    label: str
+    button_id: str
+    destination: str
+    context: Mapping[str, object] | None = None
+
+
+_DOMAIN_CATEGORY_OPEN_ACTIONS: Mapping[
+    SettingsCategoryId, DomainCategoryOpenAction
+] = {
+    SettingsCategoryId.SKILLS: DomainCategoryOpenAction(
+        label="Open Library ▸ Skills",
+        button_id="settings-open-library-skills",
+        destination="library",
+        context={"mode": "skills"},
+    ),
+}
+
+
+def domain_category_open_action(
+    category: SettingsCategoryId,
+) -> DomainCategoryOpenAction | None:
+    """Return any handoff button configured for a domain-owned Settings category."""
+    return _DOMAIN_CATEGORY_OPEN_ACTIONS.get(category)

@@ -11,11 +11,13 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Footer, Static
+
+pytestmark = pytest.mark.bootstrap_profile
 
 import tldw_chatbook.Chat.console_agent_bridge as bridge_module
 import tldw_chatbook.Chat.console_chat_controller as controller_module
@@ -112,6 +114,9 @@ class _PreviewCatalogProvider:
 
     def invoke(self, tool_id, args):
         return ToolResult(ok=True, content=f"{tool_id}:{args}")
+
+    def path_root_aliases(self):
+        return ()
 
 
 def test_display_states_are_metadata_only():
@@ -584,7 +589,7 @@ async def test_preview_fails_closed_when_run_log_binding_is_uncertain(
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
-        lambda _session, _registry: selection,
+        lambda _session, _registry, **_kwargs: selection,
     )
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -676,7 +681,7 @@ async def test_controller_preview_uses_live_destination_fresh_tools_and_raw_admi
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
-        lambda _session, _registry: selection,
+        lambda _session, _registry, **_kwargs: selection,
     )
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -733,6 +738,7 @@ async def test_controller_preview_uses_live_destination_fresh_tools_and_raw_admi
     controller._compose_mcp_provider.assert_awaited_once_with(
         session.id,
         publish_counts=False,
+        local_kill_switch=ANY,
         maximum_tool_ids=frozenset(),
         maximum_definition_hashes=MappingProxyType({}),
     )
@@ -821,7 +827,7 @@ async def test_controller_preview_applies_live_skill_turn_before_admission(
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
-        lambda _session, _registry: selection,
+        lambda _session, _registry, **_kwargs: selection,
     )
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -1025,7 +1031,7 @@ async def test_parked_session_preview_does_not_publish_global_mcp_counts(
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
-        lambda _session, _registry: selection,
+        lambda _session, _registry, **_kwargs: selection,
     )
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -1042,6 +1048,7 @@ async def test_parked_session_preview_does_not_publish_global_mcp_counts(
         _session_id,
         *,
         publish_counts=True,
+        local_kill_switch=None,
         maximum_tool_ids=None,
         maximum_definition_hashes=None,
     ):
@@ -1065,6 +1072,7 @@ async def test_parked_session_preview_does_not_publish_global_mcp_counts(
     controller._compose_mcp_provider.assert_awaited_once_with(
         parked.id,
         publish_counts=False,
+        local_kill_switch=ANY,
         maximum_tool_ids=frozenset(),
         maximum_definition_hashes=MappingProxyType({}),
     )
@@ -1236,7 +1244,7 @@ async def test_controller_preview_does_not_advance_live_session_state(
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
-        lambda _session, _registry: selection,
+        lambda _session, _registry, **_kwargs: selection,
     )
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -1493,7 +1501,7 @@ async def test_captured_context_uses_own_session_destination_model_system_and_re
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
-        lambda _session, _registry: selection,
+        lambda _session, _registry, **_kwargs: selection,
     )
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -1570,7 +1578,11 @@ async def test_captured_context_uses_provider_fallbacks_for_images_and_admission
                 provider=selection.provider,
                 execution_key=selection.provider,
                 model=selection.explicit_model or selection.configured_model,
-                max_tokens=selection.max_tokens,
+                max_tokens=(
+                    selection.max_tokens
+                    if selection.max_tokens is not None
+                    else app_config["api_settings"][selection.provider]["max_tokens"]
+                ),
                 base_url=selection.base_url,
             )
 
@@ -1611,7 +1623,7 @@ async def test_captured_context_uses_provider_fallbacks_for_images_and_admission
     monkeypatch.setattr(
         controller_module,
         "resolve_project_instruction_binding",
-        lambda _session, _registry: selection,
+        lambda _session, _registry, **_kwargs: selection,
     )
     monkeypatch.setattr(
         controller_module.ProjectInstructionResolver,
@@ -1623,12 +1635,20 @@ async def test_captured_context_uses_provider_fallbacks_for_images_and_admission
         "project_instruction_authority_snapshot_is_current",
         lambda **_kwargs: True,
     )
+    import tldw_chatbook.Chat.console_configuration_capture as capture_module
+
     monkeypatch.setattr(
         controller_module,
         "is_vision_capable",
         lambda provider, model: (provider, model) == ("llama_cpp", "captured-vision"),
     )
+    monkeypatch.setattr(
+        capture_module,
+        "is_vision_capable",
+        lambda provider, model: (provider, model) == ("llama_cpp", "captured-vision"),
+    )
     monkeypatch.setattr(controller_module, "max_history_images", lambda *_a: 2)
+    monkeypatch.setattr(capture_module, "max_history_images", lambda *_a: 2)
     monkeypatch.setattr(agent_service, "get_model_token_limit", lambda *_a, **_k: 100)
     monkeypatch.setattr(agent_service, "count_model_messages", lambda *_a, **_k: 20)
     monkeypatch.setattr(agent_service, "count_tokens_messages", lambda *_a, **_k: 15)
@@ -1646,7 +1666,9 @@ async def test_captured_context_uses_provider_fallbacks_for_images_and_admission
     assert captured_selection.provider == "llama_cpp"
     assert captured_selection.configured_model == "captured-vision"
     assert captured_selection.base_url == "http://127.0.0.1:9191"
-    assert captured_selection.max_tokens == 70
+    # Blank session max_tokens stays None in selection (TASK-33004.2); the
+    # gateway resolves the provider's configured fallback (70).
+    assert captured_selection.max_tokens is None
     assert (
         str(preview.next_send_payload).count("[image: data redacted for preview]") == 2
     )
@@ -1791,7 +1813,7 @@ async def test_status_row_sync_uses_short_status_first_copy():
         row.sync_state(warning)
         await pilot.pause()
         button = row.query_one(Button)
-        assert str(button.label) == "Warning · Project"
+        assert str(button.label) == "AGENTS.md: warning"
         assert button.region.width <= 30
 
 

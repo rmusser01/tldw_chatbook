@@ -33,7 +33,11 @@ from Tests.UI.test_destination_shells import (
     _visible_text,
 )
 from Tests.UI.test_screen_navigation import _build_test_app
-from tldw_chatbook.UI.Screens.settings_screen import SettingsCategoryId, SettingsScreen
+from tldw_chatbook.UI.Screens.settings_screen import (
+    SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH,
+    SettingsCategoryId,
+    SettingsScreen,
+)
 
 ALL_CATEGORY_IDS = tuple(
     summary.category.value
@@ -162,9 +166,15 @@ async def test_every_settings_category_renders_and_restores_focus(size, group, r
         for category_value in _category_group(group):
             await _click_settings_category(pilot, category_value)
             screen = _active_destination_screen(host)
-            expected = _FOCUS_AFTER_SELECT.get(
-                category_value, f"settings-category-{category_value}"
-            )
+            if (
+                category_value == SettingsCategoryId.TOOLS.value
+                and size[0] <= SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH
+            ):
+                expected = "settings-single-pane-back"
+            else:
+                expected = _FOCUS_AFTER_SELECT.get(
+                    category_value, f"settings-category-{category_value}"
+                )
             await _wait_for(
                 pilot,
                 lambda expected=expected: (
@@ -196,6 +206,10 @@ async def test_every_settings_category_renders_and_restores_focus(size, group, r
                 f"{category_value}: {_answer(screen)}"
             )
             await _a_control_nobody_listed_is_unknown(pilot, screen, category_value)
+            back_buttons = list(screen.query("#settings-single-pane-back"))
+            if back_buttons and back_buttons[0].display:
+                back_buttons[0].press()
+                await _settle_settings(pilot)
 
 
 class _BundledSettingsHarness(DestinationHarness):

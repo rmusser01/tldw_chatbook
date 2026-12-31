@@ -519,20 +519,11 @@ async def test_apply_navigation_context_rejects_malformed_tools_context(request)
 @pytest.mark.asyncio
 @private_profile_test
 async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp_path):
-    """task-35151 AC: Tools & MCP is usable at 120 terminal columns.
-
-    The detail pane gives the workbench ~56 columns there -- below the
-    compact triad's minimum rail+canvas+inspector width (66), where
-    Textual's fr resolution degenerates and every pane takes fraction x
-    pane width (measured: rail 112, canvas 392, inspector 112 -- the
-    canvas fully offscreen). ADR-148's stacked triad (inspector band
-    under a rail+canvas row, keyed on the workbench's OWN width, not the
-    terminal's) must take over and keep every pane inside the pane."""
+    """task-35151 / WF5 F3: Tools & MCP uses the full width at 120 columns
+    (never clamped by .settings-detail-holds), fitting the 3-pane compact triad
+    side-by-side inside the detail pane, and falls back to ADR-148's stacked
+    triad below 66 columns."""
     app = _build_test_app()
-    # A real (fake-seam) hub service: the workbench's initial load worker
-    # reads app_instance.unified_mcp_service, and the real service raises
-    # RecoveryRequired in this sandbox (pre-existing env block, see
-    # baseline-failures.txt) -- same seam stub as the tests above.
     app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_perms.json")
     host = DestinationHarness(app, "settings")
 
@@ -544,11 +535,12 @@ async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp
         await pilot.wait_for_scheduled_animations()
         await pilot.pause()
 
+        detail_pane = settings.query_one("#settings-detail-pane")
+        assert not detail_pane.has_class("settings-detail-holds")
         grid = settings.query_one("#mcp-hub-grid")
-        assert grid.has_class("mcp-compact"), "56-col pane must be compact"
-        assert grid.has_class("mcp-stacked"), (
-            "below the compact triad minimums (66 cols) the ADR-148 stacked "
-            "layout must take over"
+        assert grid.has_class("mcp-compact"), "120-col pane must be compact"
+        assert not grid.has_class("mcp-stacked"), (
+            "unclamped 120-col detail pane fits the compact triad side-by-side"
         )
         compositor = host.screen._compositor
         for pane_id in ("#mcp-hub-rail", "#mcp-hub-canvas", "#mcp-hub-inspector"):
@@ -559,14 +551,18 @@ async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp
                 f"{pane_id} escapes the Settings detail pane at 120 columns "
                 f"(region={region}, clip={clip})"
             )
-        # The stacked contract: rail+canvas share one row; the inspector is
-        # the bounded band BELOW it (ADR-148 decision 2).
         rail = settings.query_one("#mcp-hub-rail")
         canvas = settings.query_one("#mcp-hub-canvas")
         inspector = settings.query_one("#mcp-hub-inspector")
-        assert rail.region.y == canvas.region.y
+        assert rail.region.y == canvas.region.y == inspector.region.y
+
+        # Below 66 columns, ADR-148's stacked triad still takes over cleanly.
+        await pilot.resize_terminal(60, 30)
+        await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        assert grid.has_class("mcp-stacked")
         assert inspector.region.y > rail.region.y
-        assert inspector.region.width >= rail.region.width
 
 
 @pytest.mark.asyncio

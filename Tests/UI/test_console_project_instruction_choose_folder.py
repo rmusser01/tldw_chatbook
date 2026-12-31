@@ -101,7 +101,7 @@ def _panel_text(inspector: ConsoleConversationInspector) -> str:
     return " ".join(str(item.renderable) for item in panel.query(Static))
 
 
-_CHOOSE_PIN = "Choose folder · Project"
+_CHOOSE_PIN = "AGENTS.md: choose folder"
 
 
 async def _open_inspector_from_pin(app, pilot, folder: Path, *, off: bool = False):
@@ -134,7 +134,7 @@ async def _open_inspector_from_pin(app, pilot, folder: Path, *, off: bool = Fals
     )
     await _until(
         pilot,
-        lambda: _pin_label(console) == ("Off · Project" if off else _CHOOSE_PIN),
+        lambda: _pin_label(console) == ("AGENTS.md: off" if off else _CHOOSE_PIN),
         "the pin to show the starting state",
     )
     console.query_one(_PIN, Button).scroll_visible(animate=False, immediate=True)
@@ -195,7 +195,7 @@ async def test_choose_folder_opens_picker_and_applies_the_chosen_binding(
         console, controller, session, inspector = await _open_inspector_from_pin(
             app, pilot, folder, off=action == "enable"
         )
-        before = "State: Off" if action == "enable" else "State: Choose folder"
+        before = "Status: Off" if action == "enable" else "Status: Needs folder selection"
         assert before in _panel_text(inspector)
 
         picker = await _press_choose_folder(app, pilot, inspector, action)
@@ -232,8 +232,8 @@ async def test_choose_folder_opens_picker_and_applies_the_chosen_binding(
         await _until(pilot, lambda: app.screen is console, "the Inspector to close")
         await _until(
             pilot,
-            lambda: _pin_label(console) not in {_CHOOSE_PIN, "Off · Project"},
-            "the Inspect pin to stop reading 'Choose folder · Project'",
+            lambda: _pin_label(console) not in {_CHOOSE_PIN, "AGENTS.md: off"},
+            "the Inspect pin to stop reading 'AGENTS.md: choose folder'",
         )
 
 
@@ -261,7 +261,7 @@ async def test_cancelling_the_picker_returns_to_a_responsive_inspector(
         await _until(pilot, lambda: app.screen is inspector, "the Inspector")
         await pilot.pause(0.1)
         assert session.project_instruction_state == before
-        assert "State: Choose folder" in _panel_text(inspector)
+        assert "Status: Needs folder selection" in _panel_text(inspector)
         assert inspector.is_running
         # Responsive: the same button opens the picker again...
         picker = await _press_choose_folder(app, pilot, inspector)
@@ -348,7 +348,7 @@ async def test_inspector_names_a_saved_folder_before_its_preview_is_ready(
             "the Conversation Inspector",
         )
         inspector = app.screen
-        named = f"Binding: {_BINDING_LABEL} · Locator: match"
+        named = f"Folder: {_BINDING_LABEL} · AGENTS.md: verified"
         await _until(
             pilot,
             lambda: named in _panel_text(inspector),
@@ -375,4 +375,4 @@ def test_status_row_synced_before_its_compose_runs_paints_that_state():
     row.sync_state(state("Active"))
 
     (button,) = row.compose()
-    assert str(button.label) == "Active · Project"
+    assert str(button.label) == "AGENTS.md: active"

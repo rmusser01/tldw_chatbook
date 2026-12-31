@@ -121,6 +121,8 @@ def test_default_console_registry_registers_prompt_system_skills_prefill_and_gen
         "context",
         "endpoint",
         "compact",  # TASK-33621.4
+        "side",
+        "export",
         "goal",
         "workflow",
     )

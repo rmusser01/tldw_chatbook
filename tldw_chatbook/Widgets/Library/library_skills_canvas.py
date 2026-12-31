@@ -30,10 +30,12 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from tldw_chatbook.Utils.input_validation import escape_markup
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenStackError
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches, QueryError
+from textual.dom import NoScreen
 from textual.message import Message
+from textual.message_pump import NoActiveAppError
 from textual.widgets import Button, Input, SelectionList, Static, TextArea
 from textual.widgets.selection_list import Selection
 
@@ -446,6 +448,16 @@ SKILL_DISCARD_TOOLTIP_DIRTY = "Leave the editor without saving the current chang
 # panel's guide-line pattern) -- ctrl+s/escape are otherwise undiscoverable
 # (the footer carries only the Library-wide contexts).
 SKILL_EDITOR_SHORTCUT_HINTS = "ctrl+s Save · esc Back to list"
+SKILL_EDITOR_ESCAPE_ONLY_HINTS = "esc Back to list"
+
+
+def skill_editor_shortcut_hints(*, ctrl_s_available: bool) -> str:
+    """Return the inline shortcut hint line matching live Ctrl+S availability."""
+    return (
+        SKILL_EDITOR_SHORTCUT_HINTS
+        if ctrl_s_available
+        else SKILL_EDITOR_ESCAPE_ONLY_HINTS
+    )
 
 
 def skill_delete_confirm_copy(name: str, supporting_count: int) -> str:
@@ -1728,14 +1740,25 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             classes="library-canvas-action",
             compact=True,
         )
-        if not self.conflict and not self.confirming_delete:
-            # F-019: the editor's ctrl+s/escape accelerators (task-424),
-            # advertised inline -- the file-notes git panel's guide-line
-            # pattern. Hidden during the conflict banner and the delete
-            # confirmation, where ctrl+s refuses rather than saves
-            # (TASK-34000.40) and "ctrl+s Save" would be a lie.
+        if (
+            not self.conflict
+            and not self.confirming_delete
+            and not self.builtin_reset_confirming
+        ):
+            # F-019 / WF16-07: advertise ctrl+s only when the live screen says
+            # Ctrl+S would save here (ADR-299). Outside LibraryScreen (standalone
+            # canvas harnesses), default to the full hint string.
+            screen_chip = None
+            if self.is_attached:
+                try:
+                    screen_chip = getattr(self.screen, "_library_ctrl_s_chip", None)
+                except (NoScreen, NoActiveAppError, ScreenStackError):
+                    screen_chip = None
+            ctrl_s_available = (
+                bool(screen_chip("skill")) if callable(screen_chip) else True
+            )
             yield Static(
-                SKILL_EDITOR_SHORTCUT_HINTS,
+                skill_editor_shortcut_hints(ctrl_s_available=ctrl_s_available),
                 id="library-skill-editor-hints",
                 classes="library-prompt-field-hint",
                 markup=False,

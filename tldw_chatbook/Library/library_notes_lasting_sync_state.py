@@ -356,6 +356,7 @@ class LastingSyncReview:
     root_id: str = ""
     observation_token: str = ""
     safe_count: int = 0
+    unchanged_count: int = 0
     attention_count: int = 0
     skip_count: int = 0
     managed_count: int = 0
@@ -423,6 +424,7 @@ class LastingSyncReview:
             type(value) is not int or value < 0
             for value in (
                 self.safe_count,
+                self.unchanged_count,
                 self.attention_count,
                 self.skip_count,
                 self.managed_count,
@@ -919,19 +921,11 @@ def build_reconciliation_review(
         NotesSyncActionKind.MOVE_FILE: "Move a folder file",
         NotesSyncActionKind.NO_CHANGE: "No change",
     }
-    for action in plan.safe_actions:
-        rows.append(
-            LastingSyncReviewRow(
-                item_id=action.binding_id or action.action_id,
-                category="safe",
-                effect=action_effects.get(action.kind, "Review this change"),
-                action_id=action.action_id,
-                **named(action.binding_id),
-            )
-        )
     managed_binding_ids = frozenset(
         effect.binding_id for effect in plan.managed_placement_effects
     )
+    # WF7-02: Attention / conflict rows sort FIRST so unresolved conflicts
+    # appear immediately above the fold on 80x24 viewports and on page 1.
     for attention in plan.attention:
         conflict_eligible = False
         if attention.kind is ReconciliationAttentionKind.CONFLICT:
@@ -991,6 +985,26 @@ def build_reconciliation_review(
                 ),
             )
         )
+    mutating_safe_actions = tuple(
+        action
+        for action in plan.safe_actions
+        if action.kind is not NotesSyncActionKind.NO_CHANGE
+    )
+    unchanged_actions = tuple(
+        action
+        for action in plan.safe_actions
+        if action.kind is NotesSyncActionKind.NO_CHANGE
+    )
+    for action in mutating_safe_actions:
+        rows.append(
+            LastingSyncReviewRow(
+                item_id=action.binding_id or action.action_id,
+                category="safe",
+                effect=action_effects.get(action.kind, "Review this change"),
+                action_id=action.action_id,
+                **named(action.binding_id),
+            )
+        )
     skip_effects = {
         ReconciliationSkipKind.OFFLINE: "Folder is offline; reconnect it",
         ReconciliationSkipKind.UNSAFE_ROOT: "Unsafe folder was skipped",
@@ -1034,6 +1048,16 @@ def build_reconciliation_review(
                 **named(effect.binding_id),
             )
         )
+    for action in unchanged_actions:
+        rows.append(
+            LastingSyncReviewRow(
+                item_id=action.binding_id or action.action_id,
+                category="safe",
+                effect=action_effects[NotesSyncActionKind.NO_CHANGE],
+                action_id=action.action_id,
+                **named(action.binding_id),
+            )
+        )
 
     group_totals = Counter(review_group_key(row) for row in rows)
     page_size = plan.page_size
@@ -1052,7 +1076,8 @@ def build_reconciliation_review(
     return LastingSyncReview(
         root_id=plan.root_id,
         observation_token=plan.observation_token,
-        safe_count=len(plan.safe_actions),
+        safe_count=len(mutating_safe_actions),
+        unchanged_count=len(unchanged_actions),
         attention_count=len(plan.attention)
         + sum(len(group.items) for group in plan.deletion_groups),
         skip_count=len(plan.skips) + len(plan.item_skips),

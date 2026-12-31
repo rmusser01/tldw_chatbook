@@ -2211,33 +2211,21 @@ class TldwCli(
             if media_db is not None:
                 media_db.close_connection()
 
-    def _notify_rag_indexing_failure(self, message: str) -> None:
-        """Surface a background RAG-indexing failure as a toast (best effort).
+    def _record_ingest_index_status_notice(self, message: str) -> None:
+        from .UI.Library_Modules.library_ux_helpers import record_ingest_index_status_notice
+        record_ingest_index_status_notice(self, message)
 
-        Called from the ingestion-indexer worker thread, so the notification
-        is marshalled onto the UI thread; if the app isn't running yet (or
-        anymore) the failure stays log-only.
-        """
-        try:
-            self.call_from_thread(self.notify, message, severity="warning", timeout=6)
-        except Exception as e:
-            logger.debug(f"Could not surface RAG indexing failure in UI: {e}")
+    def _note_ingest_index_status_notice_queued(self) -> None:
+        from .UI.Library_Modules.library_ux_helpers import note_ingest_index_status_notice_queued
+        note_ingest_index_status_notice_queued(self)
+
+    def _notify_rag_indexing_failure(self, message: str) -> None:
+        from .UI.Library_Modules.library_ux_helpers import notify_rag_indexing_event
+        notify_rag_indexing_event(self, message, severity="warning", timeout=6, label="failure")
 
     def _notify_rag_indexing_guidance(self, message: str) -> None:
-        """Surface a RAG setup gap as information, not a warning.
-
-        A fresh install has no embedding model, so nothing can be indexed for
-        semantic search -- but the import itself succeeded, and presenting that
-        as a warning made a new user's first successful action look like a
-        failure (task-685). Same marshalling as the failure notifier: called
-        from the indexer's worker thread.
-        """
-        try:
-            self.call_from_thread(
-                self.notify, message, severity="information", timeout=8
-            )
-        except Exception as e:
-            logger.debug(f"Could not surface RAG indexing guidance in UI: {e}")
+        from .UI.Library_Modules.library_ux_helpers import notify_rag_indexing_event
+        notify_rag_indexing_event(self, message, severity="information", timeout=8, label="guidance")
 
     def _init_worker_handlers(self) -> None:
         """Initialize the worker handler registry and register all handlers."""
@@ -5673,7 +5661,7 @@ class TldwCli(
 
     def _show_generic_screen_help(self) -> None:
         """Show a help panel generated from the active screen's BINDINGS."""
-        from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
+        from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState, generic_screen_help_title
 
         screen = self.screen
         shortcuts = _bindings_to_shortcuts(getattr(screen, "BINDINGS", ()))
@@ -5682,7 +5670,7 @@ class TldwCli(
         screen_name = type(screen).__name__
         state = WorkbenchHelpState(
             route_id=str(getattr(self, "current_tab", "") or screen_name),
-            title=f"{screen_name} Shortcuts",
+            title=generic_screen_help_title(screen, getattr(self, "current_tab", "")),
             shortcuts=shortcuts,
         )
         self.push_screen(WorkbenchHelpPanel(state))

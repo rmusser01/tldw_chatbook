@@ -1251,7 +1251,9 @@ class LibraryExportController:
         except (NoMatches, QueryError):
             pass
 
-    async def action_library_export_back(self) -> None:
+    async def action_library_export_back(
+        self, event: Button.Pressed | None = None
+    ) -> None:
         """Escape: leave the Export canvas (task-4023 AC#7).
 
         Returns to the canvas whose "Export…" action opened it (Media/
@@ -1264,6 +1266,8 @@ class LibraryExportController:
         task-14902: an open quality strip consumes the Escape first --
         cancelling a half-made pick must not eject the user from the form.
         """
+        if event is not None:
+            event.stop()
         if self._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT:
             return
         if self._close_open_library_choice_strip():

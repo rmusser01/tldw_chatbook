@@ -107,7 +107,12 @@ def test_category_footer_shortcuts_only_advertise_working_keys():
         # reverts too (TASK-1378.1).
         has_save = (
             category in GUIDED_SETTINGS_MUTATION_CATEGORIES
-            or category is SettingsCategoryId.NETWORK
+            or category
+            in (
+                SettingsCategoryId.NETWORK,
+                SettingsCategoryId.IMAGE_GENERATION,
+                SettingsCategoryId.VIDEO_GENERATION,
+            )
         )
         assert ("s" in keys) == has_save
         assert ("r" in keys) == (
@@ -665,7 +670,12 @@ async def test_advertised_capabilities_match_real_action_branches():
             save_stubbed = any(_SAVE_STUB_TOAST in toast for toast in toasts)
             if (
                 category in GUIDED_SETTINGS_MUTATION_CATEGORIES
-                or category is SettingsCategoryId.NETWORK
+                or category
+                in (
+                    SettingsCategoryId.NETWORK,
+                    SettingsCategoryId.IMAGE_GENERATION,
+                    SettingsCategoryId.VIDEO_GENERATION,
+                )
             ):
                 assert not save_stubbed, (
                     f"{category_value}: save-capable category hit the save stub -- a "
