@@ -2188,13 +2188,29 @@ async def test_a_search_refreshed_while_hidden_shows_its_results_on_opening() ->
         widget = app.screen.query_one(ConsoleCharacterContext)
         await controller.search("needle")
         widget.display = False
+        # Textual sends Show only to a widget missing from its last layout map, so
+        # wait until the hidden list has left it. The app does not depend on this:
+        # the rail draws the list itself as it opens. Let the search's last render
+        # end too, or it can draw "Refreshing…" from the refresh below.
+        for _ in range(100):
+            if (
+                widget not in app.screen._compositor.full_map
+                and not widget._render_tasks
+            ):
+                break
+            await pilot.pause(0.02)
+        else:
+            raise AssertionError("the hidden list is still laid out or rendering")
         revision[0] = 8
         assert await controller.refresh_if_scope_changed()
+        assert widget._render_deferred, "precondition: a snapshot waits to render"
         widget.display = True
         for _ in range(100):
             await pilot.pause(0.02)
             if not widget._render_tasks and not widget._render_deferred:
                 break
+        # The search drew the same number of rows before: they prove nothing alone.
+        assert not widget._render_deferred, "the shown list was not drawn"
         assert app.screen.query_one("#console-character-search", Input).value == (
             "needle"
         )
