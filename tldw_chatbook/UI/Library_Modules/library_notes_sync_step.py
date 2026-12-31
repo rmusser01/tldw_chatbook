@@ -12,10 +12,21 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from ...Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+from ...Widgets.Library.library_adaptive_reader_shell import (
+    LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
+)
+from ...Widgets.Library.library_notes_add_from_files_canvas import (
+    LibraryNotesAddFromFilesCanvas,
+)
+from ...Widgets.Library.library_notes_sync_roots_canvas import (
+    LibraryNotesSyncRootsCanvas,
+)
 from .canvas_sync import _sync_library_canvas
+from .library_ux_helpers import focus_notes_sync_roots_control
 
 #: The app-owned worker group that holds the one running step.
 SYNC_STEP_GROUP = "library_notes_sync_step"
@@ -110,10 +121,34 @@ async def _land(host: Any, began_on: str, *, failed: bool) -> None:
 
 
 def _show(host: Any, view: str, *, origin: str | None) -> None:
+    """Change the sync page; its first control takes focus (WF7-01).
+
+    Not from a control elsewhere in the app: a step can last minutes, and the
+    user may be typing in another pane by the time it ends. A pane grip does not
+    count: focus falls onto one when the control that had it goes away.
+    """
+
+    focused = host._screen.focused
+    moved = (
+        focused is not None
+        and focused.is_attached
+        and not focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+        and not any(
+            isinstance(
+                node, (LibraryNotesAddFromFilesCanvas, LibraryNotesSyncRootsCanvas)
+            )
+            for node in focused.ancestors_with_self
+        )
+    )
+    focus = (
+        partial(focus_notes_sync_roots_control, host)
+        if view == "lasting_roots"
+        else host._focus_library_notes_lasting_control
+    )
     host._library_notes_lasting_origin = origin
     host._library_notes_view = view
     host._apply_library_notes_footer_context()
-    _sync_library_canvas(host, "notes")
+    _sync_library_canvas(host, "notes", then=None if moved else focus)
 
 
 __all__ = ["SYNC_STEP_GROUP", "SYNC_STEP_RUNNING", "run_lasting_sync_step"]

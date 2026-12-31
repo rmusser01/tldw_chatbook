@@ -699,7 +699,7 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
         await _wait_for_condition(
             pilot,
             lambda: (
-                "Activating the reviewed sync root…" in _painted_text(host)
+                "Activating the reviewed sync folder…" in _painted_text(host)
                 and "Wait for the current step to finish." in _painted_text(host)
             ),
             message="the running activation never painted",
@@ -837,6 +837,84 @@ async def test_a_sync_step_outlives_the_library_screen_it_was_started_from() -> 
         second._refresh_local_source_snapshot = lambda: reread.append("second")
         first._library_notes_sync_controller._notes_changed()
         assert reread == ["second"]
+
+
+@pytest.mark.parametrize("moved", (False, True))
+async def test_focus_follows_a_finished_step_unless_the_user_moved_it(
+    moved: bool,
+) -> None:
+    """TASK-34000.72 with WF7-01: the page a step ends on takes the keyboard.
+    A step can last minutes, so focus the user has moved meanwhile stays."""
+
+    started, release = asyncio.Event(), asyncio.Event()
+    plan = replace(
+        _empty_plan("root-1"),
+        safe_actions=(
+            NotesSyncAction("action-1", NotesSyncActionKind.UPDATE_NOTE, "binding-1"),
+        ),
+    )
+
+    class _HeldCheck(_RootsRuntime):
+        async def request_sync_now(self, root_id: str) -> ReconciliationPlan:
+            started.set()
+            await _held(release)
+            self.root = NotesSyncRootRuntimeSnapshot(
+                root_id, "changes_available", "review_changes"
+            )
+            return plan
+
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = _HeldCheck()
+    host = _JourneyHarness(app)
+    async with host.run_test(size=(170, 48)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_notes(screen, pilot)
+        controller = screen._library_notes_sync_controller
+        elsewhere = screen.query_one("#library-search-input")
+
+        def lands(page: type) -> bool:
+            if moved:
+                return screen.focused is elsewhere
+            focused = screen.focused
+            return focused is not None and any(
+                isinstance(node, page) for node in focused.ancestors
+            )
+
+        async def settled(selector: str, page: type) -> None:
+            await _wait_for_selector(screen, pilot, selector)
+            for _ in range(5):
+                await pilot.pause()
+            assert lands(page), f"after {selector} focus is on {screen.focused!r}"
+
+        await _press_shown(screen, pilot, "#library-notes-manage-sync-folders")
+        check = await _wait_for_selector(screen, pilot, "#notes-sync-root-check-0")
+        screen.set_focus(check)
+        await pilot.press("enter")
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await pilot.pause()
+        if moved:
+            screen.set_focus(elsewhere)
+        release.set()
+        await settled("#notes-sync-apply", LibraryNotesAddFromFilesCanvas)
+
+        started.clear()
+        release.clear()
+
+        async def back_to_the_list(*_args) -> None:
+            started.set()
+            await _held(release)
+            controller._state = replace(controller.snapshot, phase="roots")
+            controller._publish()
+
+        controller.apply_reviewed = back_to_the_list
+        await screen.handle_library_notes_lasting_apply(
+            LibraryNotesAddFromFilesCanvas.ApplyRequested("root-1", "d" * 64)
+        )
+        await asyncio.wait_for(started.wait(), timeout=5)
+        release.set()
+        await settled("#notes-sync-root-check-0", LibraryNotesSyncRootsCanvas)
 
 
 async def test_no_lasting_sync_control_holds_the_screen_and_a_second_waits() -> None:
