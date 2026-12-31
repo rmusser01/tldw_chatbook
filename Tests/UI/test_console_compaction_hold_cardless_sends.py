@@ -643,7 +643,12 @@ async def test_phone_ask_refusal_keeps_both_background_composers(
             record = None
 
             def observe_cancel(
-                session_id, preparation_id, *, expected_state, restore_draft=True
+                session_id,
+                preparation_id,
+                *,
+                expected_state,
+                restore_draft=True,
+                **options,
             ):
                 nonlocal before
                 preparation = store.preparation_for_session(phone.id)
@@ -674,6 +679,7 @@ async def test_phone_ask_refusal_keeps_both_background_composers(
                     preparation_id,
                     expected_state=expected_state,
                     restore_draft=restore_draft,
+                    **options,
                 )
 
             monkeypatch.setattr(store, "cancel_preparation", observe_cancel)
