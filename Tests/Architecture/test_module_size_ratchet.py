@@ -313,7 +313,9 @@ _BUDGETS: dict[str, int] = {
     # 5072 -> 5081 (+9).
     # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
     # lines): 5081 -> 5107, measured; the startup research resume tries again after a slow open.
-    "tldw_chatbook/app_ingest_queue.py": 5107,
+    # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 -> 5112 -- the
+    # idle speech process registers so that an install can free its files.
+    "tldw_chatbook/app_ingest_queue.py": 5112,
     # TASK-33011: TldwCli's service composition moved verbatim out of app.py.
     # It was governed there; without its own row, wiring code could regrow in
     # the mixin unchecked.
@@ -1487,7 +1489,8 @@ _BUDGETS: dict[str, int] = {
     # the voice detector is damaged; its size sum moved to the engine module.
     # 2026-12-30, sixth review (same owner decision): -> 1,738. A detector repair
     # names its own size and keeps Delete; a model that is not ready can be activated.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1738,
+    # Seventh review: -> 1754. A detector that could not be read is its own state.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1754,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained
@@ -1516,7 +1519,9 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/UI/Wizards/first_run_model_step.py": 979,
     # 2026-12-20, dev 25b29cdea8 after #4151 (+3): defer the management window import.
     # PR #4301 (5146 -> 5142): clarify the screen-owned status poll guard.
-    "tldw_chatbook/UI/Screens/llm_screen.py": 5142,
+    # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 -> 5143 -- a
+    # repair of shared files keeps the active variant and has its own message.
+    "tldw_chatbook/UI/Screens/llm_screen.py": 5143,
     "tldw_chatbook/UI/Screens/change_review_screen.py": 4138,
     # TASK-36942.1 (architecture review 2026-10-25, F16): every module of
     # 4,000+ lines that had no row in any of the three size ratchets, each
@@ -2595,7 +2600,8 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 +11 -- the
     # finalizer lets a verified download replace a damaged shared dependency;
     # what counts as damage lives in dependency_repair.py.
-    "tldw_chatbook/Model_Artifacts/service.py": 4659,
+    # Seventh review: 4659 -> 4663, an error type for files that could not be read.
+    "tldw_chatbook/Model_Artifacts/service.py": 4663,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758

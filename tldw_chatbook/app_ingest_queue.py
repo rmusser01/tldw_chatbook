@@ -2636,8 +2636,13 @@ class LibraryIngestQueueMixin:
                 raise ExecutorUnavailableError("Library ingest is shutting down")
             executor = getattr(self, "_local_stt_executor", None)
             if executor is None:
+                from tldw_chatbook.Model_Artifacts.idle_users import (
+                    register_idle_release,
+                )
+
                 executor = self._create_local_stt_executor()
                 self._local_stt_executor = executor
+                register_idle_release(self._recycle_idle_local_stt_reference)
             return executor
 
     def _recycle_idle_local_stt_reference(self, reference: "ArtifactRef") -> bool:

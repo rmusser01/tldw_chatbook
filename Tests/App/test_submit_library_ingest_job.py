@@ -3807,3 +3807,26 @@ class TestServerSubmitRefusesZeroByteSources:
 
         assert job.state is IngestJobState.QUEUED
         assert [kwargs["file_paths"] for _job_id, kwargs in app._sent] == [[str(real)]]
+
+
+def test_an_install_can_free_the_apps_idle_speech_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-45163: every install screen shares the store, none has the executor."""
+    from tldw_chatbook.Model_Artifacts.idle_users import release_idle_users
+
+    app = _minimal_stt_app()
+    executor = MagicMock()
+    executor.recycle_idle_managed_reference.return_value = True
+    monkeypatch.setattr(app, "_create_local_stt_executor", lambda: executor)
+    reference = ArtifactRef("silero-vad", "immutable-revision", "onnx")
+
+    release_idle_users(reference)
+    executor.recycle_idle_managed_reference.assert_not_called()
+
+    app._ensure_local_stt_executor()
+
+    assert release_idle_users(reference) is True
+    executor.recycle_idle_managed_reference.assert_called_once_with(
+        ("silero-vad", "immutable-revision", "onnx")
+    )

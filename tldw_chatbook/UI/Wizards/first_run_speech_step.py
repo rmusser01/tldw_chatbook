@@ -49,6 +49,10 @@ from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
     run_parakeet_vad_preflight,
     run_parakeet_vad_provision,
 )
+from tldw_chatbook.Model_Artifacts.dependency_repair import (
+    DependencyState,
+    root_already_installed,
+)
 from tldw_chatbook.Model_Artifacts.download_control import DownloadControl
 from tldw_chatbook.STT.parakeet_external import (
     ExternalParakeetVerificationError,
@@ -177,7 +181,7 @@ class SpeechSetupStep(SetupStep):
         # first_run_speech_step_state.should_persist_speech_config.
         self._acted_this_run = False
         self._source_ready = False  # set on load: Console could load this model
-        self._lacks_detector = False  # set on load: only the voice detector is missing
+        self._detector = DependencyState.INTACT  # set on load
         self._language_picked = False
         app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
         # TASK-34100.10 AC#11: load_settings() drops [transcription] (a known
@@ -303,6 +307,11 @@ class SpeechSetupStep(SetupStep):
             or self._external_commit_pending
             or self._pending_external_selection is not None
         )
+
+    @property
+    def _lacks_detector(self) -> bool:
+        """Whether an install would put the voice detector right."""
+        return self._detector in (DependencyState.DAMAGED, DependencyState.UNKNOWN)
 
     def _parakeet_bytes(self) -> int:
         selection = self._selection()
@@ -481,6 +490,11 @@ class SpeechSetupStep(SetupStep):
                 return self._load_error, Button("Retry", id="setup-speech-retry")
             return "Checking installed models…", None
         item = self._installed_item
+        if item is not None and self._detector is DependencyState.UNREADABLE:
+            return (
+                speech_state.DETECTOR_UNREADABLE_COPY,
+                Button("Check again", id="setup-speech-retry"),
+            )
         if item is None or (self._lacks_detector and item.error is None):
             status = (
                 self._install_status
@@ -1101,8 +1115,10 @@ class SpeechSetupStep(SetupStep):
                 None,
             )
             ready = self._check_active(self._selection())
-            lacks_detector = (
-                item is not None and not ready and not engines.voice_detector_ready()
+            detector = (
+                engines.voice_detector_state()
+                if item is not None and not ready
+                else DependencyState.INTACT
             )
         except Exception:
             logger.opt(exception=True).error(
@@ -1115,7 +1131,7 @@ class SpeechSetupStep(SetupStep):
             )
             return
         self.app.call_from_thread(
-            self._apply_installed_state, item, None, ready, lacks_detector
+            self._apply_installed_state, item, None, ready, detector
         )
 
     def _apply_installed_state(
@@ -1123,10 +1139,10 @@ class SpeechSetupStep(SetupStep):
         item: Any,
         error: Optional[str],
         ready: bool = False,
-        lacks_detector: bool = False,
+        detector: DependencyState = DependencyState.INTACT,
     ) -> None:
         self._installed_item, self._source_ready = item, ready
-        self._lacks_detector = lacks_detector
+        self._detector = detector
         self._loading = False
         self._loaded = error is None
         self._load_error = error
@@ -1305,7 +1321,7 @@ class SpeechSetupStep(SetupStep):
             )
             return
         try:
-            if engines.installs_the_model(report):
+            if not root_already_installed(report):
                 self._source_service().prefer_managed(self._source_key())
         except Exception as exc:
             logger.warning(

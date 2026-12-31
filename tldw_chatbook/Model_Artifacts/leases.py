@@ -66,7 +66,14 @@ class ArtifactLeaseError(RuntimeError):
 
 
 class ArtifactLeaseTimeoutError(ArtifactLeaseError):
-    """Raised when an incompatible lease remains held past the deadline."""
+    """Raised when an incompatible lease remains held past the deadline.
+
+    ``key`` names the lease that was not free, when known.
+    """
+
+    def __init__(self, *args: object, key: ArtifactLeaseKey | None = None) -> None:
+        super().__init__(*args)
+        self.key = key
 
 
 class ArtifactLeaseCancelledError(ArtifactLeaseError):
@@ -264,7 +271,8 @@ class ArtifactOperationLease:
                 ):
                     timeout_error = ArtifactLeaseTimeoutError(
                         f"timed out acquiring {self.mode.value} lease "
-                        f"for {self.key.artifact_id}"
+                        f"for {self.key.artifact_id}",
+                        key=self.key,
                     )
                     if last_contention is None:
                         raise timeout_error
@@ -278,7 +286,8 @@ class ArtifactOperationLease:
                     if remaining <= 0:
                         raise ArtifactLeaseTimeoutError(
                             f"timed out acquiring {self.mode.value} lease "
-                            f"for {self.key.artifact_id}"
+                            f"for {self.key.artifact_id}",
+                            key=self.key,
                         ) from exc
                     time.sleep(min(self.check_interval_seconds, remaining))
                     continue
@@ -444,7 +453,8 @@ class ArtifactOperationLeaseSet:
                 if index > 0 and time.monotonic() >= deadline:
                     raise ArtifactLeaseTimeoutError(
                         f"timed out acquiring {self.mode.value} lease "
-                        f"for {key.artifact_id}"
+                        f"for {key.artifact_id}",
+                        key=key,
                     )
                 lease = ArtifactOperationLease(
                     self._lock_root,

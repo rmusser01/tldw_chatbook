@@ -46,7 +46,7 @@ A user (2026-12-04) could not dictate in the Console: it reported a model downlo
 - [x] #21 The Speech Recognition view opens with any saved dictation.language without changing it, and uses and saves the language the user picks
 - [x] #22 `auto`, a regional spelling, a locale encoding and the English name of a language the setup wizard lists work with faster-whisper, Canary, Parakeet, batch routing and process-based hands-free alike
 - [x] #23 Parakeet stands in for a configured engine that is not installed only when a model for the language is there or no other engine is installed, and never for meetings or process-based hands-free while another engine is installed
-- [x] #24 Missing or damaged voice detection files are replaced by installing again from any install screen, after consent, without downloading the model again and without disabling another installed model; files that could not be read are left alone
+- [x] #24 Missing or damaged voice detection files are replaced by installing again from any install screen, after consent, without downloading the model again and without disabling or switching away from another installed model; files that could not be read are left alone, and the install says so instead of reporting success
 - [x] #25 Start in the Speech Recognition view chooses the engine off the UI loop, pressing it again before the microphone opens cancels, and a setting changed meanwhile counts
 <!-- AC:END -->
 
@@ -151,6 +151,21 @@ Sixth review, 2026-12-30 (eight bugs, five of them new in the fifth round; AC 19
 - Test changes to existing files: `test_broken_or_not_ready_artifact_still_offers_activation_controls` expected Activate disabled, `test_replacing_a_language_the_step_cannot_keep_is_said` and `test_runtime_absent_states_the_config_without_directing_to_a_button` expected no language warning without the runtime, and `test_only_a_damaged_detector_is_removed` went with its function.
 - Evidence: 17 parts of the fixes were undone one at a time, and each turned a test red. The repair tests run against a local HTTP server with tiny files: several kinds of damage, a file held open by another handle, a failed and a cancelled download, and damage that appears after the plan.
 - Checks (Windows, 2026-12-30, before a rebase): 145 related test files, `Tests/Model_Artifacts` and all of `Tests/Architecture`, compared with `fc208430ce`. One failure was real, the runtime-absent copy test named above, now updated. Every other failure also happens there, or passes when repeated on both. `test_vllm_handoff_stages_only_current_target_and_uses_normal_navigation` gives no result here on either commit. UI and profile-bound files ran with the `bootstrap_profile` marker added from outside. The ruff, mypy, markup and worker gates pass; preflight fails only "Canvas Mermaid generated assets" (needs Python 3.12.11).
+- Not run: a real Parakeet model, a microphone, a meeting, Linux.
+
+Seventh review, 2026-12-30 (six bugs, all in the detector repair of the sixth round; AC 24 had been ticked too early and now says more):
+- After dictation the app's own speech process keeps the model loaded and the detector's lease held, so a repair failed with "stop dictation" when nothing was running. The process's owner registers in the new `Model_Artifacts/idle_users.py`; the acquisition service asks it to let go once, then tries again. A process that is transcribing is not stopped.
+- A detector that could not be read counted as intact, so the install downloaded nothing and reported success. That is a retryable error now. In the wizard it is its own state, with **Check again** and no repair offer.
+- A detector locked at the last step gave an error that could not be retried. It is retryable now.
+- "Stop dictation" was shown for any wait on the store, such as a store check during a first install. It is shown only when the voice detection files themselves are in use.
+- Lab > Models disabled the button of an installed model, so the repair the guide describes could not be started there. The row now says what is wrong and offers **Repair…**. A repair does not make the model the active variant or move the user off a folder of their own.
+- A damaged detector whose manifest another app version wrote was listed for download and then refused. It is judged by its own manifest at the last step too.
+- Found while testing this round: the Lab list waited up to 5 s when another operation held the shared files. The list takes no lease.
+- Size budgets: `service.py` 4,659 -> 4,663, `first_run_speech_step.py` 1,738 -> 1,754, `llm_screen.py` 5,142 -> 5,143, `app_ingest_queue.py` 5,107 -> 5,112.
+- Test changes to existing files: the two tests for a detector that cannot be read expected the install to go through and now expect the retryable error; the wizard tests patch `voice_detector_state` instead of `voice_detector_ready`; two Lab tests give the pending report a root and entries.
+- Diagnostic inventory: one new owner, `idle_users.py`, one warning that logs only an error's type. Read, then regenerated.
+- Evidence: each new test was red before its fix. 17 parts of the fixes were then undone one at a time. One first turned nothing red, so its test was made stricter; now each turns a test red. The idle-process case runs with the real worker process and a fake model.
+- Checks (Windows, 2026-12-30, before a rebase): 93 related test files, `Tests/Model_Artifacts` and all of `Tests/Architecture`, compared with `64c02bc68a`. No failure is traced to this change: each also happens there, fails at random on both, or passes when repeated. Some tests give no result here on either commit (time limit or no summary): one in `test_vllm_lab_geometry.py`, five in `test_vllm_lab_workflow.py` and one group of `test_voice_bundle_service.py`. The ruff, mypy, markup and worker gates pass; preflight fails only "Canvas Mermaid generated assets" (needs Python 3.12.11).
 - Not run: a real Parakeet model, a microphone, a meeting, Linux.
 
 Verification (branch `claude/console-dictation-prefers-parakeet` on dev `c760598803`, Windows, 2026-12-04):

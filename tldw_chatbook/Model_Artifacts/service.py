@@ -229,6 +229,10 @@ class ArtifactInUseError(ArtifactStateError):
     """Raised when an artifact cannot be deleted while it is leased."""
 
 
+class ArtifactUnreadableError(ArtifactStateError):
+    """Raised when installed files exist but could not be read just now."""
+
+
 class ArtifactDependencyError(ArtifactStateError):
     """Raised when an exact installed dependency closure is invalid."""
 

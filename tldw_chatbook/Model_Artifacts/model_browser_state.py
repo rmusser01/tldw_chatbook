@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Iterable
 from tldw_chatbook.Model_Artifacts.service import ArtifactRole
 
 if TYPE_CHECKING:
-    from tldw_chatbook.Model_Artifacts.acquisition import PreflightReport
+    from tldw_chatbook.Model_Artifacts.acquisition import PreflightReport, TransferError
     from tldw_chatbook.Model_Artifacts.service import (
         ArtifactDiskUsage,
         ArtifactRef,
@@ -800,17 +800,44 @@ def inventory_rows(
     return tuple(rows)
 
 
-def _waited_for_a_user(exc: BaseException) -> bool:
-    """Whether an install stopped because something is using the files."""
-    from tldw_chatbook.Model_Artifacts.leases import ArtifactLeaseTimeoutError
-    from tldw_chatbook.Model_Artifacts.service import ArtifactInUseError
-
+def _caused_by(exc: BaseException, *types: type[BaseException]) -> bool:
+    """Whether an error of one of these types is behind a failed install."""
     cause: BaseException | None = exc
     while cause is not None:
-        if isinstance(cause, (ArtifactInUseError, ArtifactLeaseTimeoutError)):
+        if isinstance(cause, types):
             return True
         cause = cause.__cause__
     return False
+
+
+def _held_up_message(exc: TransferError) -> str | None:
+    """What to say when the store itself is fine but was not free just now."""
+    from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
+        parakeet_vad_reference,
+    )
+    from tldw_chatbook.Model_Artifacts.leases import ArtifactLeaseTimeoutError
+    from tldw_chatbook.Model_Artifacts.service import (
+        ArtifactInUseError,
+        ArtifactUnreadableError,
+    )
+
+    if _caused_by(exc, ArtifactUnreadableError):
+        return (
+            "Files this model shares with other models could not be read. Another "
+            "program may have them open, or their permissions keep Chatbook out. "
+            "Try again in a moment."
+        )
+    if exc.in_use_ref is not None and exc.in_use_ref == parakeet_vad_reference():
+        return (
+            "The voice detection files are in use. Stop dictation and any "
+            "transcription, then try the install again."
+        )
+    if _caused_by(exc, ArtifactInUseError, ArtifactLeaseTimeoutError):
+        return (
+            "The local model store is busy with something else. Try the install "
+            "again when that finishes."
+        )
+    return None
 
 
 def install_failure_message(exc: BaseException, *, model_label: str) -> str:
@@ -877,11 +904,9 @@ def install_failure_message(exc: BaseException, *, model_label: str) -> str:
                 "install when connectivity returns."
             )
         if exc.code is TransferFailureCode.LOCAL_STATE:
-            if _waited_for_a_user(exc):
-                return (
-                    "A file this install replaces is in use. Stop dictation and "
-                    "any transcription, then try the install again."
-                )
+            held_up = _held_up_message(exc)
+            if held_up is not None:
+                return held_up
             if not exc.retryable:
                 return (
                     "Package install found conflicting or invalid local state. "

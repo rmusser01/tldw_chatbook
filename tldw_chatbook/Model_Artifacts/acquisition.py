@@ -34,7 +34,7 @@ from tldw_chatbook.Utils.egress import (
     same_origin,
 )
 
-from .dependency_repair import damaged_dependencies
+from .dependency_repair import DependencyState, dependency_states, in_use
 from .fetch import (
     FetchRestartRequired,
     FetchResult,
@@ -44,6 +44,7 @@ from .fetch import (
     stream_fetch,
 )
 from .descriptors import _validate_url
+from .idle_users import release_idle_users
 from .leases import (
     ArtifactLeaseError,
     ArtifactLeaseTimeoutError,
@@ -61,6 +62,7 @@ from .service import (
     ArtifactPathError,
     ArtifactRef,
     ArtifactStateError,
+    ArtifactUnreadableError,
     ProvenanceClass,
     closure_fingerprint,
 )
@@ -249,6 +251,7 @@ class TransferError(AcquisitionError):
         retryable: bool = False,
         *,
         code: TransferFailureCode = TransferFailureCode.UNKNOWN,
+        in_use_ref: ArtifactRef | None = None,
     ) -> None:
         """Initialize TransferError with retryable flag.
 
@@ -256,12 +259,15 @@ class TransferError(AcquisitionError):
             message: The error message.
             retryable: Whether this error is retryable.
             code: Typed bounded recovery reason.
+            in_use_ref: The installed artifact something else is using, when
+                that is what stopped the install.
         """
         if type(code) is not TransferFailureCode:
             raise TypeError("code must be a TransferFailureCode")
         super().__init__(message)
         self.retryable = retryable
         self.code = code
+        self.in_use_ref = in_use_ref
 
 
 # Protocol for catalog descriptors
@@ -993,6 +999,8 @@ class ArtifactAcquisitionService:
                 installed entry whose declared files don't fully resolve to
                 credential-free ``http(s)`` URLs (see
                 ``_resolve_file_sources``).
+            TransferError: An installed dependency could not be read, so
+                nobody can say whether it needs replacing. Retryable.
         """
         damaged = await self._damaged_dependencies(
             resolve_catalog_closure(root, catalog)
@@ -1008,15 +1016,36 @@ class ArtifactAcquisitionService:
     ) -> frozenset[ArtifactRef]:
         """Installed dependencies this install has to download again.
 
-        Verifies files, so it runs in the executor. ``preflight()`` lists
-        them for consent; ``provision()`` looks again under its session
-        lease, and a different answer is a different closure fingerprint.
+        ``preflight()`` lists them for consent; ``provision()`` looks again
+        under its session lease, and a different answer is a different closure
+        fingerprint.
+
+        Raises:
+            TransferError: A dependency is there but could not be read. Taking
+                it for intact would report a successful install of a model
+                that cannot load.
         """
+        states = await self._dependency_states(closure)
+        for ref, state in states.items():
+            if state is DependencyState.UNREADABLE:
+                raise TransferError(
+                    f"{ref.artifact_id}@{ref.revision} could not be read",
+                    retryable=True,
+                    code=TransferFailureCode.LOCAL_STATE,
+                ) from ArtifactUnreadableError("installed files could not be read")
+        return frozenset(
+            ref for ref, state in states.items() if state is DependencyState.DAMAGED
+        )
+
+    async def _dependency_states(
+        self, closure: Iterable[ArtifactDescriptor]
+    ) -> dict[ArtifactRef, DependencyState]:
+        """Check the closure's dependencies in the executor: it hashes files."""
         read = functools.partial(
             self._maintenance_core_read, lease=self._maintenance_lease()
         )
         check = functools.partial(
-            damaged_dependencies, self._core, tuple(closure), read=read
+            dependency_states, self._core, tuple(closure), read=read
         )
         loop = asyncio.get_running_loop()
         return await self._settle_native(loop.run_in_executor(None, check))
@@ -1650,11 +1679,13 @@ class ArtifactAcquisitionService:
         resumed later.
         """
         try:
+            states = await self._dependency_states(scope.touched)
             now_installed = {
                 item.descriptor.reference
                 for item in self._maintenance_core_read(self._core.list_installed)
                 if item.descriptor is not None
-            } - await self._damaged_dependencies(scope.touched)
+                and states.get(item.descriptor.reference) is not DependencyState.DAMAGED
+            }
         except (ArtifactError, OSError):
             now_installed = set(installed_refs)
         scope.installed = tuple(
@@ -2413,6 +2444,30 @@ class ArtifactAcquisitionService:
         ref: ArtifactRef,
         func: Callable[[], _CoreCallResult],
     ) -> _CoreCallResult:
+        """Run one core call; free an artifact only an idle holder keeps, once.
+
+        Replacing a damaged dependency needs it to itself, and the app's
+        speech process keeps the files of its last model leased while nobody
+        uses it (TASK-45163). See ``_try_core_call`` for arguments and errors.
+        """
+        try:
+            return await self._try_core_call(operation, ref, func)
+        except TransferError as exc:
+            if exc.in_use_ref is None or operation not in ("stage", "finalize"):
+                raise
+            loop = asyncio.get_running_loop()
+            if not await self._settle_native(
+                loop.run_in_executor(None, release_idle_users, ref)
+            ):
+                raise
+        return await self._try_core_call(operation, ref, func)
+
+    async def _try_core_call(
+        self,
+        operation: Literal["stage", "finalize", "activate", "discard"],
+        ref: ArtifactRef,
+        func: Callable[[], _CoreCallResult],
+    ) -> _CoreCallResult:
         """Run one synchronous core call in the executor, never trapping raw.
 
         ``core._download_stage_for``, ``core._finalize_download_stage``
@@ -2476,6 +2531,7 @@ class ArtifactAcquisitionService:
                 f"{operation} failed for {ref.artifact_id}@{ref.revision}: {exc}",
                 retryable=True,
                 code=TransferFailureCode.LOCAL_STATE,
+                in_use_ref=ref if in_use(exc, ref) else None,
             ) from exc
 
     @staticmethod

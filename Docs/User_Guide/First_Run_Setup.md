@@ -525,9 +525,12 @@ could load it now. A model that is active but cannot be loaded says so and
 offers **Activate** again; when only its voice detection files are missing or
 damaged, **Review and install…** downloads just those (about 2 MB). Your models,
 and a model folder of your own if you use one, stay as they are. Nothing is
-replaced before you confirm the install. Installing a Parakeet model from
-**Lab ▸ Models** or the Library repairs those files too. If the install says a
-file is in use, stop dictation and any transcription and try again. A model
+replaced before you confirm the install. **Repair…** on an installed Parakeet
+model in **Lab ▸ Models**, or installing it again from the Library, replaces
+those files too. If the install says they are in use, stop dictation and any
+transcription and try again. If they could not be read, because another program
+has them open or their permissions keep Chatbook out, nothing is replaced: the
+step says so and offers **Check again**. A model
 that is installed but not ready to use offers **Activate**, which checks its
 files first. Your saved language is kept when the step has a model for it. When it has
 none (`auto`, Chinese), picking Parakeet in the list changes nothing, but

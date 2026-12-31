@@ -669,6 +669,14 @@ def external_vad_install_status(progress: Any) -> str:
     )
 
 
+#: The model is there, and nobody can say whether its voice detector is.
+DETECTOR_UNREADABLE_COPY = (
+    "Installed, but its voice detection files could not be read. Another program "
+    "may have them open, or their permissions keep Chatbook out. Check again in a "
+    "moment."
+)
+
+
 def speech_not_installed_status(
     outcome: str | None, *, detector_only: bool = False
 ) -> str:
@@ -692,6 +700,7 @@ def speech_not_installed_status(
 
 
 __all__ = [
+    "DETECTOR_UNREADABLE_COPY",
     "LANGUAGE_DISPLAY_NAMES",
     "TRANSCRIPTION_SECTION",
     "SpeechLanguageOption",

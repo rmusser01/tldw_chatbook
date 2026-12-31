@@ -8,6 +8,8 @@ to the plan, and leaves the models that share the detector usable.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import sys
 import threading
 from pathlib import Path
@@ -24,10 +26,16 @@ from tldw_chatbook.Model_Artifacts.acquisition import (
     ConsentMismatchError,
     TransferError,
 )
+from tldw_chatbook.Model_Artifacts.dependency_repair import DependencyState
 from tldw_chatbook.Model_Artifacts.download_control import DownloadControl
+from tldw_chatbook.Model_Artifacts.idle_users import register_idle_release
+from tldw_chatbook.Model_Artifacts.leases import ArtifactOperationLease, LeaseMode
 from tldw_chatbook.Model_Artifacts.model_browser_state import install_failure_message
-from tldw_chatbook.Model_Artifacts.service import ModelArtifactService
-from tldw_chatbook.STT.parakeet_sources import managed_vad_ready
+from tldw_chatbook.Model_Artifacts.service import (
+    _LIFECYCLE_LEASE_KEY,
+    ModelArtifactService,
+)
+from tldw_chatbook.STT.parakeet_sources import managed_vad_ready, managed_vad_state
 
 pytestmark = [
     pytest.mark.allow_network,
@@ -86,11 +94,51 @@ class Store:
         else:
             (self.detector / name).write_bytes(b"{")
 
+    @contextlib.contextmanager
+    def unreadable(self, name: str, monkeypatch):
+        """Another program has one detector file open, on every platform."""
+        real_open = Path.open
+
+        def refused(path: Path, *args, **kwargs):
+            if path == self.detector / name:
+                raise PermissionError(13, "in use by another program")
+            return real_open(path, *args, **kwargs)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "open", refused)
+            yield
+
+    def describe_differently(self) -> None:
+        """Give the installed detector the manifest of another app version."""
+        path = self.detector / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["descriptor"]["usage_notice"] = "Written by another version."
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+
     def contents(self) -> dict[str, bytes]:
         return {
             path.relative_to(self.detector).as_posix(): path.read_bytes()
             for path in sorted(self.detector.rglob("*"))
         }
+
+
+def _message(error: BaseException) -> str:
+    return install_failure_message(error, model_label="Parakeet v2")
+
+
+class IdleUser:
+    """What the app's speech process is to the store while nobody dictates."""
+
+    def __init__(self, store: Store, *, busy: bool = False) -> None:
+        self.asked: list[object] = []
+        self.busy = busy
+        self.lease = store.core.acquire(artifact.parakeet_v2_reference())
+
+    def release(self, reference) -> bool:
+        self.asked.append(reference)
+        if not self.busy:
+            self.lease.close()
+        return not self.busy
 
 
 @pytest.fixture
@@ -257,10 +305,12 @@ async def test_a_detector_another_program_has_open_is_not_damaged(
     try:
         with pytest.raises(OSError):
             (store.detector / name).read_bytes()
-        await store.plan(V2)
+        with pytest.raises(TransferError) as caught:
+            await store.plan(V2)
     finally:
         kernel.CloseHandle(handle)
 
+    assert "could not be read" in _message(caught.value)
     assert (store.contents(), store.usable()) == before
 
 
@@ -268,25 +318,86 @@ async def test_a_detector_another_program_has_open_is_not_damaged(
 async def test_a_detector_that_cannot_be_read_is_not_replaced(
     store: Store, name: str, monkeypatch
 ) -> None:
-    """The same on every platform, through the plan and the install."""
+    """The same on every platform. The plan said 0 bytes, and that it worked."""
     await store.install(V2)
     before = store.contents(), store.usable()
-    real_open = Path.open
 
-    def refused(path: Path, *args, **kwargs):
-        if path == store.detector / name:
-            raise PermissionError(13, "in use by another program")
-        return real_open(path, *args, **kwargs)
+    with store.unreadable(name, monkeypatch):
+        assert managed_vad_state(store.core) is DependencyState.UNREADABLE
+        with pytest.raises(TransferError) as caught:
+            await store.plan(V2)
+
+    assert caught.value.retryable
+    assert "could not be read" in _message(caught.value)
+    assert (store.contents(), store.usable()) == before
+    assert managed_vad_state(store.core) is DependencyState.INTACT
+
+
+async def test_a_detector_locked_after_the_plan_is_not_a_success(
+    store: Store, monkeypatch
+) -> None:
+    await store.install(V2)
+    report = await store.plan(V2)
+
+    with store.unreadable(VAD, monkeypatch):
+        with pytest.raises(TransferError) as caught:
+            await store.install(V2, report)
+
+    assert "could not be read" in _message(caught.value)
+
+
+@pytest.mark.parametrize("name", [VAD, "manifest.json"])
+async def test_a_detector_locked_at_the_last_step_can_be_retried(
+    store: Store, name: str, monkeypatch
+) -> None:
+    """It sent the user to Repair, which switches the models off, or blamed
+    the download."""
+    await store.install(V2)
+    store.damage("altered")
+    before = store.contents(), store.usable()
+    report = await store.plan(V2)
+    finalize = store.core._finalize_download_stage
+
+    def locked(*args):
+        with store.unreadable(name, monkeypatch):
+            return finalize(*args)
 
     with monkeypatch.context() as patched:
-        patched.setattr(Path, "open", refused)
-        report = await store.plan(V2)
+        patched.setattr(store.core, "_finalize_download_stage", locked)
+        with pytest.raises(TransferError) as caught:
+            await store.install(V2, report)
 
-    vad = artifact.parakeet_vad_reference()
-    planned = {entry.ref: entry.already_installed for entry in report.entries}
-    # A manifest nobody can read is not in the store's list, as for any artifact.
-    assert planned[vad] is (name == VAD)
+    assert caught.value.retryable
+    assert "could not be read" in _message(caught.value)
     assert (store.contents(), store.usable()) == before
+    await store.install(V2, report)
+    assert managed_vad_ready(store.core)
+
+
+async def test_a_damaged_detector_of_another_app_version_is_replaced(
+    store: Store,
+) -> None:
+    """The plan offered the download, and the last step then refused it."""
+    await store.install(V3)
+    await store.install(V2)
+    before = store.usable()
+    store.describe_differently()
+    store.damage("altered")
+
+    await store.install(V2)
+
+    assert managed_vad_ready(store.core)
+    assert store.usable() == before
+
+
+async def test_an_intact_detector_of_another_app_version_stays(store: Store) -> None:
+    await store.install(V2)
+    store.describe_differently()
+    before = store.contents()
+
+    await store.install(V2)
+
+    assert store.contents() == before
 
 
 async def test_a_detector_in_use_says_so(store: Store) -> None:
@@ -296,9 +407,59 @@ async def test_a_detector_in_use_says_so(store: Store) -> None:
         report = await store.plan(V2)
         with pytest.raises(TransferError) as caught:
             await store.install(V2, report)
-        message = install_failure_message(caught.value, model_label="Parakeet v2")
-        assert "in use" in message
+        message = _message(caught.value)
+        assert "voice detection files are in use" in message
+        assert "Stop dictation" in message
         assert store.usable() == {V2: (True, True)}
 
     await store.install(V2, report)
     assert managed_vad_ready(store.core)
+
+
+async def test_an_idle_speech_process_makes_room_for_the_repair(store: Store) -> None:
+    """Stopping dictation left the detector in use: the process keeps it loaded."""
+    await store.install(V2)
+    user = IdleUser(store)
+    register_idle_release(user.release)
+    store.damage("altered")
+
+    await store.install(V2)
+
+    assert managed_vad_ready(store.core)
+    assert user.asked == [artifact.parakeet_vad_reference()]
+
+
+async def test_a_busy_speech_process_is_not_stopped(store: Store) -> None:
+    await store.install(V2)
+    user = IdleUser(store, busy=True)
+    register_idle_release(user.release)
+    store.damage("altered")
+    try:
+        with pytest.raises(TransferError) as caught:
+            await store.install(V2)
+    finally:
+        user.lease.close()
+
+    assert "Stop dictation" in _message(caught.value)
+    assert user.asked == [artifact.parakeet_vad_reference()]
+
+
+@pytest.mark.parametrize("repair", [False, True])
+async def test_an_install_during_a_store_check_does_not_blame_dictation(
+    store: Store, repair: bool
+) -> None:
+    if repair:
+        await store.install(V2)
+        store.damage("altered")
+    report = await store.plan(V2)
+    with ArtifactOperationLease(
+        store.core._locks_path, _LIFECYCLE_LEASE_KEY, LeaseMode.EXCLUSIVE
+    ):
+        with pytest.raises(TransferError) as caught:
+            await store.install(V2, report)
+
+    message = _message(caught.value)
+    assert "dictation" not in message
+    assert "busy" in message
+    await store.install(V2, report)
+    assert store.usable() == {V2: (True, True)}

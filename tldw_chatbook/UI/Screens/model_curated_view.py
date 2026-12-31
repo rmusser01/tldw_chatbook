@@ -20,6 +20,7 @@ from tldw_chatbook.Model_Artifacts.curated_registry import (
     curated_registry,
     descriptor_supports_platform,
 )
+from tldw_chatbook.Model_Artifacts.dependency_repair import roots_to_repair
 from tldw_chatbook.Model_Artifacts.service import (
     ArtifactDescriptor,
     ArtifactRef,
@@ -310,6 +311,7 @@ class CuratedRow:
     descriptor: ArtifactDescriptor
     installed: bool
     audio_cpp: AudioCppPackageProjection | None = None
+    needs_repair: bool = False
 
 
 class CuratedView(Widget):
@@ -491,12 +493,16 @@ class CuratedView(Widget):
     def _row_widget(self, row: CuratedRow) -> Vertical:
         """Build one curated model row."""
         descriptor = row.descriptor
+        # Shared files missing or damaged: installing again replaces just those.
+        settled = row.installed and not row.needs_repair
         audio_cpp_return = (
             descriptor.consumer == "audio_cpp" and self._allow_installed_return
         )
         install = Button(
             (
-                "Retry install…"
+                "Repair…"
+                if row.needs_repair
+                else "Retry install…"
                 if descriptor.reference == self._recovery_reference
                 and not row.installed
                 else "Use installed package"
@@ -507,12 +513,12 @@ class CuratedView(Widget):
             ),
             classes="curated-install",
             variant="primary",
-            disabled=(row.installed and not audio_cpp_return)
+            disabled=(settled and not audio_cpp_return)
             or self._operation_reference is not None,
         )
         install.reference = descriptor.reference
-        install.already_installed = row.installed
-        if row.installed and not audio_cpp_return:
+        install.already_installed = settled
+        if settled and not audio_cpp_return:
             install.tooltip = (
                 "Already installed — open Guided Settings to review this package."
             )
@@ -520,7 +526,7 @@ class CuratedView(Widget):
             install.tooltip = "Another model package operation is in progress."
         actions = [install]
         disabled_reasons: list[Widget] = []
-        if row.installed and not audio_cpp_return:
+        if settled and not audio_cpp_return:
             disabled_reasons.append(
                 Static(
                     "Installed — open Guided Settings to review this package.",
@@ -577,6 +583,15 @@ class CuratedView(Widget):
                 markup=False,
             ),
         ]
+        if row.needs_repair:
+            details.append(
+                Static(
+                    "Installed, but files it shares with other models are missing "
+                    "or damaged. Repair downloads only those.",
+                    classes="curated-repair-status",
+                    markup=False,
+                )
+            )
         if descriptor.reference == self._recovery_reference:
             details.append(
                 Static(
@@ -716,7 +731,9 @@ class CuratedView(Widget):
         """Cross-reference curated descriptors with installed refs off-loop."""
         try:
             registry = self._registry_for_worker()
-            installed = self._service_for_worker().list_installed()
+            service = self._service_for_worker()
+            installed = service.list_installed()
+            to_repair = roots_to_repair(service, installed)
             installed_by_ref = {
                 item.descriptor.reference: item
                 for item in installed
@@ -727,6 +744,7 @@ class CuratedView(Widget):
                     descriptor,
                     descriptor.reference in installed_by_ref,
                     audio_cpp_package_projection(descriptor),
+                    descriptor.reference in to_repair,
                 )
                 for descriptor in registry.list()
                 if descriptor.role is ArtifactRole.ROOT

@@ -35,6 +35,10 @@ from ...Event_Handlers.LLM_Management_Events.server_lifecycle import (
     stop_server_process,
 )
 from ...Local_Ingestion.parakeet_v2_artifact import parakeet_reference
+from ...Model_Artifacts.dependency_repair import (
+    another_variant_active,
+    root_already_installed,
+)
 from ...Model_Artifacts.machine_memory import (
     MachineMemorySnapshot,
     ProbeReason,
@@ -2067,7 +2071,10 @@ class LLMScreen(LabScreen):
         if registry is None:
             raise RuntimeError("curated model registry is unavailable")
         descriptor = registry.descriptor(report.root)
-        if descriptor.consumer == "audio_cpp":
+        if descriptor.consumer == "audio_cpp" or (
+            root_already_installed(report)
+            and another_variant_active(self._model_install_service, report.root)
+        ):
             kwargs["activate"] = False
         if cancel_event is not None and cancel_event.is_set():
             raise asyncio.CancelledError
@@ -2403,6 +2410,13 @@ class LLMScreen(LabScreen):
             )
             app.call_from_thread(self._apply_curated_provision_result, error)
             return
+        if root_already_installed(report):
+            app.call_from_thread(
+                self._apply_curated_provision_result,
+                None,
+                "Missing or damaged shared files were replaced.",
+            )
+            return
         key = self._external_key_for_reference(reference)
         if key is None:
             app.call_from_thread(self._apply_curated_provision_result, None)
@@ -2425,11 +2439,15 @@ class LLMScreen(LabScreen):
             error,
         )
 
-    def _apply_curated_provision_result(self, error: str | None) -> None:
+    def _apply_curated_provision_result(
+        self, error: str | None, success_message: str = "Model installed and activated."
+    ) -> None:
         """Finish an installation: notify, mirror lifecycle, and reset state."""
         self._model_install_worker = None
         self._model_install_pending_report = None
-        self._finish_curated_provision(error, succeeded=error is None)
+        self._finish_curated_provision(
+            error, succeeded=error is None, success_message=success_message
+        )
 
     def _apply_audio_cpp_provision_result(
         self,

@@ -1688,6 +1688,69 @@ def test_idle_resident_recycle_releases_exact_managed_lease(
         executor.close()
 
 
+@pytest.mark.allow_network
+def test_an_install_repairs_a_dependency_the_idle_resident_still_holds(
+    tmp_path: Path,
+) -> None:
+    """TASK-45163: with the real worker process, not a stand-in for its lease."""
+    import asyncio
+    from urllib.parse import urlsplit
+
+    from Tests.Model_Artifacts.fixture_http import FixtureArtifactServer
+    from Tests.Model_Artifacts.provision_processes import DictCatalog
+    from tldw_chatbook.Model_Artifacts.acquisition import ArtifactAcquisitionService
+    from tldw_chatbook.Model_Artifacts.idle_users import register_idle_release
+
+    _service, root, dependency, identity = _managed_request_values(tmp_path)
+    executor = _resident_executor()
+    callbacks = _Callbacks()
+
+    class Owner:
+        def release(self, reference: ArtifactRef) -> bool:
+            return executor.recycle_idle_managed_reference(
+                _managed_reference_tuple(reference)
+            )
+
+    owner = Owner()
+    # Not the fast timeout: activation waits for a lease on two artifacts.
+    store = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.5)
+    [file] = dependency.files
+    payload = store.artifact_path(dependency.reference) / file.path
+    try:
+        _submit_managed_runtime(
+            executor, tmp_path, root, identity, callbacks, attempt_id="idle-repair"
+        )
+        _wait_for_terminal(callbacks)
+        payload.write_bytes(b"damaged")
+        register_idle_release(owner.release)
+        with FixtureArtifactServer() as server:
+            server.serve("/vad", b"dependency", etag='"vad"')
+            url = server.url("/vad")
+            acquisition = ArtifactAcquisitionService(
+                store,
+                free_bytes_probe=lambda _path: 10**12,
+                trusted_origins=frozenset({urlsplit(url).hostname}),
+            )
+            catalog = DictCatalog(
+                {root.reference: root, dependency.reference: dependency}
+            )
+            sources = {dependency.reference: {file.path: url}}
+
+            async def install() -> None:
+                report = await acquisition.preflight(
+                    root.reference, catalog, sources=sources
+                )
+                await acquisition.provision(
+                    root.reference, report.grant(), catalog, sources=sources
+                )
+
+            asyncio.run(install())
+        assert payload.read_bytes() == b"dependency"
+        assert executor.resident_identity is None
+    finally:
+        executor.close()
+
+
 def test_active_resident_refuses_recycle_without_cancelling_attempt(
     tmp_path: Path,
 ) -> None:

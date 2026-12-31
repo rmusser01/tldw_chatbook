@@ -19,6 +19,7 @@ from textual.app import ComposeResult
 from textual.widgets import Button, Collapsible, RadioButton, Select, Static
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from tldw_chatbook.Model_Artifacts.dependency_repair import DependencyState
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.UI.Wizards import first_run_speech_engine as engines
 from tldw_chatbook.UI.Wizards.BaseWizard import WizardStepConfig
@@ -1072,7 +1073,7 @@ def _outranked_step(
         "parakeet_source_ready",
         lambda model, _precision: loads(model) if callable(loads) else loads,
     )
-    monkeypatch.setattr(engines, "voice_detector_ready", lambda: True)
+    monkeypatch.setattr(engines, "voice_detector_state", lambda: DependencyState.INTACT)
     wizard, step = _step(
         facts=engines.EngineFacts(installed_engine="faster-whisper", parakeet_mib=633),
         runtime=runtime,
@@ -1938,15 +1939,19 @@ def test_the_source_check_creates_no_model_store(monkeypatch, tmp_path, store) -
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ready", [True, False])
-@pytest.mark.parametrize("detector", [True, False])
+@pytest.mark.parametrize(
+    "state",
+    [DependencyState.INTACT, DependencyState.DAMAGED, DependencyState.UNKNOWN],
+)
 async def test_a_damaged_voice_detector_is_repaired_by_installing_again(
-    monkeypatch, detector, ready
+    monkeypatch, state, ready
 ) -> None:
     """It said to activate again, or to delete the model: neither replaced it."""
     _wizard, step = _outranked_step(
         monkeypatch, dictation="", active=True, loads=False
     )
-    monkeypatch.setattr(engines, "voice_detector_ready", lambda: detector)
+    detector = state is DependencyState.INTACT
+    monkeypatch.setattr(engines, "voice_detector_state", lambda: state)
     [item] = step._service_factory().list_installed()
     item.ready = item.active = ready
     pressed: list[bool] = []
@@ -1971,7 +1976,9 @@ async def test_a_model_that_loads_never_has_its_detector_checked(monkeypatch) ->
     _wizard, step = _outranked_step(monkeypatch, dictation="", active=True)
     asked: list[bool] = []
     monkeypatch.setattr(
-        engines, "voice_detector_ready", lambda: asked.append(True) or True
+        engines,
+        "voice_detector_state",
+        lambda: asked.append(True) or DependencyState.INTACT,
     )
     async with _Host(step).run_test(size=(120, 50)) as pilot:
         await _loaded(pilot, step)
@@ -2011,7 +2018,9 @@ async def test_a_detector_repair_names_its_own_size_and_leaves_delete(
 ) -> None:
     """The card still announced the whole model: 633 MiB for 2."""
     _wizard, step = _outranked_step(monkeypatch, dictation="", active=True, loads=False)
-    monkeypatch.setattr(engines, "voice_detector_ready", lambda: False)
+    monkeypatch.setattr(
+        engines, "voice_detector_state", lambda: DependencyState.DAMAGED
+    )
     async with _Host(step).run_test(size=(120, 50)) as pilot:
         await _loaded(pilot, step)
         await _pick(pilot, step, "parakeet")
@@ -2055,3 +2064,38 @@ async def test_a_detector_repair_keeps_the_users_own_folder(
                 break
         assert step._acted_this_run
     assert bool(preferred) is not model_installed
+
+
+# -- seventh review of TASK-45163 ------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ready", [True, False])
+async def test_an_unreadable_detector_offers_another_look_and_no_repair(
+    monkeypatch, ready
+) -> None:
+    """A repair of files nobody could read downloaded nothing and said it worked."""
+    _wizard, step = _outranked_step(monkeypatch, dictation="", active=True, loads=False)
+    states = [DependencyState.UNREADABLE]
+    monkeypatch.setattr(engines, "voice_detector_state", lambda: states[-1])
+    [item] = step._service_factory().list_installed()
+    item.ready = item.active = ready
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        status = str(step.query_one("#setup-speech-status", Static).render())
+        assert "could not be read" in status
+        assert "damaged" not in status
+        assert not step.query("#setup-speech-install")
+        assert not step.query(".model-delete")
+
+        states.append(DependencyState.INTACT)
+        monkeypatch.setattr(engines, "parakeet_source_ready", lambda *_source: ready)
+        step.query_one("#setup-speech-retry", Button).press()
+        for _ in range(100):
+            await pilot.pause(0.02)
+            shown = step.query("#setup-speech-status")
+            status = str(shown.first(Static).render()) if shown else ""
+            if step._loaded and status and "could not be read" not in status:
+                break
+        assert "activate it" in status.lower() or "Installed and active." in status

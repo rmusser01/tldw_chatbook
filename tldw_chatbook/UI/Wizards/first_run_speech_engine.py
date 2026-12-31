@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 from urllib.parse import urlsplit
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Model_Artifacts.dependency_repair import DependencyState
 
 ENGINE_NONE = "none"
 ENGINE_INSTALLED = "installed"
@@ -554,23 +557,11 @@ def voice_detector_bytes() -> int:
         return 0
 
 
-def installs_the_model(report: Any) -> bool:
-    """Whether an install brings the model itself, not just its voice detector.
+def voice_detector_state() -> DependencyState:
+    """What is known of the detector every managed Parakeet needs (disk I/O)."""
+    from tldw_chatbook.STT.parakeet_sources import managed_vad_state
 
-    Only then is the managed copy the user's new pick: a repair of the shared
-    detector leaves a model folder of their own the one in use.
-    """
-    return any(
-        entry.ref == report.root and not entry.already_installed
-        for entry in report.entries
-    )
-
-
-def voice_detector_ready() -> bool:
-    """Whether the voice detector every managed Parakeet needs is intact (disk I/O)."""
-    from tldw_chatbook.STT.parakeet_sources import managed_vad_ready
-
-    return managed_vad_ready()
+    return managed_vad_state()
 
 
 def build_engine_commit(

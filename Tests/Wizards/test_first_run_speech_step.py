@@ -244,6 +244,7 @@ def _loads(monkeypatch):
     ``_step`` sets the answer to whether its fake install is active and ready;
     a test sets another answer, or a function, with ``_loads.answer = ...``.
     """
+    from tldw_chatbook.Model_Artifacts.dependency_repair import DependencyState
     from tldw_chatbook.UI.Wizards import first_run_speech_engine
 
     _LOADS.answer = False
@@ -252,7 +253,9 @@ def _loads(monkeypatch):
         "parakeet_source_ready",
         lambda *source: _LOADS.answer(*source) if callable(_LOADS.answer) else _LOADS.answer,
     )
-    monkeypatch.setattr(first_run_speech_engine, "voice_detector_ready", lambda: True)
+    monkeypatch.setattr(
+        first_run_speech_engine, "voice_detector_state", lambda: DependencyState.INTACT
+    )
     return _LOADS
 
 

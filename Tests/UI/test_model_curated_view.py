@@ -31,6 +31,7 @@ against them) moved to ``test_llm_screen_lab_adoption.py``, against
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from dataclasses import replace
 from pathlib import Path
@@ -59,6 +60,7 @@ from tldw_chatbook.Model_Artifacts import (
     ProvenanceClass,
 )
 from tldw_chatbook.Model_Artifacts.curated_registry import CuratedRegistry
+from tldw_chatbook.Model_Artifacts.leases import ArtifactOperationLease, LeaseMode
 from tldw_chatbook.UI.Screens.model_curated_view import CuratedView
 
 
@@ -1562,3 +1564,123 @@ async def test_back_to_back_curated_refresh_starts_only_the_latest_generation(
         assert view.query_one(".curated-install", Button).has_focus
 
     assert calls == 2
+
+
+# ---------------------------------------------------------------------------
+# TASK-45163: an installed model whose shared files are damaged can be repaired
+# here, as the guide says; its button used to be disabled.
+# ---------------------------------------------------------------------------
+
+
+def _shared_store(tmp_path: Path, roots: tuple[ArtifactRef, ...]):
+    """Install roots that share one dependency; return service, registry, folder."""
+    shared = replace(
+        _descriptor(ArtifactRef("detector", "d" * 40, "onnx"), b"detector"),
+        role=ArtifactRole.DEPENDENCY,
+    )
+    descriptors = [shared] + [
+        replace(_descriptor(root, b"root"), dependencies=(shared.reference,))
+        for root in roots
+    ]
+    service = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.2)
+    for number, descriptor in enumerate(descriptors):
+        source = tmp_path / f"source-{number}"
+        source.mkdir()
+        (source / "model.bin").write_bytes(b"root" if number else b"detector")
+        service.install(descriptor, source)
+    for root in roots:
+        service.activate(root)
+    folder = service.artifact_path(shared.reference)
+    return service, _registry_with(*descriptors), folder
+
+
+async def _curated_button(service, registry, monkeypatch=None):
+    """Load the view; return its one install button's facts and what a press posts."""
+    posted: list[CuratedView.InstallRequested] = []
+
+    class _Capture(_ViewApp):
+        @on(CuratedView.InstallRequested)
+        def _capture(self, event: CuratedView.InstallRequested) -> None:
+            posted.append(event)
+
+    view = CuratedView(
+        service_factory=lambda: service, registry_factory=lambda: registry
+    )
+    app = _Capture(view)
+    async with app.run_test(size=(120, 40)) as pilot:
+        view.ensure_loaded()
+        assert await _wait_until(
+            lambda: view._loaded and bool(_install_buttons(app)), pilot=pilot
+        )
+        [button] = _install_buttons(app)
+        facts = str(button.label), button.disabled, _all_text(app)
+        button.press()
+        await pilot.pause()
+        await pilot.pause()
+    return facts, posted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["altered", "manifest gone", "all gone"])
+async def test_an_installed_model_with_damaged_shared_files_offers_a_repair(
+    tmp_path: Path, damage: str
+) -> None:
+    root = ArtifactRef("model-a", "a" * 40, "int8")
+    service, registry, folder = _shared_store(tmp_path, (root,))
+    if damage == "altered":
+        (folder / "model.bin").write_bytes(b"x")
+    elif damage == "manifest gone":
+        (folder / "manifest.json").unlink()
+    else:
+        for path in folder.iterdir():
+            path.unlink()
+        folder.rmdir()
+
+    (label, disabled, text), posted = await _curated_button(service, registry)
+
+    assert label == "Repair…"
+    assert not disabled
+    assert "missing or damaged" in text
+    assert "Installed — open Guided Settings" not in text
+    [event] = posted
+    assert event.reference == root
+    assert event.already_installed is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locked", [True, False])
+async def test_no_repair_is_offered_for_intact_or_unreadable_shared_files(
+    tmp_path: Path, locked: bool, monkeypatch
+) -> None:
+    root = ArtifactRef("model-a", "a" * 40, "int8")
+    service, registry, folder = _shared_store(tmp_path, (root,))
+    real_open = Path.open
+
+    def refused(path: Path, *args, **kwargs):
+        if locked and path == folder / "model.bin":
+            raise PermissionError(13, "in use by another program")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refused)
+
+    (label, disabled, _text), posted = await _curated_button(service, registry)
+
+    assert (label, disabled, posted) == ("Installed", True, [])
+
+
+@pytest.mark.asyncio
+async def test_the_list_does_not_wait_for_shared_files_in_use(tmp_path: Path) -> None:
+    """An install holds them alone for a while; the list only looks."""
+    root = ArtifactRef("model-a", "a" * 40, "int8")
+    service, registry, _folder = _shared_store(tmp_path, (root,))
+    patient = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=30.0)
+    [shared] = registry.descriptor(root).dependencies
+    lease = ArtifactOperationLease(
+        service._locks_path, shared.lease_key(), LeaseMode.EXCLUSIVE
+    )
+    with lease:
+        (label, disabled, _text), _posted = await asyncio.wait_for(
+            _curated_button(patient, registry), 20
+        )
+
+    assert (label, disabled) == ("Installed", True)

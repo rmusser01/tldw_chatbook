@@ -25,6 +25,12 @@ shows the bytes received, the speed and the time left. Only one model
 downloads at a time: an install started while another is running says which
 model is still downloading, by the name this screen shows for it.
 
+An installed model whose shared files (such as the voice detection files the
+Parakeet models use) are missing or damaged says so under **Curated** and offers
+**Repair…**, which downloads only those files. Repairing does not change which
+model is used: another precision that is active, or a Parakeet folder of your
+own, stays in use.
+
 **Curated** lists only models that run on this computer. On an Apple Silicon
 Mac it also offers the dictation models for the `parakeet-mlx` speech provider:
 `mlx-community/parakeet-tdt-0.6b-v2` (the provider's default, 2357.1 MiB) and

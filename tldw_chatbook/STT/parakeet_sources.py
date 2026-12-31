@@ -25,11 +25,14 @@ from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
     PARAKEET_V2_MODEL,
     PARAKEET_V3_MODEL,
 )
+from tldw_chatbook.Model_Artifacts.dependency_repair import (
+    DependencyState,
+    look_at_dependency,
+)
 from tldw_chatbook.Model_Artifacts.service import (
     ArtifactDescriptor,
     ArtifactError,
     ArtifactRef,
-    ArtifactRole,
     ModelArtifactService,
 )
 from tldw_chatbook.Model_Artifacts.store import managed_model_artifact_root
@@ -727,18 +730,20 @@ class ParakeetSourceService:
             raise TypeError("key must be a ParakeetSourceKey")
 
 
-def managed_vad_ready(service: ModelArtifactService | None = None) -> bool:
-    """Whether the managed VAD every Parakeet source but one needs is intact."""
+def managed_vad_state(service: ModelArtifactService | None = None) -> DependencyState:
+    """Whether the managed VAD is intact, damaged, or could not be read."""
 
     try:
         store = service if service is not None else parakeet_v2_managed_service()
-        store._verify_installed(  # noqa: SLF001 - Task 3 replaces this with the public dependency lease.
-            parakeet_vad_reference(),
-            ArtifactRole.DEPENDENCY,
-        )
     except (ArtifactError, OSError, TypeError, ValueError):
-        return False
-    return True
+        return DependencyState.UNKNOWN
+    return look_at_dependency(store, parakeet_vad_reference())
+
+
+def managed_vad_ready(service: ModelArtifactService | None = None) -> bool:
+    """Whether the managed VAD every Parakeet source but one needs is intact."""
+
+    return managed_vad_state(service) is DependencyState.INTACT
 
 
 def _has_declared_files(directory: Path, key: ParakeetSourceKey) -> bool:
