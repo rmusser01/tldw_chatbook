@@ -65,6 +65,7 @@ from tldw_chatbook.UI.Library_Modules.library_ux_helpers import (
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
     library_row_button,
+    repaint_if_notes_tree_moved,
 )
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
     compose_library_choice_strip,
@@ -4452,6 +4453,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self._children_ready = True
         self._apply_post_compose_state()
         focus_initial_notes_subcanvas(self, self.mode)
+        repaint_if_notes_tree_moved(self)
 
     def _apply_post_compose_state(self) -> None:
         """Post-compose wiring shared by ``on_mount`` and ``_after_recompose``.
