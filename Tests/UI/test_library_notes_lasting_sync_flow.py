@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,11 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button
 
+from tldw_chatbook.Library.library_notes_lasting_sync_state import (
+    LastingSyncRootRow,
+    initial_lasting_sync_snapshot,
+)
+from tldw_chatbook.Library.library_notes_state import LibraryNotesListState
 from tldw_chatbook.Notes.notes_sync_models import (
     NotesSyncAction,
     NotesSyncActionKind,
@@ -66,15 +72,52 @@ def test_production_screen_derives_lasting_route_from_the_app_runtime() -> None:
     assert "self._library_notes_sync_controller.choose_relationship" in cluster_source
 
 
-def test_production_notes_canvas_replaces_legacy_entry_points_at_cutover() -> None:
-    source = Path("tldw_chatbook/Widgets/Library/library_notes_canvas.py").read_text(
-        encoding="utf-8"
-    )
+@pytest.mark.asyncio
+async def test_production_notes_canvas_replaces_legacy_entry_points_at_cutover() -> (
+    None
+):
+    """The Notes list offers the two lasting-sync entry points, not the old one."""
 
-    assert '("Add from files…", "library-notes-add-from-files")' in source
-    assert "library-notes-manage-sync-folders" in source
-    assert '"library-notes-sync-open"' not in source
-    assert "lasting_sync_snapshot" in source
+    class _Host(App[None]):
+        CSS_PATH = [*TldwCli.CSS_PATH, *LibraryScreen.CSS_PATH]
+
+        def compose(self) -> ComposeResult:
+            yield LibraryNotesCanvas(
+                LibraryNotesListState(
+                    rows=(),
+                    header_copy="Notes (1)",
+                    status_copy="",
+                    empty_copy="",
+                    total_count=1,
+                ),
+                lasting_sync_snapshot=replace(
+                    initial_lasting_sync_snapshot(lasting_available=True),
+                    roots=(
+                        LastingSyncRootRow(
+                            root_id="root-1",
+                            display_name="Vault",
+                            status="active",
+                            next_action="sync_now",
+                            status_label="Active",
+                            next_action_label="Check changes",
+                        ),
+                    ),
+                ),
+                pane_width=120,
+            )
+
+    app = _Host()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        for button_id, label in (
+            ("library-notes-add-from-files", "Add from files…"),
+            ("library-notes-manage-sync-folders", "Manage sync folders"),
+        ):
+            button = app.query_one(f"#{button_id}", Button)
+            assert button.label.plain == label
+            assert not button.disabled
+            assert button in app.screen._compositor.visible_widgets
+        assert not app.query("#library-notes-sync-open")
 
 
 def test_relationship_chooser_reuses_the_one_existing_import_controller() -> None:
@@ -254,4 +297,4 @@ async def test_activation_result_routes_to_truthful_receipt_or_root_recovery(
         else:
             assert expected_copy in capture
         assert "No changes were applied." not in capture
-        assert "Activate reviewed root" not in capture
+        assert not app.query("#notes-sync-activate")
