@@ -796,20 +796,32 @@ def fail_reply(store: Any, reply_id: str) -> None:
     try:
         store.mark_message_failed(reply_id)
     except Exception:
-        with store._generation_owner_scope(reply_id):
-            session_id = store.session_id_for_message(reply_id)
-            owner = store.dispatch_recovery_for_session(session_id)
-            message = store._message_or_raise(reply_id)
-            if (
-                (owner is None or owner.assistant_message_id != reply_id)
-                and not message.generation_projection_quarantined
-                and message.status in {"pending", "streaming"}
-            ):
-                store._fold_stream_buffer_without_persistence(message)
-                store._settle_thinking_envelope(message, "failed")
-                message.status = message.assistant_generation_state = "failed"
-                store._bump_payload_revision(session_id)
+        end_unsaved_reply(store, reply_id, "failed")
         raise
+
+
+def end_unsaved_reply(store: Any, reply_id: str, outcome: str) -> None:
+    """End an unfinished reply on screen only.
+
+    A recovery card's reply is left to its card, and a quarantined one is
+    saved: only a reload may change it.
+    """
+    with store._generation_owner_scope(reply_id):
+        session_id = store.session_id_for_message(reply_id)
+        owner = store.dispatch_recovery_for_session(session_id)
+        message = store._message_or_raise(reply_id)
+        if (
+            (owner is None or owner.assistant_message_id != reply_id)
+            and not message.generation_projection_quarantined
+            and message.status in {"pending", "streaming"}
+        ):
+            store._fold_stream_buffer_without_persistence(message)
+            store._settle_thinking_envelope(message, outcome)
+            message.status = message.assistant_generation_state = outcome
+            store._bump_payload_revision(session_id)
+            store._settle_failed_retry_context(
+                message, provider_visible=outcome != "failed"
+            )
 
 
 def _fail_unsent(
@@ -885,6 +897,7 @@ __all__ = [
     "restore_original_attempts",
     "take_original_attempts",
     "continues_earlier_message",
+    "end_unsaved_reply",
     "saved_rows",
     "stream_action",
     "turn_user_id",

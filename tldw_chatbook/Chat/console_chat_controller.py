@@ -4316,6 +4316,7 @@ class ConsoleChatController:
         self._maintenance_background: set[asyncio.Task] = set()
         self._pending_dispatch_transitions: dict[str, asyncio.Task[None]] = {}
         self._deferred_user_stop_markers: set[str] = set()
+        self._unsaved_stopped_replies: set[str] = set()  # saved by the next send
         self._replies_in_pre_provider_setup: set[str] = set()  # TASK-33621.22
         # Physical SQLite maintenance sets this process-local gate before its
         # final provider-idle check. New runs may prepare normally but cannot
@@ -10020,7 +10021,9 @@ class ConsoleChatController:
         ):
             return ConsoleSubmitResult(False, False, "Console is shutting down.")
         from .console_hook_preparation import bind_hook_preparation_session
+        from .console_pre_provider_stop import save_stopped_replies
 
+        await save_stopped_replies(self, owner_key, _resume_preparation_id)
         mixin_service = None
         pending = self._prepared_send_continuations.get(_resume_preparation_id)
         mixin_capture = pending.prompt_mixin_capture if pending is not None else None
@@ -15677,6 +15680,7 @@ class ConsoleChatController:
                     self._mark_stream_stopped(
                         active_assistant_message_id,
                         visible_copy="Session closed.",
+                        must_save=True,
                     )
                 except ConsoleDispatchSettlementError:
                     self._restore_dispatch_recovery_after_settlement_failure(
@@ -18278,7 +18282,6 @@ class ConsoleChatController:
         review_stopped = self._interrupt_host.pending_round_count(session_id, kind="hook_review") > 0
         library_search = self._library_search_tasks.get(session_id)  # TASK-33621.20
         searching = library_search is not None and not library_search.done()
-        review_stopped = self._interrupt_host.pending_round_count(session_id, kind="hook_review") > 0
         received_cancelled = bool(
             not searching  # its send is in custody: Stop pauses only the search
             and runtime is not None
@@ -28496,6 +28499,7 @@ class ConsoleChatController:
         visible_copy: str,
         prepare_retry: bool = False,
         retry_prepared: bool = True,
+        must_save: bool = False,
     ) -> ConsoleChatMessage:
         """Mark a streaming assistant message stopped, tolerating an earlier stop request.
 
@@ -28503,10 +28507,8 @@ class ConsoleChatController:
         cancels the active stream task; that task's own ``CancelledError``
         handler in ``_stream_assistant_response`` calls this a second,
         redundant time. ``store.mark_message_stopped`` raises ``ValueError``
-        for that redundant call because the message is no longer pending/
-        streaming -- i.e. some earlier call already finalized it -- so any
-        such error here is tolerated by simply reading back the
-        already-finalized message rather than re-raising. Before Plan-B
+        for that redundant call because some earlier call already finalized
+        the message, so it is simply read back. Before Plan-B
         final-review Medium-2, the only reachable terminal status from this
         path was "stopped" itself; a mid-regenerate stop now legitimately
         settles the message at its pre-regenerate status instead (e.g.
@@ -28534,26 +28536,24 @@ class ConsoleChatController:
             raise ConsoleDispatchSettlementError(
                 "Dispatch terminal settlement previously failed."
             )
+        from .console_pre_provider_stop import publish_stopped_run, stop_reply
+
         if prepare_retry and not retry_prepared:
             stopped = self.store.get_message(assistant_message_id)
         else:
             try:
-                stopped = self.store.mark_message_stopped(assistant_message_id)
+                stopped = stop_reply(self, assistant_message_id, must_save=must_save)
             except ValueError:
-                # Another terminal owner won the store gate first. Reading
-                # that immutable outcome is idempotent; publishing STOPPED
-                # in the controller after a durable COMPLETE/FAILED winner
-                # would create two contradictory terminal projections.
-                stopped = self.store.get_message(assistant_message_id)
-                return stopped
+                # Another terminal owner won the store gate first. Read its
+                # outcome: publishing STOPPED after a durable COMPLETE/FAILED
+                # winner would create two contradictory projections.
+                return self.store.get_message(assistant_message_id)
         # Derive the owning session the same way `_active_stream_belongs_to_
         # session`/`streaming_session_id` do, rather than requiring every
         # caller to thread it through -- `assistant_message_id` is stable
         # even once the run finishes, so this is always resolvable unless
         # the session was closed out from under the run (in which case
         # there is nothing left to attribute the STOPPED stamp to).
-        from .console_pre_provider_stop import publish_stopped_run
-
         publish_stopped_run(self, assistant_message_id, owner_id, visible_copy)
         return stopped
 
