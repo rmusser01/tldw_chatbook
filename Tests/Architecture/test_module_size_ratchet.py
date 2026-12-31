@@ -1365,7 +1365,9 @@ _BUDGETS: dict[str, int] = {
     # MCP/redaction.py (paying for the approval-failure toast).
     # 2026-12-17: 6969 -> 6967 after the rebase onto dev 5bc953255f, which
     # had already dropped two lines from this file (measured).
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6967,
+    # 2026-12-29, TASK-56601 (owner rule: raise by the change's own lines):
+    # 6967 -> 6971, a redraw after a save finishes when the next save cancels it.
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6971,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)
@@ -2744,7 +2746,9 @@ _BUDGETS: dict[str, int] = {
     # to mcp_audit_mode.py (paying for the removal guards).
     # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): closing the
     # test panel twice in a row finishes the first removal: 4173 -> 4177.
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4177,
+    # 2026-12-29, TASK-56601 (same rule): 4177 -> 4209, a tool redraw
+    # finishes when a second refresh cancels it.
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4209,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

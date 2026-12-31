@@ -111,6 +111,7 @@ class StudyFlashcardsController:
         # `refresh_cards()` outside the exclusive `study-refresh-cards` worker
         # group, and `create_deck` also triggers that group's rebuild.
         self._refresh_cards_lock = asyncio.Lock()
+        self._create_card_lock = asyncio.Lock()
         # TASK-19559 review: a monotonic token for "which card is on screen
         # right now". It is bumped every time the presented card changes and
         # every time the panel is torn down, so a rating that finishes saving
@@ -799,6 +800,19 @@ class StudyFlashcardsController:
 
     @_quiet_when_swapped_out
     async def create_card(self) -> None:
+        """Save the card in the form and list it; refuse a press until then.
+
+        TASK-56601: a second press used to cancel the first one after its save,
+        inside the list rebuild, then stop at the emptied form: the list stayed
+        blank. It does not queue either: the form changes when the first one ends.
+        """
+        if self._create_card_lock.locked():
+            self._notify("Still adding the last card. Try again in a moment.")
+            return
+        async with self._create_card_lock:
+            await self._create_card()
+
+    async def _create_card(self) -> None:
         service = self._scope_service()
         if service is None:
             self._notify("Study flashcards backend is unavailable.")

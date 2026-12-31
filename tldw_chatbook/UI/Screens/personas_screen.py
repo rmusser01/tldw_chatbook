@@ -932,6 +932,8 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
         # Serializes library renders: the pane's update_rows has two
         # suspension points, so interleaved renders could double-mount rows.
         self._render_lock = asyncio.Lock()
+        self._character_changed_lock = asyncio.Lock()
+        self._waiting_character_changes: dict[int, CharacterCardChanged] = {}
         self._workbench_compact: bool | None = None
         self._workbench_narrow: bool | None = None
         self._compact_active_pane = "work"
@@ -4796,6 +4798,18 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
             return None
         record["id"] = character_id
         return expected_server_id, record
+
+    async def reload_changed_character(self, message: CharacterCardChanged) -> None:
+        """Handle Console saves one by one: a reload cancelled halfway loses the
+        preview chat and leaves the conversation list blank (TASK-56601). Saves
+        of one character that wait together need one reload, the last."""
+        waiting = self._waiting_character_changes
+        waiting[message.character_id] = message
+        async with self._character_changed_lock:
+            if waiting.get(message.character_id) is not message:
+                return
+            del waiting[message.character_id]
+            await self._on_character_card_changed(message)
 
     async def _on_character_card_changed(self, message: CharacterCardChanged) -> None:
         """Reload the shown character after a Console save; never drop edits.

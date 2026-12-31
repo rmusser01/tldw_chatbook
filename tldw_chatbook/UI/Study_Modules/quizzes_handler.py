@@ -38,6 +38,7 @@ class StudyQuizzesController:
         self.current_quiz_questions: list[dict[str, Any]] = []
         self.current_attempt_history: list[dict[str, Any]] = []
         self._scope_service_cache: Optional[QuizScopeService] = None
+        self._create_question_lock = asyncio.Lock()
         self.has_quizzes: bool = False
         # One `#quiz-question-list` rebuild at a time; see `refresh_questions`.
         self._refresh_questions_lock = asyncio.Lock()
@@ -802,6 +803,17 @@ class StudyQuizzesController:
 
     @_quiet_when_swapped_out
     async def create_question(self) -> None:
+        """Save the question in the form and list it; refuse a press until then.
+
+        TASK-56601: the same as `StudyFlashcardsController.create_card`.
+        """
+        if self._create_question_lock.locked():
+            self._notify("Still adding the last question. Try again in a moment.")
+            return
+        async with self._create_question_lock:
+            await self._create_question()
+
+    async def _create_question(self) -> None:
         service = self._scope_service()
         if service is None:
             self._notify("Study quizzes backend is unavailable.")
