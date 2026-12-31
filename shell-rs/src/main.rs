@@ -2512,7 +2512,7 @@ fn run_live_shell(
         cmd.env("CHATBOOK_SHELL_START_HIDDEN", "1");
         cmd.env(
             "CHATBOOK_SHELL_FLIPPED_ROUTES",
-            "home,acp,plugins,kanban,schedules,workflows,calendar,watchlists_collections,chat,logs",
+            "home,acp,plugins,kanban,schedules,workflows,calendar,watchlists_collections,writing,chat,logs",
         );
         cmd.spawn()
     };

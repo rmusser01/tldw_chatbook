@@ -1209,7 +1209,7 @@ async def _build_demo_writing_service(
             await service.execute_command(
                 "create_project",
                 title="Starlight Chronicle",
-                description="Deterministic demo novel for live Rust loopback.",
+                subtitle="Deterministic demo novel for live Rust loopback.",
             )
             await service.execute_command("create_manuscript", title="Act I")
             await service.execute_command("create_chapter", title="Chapter 1: Departure")
@@ -1792,7 +1792,7 @@ async def _run_standalone_console_host(
                     "create_scene",
                     title="Live Pushed Writing Scene",
                 )
-                if created.snapshot is not None:
+                if created.accepted and created.snapshot is not None:
                     bridge.publish_writing_changed(
                         WritingChangedEvent.from_snapshot(created.snapshot)
                     )

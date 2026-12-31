@@ -265,6 +265,10 @@ async def test_build_demo_writing_service_seeds_all_sections_profile_free() -> N
         snap = await svc.get_snapshot(force_refresh=True)
         assert len(snap.projects) == 1
         assert snap.projects[0].title == "Starlight Chronicle"
+        assert (
+            snap.projects[0].subtitle
+            == "Deterministic demo novel for live Rust loopback."
+        )
         assert len(snap.outline) >= 3
         assert snap.active_scene is not None
         assert snap.active_scene.title == "Opening Beat"
@@ -277,3 +281,71 @@ async def test_build_demo_writing_service_seeds_all_sections_profile_free() -> N
         if svc is not None:
             await svc.aclose()
         assert svc.closed is True
+
+
+@pytest.mark.asyncio
+async def test_build_demo_writing_service_closes_cleanly_on_seed_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed_instances: list[WritingViewService] = []
+    original_aclose = WritingViewService.aclose
+    original_execute = WritingViewService.execute_command
+
+    async def _tracked_aclose(self: WritingViewService) -> None:
+        closed_instances.append(self)
+        await original_aclose(self)
+
+    async def _boom(self: WritingViewService, action: str, **kwargs: Any) -> Any:
+        if action == "create_manuscript":
+            raise RuntimeError("injected seed failure")
+        return await original_execute(self, action, **kwargs)
+
+    monkeypatch.setattr(WritingViewService, "aclose", _tracked_aclose)
+    monkeypatch.setattr(WritingViewService, "execute_command", _boom)
+
+    with pytest.raises(RuntimeError, match="injected seed failure"):
+        await _build_demo_writing_service(seed_demo=True)
+
+    assert len(closed_instances) == 1
+    assert closed_instances[0].closed is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+async def test_logs_shell_host_bridge_writing_type_error_and_close_cleanup() -> None:
+    logs_svc = LogsViewService()
+    snap_id = "d" * 64
+    broker = CanvasControlBroker(runtime_snapshot_id=snap_id)
+    await broker.start()
+    try:
+        launch = broker.issue_child("writing-close-child")
+        bridge = LogsShellHostBridge.from_environment(
+            dict(launch.environment),
+            logs_service=logs_svc,
+            runtime_snapshot_id=snap_id,
+        )
+        assert bridge is not None
+        await bridge.start()
+        await broker.wait_connected("writing-close-child", timeout=5.0)
+
+        with pytest.raises(TypeError, match="WritingChangedEvent"):
+            bridge.publish_writing_changed("not-an-event")  # type: ignore[arg-type]
+
+        bridge.publish_writing_changed(
+            WritingChangedEvent(
+                revision=5,
+                backend="local",
+                mode="workbench",
+                section="outline",
+                selected_project_id="proj-1",
+                selected_scene_id="sc-1",
+                scene_count=1,
+                total_words=10,
+            )
+        )
+        await bridge.close()
+        assert bridge._writing_flush_task is None
+        assert bridge._pending_writing_changed is None
+        assert bridge._last_sent_writing_revision is None
+    finally:
+        await broker.aclose()

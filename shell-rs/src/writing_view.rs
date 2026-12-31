@@ -152,6 +152,7 @@ pub enum WritingUiIntent {
 pub struct WritingViewState {
     pub snapshot: Option<WritingSnapshotResponse>,
     pub pane_focus: WritingPaneFocus,
+    pub last_layout_mode: WritingLayoutMode,
     pub prose_open: bool,
     pub prose_scroll: u16,
     pub rendered_prose_max_scroll: u16,
@@ -174,6 +175,7 @@ impl WritingViewState {
         Self {
             snapshot: None,
             pane_focus: WritingPaneFocus::Main,
+            last_layout_mode: WritingLayoutMode::Split,
             prose_open: true,
             prose_scroll: 0,
             rendered_prose_max_scroll: 0,
@@ -280,6 +282,11 @@ impl WritingViewState {
             self.notice = Some(TransientNotice::info("Closed prompt: backend changed."));
             return;
         }
+        let prev_project = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.selected_project_id.as_str());
+        let project_changed = prev_project.is_some_and(|p| p != snap.selected_project_id);
 
         match &self.input_mode {
             WritingInputMode::Normal | WritingInputMode::FilterEdit { .. } => {}
@@ -287,7 +294,9 @@ impl WritingViewState {
             WritingInputMode::NewManuscript { .. }
             | WritingInputMode::NewChapter { .. }
             | WritingInputMode::NewScene { .. }
-                if snap.selected_project_id.is_empty() || snap.section != "outline" =>
+                if snap.selected_project_id.is_empty()
+                    || project_changed
+                    || snap.section != "outline" =>
             {
                 self.input_mode = WritingInputMode::Normal;
                 self.notice = Some(TransientNotice::info(
@@ -298,7 +307,9 @@ impl WritingViewState {
                 entity_kind,
                 entity_id,
                 ..
-            } if !entity_exists_in_snapshot(snap, entity_kind, entity_id) => {
+            } if snap.section != "outline"
+                || !entity_exists_in_snapshot(snap, entity_kind, entity_id) =>
+            {
                 self.input_mode = WritingInputMode::Normal;
                 self.notice = Some(TransientNotice::info(
                     "Closed rename prompt: target item is no longer active.",
@@ -324,11 +335,12 @@ impl WritingViewState {
             WritingInputMode::NewBibleEntry { .. }
                 if !snap.capabilities.supports_story_bible
                     || snap.section != "story_bible"
-                    || snap.selected_project_id.is_empty() =>
+                    || snap.selected_project_id.is_empty()
+                    || project_changed =>
             {
                 self.input_mode = WritingInputMode::Normal;
                 self.notice = Some(TransientNotice::info(
-                    "Closed Story Bible prompt: section or capability changed.",
+                    "Closed Story Bible prompt: project, section, or capability changed.",
                 ));
             }
             WritingInputMode::ConfirmDeleteEntity {
@@ -343,9 +355,16 @@ impl WritingViewState {
                     "Closed delete prompt: target item is no longer active.",
                 ));
             }
-            WritingInputMode::ConfirmDeleteBible { entry_id, .. }
-                if snap.section != "story_bible"
-                    || !snap.bible_entries.iter().any(|b| b.entry_id == *entry_id) =>
+            WritingInputMode::ConfirmDeleteBible {
+                bible_kind,
+                entry_id,
+                ..
+            } if !snap.capabilities.supports_story_bible
+                || snap.section != "story_bible"
+                || !snap
+                    .bible_entries
+                    .iter()
+                    .any(|b| b.entry_id == *entry_id && b.kind == *bible_kind) =>
             {
                 self.input_mode = WritingInputMode::Normal;
                 self.notice = Some(TransientNotice::info(
@@ -432,10 +451,16 @@ impl WritingViewState {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
 
-        // Focus switching (Tab / F6)
+        // Focus switching (Tab / F6) only when both panes are actually visible.
         if (event.code == KeyCode::Tab || event.code == KeyCode::F(6)) && no_ctrl_alt {
             if let Some(snap) = &self.snapshot {
-                if snap.mode != "quiet" && self.prose_open {
+                let both_panes_visible = snap.mode != "quiet"
+                    && self.prose_open
+                    && matches!(
+                        self.last_layout_mode,
+                        WritingLayoutMode::Split | WritingLayoutMode::Stacked
+                    );
+                if both_panes_visible {
                     self.pane_focus = match self.pane_focus {
                         WritingPaneFocus::Main => WritingPaneFocus::Prose,
                         WritingPaneFocus::Prose => WritingPaneFocus::Main,
@@ -445,9 +470,14 @@ impl WritingViewState {
             return WritingUiIntent::None;
         }
 
-        // Scroll in Prose pane (or Quiet mode)
-        let prose_focused = self.pane_focus == WritingPaneFocus::Prose
-            || self.snapshot.as_ref().is_some_and(|s| s.mode == "quiet");
+        // Scroll in Prose pane (or Quiet mode) — never trap keys on an unrendered prose pane.
+        let prose_focused = self.snapshot.as_ref().is_some_and(|s| s.mode == "quiet")
+            || (self.pane_focus == WritingPaneFocus::Prose
+                && self.prose_open
+                && matches!(
+                    self.last_layout_mode,
+                    WritingLayoutMode::Split | WritingLayoutMode::Stacked
+                ));
 
         if prose_focused {
             match event.code {
@@ -823,7 +853,12 @@ impl WritingViewState {
                     {
                         if row.kind == "scene" {
                             self.prose_open = true;
-                            self.pane_focus = WritingPaneFocus::Prose;
+                            if matches!(
+                                self.last_layout_mode,
+                                WritingLayoutMode::Split | WritingLayoutMode::Stacked
+                            ) {
+                                self.pane_focus = WritingPaneFocus::Prose;
+                            }
                         }
                     }
                     WritingUiIntent::None
@@ -974,7 +1009,10 @@ impl WritingViewState {
                 expected_version,
                 mut draft_body,
             } => match event.code {
-                KeyCode::Enter if event.modifiers.contains(KeyModifiers::ALT) => {
+                KeyCode::Enter
+                    if event.modifiers.contains(KeyModifiers::ALT)
+                        && !event.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
                     push_safe_char(&mut draft_body, '\n', MAX_WRITING_BODY_BYTES, true);
                     self.input_mode = WritingInputMode::EditScene {
                         scene_id,
@@ -1300,7 +1338,7 @@ pub fn sanitize_display_line(input: &str) -> String {
                         }
                     }
                 }
-                Some(']') => {
+                Some(']') | Some('P') | Some('_') | Some('^') | Some('X') => {
                     chars.next();
                     while let Some(c) = chars.next() {
                         if c == '\x07' {
@@ -1323,6 +1361,18 @@ pub fn sanitize_display_line(input: &str) -> String {
         if code == 0x9B {
             for c in chars.by_ref() {
                 if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+            continue;
+        }
+        if code == 0x9D {
+            while let Some(c) = chars.next() {
+                if c == '\x07' || (c as u32) == 0x9C {
+                    break;
+                }
+                if c == '\x1b' && chars.peek() == Some(&'\\') {
+                    chars.next();
                     break;
                 }
             }
@@ -1612,11 +1662,14 @@ fn render_main_content(
     };
 
     let mode = writing_layout_mode(area.width, area.height, &snap.mode, state.prose_open);
+    state.last_layout_mode = mode;
     match mode {
         WritingLayoutMode::ProseOnly => {
+            state.pane_focus = WritingPaneFocus::Prose;
             render_prose_pane(&snap, state, true, palette, frame, area);
         }
         WritingLayoutMode::MainOnly => {
+            state.pane_focus = WritingPaneFocus::Main;
             render_section_rail(&snap, true, palette, frame, area);
             state.rendered_prose_max_scroll = 0;
         }
@@ -1694,16 +1747,20 @@ fn render_section_rail(
         .border_style(border_style);
 
     let mut lines: Vec<Line> = Vec::new();
+    let mut selected_idx: Option<usize> = None;
     match snap.section.as_str() {
         "outline" => {
             if snap.outline.is_empty() {
                 lines.push(Line::from(Span::styled(
-                    "No outline items. Press 'p' for new project or 's' for scene.",
+                    "No outline items. Press 'p' for project, 'm' for part, or 'h' for chapter.",
                     Style::default().fg(palette.text_muted),
                 )));
             } else {
-                for row in &snap.outline {
+                for (idx, row) in snap.outline.iter().enumerate() {
                     let selected = row.row_id == snap.selected_outline_row_id;
+                    if selected {
+                        selected_idx = Some(idx);
+                    }
                     let indent = "  ".repeat(row.depth as usize);
                     let marker = match row.kind.as_str() {
                         "manuscript" => "§",
@@ -1749,8 +1806,11 @@ fn render_section_rail(
                     Style::default().fg(palette.text_muted),
                 )));
             } else {
-                for entry in &snap.bible_entries {
+                for (idx, entry) in snap.bible_entries.iter().enumerate() {
                     let selected = entry.entry_id == snap.selected_bible_id;
+                    if selected {
+                        selected_idx = Some(idx);
+                    }
                     let prefix = if selected { "▶ " } else { "  " };
                     let text = format!(
                         "{prefix}{} — {}",
@@ -1780,8 +1840,11 @@ fn render_section_rail(
                     Style::default().fg(palette.text_muted),
                 )));
             } else {
-                for ver in &snap.versions {
+                for (idx, ver) in snap.versions.iter().enumerate() {
                     let selected = snap.selected_version_number == Some(ver.version_number);
+                    if selected {
+                        selected_idx = Some(idx);
+                    }
                     let prefix = if selected { "▶ " } else { "  " };
                     let label = if ver.label.is_empty() {
                         String::new()
@@ -1815,8 +1878,11 @@ fn render_section_rail(
                     Style::default().fg(palette.text_muted),
                 )));
             } else {
-                for item in &snap.trash {
+                for (idx, item) in snap.trash.iter().enumerate() {
                     let selected = item.trash_id == snap.selected_trash_id;
+                    if selected {
+                        selected_idx = Some(idx);
+                    }
                     let prefix = if selected { "▶ " } else { "  " };
                     let text = format!(
                         "{prefix}[{}] {}",
@@ -1837,7 +1903,16 @@ fn render_section_rail(
         _ => {}
     }
 
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    let inner_height = area.height.saturating_sub(2) as usize;
+    let scroll_y = match (selected_idx, inner_height) {
+        (Some(sel), h) if h > 0 && sel >= h => (sel + 1 - h).min(u16::MAX as usize) as u16,
+        _ => 0,
+    };
+
+    frame.render_widget(
+        Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
+        area,
+    );
 }
 
 fn render_prose_pane(
@@ -1889,8 +1964,13 @@ fn render_prose_pane(
             }
         }
     } else {
+        let hint = if snap.section == "outline" {
+            "No scene open. Create a project ('p'), part ('m'), chapter ('h'), or scene ('s')."
+        } else {
+            "No scene open. Press '1' for Outline to select or create a scene."
+        };
         lines.push(Line::from(Span::styled(
-            "No scene open. Create a project ('p') or scene ('s') to begin writing.",
+            hint,
             Style::default().fg(palette.text_muted),
         )));
     }
@@ -2056,8 +2136,9 @@ fn build_footer_hints(state: &WritingViewState) -> Vec<(&'static str, &'static s
     if !matches!(state.input_mode, WritingInputMode::Normal) {
         return vec![("Enter", "confirm"), ("Esc", "cancel")];
     }
-    let mut hints: Vec<(&'static str, &'static str)> = vec![("1-4", "section")];
+    let mut hints: Vec<(&'static str, &'static str)> = Vec::new();
     if let Some(snap) = &state.snapshot {
+        hints.push(("1-4", "section"));
         hints.push((
             "q",
             if snap.mode == "quiet" {
@@ -2100,7 +2181,11 @@ fn build_footer_hints(state: &WritingViewState) -> Vec<(&'static str, &'static s
             "versions" => {
                 if snap.capabilities.supports_versions && !snap.selected_scene_id.is_empty() {
                     hints.push(("n", "snapshot"));
-                    if snap.selected_version_number.is_some() {
+                    if snap.active_scene.is_some()
+                        && snap.selected_version_number.is_some_and(|vnum| {
+                            snap.versions.iter().any(|v| v.version_number == vnum)
+                        })
+                    {
                         hints.push(("Enter", "restore"));
                     }
                 }
@@ -2116,7 +2201,13 @@ fn build_footer_hints(state: &WritingViewState) -> Vec<(&'static str, &'static s
         if snap.capabilities.can_switch_backend {
             hints.push(("b", "backend"));
         }
-        if snap.mode != "quiet" && state.prose_open {
+        if snap.mode != "quiet"
+            && state.prose_open
+            && matches!(
+                state.last_layout_mode,
+                WritingLayoutMode::Split | WritingLayoutMode::Stacked
+            )
+        {
             hints.push(("Tab", "pane"));
         }
     }

@@ -1,7 +1,7 @@
 ---
 id: task-51275
 title: Build Ratatui Writing view, ShellRouter F10 wiring, host bridges, and live loopback test
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-31 17:54'
@@ -35,12 +35,17 @@ Reason: Direct implementation of ADR-385 Rule 5 Steps 3–4 for Writing (`F10`),
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] `shell-rs/src/writing_view.rs` renders Quiet and Workbench modes and all 4 Writing sections cleanly across wide/medium/narrow layouts using `ShellContract` tokens, enforcing ADR-299 keybindings/footer hints, UTF-8 byte-length modal bounds, wrapped scroll clamping, revision monotonicity, modal reconciliation, and ANSI/OSC/C1 sanitization.
-- [ ] `shell-rs/src/shell_router.rs` and `shell-rs/src/main.rs` wire `NativeDestination::Writing` (`F10`, `writing`, `--demo-writing`, `--start writing`), availability fallback to `ShellHandoff`, normalized Home deep-link routing, and live event/reconcile scheduling.
-- [ ] `tldw_chatbook/Logs/shell_host_bridge.py`, `tldw_chatbook/Chat/console_shell_host.py`, and `tldw_chatbook/Web_Server/external_shell_host.py` wire `writing.*` RPC dispatch, coalesced `writing.changed` push events, route-guard ownership/rollback, and exception-safe teardown.
-- [ ] `shell-rs/tests/writing_view_and_router.rs`, `Tests/Writing/test_writing_shell_host_bridge.py`, and `shell-rs/tests/python_rust_shell_router_loopback.rs` pass alongside `ruff`, `mypy`, `check_persistent_diagnostic_inventory.py --diff`, `test_layer_direction.py`, `test_module_size_ratchet.py`, `test_private_sqlite_inventory.py`, `cargo fmt/clippy/test`, and **Gemini 4 Neon** `/requesting-code-review`.
+- [x] `shell-rs/src/writing_view.rs` renders Quiet and Workbench modes and all 4 Writing sections cleanly across wide/medium/narrow layouts using `ShellContract` tokens, enforcing ADR-299 keybindings/footer hints, UTF-8 byte-length modal bounds, wrapped scroll clamping, revision monotonicity, modal reconciliation, and ANSI/OSC/C1 sanitization.
+- [x] `shell-rs/src/shell_router.rs` and `shell-rs/src/main.rs` wire `NativeDestination::Writing` (`F10`, `writing`, `--demo-writing`, `--start writing`), availability fallback to `ShellHandoff`, normalized Home deep-link routing, and live event/reconcile scheduling.
+- [x] `tldw_chatbook/Logs/shell_host_bridge.py`, `tldw_chatbook/Chat/console_shell_host.py`, and `tldw_chatbook/Web_Server/external_shell_host.py` wire `writing.*` RPC dispatch, coalesced `writing.changed` push events, route-guard ownership/rollback, and exception-safe teardown.
+- [x] `shell-rs/tests/writing_view_and_router.rs`, `Tests/Writing/test_writing_shell_host_bridge.py`, and `shell-rs/tests/python_rust_shell_router_loopback.rs` pass alongside `ruff`, `mypy`, `check_persistent_diagnostic_inventory.py --diff`, `test_layer_direction.py`, `test_module_size_ratchet.py`, `test_private_sqlite_inventory.py`, `cargo fmt/clippy/test`, and **Gemini 4 Neon** `/requesting-code-review`.
 <!-- AC:END -->
 
 ## Implementation Notes
 
-Pending implementation.
+Implemented ADR-385 Rule 5 Steps 3 & 4 for Writing (`F10`, route `writing`), stacked on `#4702` (`arch/writing-service-and-protocol`):
+
+- **Rust view (`shell-rs/src/writing_view.rs`, `shell-rs/src/lib.rs`):** Pure Ratatui `WritingViewState` and renderer supporting Quiet (`ProseOnly`) and Workbench (`Split`/`Stacked`/`MainOnly`) layouts across `outline`, `story_bible`, `versions`, and `trash` sections. Includes vertically scrolled section rail (`render_section_rail`), `last_layout_mode`-gated focus/footer truthfulness in `MainOnly` layouts, word-wrapped wide-Unicode prose scroll clamping, 14 inline/confirm modals with UTF-8 byte bounds and tail-windowed narrow rendering (`40x10`), monotonic revision/reconcile tracking, modal reconciliation on backend/project/section/capability/target changes, and ANSI CSI/OSC/DCS/APC/PM/SOS + C1 (`0x9B`/`0x9D`) sanitization.
+- **Router & CLI (`shell-rs/src/shell_router.rs`, `shell-rs/src/main.rs`):** Added `NativeDestination::Writing` (`F10`, route `writing`), `writing_available` fallback to Textual handoff, normalized Home deep-link `apply_nav_context`, `apply_handoff_return` stale marking + modal reset + `late_keys` replay, `--demo-writing`, `--start writing`, `CHATBOOK_SHELL_FLIPPED_ROUTES` inclusion, live event consumption, and immediate-re-handoff skip list.
+- **Python host bridges (`tldw_chatbook/Logs/shell_host_bridge.py`, `tldw_chatbook/Chat/console_shell_host.py`, `tldw_chatbook/Web_Server/external_shell_host.py`):** Added `writing_handler` + highest-revision coalesced `publish_writing_changed`, `"writing"` in `_SUPPORTED_FLIPPED_ROUTES`, profile-free in-memory `_build_demo_writing_service` using `LocalWritingService(":memory:")` with exception-safe teardown, `--emit-writing-after-ms` hook, lazy `_resolve_app_writing_service`, and `AppConsoleShellBridge` subscription/unsubscription + rollback when `writing_service is None`.
+- **Verification:** `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `27/27` Rust test binaries (`8/8` `writing_view_and_router`, `13/13` `transport_loopback`, `4/4` `writing_protocol_fixtures`), live Python↔Rust Writing loopback (`real_python_host_and_rust_shell_router_drive_live_writing`, `2.66s`), `244` targeted pytest tests (Writing bridge/protocol, architecture layer direction, module size ratchet, SQLite raw-connection census), `ruff`, `mypy`, `check_persistent_diagnostic_inventory.py --diff` (`no drift`), and **Gemini 4 Neon** `/requesting-code-review` (R1 findings resolved & verified).

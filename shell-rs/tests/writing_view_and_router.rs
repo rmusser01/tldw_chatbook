@@ -566,3 +566,271 @@ fn shell_router_f10_writing_availability_home_deeplink_and_handoff_return() {
     assert!(app.expire_notices_if_needed(Instant::now() + Duration::from_secs(30)));
     assert!(app.writing.notice.is_none());
 }
+
+#[test]
+fn writing_view_r1_regressions_rail_scroll_mainonly_focus_modals_reconcile_and_sanitization() {
+    let contract = ShellContract::load_embedded().expect("contract");
+    let now = Instant::now();
+
+    // 1. Pre-snapshot footer must not advertise "1-4 section" while snapshot is None.
+    let mut empty_state = WritingViewState::new();
+    let empty_buf = render_to_string(&mut empty_state, &contract, 100, 20);
+    assert!(
+        !empty_buf.contains("1-4 section"),
+        "footer must not advertise 1-4 section before snapshot:\n{empty_buf}"
+    );
+
+    // 2. Section rail scrolls vertically to keep selected item visible past viewport height.
+    let mut snap = load_fixture_snapshot();
+    let base_row = snap.outline[2].clone();
+    snap.outline.clear();
+    for i in 0..30 {
+        let mut r = base_row.clone();
+        r.row_id = format!("scene:sc-{i}");
+        r.entity_id = format!("sc-{i}");
+        r.title = format!("Outline Scene #{i:02}");
+        r.is_active = i == 25;
+        snap.outline.push(r);
+    }
+    snap.selected_outline_row_id = "scene:sc-25".into();
+    let mut state = WritingViewState::new();
+    state.apply_snapshot(snap.clone());
+    let scrolled_buf = render_to_string(&mut state, &contract, 110, 20);
+    assert!(
+        scrolled_buf.contains("Outline Scene #25"),
+        "expected scrolled selected outline row visible in rail:\n{scrolled_buf}"
+    );
+
+    // 3. MainOnly short terminal (height < 16): pane_focus forced to Main, Tab/F6/Enter do not
+    // trap navigation on hidden prose pane, and footer omits "Tab pane".
+    state.pane_focus = WritingPaneFocus::Prose;
+    let short_buf = render_to_string(&mut state, &contract, 110, 14);
+    assert_eq!(state.last_layout_mode, WritingLayoutMode::MainOnly);
+    assert_eq!(state.pane_focus, WritingPaneFocus::Main);
+    assert!(
+        !short_buf.contains("Tab pane"),
+        "footer must not advertise Tab pane in MainOnly layout:\n{short_buf}"
+    );
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert_eq!(state.pane_focus, WritingPaneFocus::Main);
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert_eq!(state.pane_focus, WritingPaneFocus::Main);
+    let down_intent = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert!(matches!(
+        down_intent,
+        WritingUiIntent::SendCommand(ref cmd) if cmd.action == "move_selection" && cmd.delta == Some(1)
+    ));
+
+    // 4. Modal reconciliation closes project-scoped create modals when project switches A -> B,
+    // closes RenameEntity when section leaves outline, and closes ConfirmDeleteBible when
+    // supports_story_bible turns false.
+    let mut base = load_fixture_snapshot();
+    state.apply_snapshot(base.clone());
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert!(matches!(
+        state.input_mode,
+        WritingInputMode::NewManuscript { .. }
+    ));
+    base.revision += 1;
+    base.selected_project_id = "proj-2".into();
+    state.apply_snapshot(base.clone());
+    assert_eq!(state.input_mode, WritingInputMode::Normal);
+
+    // RenameEntity closes when section switches away from outline.
+    base.revision += 1;
+    base.selected_project_id = "proj-1".into();
+    state.apply_snapshot(base.clone());
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert!(matches!(
+        state.input_mode,
+        WritingInputMode::RenameEntity { .. }
+    ));
+    base.revision += 1;
+    base.section = "story_bible".into();
+    state.apply_snapshot(base.clone());
+    assert_eq!(state.input_mode, WritingInputMode::Normal);
+
+    // ConfirmDeleteBible closes when supports_story_bible turns false.
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert!(matches!(
+        state.input_mode,
+        WritingInputMode::ConfirmDeleteBible { .. }
+    ));
+    base.revision += 1;
+    base.capabilities.supports_story_bible = false;
+    state.apply_snapshot(base.clone());
+    assert_eq!(state.input_mode, WritingInputMode::Normal);
+
+    // 5. Destructive confirmations (delete_entity, restore_version, restore_trash) & EditScene Alt+Enter.
+    let mut full = load_fixture_snapshot();
+    full.revision = base.revision + 1;
+    state.apply_snapshot(full.clone());
+    // Delete entity ('d' -> 'y')
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert!(matches!(
+        state.input_mode,
+        WritingInputMode::ConfirmDeleteEntity { .. }
+    ));
+    let WritingUiIntent::SendCommand(del_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected delete_entity");
+    };
+    assert_eq!(del_cmd.action, "delete_entity");
+    assert_eq!(del_cmd.entity_kind.as_deref(), Some("scene"));
+
+    // EditScene: Alt+Enter inserts newline, Ctrl+Alt+Enter is ignored, Enter saves.
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT | KeyModifiers::CONTROL),
+        &contract,
+        now,
+    );
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+        &contract,
+        now,
+    );
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT),
+        &contract,
+        now,
+    );
+    let WritingUiIntent::SendCommand(save_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected save_scene");
+    };
+    assert!(save_cmd
+        .body_markdown
+        .as_deref()
+        .is_some_and(|b| b.ends_with("\nX")));
+
+    // Versions restore ('Enter' -> 'y') and footer check when active_scene is None.
+    full.revision += 1;
+    full.section = "versions".into();
+    state.apply_snapshot(full.clone());
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    let WritingUiIntent::SendCommand(rv_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected restore_version");
+    };
+    assert_eq!(rv_cmd.action, "restore_version");
+    assert_eq!(rv_cmd.version_number, Some(2));
+
+    // Trash restore ('Enter' -> 'y')
+    full.revision += 1;
+    full.section = "trash".into();
+    state.apply_snapshot(full.clone());
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    let WritingUiIntent::SendCommand(rt_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected restore_trash");
+    };
+    assert_eq!(rt_cmd.action, "restore_trash");
+    assert_eq!(rt_cmd.trash_id.as_deref(), Some("scene:sc-deleted"));
+
+    // 6. DCS/APC/8-bit OSC sanitization.
+    full.revision += 1;
+    full.header_line = "Clean \x1bPdcs\x1b\\ \x1b_apc\x07 \u{9d}0;c1osc\u{9c} End".into();
+    state.apply_snapshot(full);
+    let clean_buf = render_to_string(&mut state, &contract, 100, 20);
+    assert!(
+        !clean_buf.contains("dcs") && !clean_buf.contains("apc") && !clean_buf.contains("c1osc"),
+        "DCS/APC/C1-OSC payload leaked into rendered buffer:\n{clean_buf}"
+    );
+
+    // 7. Home deep-link with writing_available=false hands off, and oversized project_id falls back to refresh snapshot.
+    let mut app = ShellAppState::new(NativeDestination::Home);
+    app.writing_available = false;
+    let unavailable_nav = HomeCommandResponse {
+        action: "open_route".into(),
+        accepted: true,
+        revision: 3,
+        persisted: Some(false),
+        reason: None,
+        navigation: Some(HomeNavigationPayload {
+            target_route: "writing".into(),
+            screen_context: json!({ "section": "outline" })
+                .as_object()
+                .cloned()
+                .expect("object"),
+        }),
+        snapshot: None,
+    };
+    assert_eq!(
+        app.apply_home_command_response(unavailable_nav, &contract),
+        ShellUiIntent::UnmigratedDestination("writing".to_string())
+    );
+
+    app.writing_available = true;
+    let invalid_id_nav = HomeCommandResponse {
+        action: "open_route".into(),
+        accepted: true,
+        revision: 4,
+        persisted: Some(false),
+        reason: None,
+        navigation: Some(HomeNavigationPayload {
+            target_route: "writing".into(),
+            screen_context: json!({ "project_id": "x".repeat(250) })
+                .as_object()
+                .cloned()
+                .expect("object"),
+        }),
+        snapshot: None,
+    };
+    assert_eq!(
+        app.apply_home_command_response(invalid_id_nav, &contract),
+        ShellUiIntent::WritingSnapshot { refresh: true }
+    );
+}
