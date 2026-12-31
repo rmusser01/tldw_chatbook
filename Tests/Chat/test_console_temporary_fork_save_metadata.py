@@ -20,8 +20,14 @@ from Tests.Chat.test_console_turn_resend import _controller
 from Tests.Chat.test_reasoning_prefill_lifecycle import SeedGateway
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
-from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_DISCARDED_COPY,
+    ConsoleMessageRole,
+)
+from tldw_chatbook.Chat.console_chat_store import (
+    ConsoleChatStore,
+    ConsoleDispatchSettlementError,
+)
 from tldw_chatbook.Chat.console_conversation_hydration import (
     console_messages_from_conversation_tree,
 )
@@ -198,3 +204,38 @@ async def test_an_unfinished_reply_without_facts_keeps_its_label(app):
 
     assert facts["console_fork"]["status"] == "stopped"
     assert [row.status for row in rows] == ["complete", "failed", "complete", "stopped"]
+
+
+@pytest.mark.parametrize("forked", [False, True])
+async def test_a_reply_discarded_from_its_recovery_card_is_saved(
+    app, monkeypatch, forked
+):
+    """Discard leaves the reply in the tree (TASK-63877); the save must take it."""
+    _start(app)
+    await _send(app, "first")
+    if forked:
+        _fork(app)
+    await _send(app, "second", "stopped")
+    with monkeypatch.context() as patch:
+        # A temporary reply has no closing write, so its close is refused here.
+        patch.setattr(app.store, "settle_dispatch_recovery", lambda *_a, **_k: False)
+        with pytest.raises(ConsoleDispatchSettlementError):
+            await app.controller.submit_draft("third", session_id=app.session.id)
+    assert app.store.mark_dispatch_recovery_needed(app.session.id, _reply(app).id)
+    assert (await app.controller.discard_dispatch_recovery(app.session.id)).accepted
+    assert _reply(app).status == "discarded"
+
+    rows, facts = _save(app)
+
+    assert "console_fork" not in facts  # stored as in an ordinary temporary chat
+    label = "stopped" if forked else "complete"  # only a fork keeps the label
+    assert [(row.content, row.status) for row in rows] == [
+        ("first", "complete"),
+        ("reply-1", "complete"),
+        ("second", "complete"),
+        ("partial", label),
+        ("third", "complete"),
+        (CONSOLE_DISPATCH_DISCARDED_COPY, "complete"),
+    ]
+    assert rows[3].assistant_generation_state == "stopped"
+    assert rows[5].assistant_generation_state == "discarded"
