@@ -1,0 +1,464 @@
+[
+  {
+    "name": "snapshot_request_unknown_field",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.request",
+      "request_id": "bad-1",
+      "deadline_ms": null,
+      "payload": {
+        "refresh": true,
+        "unexpected": 1
+      }
+    }
+  },
+  {
+    "name": "snapshot_request_refresh_not_bool",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.request",
+      "request_id": "bad-2",
+      "deadline_ms": null,
+      "payload": {
+        "refresh": "yes"
+      }
+    }
+  },
+  {
+    "name": "command_unknown_action",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-3",
+      "deadline_ms": null,
+      "payload": {
+        "action": "nuke_all"
+      }
+    }
+  },
+  {
+    "name": "command_extra_field",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-4",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "extra": true
+      }
+    }
+  },
+  {
+    "name": "command_set_section_missing_section",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-5",
+      "deadline_ms": null,
+      "payload": {
+        "action": "set_section"
+      }
+    }
+  },
+  {
+    "name": "command_set_section_invalid_enum",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-6",
+      "deadline_ms": null,
+      "payload": {
+        "action": "set_section",
+        "section": "notes"
+      }
+    }
+  },
+  {
+    "name": "command_set_mode_invalid_enum",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-7",
+      "deadline_ms": null,
+      "payload": {
+        "action": "set_mode",
+        "mode": "loud"
+      }
+    }
+  },
+  {
+    "name": "command_move_selection_zero_delta",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-8",
+      "deadline_ms": null,
+      "payload": {
+        "action": "move_selection",
+        "delta": 0
+      }
+    }
+  },
+  {
+    "name": "command_move_selection_bool_delta",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-9",
+      "deadline_ms": null,
+      "payload": {
+        "action": "move_selection",
+        "delta": true
+      }
+    }
+  },
+  {
+    "name": "command_create_scene_both_parents",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-10",
+      "deadline_ms": null,
+      "payload": {
+        "action": "create_scene",
+        "title": "Dual Parent",
+        "chapter_id": "ch-1",
+        "manuscript_id": "ms-1"
+      }
+    }
+  },
+  {
+    "name": "command_create_project_blank_title",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-11",
+      "deadline_ms": null,
+      "payload": {
+        "action": "create_project",
+        "title": "   "
+      }
+    }
+  },
+  {
+    "name": "command_save_scene_no_fields",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-12",
+      "deadline_ms": null,
+      "payload": {
+        "action": "save_scene",
+        "scene_id": "sc-1"
+      }
+    }
+  },
+  {
+    "name": "command_expected_version_zero",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-13",
+      "deadline_ms": null,
+      "payload": {
+        "action": "save_scene",
+        "title": "New",
+        "expected_version": 0
+      }
+    }
+  },
+  {
+    "name": "command_rename_missing_entity_id",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-14",
+      "deadline_ms": null,
+      "payload": {
+        "action": "rename_entity",
+        "entity_kind": "scene",
+        "title": "Renamed"
+      }
+    }
+  },
+  {
+    "name": "command_create_bible_missing_name",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-15",
+      "deadline_ms": null,
+      "payload": {
+        "action": "create_bible_entry",
+        "bible_kind": "character"
+      }
+    }
+  },
+  {
+    "name": "command_response_bool_revision",
+    "message": {
+      "version": 3,
+      "type": "writing.command.response",
+      "request_id": "bad-16",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": true
+      }
+    }
+  },
+  {
+    "name": "changed_event_invalid_mode",
+    "message": {
+      "version": 3,
+      "type": "writing.changed",
+      "request_id": "bad-17",
+      "deadline_ms": null,
+      "payload": {
+        "revision": 2,
+        "backend": "local",
+        "mode": "invalid",
+        "section": "outline",
+        "selected_project_id": "proj-1",
+        "selected_scene_id": "sc-1",
+        "scene_count": 1,
+        "total_words": 10
+      }
+    }
+  },
+  {
+    "name": "changed_event_negative_words",
+    "message": {
+      "version": 3,
+      "type": "writing.changed",
+      "request_id": "bad-18",
+      "deadline_ms": null,
+      "payload": {
+        "revision": 2,
+        "backend": "local",
+        "mode": "quiet",
+        "section": "outline",
+        "selected_project_id": "proj-1",
+        "selected_scene_id": "sc-1",
+        "scene_count": 1,
+        "total_words": -5
+      }
+    }
+  },
+  {
+    "name": "changed_event_extra_field",
+    "message": {
+      "version": 3,
+      "type": "writing.changed",
+      "request_id": "bad-19",
+      "deadline_ms": null,
+      "payload": {
+        "revision": 2,
+        "backend": "local",
+        "mode": "quiet",
+        "section": "outline",
+        "selected_project_id": "proj-1",
+        "selected_scene_id": "sc-1",
+        "scene_count": 1,
+        "total_words": 10,
+        "extra": "nope"
+      }
+    }
+  },
+  {
+    "name": "changed_event_wrong_envelope_version",
+    "message": {
+      "version": 2,
+      "type": "writing.changed",
+      "request_id": "bad-20",
+      "deadline_ms": null,
+      "payload": {
+        "revision": 2,
+        "backend": "local",
+        "mode": "quiet",
+        "section": "outline",
+        "selected_project_id": "proj-1",
+        "selected_scene_id": "sc-1",
+        "scene_count": 1,
+        "total_words": 10
+      }
+    }
+  },
+  {
+    "name": "snapshot_request_explicit_null_refresh",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.request",
+      "request_id": "bad-21",
+      "deadline_ms": null,
+      "payload": {
+        "refresh": null
+      }
+    }
+  },
+  {
+    "name": "command_request_explicit_null_optional_field",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-22",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "title": null
+      }
+    }
+  },
+  {
+    "name": "command_response_explicit_null_snapshot",
+    "message": {
+      "version": 3,
+      "type": "writing.command.response",
+      "request_id": "bad-23",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": 1,
+        "snapshot": null
+      }
+    }
+  },
+  {
+    "name": "command_request_ansi_escape_in_title",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-24",
+      "deadline_ms": null,
+      "payload": {
+        "action": "create_project",
+        "title": "Novel \u001b[31mRed\u001b[0m"
+      }
+    }
+  },
+  {
+    "name": "command_request_nul_in_body_markdown",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-25",
+      "deadline_ms": null,
+      "payload": {
+        "action": "save_scene",
+        "body_markdown": "Hello\u0000World"
+      }
+    }
+  },
+  {
+    "name": "snapshot_response_bad_schema_version",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.response",
+      "request_id": "bad-26",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 99,
+        "revision": 1,
+        "backend": "local",
+        "mode": "workbench",
+        "section": "outline",
+        "filter_query": "",
+        "status_filter": "all",
+        "selected_project_id": "",
+        "selected_scene_id": "",
+        "selected_outline_row_id": "",
+        "selected_trash_id": "",
+        "selected_bible_kind": "character",
+        "selected_bible_id": "",
+        "projects": [],
+        "outline": [],
+        "versions": [],
+        "trash": [],
+        "bible_entries": [],
+        "overview": {
+          "project_count": 0,
+          "manuscript_count": 0,
+          "chapter_count": 0,
+          "scene_count": 0,
+          "total_words": 0,
+          "target_words": 0,
+          "version_count": 0,
+          "trash_count": 0,
+          "bible_count": 0
+        },
+        "capabilities": {
+          "backend": "local",
+          "can_switch_backend": false,
+          "server_configured": false,
+          "supports_direct_manuscript_scenes": true,
+          "supports_versions": true,
+          "supports_trash_restore": true,
+          "supports_story_bible": true,
+          "notices": []
+        },
+        "header_line": "",
+        "status_line": "",
+        "warnings": [],
+        "error_message": ""
+      }
+    }
+  },
+  {
+    "name": "snapshot_response_explicit_null_active_scene",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.response",
+      "request_id": "bad-27",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "backend": "local",
+        "mode": "workbench",
+        "section": "outline",
+        "filter_query": "",
+        "status_filter": "all",
+        "selected_project_id": "",
+        "selected_scene_id": "",
+        "selected_outline_row_id": "",
+        "selected_trash_id": "",
+        "selected_bible_kind": "character",
+        "selected_bible_id": "",
+        "active_scene": null,
+        "projects": [],
+        "outline": [],
+        "versions": [],
+        "trash": [],
+        "bible_entries": [],
+        "overview": {
+          "project_count": 0,
+          "manuscript_count": 0,
+          "chapter_count": 0,
+          "scene_count": 0,
+          "total_words": 0,
+          "target_words": 0,
+          "version_count": 0,
+          "trash_count": 0,
+          "bible_count": 0
+        },
+        "capabilities": {
+          "backend": "local",
+          "can_switch_backend": false,
+          "server_configured": false,
+          "supports_direct_manuscript_scenes": true,
+          "supports_versions": true,
+          "supports_trash_restore": true,
+          "supports_story_bible": true,
+          "notices": []
+        },
+        "header_line": "",
+        "status_line": "",
+        "warnings": [],
+        "error_message": ""
+      }
+    }
+  }
+]

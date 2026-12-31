@@ -72,6 +72,10 @@ use crate::workflows_protocol::{
     WorkflowsChangedEvent, WorkflowsCommandRequest, WorkflowsCommandResponse,
     WorkflowsSnapshotRequest, WorkflowsSnapshotResponse,
 };
+use crate::writing_protocol::{
+    WritingChangedEvent, WritingCommandRequest, WritingCommandResponse, WritingSnapshotRequest,
+    WritingSnapshotResponse,
+};
 
 pub const ENV_HOST: &str = "CHATBOOK_CANVAS_CONTROL_HOST";
 pub const ENV_PORT: &str = "CHATBOOK_CANVAS_CONTROL_PORT";
@@ -456,6 +460,7 @@ pub struct ShellControlSession {
     coalesced_workflows_changed: Arc<Mutex<Option<WorkflowsChangedEvent>>>,
     coalesced_calendar_changed: Arc<Mutex<Option<CalendarChangedEvent>>>,
     coalesced_watchlists_changed: Arc<Mutex<Option<WatchlistsChangedEvent>>>,
+    coalesced_writing_changed: Arc<Mutex<Option<WritingChangedEvent>>>,
     latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>>,
     closed: Arc<AtomicBool>,
     logs_notify_rx: Receiver<()>,
@@ -468,6 +473,7 @@ pub struct ShellControlSession {
     workflows_notify_rx: Receiver<()>,
     calendar_notify_rx: Receiver<()>,
     watchlists_notify_rx: Receiver<()>,
+    writing_notify_rx: Receiver<()>,
     handoff_notify_rx: Receiver<()>,
     next_request_seq: AtomicU64,
 }
@@ -509,6 +515,8 @@ impl ShellControlSession {
             Arc::new(Mutex::new(None));
         let coalesced_watchlists_changed: Arc<Mutex<Option<WatchlistsChangedEvent>>> =
             Arc::new(Mutex::new(None));
+        let coalesced_writing_changed: Arc<Mutex<Option<WritingChangedEvent>>> =
+            Arc::new(Mutex::new(None));
         let latest_handoff_returned: Arc<Mutex<Option<ShellHandoffReturnedEvent>>> =
             Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
@@ -522,6 +530,7 @@ impl ShellControlSession {
         let (workflows_notify_tx, workflows_notify_rx) = mpsc::channel::<()>();
         let (calendar_notify_tx, calendar_notify_rx) = mpsc::channel::<()>();
         let (watchlists_notify_tx, watchlists_notify_rx) = mpsc::channel::<()>();
+        let (writing_notify_tx, writing_notify_rx) = mpsc::channel::<()>();
         let (handoff_notify_tx, handoff_notify_rx) = mpsc::channel::<()>();
 
         let pending_bg = Arc::clone(&pending);
@@ -536,6 +545,7 @@ impl ShellControlSession {
         let coalesced_workflows_bg = Arc::clone(&coalesced_workflows_changed);
         let coalesced_calendar_bg = Arc::clone(&coalesced_calendar_changed);
         let coalesced_watchlists_bg = Arc::clone(&coalesced_watchlists_changed);
+        let coalesced_writing_bg = Arc::clone(&coalesced_writing_changed);
         let handoff_bg = Arc::clone(&latest_handoff_returned);
         let closed_bg = Arc::clone(&closed);
 
@@ -719,6 +729,23 @@ impl ShellControlSession {
                             }
                             continue;
                         }
+                        if msg.message_type == "writing.changed" {
+                            match WritingChangedEvent::from_control_message(&msg) {
+                                Ok(evt) => {
+                                    if let Ok(mut slot) = coalesced_writing_bg.lock() {
+                                        // Latest-wins coalescing preserving highest revision (ADR-385 Rule 4).
+                                        let merged = match slot.take() {
+                                            Some(prev) if prev.revision > evt.revision => prev,
+                                            _ => evt,
+                                        };
+                                        *slot = Some(merged);
+                                    }
+                                    let _ = writing_notify_tx.send(());
+                                }
+                                Err(err) => break err,
+                            }
+                            continue;
+                        }
                         if msg.message_type == "shell.handoff.returned" {
                             match ShellHandoffReturnedEvent::from_control_message(&msg) {
                                 Ok(evt) => {
@@ -818,6 +845,7 @@ impl ShellControlSession {
             let _ = workflows_notify_tx.send(());
             let _ = calendar_notify_tx.send(());
             let _ = watchlists_notify_tx.send(());
+            let _ = writing_notify_tx.send(());
             let _ = handoff_notify_tx.send(());
         });
 
@@ -837,6 +865,7 @@ impl ShellControlSession {
             coalesced_workflows_changed,
             coalesced_calendar_changed,
             coalesced_watchlists_changed,
+            coalesced_writing_changed,
             latest_handoff_returned,
             closed,
             logs_notify_rx,
@@ -849,6 +878,7 @@ impl ShellControlSession {
             workflows_notify_rx,
             calendar_notify_rx,
             watchlists_notify_rx,
+            writing_notify_rx,
             handoff_notify_rx,
             next_request_seq: AtomicU64::new(1),
         })
@@ -1530,6 +1560,64 @@ impl ShellControlSession {
         let msg = command.to_control_message(req_id, Some(deadline_ms))?;
         let reply = self.send_request(msg, timeout)?;
         WatchlistsCommandResponse::from_control_message(&reply)
+    }
+
+    /// Take the latest coalesced `writing.changed` event, if any arrived since last check.
+    pub fn take_writing_changed(&self) -> Option<WritingChangedEvent> {
+        while self.writing_notify_rx.try_recv().is_ok() {}
+        self.coalesced_writing_changed
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Wait up to `timeout` for a coalesced `writing.changed` event.
+    pub fn wait_writing_changed(&self, timeout: Duration) -> Option<WritingChangedEvent> {
+        if let Some(evt) = self.take_writing_changed() {
+            return Some(evt);
+        }
+        let deadline = Instant::now().checked_add(timeout)?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.is_closed() {
+                return self.take_writing_changed();
+            }
+            if self.writing_notify_rx.recv_timeout(remaining).is_err() {
+                return self.take_writing_changed();
+            }
+            if let Some(evt) = self.take_writing_changed() {
+                return Some(evt);
+            }
+        }
+    }
+
+    /// Send one `writing.snapshot.request` and return the validated `WritingSnapshotResponse`.
+    pub fn request_writing_snapshot(
+        &self,
+        refresh: bool,
+        timeout: Duration,
+    ) -> Result<WritingSnapshotResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req = WritingSnapshotRequest {
+            refresh: if refresh { Some(true) } else { None },
+        };
+        let req_id = self.next_request_id("writing-snap");
+        let msg = req.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        WritingSnapshotResponse::from_control_message(&reply)
+    }
+
+    /// Send one `writing.command.request` and return the validated `WritingCommandResponse`.
+    pub fn send_writing_command(
+        &self,
+        command: &WritingCommandRequest,
+        timeout: Duration,
+    ) -> Result<WritingCommandResponse, ProtocolError> {
+        let deadline_ms = checked_request_deadline_ms(timeout)?;
+        let req_id = self.next_request_id("writing-cmd");
+        let msg = command.to_control_message(req_id, Some(deadline_ms))?;
+        let reply = self.send_request(msg, timeout)?;
+        WritingCommandResponse::from_control_message(&reply)
     }
 
     /// Drain any queued `shell.handoff.returned` event without blocking.

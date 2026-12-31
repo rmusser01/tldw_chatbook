@@ -1,0 +1,16 @@
+{
+  "version": 3,
+  "type": "writing.changed",
+  "request_id": "writing-evt-1",
+  "deadline_ms": null,
+  "payload": {
+    "revision": 5,
+    "backend": "local",
+    "mode": "workbench",
+    "section": "outline",
+    "selected_project_id": "proj-1",
+    "selected_scene_id": "sc-1",
+    "scene_count": 1,
+    "total_words": 15
+  }
+}

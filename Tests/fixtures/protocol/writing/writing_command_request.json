@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "type": "writing.command.request",
+  "request_id": "req-writing-cmd-1",
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "action": "save_scene",
+    "scene_id": "sc-1",
+    "body_markdown": "# Opening Watch\n\nSalt clung to the brass lantern as the harbor bells tolled twice.",
+    "status": "revising",
+    "expected_version": 2
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "version": 3,
+  "type": "writing.snapshot.request",
+  "request_id": "req-writing-snap-1",
+  "deadline_ms": 1900000000000,
+  "payload": {
+    "refresh": true
+  }
+}

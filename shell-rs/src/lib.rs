@@ -29,3 +29,4 @@ pub mod watchlists_protocol;
 pub mod watchlists_view;
 pub mod workflows_protocol;
 pub mod workflows_view;
+pub mod writing_protocol;
