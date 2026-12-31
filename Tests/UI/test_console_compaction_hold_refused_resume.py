@@ -172,6 +172,73 @@ async def test_cancel_on_the_hold_card_gives_back_the_message_and_its_image(
         assert case.runtime._turn_recoveries == {}
 
 
+async def test_cancel_after_the_composer_was_edited_back_returns_the_image(monkeypatch):
+    """The text there is the held message again: nothing to offer twice."""
+    async with _held_case(monkeypatch, "hold-edited-back", False) as (case, image):
+        store, session_id = case.store, case.session.id
+        for text in (case.draft + "x", case.draft):
+            case.composer.load_draft(text)
+            assert await _until(lambda: store.session_draft(session_id) == text, 5)
+        await _press(case, "cancel")
+        assert await _until(
+            lambda: store.pending_attachments(session_id) == [image], 10
+        )
+        assert case.composer.draft_text() == case.draft
+        assert case.runtime._turn_recoveries == {}
+
+
+async def test_cancel_does_not_offer_a_held_question_the_chat_already_stores(
+    monkeypatch,
+):
+    """Continue answered it, and saving the temporary chat stored it."""
+    async with _held_case(monkeypatch, "hold-stored", True) as (case, _image):
+        store, session_id = case.store, case.session.id
+        held = store.preparation_for_session(session_id)
+        question = store._message_or_raise(held.transient_user_message_id)
+        question.persisted_message_id = "stored"
+        await _press(case, "cancel")
+        assert await _until(
+            lambda: store.preparation_for_session(session_id) is None, 10
+        )
+        assert await _until(lambda: case.runtime._turn_recoveries == {}, 10)
+        assert case.runtime.recoveries_for_session(session_id) == ()
+        assert case.composer.draft_text() == FOLLOW_UP
+
+
+@follow_ups
+async def test_a_refused_held_send_back_on_its_card_keeps_its_image_for_cancel(
+    monkeypatch, follow_up
+):
+    """A send refused before it starts returns to the card, not to the shelf."""
+    async with _held_case(monkeypatch, f"hold-back-{follow_up}", follow_up) as (
+        case,
+        image,
+    ):
+        store, session_id = case.store, case.session.id
+        refused = []
+
+        def capture_busy(_session_id):
+            refused.append(True)
+            return True
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "capture_quiescent", capture_busy)
+            await _press(case, "send-uncompacted")
+            assert await _until(lambda: refused and _turn_ended(case), 15)
+            kind = ConsolePreparationPauseKind.CONTEXT_COMPACTION
+            assert await _until(lambda: _paused_for(case, kind), 15)
+        assert case.runtime.recoveries_for_session(session_id) == ()
+        await _press(case, "cancel")
+        if follow_up:
+            await _assert_on_the_shelf(case, image, FOLLOW_UP)
+            return
+        assert await _until(
+            lambda: store.pending_attachments(session_id) == [image], 10
+        )
+        assert case.composer.draft_text() == case.draft
+        assert case.provider_calls == []
+
+
 @follow_ups
 async def test_a_held_send_that_goes_out_leaves_nothing_on_the_shelf(
     monkeypatch, follow_up

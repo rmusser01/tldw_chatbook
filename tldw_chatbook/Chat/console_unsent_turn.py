@@ -39,6 +39,7 @@ acted on -- never at boot.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any
 
 from loguru import logger
@@ -397,12 +398,16 @@ def card_action_started(
     return take_draft_for_resend(controller.store, preparation_id, typed)
 
 
-def _turn_saved(store: Any, preparation_id: str) -> bool:
-    """Whether this send's durable commit is recorded, whatever its result said.
+def _turn_saved(store: Any, preparation_id: str, question_id: str | None) -> bool:
+    """Whether this send's message is already saved, whatever its result said.
 
-    TASK-67411: an action that fails just after the save reports a refusal;
+    TASK-67411: an action that fails just after the save reports a refusal, and
+    Continue can answer a held question that saving the chat then stores;
     offered on the shelf, that message would be sent twice.
     """
+    with suppress(KeyError):  # the question is gone
+        if question_id and store.get_message(question_id).persisted_message_id:
+            return True
     fingerprint = store.durable_acceptance_fingerprint_for(preparation_id)
     if fingerprint is None:
         return False
@@ -422,6 +427,7 @@ def card_action_finished(
     interrupted: bool = False,
     cancelled_draft_revision: int | None = None,
     taken: str = "",
+    question_id: str | None = None,
 ) -> Any:
     """Settle the shelf after a card action on a paused send.
 
@@ -439,12 +445,13 @@ def card_action_finished(
         taken: What `card_action_started` took out of the composer. A send
             that paused again, or never started, gets it back there, unless
             a follow-up was typed meanwhile.
+        question_id: The send's question row; a stored one is never offered.
 
     Returns:
         The unsent turn put back as the draft (its ``draft`` is the text to
         load), or None.
     """
-    if accepted or _turn_saved(controller.store, preparation_id):
+    if accepted or _turn_saved(controller.store, preparation_id, question_id):
         if runtime is not None:
             runtime.forget_turn_recoveries_for_preparation(preparation_id)
         return None
