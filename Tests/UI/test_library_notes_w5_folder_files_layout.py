@@ -25,11 +25,13 @@ from Tests.private_profile import private_profile_test
 from Tests.UI.test_library_file_notes_workspace import (
     _production_workspace_context,
     _wait_until,
+    _WorkspaceHarness,
 )
 from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
 from tldw_chatbook.UI.Library_Modules.screen_constants import (
     LIBRARY_FILE_NOTES_READER_PROFILE,
 )
+from tldw_chatbook.Utils.Utils import elide_path_middle
 from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
     LibraryFileNotesWorkspace,
 )
@@ -134,6 +136,50 @@ async def test_neither_folder_files_path_line_is_ever_folded_mid_token(
             assert "…" in line or len(line) <= workspace.query_one(
                 selector, Static
             ).content_region.width
+    await workspace.shutdown()
+    replica.close()
+
+
+async def test_path_lines_fit_the_pane_when_layout_comes_last(tmp_path: Path) -> None:
+    """TASK-53471: both path lines fit the width layout gives them last.
+
+    The fit was a deferred callback, which runs no layout pass, with four
+    attempts. Here layout is held back until every deferred callback has run,
+    so nothing but the layout itself can still correct the lines. Before the
+    fix they kept the text fitted to the old width.
+    """
+    root = folder_files_vault(tmp_path)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(
+        root=root, replica=replica, poll_interval=3600
+    )
+    app = _WorkspaceHarness(workspace)
+    async with app.run_test(size=NARROW) as pilot:
+        await _wait_until(pilot, lambda: workspace.initialized, "scan did not finish")
+        assert await workspace.open_path(DEEP_PATH)
+        breadcrumb = workspace.query_one("#file-notes-breadcrumb", Static)
+        exact_path = workspace.query_one("#file-notes-exact-path", Static)
+        paths = {breadcrumb: DEEP_PATH, exact_path: str(root / DEEP_PATH)}
+        for _ in range(5):
+            await pilot.pause()
+
+        before = breadcrumb.size.width
+        with app.batch_update():
+            workspace.query_one("#file-notes-manage", Button).press()
+            for _ in range(10):
+                await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: breadcrumb.size.width != before,
+            "Manage did not change the path line's width",
+        )
+        for _ in range(5):
+            await pilot.pause()
+        for line, path in paths.items():
+            painted = [row.rstrip() for row in painted_lines(line)]
+            assert painted == [elide_path_middle(path, budget=line.size.width)], (
+                f"{line.id} after {before} -> {breadcrumb.size.width} cells"
+            )
     await workspace.shutdown()
     replica.close()
 

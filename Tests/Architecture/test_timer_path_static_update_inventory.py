@@ -386,7 +386,7 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     ),
     # task-32614 removed this row's call: the breadcrumb no longer wraps (it
     # is one row, `text-wrap: nowrap`, middle-elided by
-    # `_fit_path_surfaces`), and every writer now goes through
+    # `_ElidedPath`), and every writer now goes through
     # `_update_static_content`, whose own NOT-PER-TICK row above covers it.
     (
         "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py",
