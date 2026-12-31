@@ -4389,6 +4389,7 @@ class ConsoleChatStore(
     def _begin_new_terminal_attempt(self, message: ConsoleChatMessage) -> None:
         """Clear prior receipt identity before a new provider attempt starts."""
 
+        message.fork_copy = False
         self._pending_terminal_receipts.pop(message.id, None)
         self._clear_terminal_receipt_metadata(message)
 
@@ -7696,7 +7697,8 @@ class ConsoleChatStore(
         from .console_tool_override_store import validate_fork_source_tool_overrides
 
         validate_fork_source_tool_overrides(session.tool_overrides)
-        require_fork_trace_choices(session)
+        trace = self.capture_policy_state(session.id)
+        require_fork_trace_choices(trace)
         endpoint_policy = session.ephemeral_endpoint_policy
         persisted_settings = replace(
             settings,
@@ -7725,8 +7727,8 @@ class ConsoleChatStore(
             thinking_history_policy=session.thinking_history_policy,
             ephemeral_endpoint_policy=endpoint_policy,
             tool_overrides=session.tool_overrides,
-            capture_enabled=session.capture_enabled_override,
-            pii_redaction_enabled=session.pii_redaction_enabled_override,
+            capture_enabled=trace.conversation_capture_enabled,
+            pii_redaction_enabled=trace.conversation_pii_redaction_enabled,
         )
 
     def _fork_configuration_fingerprint(
@@ -8790,6 +8792,7 @@ class ConsoleChatStore(
                     content=projected.content,
                     turn_id=projected.turn_id,
                     trace_turn_id=projected.trace_turn_id,
+                    fork_copy=True,
                     status=projected.status,
                     persisted_message_id=projected.persisted_message_id,
                     parent_message_id=projected.persisted_parent_id,
@@ -8902,6 +8905,8 @@ class ConsoleChatStore(
             )
         coordinator = self.library_policy_coordinator
         coordinator_registered = False
+        rule_registered = False
+        canvas_activated: list[Any] = []
         prior_active_session_id = self.active_session_id
         try:
             if coordinator is not None:
@@ -8912,10 +8917,12 @@ class ConsoleChatStore(
                 )
                 coordinator_registered = True
             if session.ephemeral:
+                if self.response_rule_store is not None:
+                    self.response_rule_store.register_temporary(session.id)
+                    rule_registered = True
                 for owner in self._canvas_session_owners():
                     owner.activate_session(session.id)
-            if session.ephemeral and self.response_rule_store is not None:
-                self.response_rule_store.register_temporary(session.id)
+                    canvas_activated.append(owner)
             self._sessions[session.id] = session
             self._nodes_by_session[session.id] = nodes
             self._children_by_parent[session.id] = children
@@ -8947,15 +8954,24 @@ class ConsoleChatStore(
                 self._message_completion_generations.pop(message.id, None)
             if self.active_session_id == session.id:
                 self.active_session_id = prior_active_session_id
-            for owner in self._canvas_session_owners():
-                owner.discard_session(session.id)
-            if self.response_rule_store is not None:
-                self.response_rule_store.discard_temporary(session.id)
+            rollback_failed = False
+            if rule_registered and self.response_rule_store is not None:
+                try:
+                    self.response_rule_store.discard_temporary(session.id)
+                except Exception:
+                    rollback_failed = True
+            for owner in canvas_activated:
+                try:
+                    owner.discard_session(session.id)
+                except Exception:
+                    rollback_failed = True
             if coordinator is not None and coordinator_registered:
                 try:
                     coordinator.unregister_holder(session.id)
                 except Exception:
-                    logger.warning("Console fork policy registration rollback failed")
+                    rollback_failed = True
+            if rollback_failed:
+                logger.warning("Console fork policy registration rollback failed")
             raise
         self._advance_console_settings_session_incarnation(session.id)
         return session
@@ -18996,15 +19012,20 @@ class ConsoleChatStore(
             attachment_display_name = (
                 message.attachments[0].display_name if message.attachments else ""
             )
+            has_own_metadata = not replace(
+                message.metadata or MessageMetadata(),
+                mixin_attempt_id=None,
+                mixin_snapshot_schema_version=None,
+            ).is_empty
             fork_metadata_json = (
                 encode_console_fork_message_metadata(
                     message.status,
                     attachment_display_name,
                     message.trace_turn_id,
                 )
-                if session.fork_projection
-                # A copied reply has no Canvas cards: this one was made in the fork.
-                and not (message.metadata and message.metadata.canvas_cards)
+                if session.fork_projection and message.status != "discarded"
+                # Saved as in any chat: a discarded reply, and own facts unless copied.
+                and (message.fork_copy or not has_own_metadata)
                 else None
             )
             if message.video_metadata is not None:
@@ -19014,14 +19035,7 @@ class ConsoleChatStore(
                     raise ValueError("Console video metadata shape is invalid.")
                 create_kwargs["metadata_json"] = message.video_metadata.to_json()
             elif fork_metadata_json is not None:
-                if (
-                    message.metadata is not None
-                    and not replace(
-                        message.metadata,
-                        mixin_attempt_id=None,
-                        mixin_snapshot_schema_version=None,
-                    ).is_empty
-                ):
+                if has_own_metadata:
                     raise ValueError("Console message metadata shape is invalid.")
                 create_kwargs["metadata_json"] = fork_metadata_json
             elif message.metadata is not None and not message.metadata.is_empty:

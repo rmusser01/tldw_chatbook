@@ -1524,6 +1524,9 @@ class ConsoleChatMessage:
     mixin_replay_status: Literal["legacy", "recorded", "unavailable"] | None = field(
         default=None, repr=False
     )
+    #: True while this row holds what a fork copied from its source chat, and
+    #: not an answer generated in the fork. Session-only; never persisted.
+    fork_copy: bool = False
 
     @property
     def provider_images(self) -> tuple[MessageAttachment, ...]:
