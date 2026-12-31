@@ -1747,6 +1747,9 @@ MINIMUM_FILES = 3494
 MINIMUM_FILES = 3496
 # TASK-61894: append the first-chat handoff controller file; 3496 + 1.
 MINIMUM_FILES = 3497
+# TASK-55301: six edge-rail nodes (resize during a save and in a quick drag, toggle
+# by hand, the character return, and when a collapse is announced); 3497 + 6.
+MINIMUM_FILES = 3503
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

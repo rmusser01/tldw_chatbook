@@ -614,10 +614,10 @@ async def test_exact_100_workspace_state_matrix_is_contained(
     queued_first_sync_states = []
     original_sync = ChatScreen._sync_console_rail_visibility_if_changed
 
-    def sync_after_first_paint_assertions(screen, rail_state):
+    def sync_after_first_paint_assertions(screen, rail_state, **options):
         """Inspect the first painted geometry, then delegate normal sync."""
         if pre_sync_observations or first_paint_errors:
-            return original_sync(screen, rail_state)
+            return original_sync(screen, rail_state, **options)
 
         queued_first_sync_states.append(rail_state)
         if len(queued_first_sync_states) == 1:

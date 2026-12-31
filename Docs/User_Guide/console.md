@@ -204,7 +204,8 @@ the Context rail, ~74 for the Inspector); the preference itself survives and
 the rail returns when the terminal widens again. When one of these width
 rules closes a rail you had open, a one-time notice (once per rail per
 session) says which rail collapsed and how to bring it back — the
-Context handle for the left rail, **Alt+I** for the Inspector.
+Context handle for the left rail, **Alt+I** for the Inspector. An Inspector
+the Console opened by itself closes without a notice.
 
 The full-width layout on larger terminals remains primary, while short
 terminals keep every Context header and complete open section reachable by

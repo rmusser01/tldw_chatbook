@@ -6507,7 +6507,7 @@ class ConsoleWorkspaceController:
                 # Revealing the rail closes the Inspector: skip it when open.
                 screen._character_context.return_reveal = True
                 rail_state = screen._current_console_rail_state()
-                screen._sync_console_rail_visibility_if_changed(rail_state)
+                screen._sync_console_rail_visibility_if_changed(rail_state, asked_for=True)
             if not rail_state.left_open:
                 self._focus_composer_if_needed_fn(force=True)
                 self._character_return_placed = True
