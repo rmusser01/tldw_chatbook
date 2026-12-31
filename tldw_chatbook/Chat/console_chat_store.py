@@ -5282,6 +5282,7 @@ class ConsoleChatStore(
                 session_id,
                 preparation.preparation_id,
                 expected_state=preparation.state,
+                keep_card=False,
             )
         session_ids = list(self._sessions.keys())
         closed_index = session_ids.index(session_id)
@@ -5883,12 +5884,14 @@ class ConsoleChatStore(
         *,
         expected_state: ConsoleTurnPreparationState,
         restore_draft: bool = True,
+        keep_card: bool = True,
     ) -> ConsoleTurnPreparation | None:
         """Cancel one precommit owner and take its question back.
 
         TASK-68931: a question that cannot be removed (a locked database) keeps
         a paused send on its card. A send without a card would hold its chat for
-        good, so it ends anyway and its question stays, marked as not sent.
+        good, so it ends anyway and its question stays, marked as not sent. So
+        does a paused send whose tab closes (``keep_card=False``).
         """
 
         unremoved_id = None
@@ -5927,10 +5930,17 @@ class ConsoleChatStore(
                 try:
                     self.delete_message(transient_id)
                 except Exception as exc:
-                    if current.state is ConsoleTurnPreparationState.PAUSED:
+                    if keep_card and current.state is ConsoleTurnPreparationState.PAUSED:
+                        with suppress(KeyError):  # unsent again, if its save began
+                            self._message_or_raise(transient_id).awaits_acceptance = True
                         raise
                     logger.warning(f"Unsent question not removed: {type(exc).__name__}")
-                    unremoved_id = transient_id
+                    # A trace pause's question is saved: its checkpoint recovers it.
+                    if current.pause_kind not in {
+                        ConsolePreparationPauseKind.TRACE_PROVENANCE,
+                        ConsolePreparationPauseKind.TRACE_CALL,
+                    }:
+                        unremoved_id = transient_id
             session = self._sessions.get(session_id)
             if session is not None:
                 if restore_draft and current.origin == "manual" and (

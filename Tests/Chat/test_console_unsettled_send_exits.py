@@ -17,22 +17,41 @@ import pytest
 from Tests.Agents.test_hooks_v2_execution import command
 from Tests.Chat.console_controller_factory import bind_runtime_app
 from Tests.Chat.test_console_fleet_wake import _controller_rig
+from Tests.Chat.test_console_trace_first_send_atomicity import (
+    _controller as _trace_controller,
+)
+from Tests.Chat.test_console_trace_first_send_atomicity import (
+    _fail_trace_request_once,
+    _force_capture_on,
+    _record_provider_entries,
+)
+from Tests.Chat.test_console_trace_request_missing_pause import (
+    _never_builds,
+    _paused_on_a_missing_request,
+)
 from Tests.Chat.test_console_turn_resend import (
     REPLY,
     SYSTEM,
     USER,
     _console,
     _path,
+    _restore,
 )
 from Tests.Chat.test_console_turn_resend import databases  # noqa: F401 - fixture
+from tldw_chatbook.Agents.hooks_v2.continuations import ContinuationAdmissionRefused
 from tldw_chatbook.Agents.hooks_v2.engine import HookEventOutcome
 from tldw_chatbook.Agents.hooks_v2.validation import parse_result
 from tldw_chatbook.Chat import console_automatic_submission
 from tldw_chatbook.Chat.console_chat_controller import FEEDBACK_ACTIVE_RUN_STATUSES
-from tldw_chatbook.Chat.console_message_actions import is_refused_echo
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Chat.console_message_actions import is_pending_echo, is_refused_echo
+from tldw_chatbook.Chat.console_prompt_mixins import MixinSourceChangedError
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
-from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
+from tldw_chatbook.Chat.console_turn_preparation import (
+    ConsolePreparationPauseKind,
+    ConsoleTurnPreparationState,
+)
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -374,6 +393,260 @@ async def test_a_tab_closes_while_a_first_send_cannot_remove_its_question(
 
     assert chat not in {session.id for session in console.store.sessions()}
     assert console.gateway.seen == []
+
+
+def _locked(*_args, **_kwargs):
+    raise RuntimeError("database is locked")
+
+
+def _close(console):
+    controller, chat = console.controller, console.session_id
+    return controller.begin_session_close(
+        chat, expected_revision=controller.lifecycle_impact(session_id=chat).revision
+    )
+
+
+@pytest.mark.parametrize("ephemeral", [False, True], ids=["saved", "temporary"])
+@pytest.mark.parametrize("when", ["on its card", "being saved"])
+async def test_a_tab_closes_although_its_card_keeps_a_question(
+    tmp_path, databases, broken, when, ephemeral  # noqa: F811
+):
+    """TASK-70412: a failed close also refused every later one until a restart."""
+    console = _chat(tmp_path, databases, ephemeral)
+    controller, chat = console.controller, console.session_id
+    reached = asyncio.Event()
+
+    async def parked(*_args, **_kwargs):
+        reached.set()
+        await asyncio.Event().wait()
+
+    def refuse(*_args, **_kwargs):
+        raise RuntimeError("could not be saved")
+
+    if when == "being saved":
+        broken.setattr(controller, "_record_prompt_history", parked)
+        broken.setattr(controller, "_accept_durable_turn", parked)
+    elif ephemeral:
+        broken.setattr(console.store, "persist_message_if_needed", refuse)
+    else:
+        broken.setattr(console.store, "commit_durable_turn", refuse)
+    broken.setattr(console.store, "delete_message", _locked)
+    send = asyncio.create_task(controller.submit_draft("stuck question"))
+    if when == "being saved":
+        await asyncio.wait_for(reached.wait(), 10)
+    else:
+        await asyncio.gather(send, return_exceptions=True)
+    held = console.store.preparation_for_session(chat)
+    assert held.state is (
+        ConsoleTurnPreparationState.PAUSED
+        if when == "on its card"
+        else ConsoleTurnPreparationState.COMMITTING
+    )
+
+    ticket = _close(console)
+    await asyncio.gather(send, return_exceptions=True)
+    controller.finalize_session_close(ticket)
+
+    assert chat not in {session.id for session in console.store.sessions()}
+    assert console.store.preparation_by_id(held.preparation_id) is None
+    assert console.gateway.seen == []
+
+
+async def test_a_tab_whose_close_waits_does_not_show_its_question_as_sent(
+    tmp_path, databases, broken  # noqa: F811
+):
+    """The tab stays when its work does not end in time; its card is gone."""
+    console = _chat(tmp_path, databases)
+    await _held(console, broken)
+    broken.setattr(console.store, "delete_message", _locked)
+
+    _close(console)
+
+    [question] = [row for row in _path(console) if row.role is USER]
+    assert is_refused_echo(question)
+    assert console.store.preparation_for_session(console.session_id) is None
+
+
+@pytest.mark.parametrize("before", ["the record", "the call"])
+async def test_a_tab_closes_on_a_trace_pause_and_its_saved_question_stays_open(
+    tmp_path, databases, monkeypatch, broken, before  # noqa: F811
+):
+    """That question is saved, so its checkpoint says it was never answered."""
+    if before == "the call":
+        store, controller, entries, held = await _paused_on_a_missing_request(
+            tmp_path, monkeypatch, _never_builds
+        )
+        assert store.get_message(held.transient_user_message_id).persisted_message_id
+    else:
+        _db, store, controller, _gateway = _trace_controller(tmp_path)
+        _force_capture_on(monkeypatch)
+        entries = _record_provider_entries(controller, monkeypatch)
+        _fail_trace_request_once(
+            "missing_repository", store=store, monkeypatch=monkeypatch
+        )
+        await controller.submit_draft("stuck question", session_id="session-1")
+        held = store.preparation_for_session("session-1")
+        assert held.pause_kind is ConsolePreparationPauseKind.TRACE_PROVENANCE
+    db = store.persistence.db
+    databases.append(db)
+    broken.setattr(store, "delete_message", _locked)
+
+    ticket = _close(SimpleNamespace(controller=controller, session_id="session-1"))
+    question = store.get_message(held.transient_user_message_id)
+    assert not is_refused_echo(question)
+    controller.finalize_session_close(ticket)
+
+    assert "session-1" not in {session.id for session in store.sessions()}
+    assert entries == []
+    [conversation] = db.get_connection().execute("SELECT id FROM conversations")
+    reopened = _restore(db, conversation[0])
+    recovery = reopened.store.dispatch_recovery_for_session(reopened.session_id)
+    assert recovery is not None and recovery.recovery_needed
+
+
+@pytest.mark.parametrize(
+    ("site", "ephemeral"),
+    [
+        ("history", True),
+        ("cancelled", True),
+        ("save", True),
+        ("reply row", True),
+        ("mix-ins", True),
+        ("shut down", True),
+        ("stopped", False),
+        ("continuation", False),
+    ],
+)
+async def test_a_first_send_being_saved_says_why_it_stopped(
+    tmp_path, databases, broken, site, ephemeral  # noqa: F811
+):
+    """TASK-70412: its card stays, and the locked database is not the reason."""
+    console = _chat(tmp_path, databases, ephemeral)
+    controller, store, chat = console.controller, console.store, console.session_id
+    raised = {
+        "cancelled": asyncio.CancelledError(),
+        "mix-ins": MixinSourceChangedError("mixin_source_changed"),
+        "continuation": ContinuationAdmissionRefused("used up"),
+    }.get(site, RuntimeError("why it stopped"))
+    append = store.append_message
+
+    async def ends(*_args, **_kwargs):
+        if site != "shut down":
+            raise raised
+        controller._shutdown_requested.set()
+
+    def refuse(*_args, **_kwargs):
+        if site == "stopped":  # Stop was pressed while the save ran
+            [owner] = controller._ordinary_native_commits.values()
+            owner.explicit_stop = True
+        raise raised
+
+    def no_reply_row(session_id, *args, **kwargs):
+        if kwargs.get("role") is ConsoleMessageRole.ASSISTANT:
+            raise raised
+        return append(session_id, *args, **kwargs)
+
+    if site == "save":
+        broken.setattr(store, "persist_message_if_needed", refuse)
+    elif site == "reply row":
+        broken.setattr(store, "append_message", no_reply_row)
+    elif not ephemeral:
+        broken.setattr(store, "commit_durable_turn", refuse)
+    else:
+        broken.setattr(controller, "_record_prompt_history", ends)
+    broken.setattr(store, "delete_message", _locked)
+    [result] = await asyncio.gather(
+        controller.submit_draft("stuck question"), return_exceptions=True
+    )
+
+    if isinstance(result, BaseException):
+        assert type(result) is type(raised) and str(result) == str(raised)
+    else:
+        assert not result.accepted
+        assert result.visible_copy == {
+            "shut down": "Console shut down before turn acceptance.",
+            "stopped": "Couldn't save the prepared turn. Retry or cancel.",
+            "continuation": "Hook continuation is no longer current.",
+        }[site]
+    held = store.preparation_for_session(chat)
+    assert held.state is ConsoleTurnPreparationState.PAUSED
+    [question] = [row for row in _path(console) if row.role is USER]
+    assert is_pending_echo(question)
+
+    with pytest.raises(RuntimeError, match="database is locked"):
+        controller.cancel_library_preparation(held.preparation_id)
+    assert store.preparation_for_session(chat) == held  # Cancel keeps the card
+    [question] = [row for row in _path(console) if row.role is USER]
+    assert is_pending_echo(question)
+
+    broken.undo()
+    if site == "continuation":  # its queue entry is used up, so Retry has none
+        controller.cancel_library_preparation(held.preparation_id)
+        await _assert_settled(console, broken, "stuck question")
+        return
+    controller._shutdown_requested.clear()
+    retried = await controller.retry_library_preparation(held.preparation_id)
+    assert retried.accepted, retried.visible_copy
+    [sent] = console.gateway.seen
+    assert [row["content"] for row in sent if row["role"] == "user"] == [
+        "stuck question"
+    ]
+
+
+@pytest.mark.parametrize("how", ["raises", "cancelled"])
+async def test_the_shelf_knows_the_card_of_a_send_that_ended_by_raising(
+    tmp_path, broken, owned_console_databases, how
+):
+    """Else it offers Restore for a question that the card's Retry has sent."""
+    db, app, runs_db, store, _saved, _gateway, _bridge, controller = _controller_rig(
+        tmp_path
+    )
+    owned_console_databases(db, controller)
+    runtime = ConsoleRuntime(app=app)
+    app.console_runtime = runtime
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    chat = store.create_session(title="Temporary", ephemeral=True)
+    store.set_session_draft(chat.id, "stuck question")
+    reached = asyncio.Event()
+
+    async def ends(*_args, **_kwargs):
+        reached.set()
+        if how == "raises":
+            raise RuntimeError("why it stopped")
+        await asyncio.Event().wait()
+
+    broken.setattr(controller, "_record_prompt_history", ends)
+    broken.setattr(store, "delete_message", _locked)
+    try:
+        turn = runtime.accept_turn(
+            ConsoleTurnCustodyRequest(
+                turn_id=str(uuid4()),
+                session_id=chat.id,
+                draft="stuck question",
+                configuration=controller.resolve_turn_configuration_snapshot(chat.id),
+                draft_revision=chat.draft_revision,
+            )
+        )
+        task = runtime._turn_custody[turn].task
+        await asyncio.wait_for(reached.wait(), 30)
+        if how == "cancelled":
+            task.cancel()
+        await asyncio.wait({task}, timeout=30)
+        await asyncio.sleep(0)  # the runtime takes the turn's outcome
+
+        held = store.preparation_for_session(chat.id)
+        assert held.state is ConsoleTurnPreparationState.PAUSED
+        [entry] = runtime.recoveries_for_session(chat.id)
+        assert entry.preparation_id == held.preparation_id
+
+        broken.undo()
+        assert runtime.discard_turn_recovery(entry.turn_id)
+        assert store.preparation_for_session(chat.id) is None
+    finally:
+        await runtime.dispose()
+        runs_db.close()
 
 
 @pytest.mark.parametrize("why", ["hooks not ready", "raises", "provider blocked"])

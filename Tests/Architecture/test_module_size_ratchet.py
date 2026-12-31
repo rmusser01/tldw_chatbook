@@ -635,7 +635,9 @@ _BUDGETS: dict[str, int] = {
     # its question is marked as not sent: 28,990, exact.
     # 2026-12-30, TASK-68931 (owner rule: raise by the change's own lines): +6, a
     # refused send run from its card pauses again before its question goes: 28,996, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28996,
+    # 2026-12-30, TASK-70412 (same rule): +6, a first send left on its card says why
+    # it stopped, and closing a tab ends its card: 29,002, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29002,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -771,7 +773,9 @@ _BUDGETS: dict[str, int] = {
     # unsent: 22,446, exact.
     # 2026-12-30, TASK-68931 (same rule): +15, a send without a card ends even if its
     # question cannot be removed: 22,461, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22461,
+    # 2026-12-30, TASK-70412 (same rule): +10, a tab closes although its card keeps
+    # a question, and that question counts as unsent: 22,471, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22471,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

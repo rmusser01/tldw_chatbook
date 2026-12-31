@@ -208,6 +208,35 @@ def card_owned_pause(preparation: Any, preparation_id: str | None) -> bool:
     )
 
 
+def paused_send_of(record: Any) -> str | None:
+    """Name the paused send of a turn that ended by raising.
+
+    TASK-70412: its card stays when its question cannot be taken back. A shelf
+    entry that does not name that send outlives the card's Retry, and then
+    offers Restore for an answered question.
+
+    Args:
+        record: The ended turn's custody record.
+
+    Returns:
+        The preparation id, or None when the turn left no paused send.
+    """
+    claim = record.received_claim
+    if claim is None or record.store is None:
+        return None
+    current = record.store.preparation_for_session(record.session_id)
+    revision = claim._draft_transfer_revision
+    if revision is None:
+        revision = claim.draft_revision
+    if (
+        getattr(current, "state", None) is not ConsoleTurnPreparationState.PAUSED
+        or revision is None
+        or current.input_draft_revision != revision
+    ):
+        return None
+    return current.preparation_id
+
+
 def card_holds_refusal(controller: Any, preparation_id: str | None) -> bool:
     """Whether a refused send's unsent turn is kept off the shelf for its card.
 

@@ -253,6 +253,7 @@ def _finish_custodied_turn(
 ) -> None:
     """Consume a task result and release its retained sensitive inputs."""
     from . import console_runtime as host
+    from .console_unsent_turn import paused_send_of
 
     record = self._turn_custody.get(turn_id)
     if record is not None and record.task is not task:
@@ -284,7 +285,7 @@ def _finish_custodied_turn(
                 item.id == record.session_id for item in self._chat_store.sessions()
             )
         ):
-            self._record_turn_recovery(record)
+            self._record_turn_recovery(record, preparation_id=paused_send_of(record))
     except BaseException as exc:
         if isinstance(exc, host._ConsoleTurnRefusedError):
             receipt_state = "refused"
@@ -297,7 +298,7 @@ def _finish_custodied_turn(
             self._record_turn_recovery(
                 record,
                 reason=exc.reason if refused else "",
-                preparation_id=exc.preparation_id if refused else None,
+                preparation_id=exc.preparation_id if refused else paused_send_of(record),
                 card_held=refused and exc.card_held,
             )
             if refused and exc.returned_draft_revision is not None:

@@ -554,8 +554,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 66,
-      "diagnostic_digest": "4ae05007e04d2ab4ea80",
+      "call_count": 67,
+      "diagnostic_digest": "3eb5914293fa8f7c5593",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_chat_controller.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -736,8 +736,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 9,
-      "diagnostic_digest": "1f601754233ed1ad94d0",
+      "call_count": 10,
+      "diagnostic_digest": "d32c66e4bb68c96128e3",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_native_commit.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"

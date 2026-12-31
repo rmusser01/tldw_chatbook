@@ -901,7 +901,10 @@ of the next prompt, and **Manage** plus a state-specific action such as
   run**; the composer's Stop is not offered then), and the save failed, Stop
   wins instead: nothing is sent, no card or shelf entry
   offers it again, and the message and its attachments are back in the
-  composer.
+  composer. The one exception is a message that cannot be taken back at that
+  moment, for example because the database is locked: it stays on its card, and
+  **Retry send** and **Cancel send** work once the database does. You can close
+  the tab at any time.
 
 Queue text is process-memory-only until its turn is accepted. It is not saved
 to conversation history, prompt history, screen snapshots, or the database.

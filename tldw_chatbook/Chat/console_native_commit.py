@@ -1777,11 +1777,17 @@ def _controller_stop_failed_commit(self, owner, preparation, origin, queue_entry
         return None
     # The physical save is over; the store refuses to cancel under its owner.
     self._release_ordinary_native_commit(owner)
-    cancelled = self.store.cancel_preparation(
-        current.session_id,
-        preparation_id,
-        expected_state=ConsoleTurnPreparationState.PAUSED,
-    )
+    try:
+        cancelled = self.store.cancel_preparation(
+            current.session_id,
+            preparation_id,
+            expected_state=ConsoleTurnPreparationState.PAUSED,
+        )
+    except Exception as exc:  # its question cannot be removed: the card stays
+        _source_controller.logger.warning(
+            f"Stopped send left on its card: {type(exc).__name__}"
+        )
+        return None
     if cancelled is None:
         return None
     self._drop_preparation(

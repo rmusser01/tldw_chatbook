@@ -8863,9 +8863,13 @@ class ConsoleChatController:
         return await _controller_settle_cancelled_native_commit(self, owner, continuation)
 
     def _abandon_preparation(
-        self, preparation_id: str, *, restore_draft: bool = True
+        self, preparation_id: str, *, restore_draft: bool = True, closing: bool = False
     ) -> None:
-        """Cancel and remove one exact preaccept preparation without a wedge."""
+        """Cancel and remove one exact preaccept preparation without a wedge.
+
+        A paused send whose question cannot be removed stays on its card, unless
+        its tab is ``closing``. The caller then says why the send stopped.
+        """
 
         if self._ordinary_native_commit_owner(
             preparation_id
@@ -8888,14 +8892,24 @@ class ConsoleChatController:
         ):
             preparation = self._preparation_by_id(preparation_id)
         sent = self._prepared_send_continuations.get(preparation_id)
-        cancelled = self.store.cancel_preparation(
-            preparation.session_id,
-            preparation.preparation_id,
-            expected_state=preparation.state,
-            # A Buddy or phone reply never came from the composer.
-            restore_draft=restore_draft
-            and not getattr(sent, "preserve_composer", False),
-        )
+        try:
+            cancelled = self.store.cancel_preparation(
+                preparation.session_id,
+                preparation.preparation_id,
+                expected_state=preparation.state,
+                # A Buddy or phone reply never came from the composer.
+                restore_draft=restore_draft
+                and not getattr(sent, "preserve_composer", False),
+                keep_card=not closing,
+            )
+        except Exception as exc:
+            if (
+                preparation.state is not ConsoleTurnPreparationState.PAUSED
+                or preparation_id in self._sends_run_from_card  # Retry answers it
+            ):
+                raise
+            logger.warning(f"Send left on its card: {type(exc).__name__}")
+            return
         if cancelled is not None:
             self._drop_preparation(
                 preparation_id,
@@ -11285,9 +11299,7 @@ class ConsoleChatController:
                     preparation_id=preparation.preparation_id,
                 )
             ):
-                self._abandon_preparation(preparation.preparation_id)
-                if echoed_user is not None:
-                    self._mark_transient_echo_blocked(echoed_user.id)
+                self._end_refused_send(echoed_user, preparation)
                 return ConsoleSubmitResult(
                     False,
                     False,
@@ -11995,13 +12007,7 @@ class ConsoleChatController:
                 ConsoleSubmissionOrigin.GOAL_ITERATION,
             )
         ):
-            if echoed_user is not None:
-                try:
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                except KeyError:
-                    pass
-            if preparation is not None:
-                self._rollback_committing_preparation(preparation.preparation_id)
+            self._end_refused_send(echoed_user, preparation)
             return ConsoleSubmitResult(
                 False,
                 False,
@@ -15528,7 +15534,7 @@ class ConsoleChatController:
             ConsoleTurnPreparationState.READY,
             ConsoleTurnPreparationState.PAUSED,
         }:
-            self._abandon_preparation(preparation.preparation_id)
+            self._abandon_preparation(preparation.preparation_id, closing=True)
         # PR3b Task 5 (Qodo #1808 finding 3): closing a session is
         # DESTRUCTIVE -- `ConsoleChatStore.close_session` purges every
         # message and drops the session -- so its fleet must die with it.
