@@ -34,6 +34,9 @@ from tldw_chatbook.Chat.console_context_policy import (
     ContextCompactionMode,
     ContextCompactionRepresentation,
 )
+from tldw_chatbook.Chat.console_generation_settings_metadata import (
+    snapshot_from_session_settings,
+)
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -1691,6 +1694,27 @@ def _fork_conversation_kwargs(
         )
     prepared["metadata"] = metadata or None
     return prepared
+
+
+def fork_saved_settings_kwargs(
+    snapshot: ConsoleChatForkSnapshot,
+) -> dict[str, object]:
+    """Return the settings a durable fork's commit wrote, as session fields.
+
+    The next settings save compares these with the database and is refused when
+    they differ. A temporary fork has saved nothing yet.
+    """
+    if not snapshot.durable:
+        return {}
+    configuration = snapshot.configuration
+    return {
+        "generation_durable_snapshot": snapshot_from_session_settings(
+            configuration.settings
+        ),
+        "context_policy_durable_revision": (
+            None if configuration.context_policy_overrides.is_empty else 1
+        ),
+    }
 
 
 def _validate_console_fork_persistence_input(
