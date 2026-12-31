@@ -246,12 +246,15 @@ async def test_unavailable_route_returns_to_originating_console_character(
         assert not console._character_context.return_reveal
         assert not console.query_one("#console-rail-section-body-character").display
         await pilot.pause()
+        # Leaving Library hid the button, so its next visit cannot show it.
+        assert not any(b.display for b in library.query("#library-character-return"))
         app.post_message(NavigateToScreen(TAB_LIBRARY, {"mode": "conversations"}))
-        for _ in range(100):
+        for _ in range(100):  # Library's redraw removes the hidden button
             await pilot.pause(0.05)
-            if app.screen is library:
+            if app.screen is library and not library.query("#library-character-return"):
                 break
-        assert not library.query("#library-character-back-console")
+        assert app.screen is library
+        assert not library.query("#library-character-return")
         settled_frames = 0
         for _ in range(40):
             await pilot.pause(0.05)
@@ -265,6 +268,7 @@ async def test_unavailable_route_returns_to_originating_console_character(
             else:
                 settled_frames = 0
         assert settled_frames == 3
+        assert not library.query("#library-character-return")
         assert not library._recompose_required
         assert not library._conversations_state.loading
 
