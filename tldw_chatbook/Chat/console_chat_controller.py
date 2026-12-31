@@ -434,7 +434,9 @@ from tldw_chatbook.Chat.console_prompt_queue import (
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     ConsolePromptQueueCoordinator,
     QueueGenerationAuthorization,
+    known_recovery,
     notify_terminal_audio_event,
+    publish_background_recovery,
     publish_queue_chain_terminal,
 )
 from tldw_chatbook.Chat.console_fleet_wake import (
@@ -13379,12 +13381,13 @@ class ConsoleChatController:
                 # Publish the handoff as well as returning it: the trace pause
                 # has ended, so its card will hide. The dispatch-recovery UI
                 # must repaint the unknown-delivery explanation and actions.
-                self._set_run_state(
-                    ConsoleRunState.blocked(visible_copy), session_id=session_id
-                )
+                # The owner goes first: the blocked state announces it (TASK-49402).
                 self.store.mark_dispatch_recovery_needed(
                     session_id,
                     commit.assistant_message_id,
+                )
+                self._set_run_state(
+                    ConsoleRunState.blocked(visible_copy), session_id=session_id
                 )
                 self._hydrate_dispatch_recovery_queue(session_id, force=True)
                 return ConsoleSubmitResult(
@@ -14779,10 +14782,10 @@ class ConsoleChatController:
                     preparation_id = claimed.preparation_id
                     if preparation_id is None:  # pragma: no cover - authenticated above
                         raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                    prerequisite_result = await self.resume_durable_postcommit(
-                        preparation_id,
-                        continue_to_provider=False,
-                    )
+                    with known_recovery(self, session_id):
+                        prerequisite_result = await self.resume_durable_postcommit(
+                            preparation_id, continue_to_provider=False
+                        )
                     fingerprint = self.store.durable_acceptance_fingerprint_for(
                         preparation_id
                     )
@@ -26479,13 +26482,6 @@ class ConsoleChatController:
                     failed = self.store.get_message(assistant_message_id)
                 except KeyError:
                     return self._session_closed_result(session_id=owner_id)
-                self._set_run_state(
-                    ConsoleRunState(
-                        ConsoleRunStatus.FAILED,
-                        "Provider stream ended without content.",
-                    ),
-                    session_id=owner_id,
-                )
                 # Billed-but-contentless turn (refusal/empty stream after
                 # usage arrived): spec's "total = money actually spent" wins
                 # over "failed sends produce no usage row", which covers
@@ -26500,6 +26496,13 @@ class ConsoleChatController:
                         failed = self.store.mark_message_failed(assistant_message_id)
                     except KeyError:
                         return self._session_closed_result(session_id=owner_id)
+                self._set_run_state(
+                    ConsoleRunState(
+                        ConsoleRunStatus.FAILED,
+                        "Provider stream ended without content.",
+                    ),
+                    session_id=owner_id,
+                )
                 return ConsoleSubmitResult(True, True, failed.content)
             if citation_repair_session is not None:
                 try:
@@ -28671,14 +28674,11 @@ class ConsoleChatController:
             and self.notify_run_failure is not None
         ):
             self.notify_run_failure(run_state.visible_copy)
-        if (
-            terminal_notification_eligible
-            and self.notify_audio_event is not None
-            and run_state.status in (ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED)
-        ):
+        if terminal_notification_eligible:  # it reads the hook and the status itself
             notify_terminal_audio_event(
                 self.notify_audio_event, target, run_state.status, previous_status
             )
+        publish_background_recovery(self, target, run_state.status)
 
     def _publish_inactive_outcome(
         self,

@@ -318,7 +318,7 @@ def test_headless_skips_and_bell_callback_marshals_off_ui_thread(monkeypatch) ->
 
 
 # ---------------------------------------------------------------------------
-# 3. STOPPED and BLOCKED never fire
+# 3. STOPPED never fires, nor BLOCKED without a response to recover
 # ---------------------------------------------------------------------------
 
 

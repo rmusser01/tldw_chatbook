@@ -6,6 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from textual.content import Content
 from textual.widgets import Button, Static
 
 from Tests.Chat.test_console_dispatch_recovery import (
@@ -26,9 +27,11 @@ from tldw_chatbook.Chat.console_chat_controller import (
     ConsoleChatController,
     ConsoleSubmitResult,
 )
+from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
 from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
     ConsoleDispatchRecoveryRegion,
 )
+from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from Tests.Chat.console_controller_factory import bind_runtime_app
 
@@ -52,7 +55,9 @@ async def test_recovery_rearms_after_unchanged_failed_action(outcome):
 
     ui = _ui_controller(
         SimpleNamespace(
-            retry_dispatch_recovery=recover, discard_dispatch_recovery=recover
+            retry_dispatch_recovery=recover,
+            discard_dispatch_recovery=recover,
+            store=SimpleNamespace(active_session_id="session-1"),
         ),
         {"notified": [], "sync": []},
     )
@@ -219,6 +224,61 @@ async def test_restored_recovery_failed_discard_can_be_discarded_again(
             composer.query_one("#console-send-disabled-reason", Static).styles.display
             == "none"
         )
+
+
+def test_a_background_chat_in_recovery_gets_its_own_toast_wording():
+    """TASK-49402: the toast asks for Retry or Discard; it does not say "failed"."""
+    toasts, os_kinds = [], []
+    screen = SimpleNamespace(
+        _console_chat_controller=object(),
+        _workspace=SimpleNamespace(
+            _console_session_title_and_workspace_name=lambda *_: ("Notes [/]", "Lab")
+        ),
+        _console_os_notification_display=lambda title, workspace: title,
+        app_instance=SimpleNamespace(notify=toasts.append),
+        _fire_console_os_notification=lambda kind, *_, **__: os_kinds.append(kind),
+    )
+
+    ChatScreen._notify_console_run_outcome(
+        screen, "session-1", ConsoleRunStatus.BLOCKED
+    )
+
+    assert [Content.from_markup(toast).plain for toast in toasts] == [
+        "Agent in Notes [/] (Lab) needs you to retry or discard its response."
+    ]
+    assert os_kinds == ["run_failed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chat", ["open", "left", "closed"])
+async def test_a_refused_recovery_names_its_chat_once_the_user_has_left(chat):
+    """TASK-49402: the warning is app-wide, so it says which chat it is about."""
+
+    async def refuse(_session_id):
+        return ConsoleSubmitResult(False, False, "The retry was not sent.")
+
+    notified = []
+    rows = [SimpleNamespace(id="session-1", title="Notes [/]")]
+    ui = _ui_controller(
+        SimpleNamespace(
+            retry_dispatch_recovery=refuse,
+            store=SimpleNamespace(
+                active_session_id="session-1" if chat == "open" else "session-2",
+                sessions=lambda: [] if chat == "closed" else rows,
+            ),
+        ),
+        {"notified": notified, "sync": []},
+    )
+    await ui.handle_primary_intent(
+        "session-1", action="retry_anyway", expected_revision=0
+    )
+
+    ((text, severity),) = notified
+    shown = Content.from_markup(text).plain
+    assert (
+        shown == ("Notes [/]: " if chat == "left" else "") + "The retry was not sent."
+    )
+    assert severity == "warning"
 
 
 @pytest.mark.asyncio

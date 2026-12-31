@@ -69,8 +69,12 @@ async def _send_then_fail_the_queued_follow_up(
     controller: Any,
     monkeypatch: pytest.MonkeyPatch,
     queue: tuple[str, ...] = ("second",),
+    leave_chat: bool = False,
 ) -> None:
-    """Send "first"; queue ``queue`` behind it and fail its first trace record."""
+    """Send "first"; queue ``queue`` behind it and fail its first trace record.
+
+    ``leave_chat`` opens another chat while the first reply is being written.
+    """
     append = controller.prompt_history.append
     restore: list[Any] = []
 
@@ -88,6 +92,8 @@ async def _send_then_fail_the_queued_follow_up(
                 _SESSION, text=follow_up, expected_revision=_queue_revision(controller)
             )
             assert queued.status is QueueMutationStatus.APPLIED
+        if leave_chat:
+            store.create_session()
 
     monkeypatch.setattr(controller.prompt_history, "append", queue_once_accepted)
     await controller.run_prompt_chain("first", session_id=_SESSION)
