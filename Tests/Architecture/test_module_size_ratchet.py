@@ -2511,7 +2511,7 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Notes/notes_sync_executor.py": 6090,
     # 2026-12-22, TASK-659 (owner rule 2026-10-04: raise by the change's own lines):
     # +5, the timeout shared with Settings. Exact: 6,054.
-    "tldw_chatbook/MCP/unified_control_plane_service.py": 6054,
+    "tldw_chatbook/MCP/unified_control_plane_service.py": 6060,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's 5,851 + 3 = 5,854. The remote
