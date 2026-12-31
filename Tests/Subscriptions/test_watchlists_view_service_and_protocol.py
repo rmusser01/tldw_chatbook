@@ -141,6 +141,10 @@ def test_error_sanitization_redacts_paths_userinfo_tokens_sql_and_tracebacks() -
 
     assert _sanitize_error_message(sqlite3.IntegrityError("FOREIGN KEY constraint failed")) == "Storage operation failed."
     assert _sanitize_error_message("SELECT * FROM subscriptions WHERE id=1") == "Storage operation failed."
+    assert _sanitize_error_message("UPDATE watchlists SET name = 'x'") == "Storage operation failed."
+    # Benign English phrases containing "update" or "select" pass through intact
+    assert _sanitize_error_message("At least one field to update is required.") == "At least one field to update is required."
+    assert _sanitize_error_message("Select a valid source.") == "Select a valid source."
 
 
 @pytest.mark.asyncio

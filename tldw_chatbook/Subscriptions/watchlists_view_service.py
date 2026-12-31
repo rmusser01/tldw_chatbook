@@ -124,7 +124,9 @@ _SQL_INTERNAL_RE = re.compile(
     r"\bsqlite3?\b"
     r"|\b(?:FOREIGN KEY|UNIQUE|NOT NULL|CHECK)\s+constraint\s+failed\b"
     r"|\bno such (?:table|column)\b"
-    r"|\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\s+[A-Za-z_`\"*]"
+    r"|\bSELECT\s+.+\s+FROM\s+[A-Za-z_`\"(\[]"
+    r"|\bUPDATE\s+[A-Za-z_`\"\[]+\s+SET\s+"
+    r"|\b(?:INSERT\s+INTO|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE)\s+[A-Za-z_`\"\[]"
     r")"
 )
 
