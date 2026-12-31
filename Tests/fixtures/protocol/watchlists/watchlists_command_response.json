@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "type": "watchlists.command.response",
+  "request_id": "wl-cmd-req-001",
+  "deadline_ms": null,
+  "payload": {
+    "action": "set_item_status",
+    "accepted": true,
+    "revision": 6,
+    "status": "ok",
+    "message": "Marked item reviewed.",
+    "severity": "information"
+  }
+}

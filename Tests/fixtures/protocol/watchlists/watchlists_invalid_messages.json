@@ -1,0 +1,718 @@
+{
+  "cases": [
+    {
+      "name": "wrong_protocol_version",
+      "kind": "snapshot_request",
+      "expected_error": "unsupported_version",
+      "message": {
+        "version": 2,
+        "type": "watchlists.snapshot.request",
+        "request_id": "bad-v",
+        "deadline_ms": null,
+        "payload": {}
+      }
+    },
+    {
+      "name": "unexpected_message_type",
+      "kind": "snapshot_request",
+      "expected_error": "unexpected_message_type",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-t",
+        "deadline_ms": null,
+        "payload": {"action": "refresh"}
+      }
+    },
+    {
+      "name": "snapshot_request_extra_key",
+      "kind": "snapshot_request",
+      "expected_error": "unknown_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.request",
+        "request_id": "bad-extra",
+        "deadline_ms": null,
+        "payload": {"refresh": true, "extra": 1}
+      }
+    },
+    {
+      "name": "snapshot_request_non_bool_refresh",
+      "kind": "snapshot_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.request",
+        "request_id": "bad-bool",
+        "deadline_ms": null,
+        "payload": {"refresh": "yes"}
+      }
+    },
+    {
+      "name": "unknown_command_action",
+      "kind": "command_request",
+      "expected_error": "invalid_watchlists_action",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-act",
+        "deadline_ms": null,
+        "payload": {"action": "drop_database"}
+      }
+    },
+    {
+      "name": "invalid_section_in_set_section",
+      "kind": "command_request",
+      "expected_error": "invalid_watchlists_section",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-sec",
+        "deadline_ms": null,
+        "payload": {"action": "set_section", "section": "unknown_tab"}
+      }
+    },
+    {
+      "name": "invalid_backend_in_switch_backend",
+      "kind": "command_request",
+      "expected_error": "invalid_watchlists_backend",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-be",
+        "deadline_ms": null,
+        "payload": {"action": "switch_backend", "backend": "cloud"}
+      }
+    },
+    {
+      "name": "select_scope_watchlist_missing_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-sc1",
+        "deadline_ms": null,
+        "payload": {"action": "select_scope", "scope_kind": "watchlist"}
+      }
+    },
+    {
+      "name": "select_scope_all_with_unexpected_watchlist_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-sc2",
+        "deadline_ms": null,
+        "payload": {"action": "select_scope", "scope_kind": "all", "watchlist_id": 1}
+      }
+    },
+    {
+      "name": "set_filter_empty",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-flt",
+        "deadline_ms": null,
+        "payload": {"action": "set_filter"}
+      }
+    },
+    {
+      "name": "update_source_no_changes",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-upd",
+        "deadline_ms": null,
+        "payload": {"action": "update_source", "source_id": "local:subscription:1"}
+      }
+    },
+    {
+      "name": "create_source_with_c0_control_char",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-c0",
+        "deadline_ms": null,
+        "payload": {"action": "create_source", "name": "Feed\u001b[31m", "url": "https://example.test/rss"}
+      }
+    },
+    {
+      "name": "create_watchlist_with_c1_control_char",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-c1",
+        "deadline_ms": null,
+        "payload": {"action": "create_watchlist", "name": "Bad\u009bName"}
+      }
+    },
+    {
+      "name": "rename_watchlist_zero_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-id0",
+        "deadline_ms": null,
+        "payload": {"action": "rename_watchlist", "watchlist_id": 0, "name": "New"}
+      }
+    },
+    {
+      "name": "set_item_status_invalid_status",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-st",
+        "deadline_ms": null,
+        "payload": {"action": "set_item_status", "status": "deleted"}
+      }
+    },
+    {
+      "name": "create_rule_invalid_condition",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-rule",
+        "deadline_ms": null,
+        "payload": {"action": "create_rule", "name": "R", "condition_type": "always_fire"}
+      }
+    },
+    {
+      "name": "mark_notification_read_bool_as_int_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-nid",
+        "deadline_ms": null,
+        "payload": {"action": "mark_notification_read", "notification_id": true, "is_read": true}
+      }
+    },
+    {
+      "name": "command_response_accepted_with_error_status",
+      "kind": "command_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.response",
+        "request_id": "bad-resp1",
+        "deadline_ms": null,
+        "payload": {
+          "action": "refresh",
+          "accepted": true,
+          "revision": 1,
+          "status": "error",
+          "message": "bad",
+          "severity": "error"
+        }
+      }
+    },
+    {
+      "name": "command_response_non_object_snapshot",
+      "kind": "command_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.response",
+        "request_id": "bad-resp2",
+        "deadline_ms": null,
+        "payload": {
+          "action": "refresh",
+          "accepted": true,
+          "revision": 1,
+          "status": "ok",
+          "message": "ok",
+          "severity": "information",
+          "snapshot": "not-an-object"
+        }
+      }
+    },
+    {
+      "name": "changed_event_invalid_section",
+      "kind": "changed",
+      "expected_error": "invalid_watchlists_section",
+      "message": {
+        "version": 3,
+        "type": "watchlists.changed",
+        "request_id": "bad-chg1",
+        "deadline_ms": null,
+        "payload": {
+          "revision": 2,
+          "backend": "local",
+          "section": "nope",
+          "unread_items": 0,
+          "unread_notifications": 0
+        }
+      }
+    },
+    {
+      "name": "changed_event_negative_unread",
+      "kind": "changed",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.changed",
+        "request_id": "bad-chg2",
+        "deadline_ms": null,
+        "payload": {
+          "revision": 2,
+          "backend": "local",
+          "section": "items",
+          "unread_items": -1,
+          "unread_notifications": 0
+        }
+      }
+    },
+    {
+      "name": "changed_event_extra_key",
+      "kind": "changed",
+      "expected_error": "unknown_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.changed",
+        "request_id": "bad-chg3",
+        "deadline_ms": null,
+        "payload": {
+          "revision": 2,
+          "backend": "local",
+          "section": "items",
+          "unread_items": 0,
+          "unread_notifications": 0,
+          "leak": "secret"
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_wrong_schema_version",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-schema",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 2,
+          "revision": 1,
+          "backend": "local",
+          "section": "items",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [],
+          "selected_item_id": "",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [],
+          "selected_briefing_body": "",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_selected_item_not_in_items",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-selitem",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "items",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [],
+          "selected_item_id": "local:watchlist_item:999",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [],
+          "selected_briefing_body": "",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_selected_item_detail_mismatch",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-itemdet",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "items",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [{"item_id": "local:watchlist_item:1", "source_name": "S", "title": "T", "url": "", "author": "", "status": "new", "is_flagged": false, "published_at": "", "summary": "", "queued_for_briefing": false, "alert_count": 0}],
+          "selected_item_id": "local:watchlist_item:1",
+          "selected_item": {"item_id": "local:watchlist_item:2", "source_name": "S", "title": "T", "url": "", "author": "", "status": "new", "is_flagged": false, "published_at": "", "content_kind": "article", "content_format": "text", "content": "", "diff_summary": "", "queued_for_briefing": false, "alert_count": 0, "can_update_status": true, "can_toggle_star": true},
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [],
+          "selected_briefing_body": "",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 1, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_selected_run_detail_mismatch",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-rundet",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "runs",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [],
+          "selected_item_id": "",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [{"item_id": "local:watchlist_run:1", "run_id": "1", "source_name": "S", "watchlist_names": [], "status": "completed", "started_at": "", "finished_at": "", "duration": "", "found_count": 0, "processed_count": 0, "filtered_count": 0, "error_count": 0, "error_msg": "", "next_action": "", "can_cancel": false}],
+          "selected_run_id": "local:watchlist_run:1",
+          "selected_run_detail": {"item_id": "local:watchlist_run:2", "run_id": "2", "status": "completed", "source_name": "S", "duration": "", "error_msg": "", "next_action": "", "log_text": "", "truncated": false},
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [],
+          "selected_briefing_body": "",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 1, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_duplicate_watchlist_id",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-dupwl",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "items",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [
+            {"watchlist_id": 7, "name": "A", "description": "", "source_count": 0, "unread_count": 0, "is_active": true},
+            {"watchlist_id": 7, "name": "B", "description": "", "source_count": 0, "unread_count": 0, "is_active": true}
+          ],
+          "items": [],
+          "selected_item_id": "",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [],
+          "selected_briefing_body": "",
+          "overview": {"total_watchlists": 2, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_selected_notification_missing",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-selnotif",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "notifications",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [],
+          "selected_item_id": "",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "selected_notification_id": 99,
+          "briefings": [],
+          "selected_briefing_body": "",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_selected_briefing_missing",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-selbrief",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "artifacts",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [],
+          "selected_item_id": "",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [],
+          "selected_briefing_id": 501,
+          "selected_briefing_body": "",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_briefing_body_control_char",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-ctrl",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "artifacts",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [],
+          "selected_item_id": "",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [{"briefing_id": 1, "watchlist_name": "W", "title": "B", "status": "complete", "created_at": "", "summary": ""}],
+          "selected_briefing_id": 1,
+          "selected_briefing_body": "hello\u0007bell",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 1, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "snapshot_response_briefing_body_without_selection",
+      "kind": "snapshot_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.response",
+        "request_id": "bad-snap-orphanbody",
+        "deadline_ms": null,
+        "payload": {
+          "schema_version": 1,
+          "revision": 1,
+          "backend": "local",
+          "section": "artifacts",
+          "header_line": "h",
+          "status_line": "s",
+          "partial": false,
+          "error_message": "",
+          "warnings": [],
+          "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+          "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+          "watchlists": [],
+          "items": [],
+          "selected_item_id": "",
+          "sources": [],
+          "selected_source_id": "",
+          "runs": [],
+          "selected_run_id": "",
+          "rules": [],
+          "selected_rule_id": "",
+          "notifications": [],
+          "briefings": [],
+          "selected_briefing_body": "orphan body text",
+          "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "command_response_accepted_with_reason",
+      "kind": "command_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.response",
+        "request_id": "bad-cmdresp-reason",
+        "deadline_ms": null,
+        "payload": {
+          "action": "refresh",
+          "accepted": true,
+          "revision": 1,
+          "status": "ok",
+          "message": "Refreshed.",
+          "severity": "information",
+          "reason": "should not be present"
+        }
+      }
+    },
+    {
+      "name": "command_response_snapshot_revision_mismatch",
+      "kind": "command_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.response",
+        "request_id": "bad-cmdresp-rev",
+        "deadline_ms": null,
+        "payload": {
+          "action": "refresh",
+          "accepted": true,
+          "revision": 9,
+          "status": "ok",
+          "message": "Refreshed.",
+          "severity": "information",
+          "snapshot": {
+            "schema_version": 1,
+            "revision": 5,
+            "backend": "local",
+            "section": "items",
+            "header_line": "h",
+            "status_line": "s",
+            "partial": false,
+            "error_message": "",
+            "warnings": [],
+            "filters": {"scope_kind": "all", "item_status": "all", "query": "", "unread_notifications_only": false},
+            "capabilities": {"local_available": true, "server_available": false, "server_configured": false, "can_switch_backend": false, "supports_items": true, "supports_bundles": true, "supports_notifications": true, "supports_briefings": true, "create_source_types": ["rss"], "notices": []},
+            "watchlists": [],
+            "items": [],
+            "selected_item_id": "",
+            "sources": [],
+            "selected_source_id": "",
+            "runs": [],
+            "selected_run_id": "",
+            "rules": [],
+            "selected_rule_id": "",
+            "notifications": [],
+            "briefings": [],
+            "selected_briefing_body": "",
+            "overview": {"total_watchlists": 0, "total_sources": 0, "active_sources": 0, "paused_sources": 0, "unread_items": 0, "starred_items": 0, "total_runs": 0, "failed_runs": 0, "active_rules": 0, "unread_notifications": 0, "total_briefings": 0, "can_undo_mark_all_read": false},
+            "truncated": false
+          }
+        }
+      }
+    }
+  ]
+}

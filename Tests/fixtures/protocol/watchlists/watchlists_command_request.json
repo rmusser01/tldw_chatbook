@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "type": "watchlists.command.request",
+  "request_id": "wl-cmd-req-001",
+  "deadline_ms": 1735600005000,
+  "payload": {
+    "action": "set_item_status",
+    "item_id": "local:watchlist_item:101",
+    "status": "reviewed"
+  }
+}

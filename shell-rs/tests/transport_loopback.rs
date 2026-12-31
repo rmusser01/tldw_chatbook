@@ -1314,3 +1314,120 @@ fn broker_roundtrips_calendar_snapshot_command_and_coalesces_calendar_changed_hi
     drop(session);
     child.join().expect("child join");
 }
+
+#[test]
+fn broker_roundtrips_watchlists_snapshot_command_and_coalesces_watchlists_changed_highest_revision()
+{
+    use tldw_shell::watchlists_protocol::WatchlistsCommandRequest;
+
+    const WL_SNAP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/watchlists/watchlists_snapshot_response.json");
+    const WL_CMD_RESP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/watchlists/watchlists_command_response.json");
+
+    let secret = "9".repeat(48);
+    let broker = ShellControlBroker::bind("watchlists-loopback-child", secret.clone(), None)
+        .expect("bind broker");
+    let env_map = broker.launch_env();
+    let host = env_map.host.clone();
+    let port = env_map.port;
+    let child_id = env_map.child_id.clone();
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect((host.as_str(), port)).expect("connect");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-wl-1",
+            None,
+            json!({
+                "child_id": child_id,
+                "secret": secret,
+                "runtime_snapshot_id": "3".repeat(64),
+            }),
+        )
+        .expect("auth msg");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let auth_rep = read_control_frame(&mut stream).expect("read auth reply");
+        assert_eq!(auth_rep.message_type, "auth.response");
+
+        let snap_req = read_control_frame(&mut stream).expect("read snap req");
+        assert_eq!(snap_req.message_type, "watchlists.snapshot.request");
+        let mut snap_msg: ControlMessage =
+            serde_json::from_str(WL_SNAP_JSON).expect("fixture snap");
+        snap_msg.request_id = snap_req.request_id;
+        write_control_frame(&mut stream, &snap_msg).expect("write snap");
+
+        let cmd_req = read_control_frame(&mut stream).expect("read cmd req");
+        assert_eq!(cmd_req.message_type, "watchlists.command.request");
+        let mut cmd_msg: ControlMessage =
+            serde_json::from_str(WL_CMD_RESP_JSON).expect("fixture cmd resp");
+        cmd_msg.request_id = cmd_req.request_id;
+        write_control_frame(&mut stream, &cmd_msg).expect("write cmd resp");
+
+        // Out-of-order burst: rev 14, rev 23, rev 19 -> highest rev 23 must win.
+        for rev in [14u64, 23, 19] {
+            let evt = ControlMessage::new(
+                "watchlists.changed",
+                format!("wl-evt-{rev}"),
+                None,
+                json!({
+                    "revision": rev,
+                    "backend": "local",
+                    "section": "sources",
+                    "unread_items": 4,
+                    "unread_notifications": 2,
+                }),
+            )
+            .expect("evt");
+            write_control_frame(&mut stream, &evt).expect("write evt");
+        }
+        let barrier = read_control_frame(&mut stream).expect("read barrier");
+        assert_eq!(barrier.message_type, "health.request");
+        let barrier_rep = ControlMessage::new(
+            "health.response",
+            barrier.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("barrier reply");
+        write_control_frame(&mut stream, &barrier_rep).expect("write barrier reply");
+        let _ = read_control_frame(&mut stream);
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    let snap = session
+        .request_watchlists_snapshot(true, Duration::from_secs(5))
+        .expect("request_watchlists_snapshot");
+    assert_eq!(snap.section, "items");
+    assert_eq!(snap.sources.len(), 1);
+
+    let cmd = session
+        .send_watchlists_command(
+            &WatchlistsCommandRequest {
+                action: "set_item_status".into(),
+                item_id: Some("local:watchlist_item:101".into()),
+                status: Some("reviewed".into()),
+                ..WatchlistsCommandRequest::default()
+            },
+            Duration::from_secs(5),
+        )
+        .expect("send_watchlists_command");
+    assert!(cmd.accepted);
+    assert_eq!(cmd.status, "ok");
+
+    session
+        .send_health_check(Duration::from_secs(2))
+        .expect("fifo barrier");
+    let evt = session
+        .wait_watchlists_changed(Duration::from_secs(2))
+        .expect("coalesced watchlists.changed");
+    assert_eq!(evt.revision, 23);
+    assert_eq!(evt.section, "sources");
+    assert_eq!(evt.unread_items, 4);
+    assert!(session.take_watchlists_changed().is_none());
+
+    drop(session);
+    child.join().expect("child join");
+}
