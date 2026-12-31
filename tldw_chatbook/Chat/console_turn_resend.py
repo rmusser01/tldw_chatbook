@@ -29,6 +29,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
 )
+from tldw_chatbook.Chat.console_ephemeral import message_change_outside_save
 from tldw_chatbook.Chat.console_message_actions import (
     is_refused_echo,
     resend_target_id,
@@ -99,7 +100,8 @@ def _delete_rows_after(store: Any, session_id: str, anchor_id: str) -> str | Non
     )
     try:
         if first is not None:
-            store.delete_message(first.id)
+            with message_change_outside_save(store, first.id):
+                store.delete_message(first.id)
     except (ValueError, RuntimeError) as exc:
         # A pending dispatch or an unpersistable tombstone refuses the delete;
         # report it like any other refusal instead of failing the worker.
@@ -548,7 +550,8 @@ async def resend_refused_echo(
     if staged and (recovery is not None or staged != own):
         return RESEND_STAGED_ATTACHMENTS_COPY
     try:
-        store.delete_message(echo.id)
+        with message_change_outside_save(store, echo.id):
+            store.delete_message(echo.id)
     except (ValueError, RuntimeError) as exc:
         return str(exc)
     if recovery is not None:

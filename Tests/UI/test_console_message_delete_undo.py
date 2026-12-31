@@ -14,6 +14,8 @@ worker. Assertions read the painted text via ``Screen._compositor.render_strips(
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 from typing import Any
 
@@ -28,6 +30,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_conversation_hydration import (
     console_messages_from_conversation_tree,
@@ -710,3 +713,67 @@ async def test_undo_keeps_original_attempt_previews(tmp_path):
             pilot, lambda: not host.screen.query("#console-delete-receipt")
         )
         await _wait_until(pilot, lambda: native["a2"] not in controller._original_attempts)
+
+
+@pytest.mark.asyncio
+async def test_a_temporary_chat_being_saved_refuses_delete_and_keeps_a_swipe(tmp_path):
+    """TASK-76327: the save has read the rows, so a delete would miss it."""
+    app = _build_test_app()
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        store = console._ensure_console_chat_store()
+        session = store.create_session(title="t", ephemeral=True)
+        store.append_message(session.id, role=ConsoleMessageRole.USER, content="q")
+        first = store.append_message(
+            session.id, role=ConsoleMessageRole.ASSISTANT, content="first"
+        )
+        second = store.create_sibling(
+            first.id, role=ConsoleMessageRole.ASSISTANT, content="second"
+        )
+        await console._sync_native_console_chat_ui()
+        await _arm_delete_from_more(console, pilot, second.id)
+        confirm = f"#console-message-action-delete-confirm-{second.id}"
+        await _wait_for_selector(console, pilot, confirm)
+
+        write = store.persistence.promote_console_conversation_bundle
+        reading_done, go_on = threading.Event(), threading.Event()
+
+        def writing(**kwargs):
+            reading_done.set()
+            assert go_on.wait(30)
+            return write(**kwargs)
+
+        store.persistence.promote_console_conversation_bundle = writing
+        save = asyncio.create_task(
+            asyncio.to_thread(store.promote_ephemeral_session, session.id)
+        )
+        try:
+            await _wait_until(pilot, reading_done.is_set)
+            console.query_one(confirm, Button).press()
+            await _wait_until(pilot, lambda: notices)
+            assert notices == ["This chat is being saved. Try again in a moment."]
+            await _wait_until(
+                pilot, lambda: not host.screen.query("#console-delete-receipt")
+            )
+            assert store.get_message(second.id).content == "second"
+            swipe = f"#console-message-action-variant-previous-{second.id}"
+            await _wait_for_selector(console, pilot, swipe)
+            console.query_one(swipe, Button).press()
+            await _wait_until(
+                pilot, lambda: store.active_leaf(session.id) == first.id
+            )
+        finally:
+            go_on.set()
+            conversation_id = await save
+
+        assert set(_deleted_flags(db, conversation_id).values()) == {0}
+        assert db.get_conversation_active_cursor(conversation_id) == (
+            store.get_message(first.id).persisted_message_id,
+            None,
+        )

@@ -116,6 +116,8 @@ answer to the same prompt:
   not at the fork.
 - After a swipe the same message stays targeted, so repeated presses of
   **<** / **>** keep working without re-selecting the row.
+- You can swipe or rewind while a temporary chat is being saved. The saved chat
+  reopens where you left it.
 - ♻ only works on assistant replies ("Only assistant messages can be
   regenerated."), and all actions wait for streaming to finish
   ("Wait for response to finish before using message actions.").
@@ -128,7 +130,12 @@ Select one of **your** messages and press `e` (or click **Edit**) to open the
 > Editing existing transcript message. Save keeps the edit in place; Edit &
 > resend creates a new response branch in this chat and gets a fresh reply.
 
-- **Save** — fixes the text in place. No new reply is generated.
+- **Save** — fixes the text in place. No new reply is generated. If you change
+  the text, the messages below it are removed, because they answered the old
+  text. This works the same in a temporary chat, and the edit is kept if you
+  save that chat later. Save is refused while a reply below the message is
+  still being written, and while a temporary chat is being saved ("This chat is
+  being saved. Try again in a moment.").
 - **Edit & resend** — creates a new branch: your edited prompt is sent and a
   fresh reply streams in. The original prompt and everything that followed it
   stay reachable — your message gains its own "(2/2)"-style counter, and
