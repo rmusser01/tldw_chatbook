@@ -224,6 +224,7 @@ from ...Widgets.Console.console_canvas_card import (
     ConsoleCanvasCardOpenRequested,
     ConsoleCanvasOpenRecoveryCard,
     ConsoleCanvasOpenRetryRequested,
+    canvas_open_failure_notice,
     open_canvas_with_textual,
 )
 from ...Chat.console_switcher_state import (
@@ -20581,15 +20582,16 @@ class ChatScreen(BaseAppScreen):
                 # task-33081: policy resolution can fall back to the OS
                 # keyring (remote web_server token) -- never resolve it on
                 # the UI event loop that runs this worker.
-                policy = await asyncio.to_thread(get_canvas_config_policy)
-                if not policy.auto_open_on_create:
-                    return
-                await self._open_console_canvas_selection(
-                    session_id=session_id,
-                    canvas_id=info.canvas_id,
-                    revision_id=info.revision_id,
-                    follow_latest=True,
-                )
+                with canvas_open_failure_notice(self.app_instance):
+                    policy = await asyncio.to_thread(get_canvas_config_policy)
+                    if not policy.auto_open_on_create:
+                        return
+                    await self._open_console_canvas_selection(
+                        session_id=session_id,
+                        canvas_id=info.canvas_id,
+                        revision_id=info.revision_id,
+                        follow_latest=True,
+                    )
 
             self.run_worker(
                 open_when_policy_allows(),
@@ -20767,12 +20769,13 @@ class ChatScreen(BaseAppScreen):
         if request is None:
             return
         session_id, canvas_id, revision_id, follow_latest = request
-        await self._open_console_canvas_selection(
-            session_id=session_id,
-            canvas_id=canvas_id,
-            revision_id=revision_id,
-            follow_latest=follow_latest,
-        )
+        with canvas_open_failure_notice(self.app_instance):
+            await self._open_console_canvas_selection(
+                session_id=session_id,
+                canvas_id=canvas_id,
+                revision_id=revision_id,
+                follow_latest=follow_latest,
+            )
 
     @on(ConsoleCanvasCardOpenRequested)
     @guard_transcript_action
@@ -20790,12 +20793,13 @@ class ChatScreen(BaseAppScreen):
             or session_id != store.active_session_id
         ):
             return
-        await self._open_console_canvas_selection(
-            session_id=session_id,
-            canvas_id=event.canvas_id,
-            revision_id=event.revision_id,
-            follow_latest=event.follow_latest,
-        )
+        with canvas_open_failure_notice(self.app_instance):
+            await self._open_console_canvas_selection(
+                session_id=session_id,
+                canvas_id=event.canvas_id,
+                revision_id=event.revision_id,
+                follow_latest=event.follow_latest,
+            )
 
     def _console_save_as_destinations(self, message: Any) -> list[Any]:
         """Delegate to `ConsoleMessageController` (wave-3 task 1) -- kept
