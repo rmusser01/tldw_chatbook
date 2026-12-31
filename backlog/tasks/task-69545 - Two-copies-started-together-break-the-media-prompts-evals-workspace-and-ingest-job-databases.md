@@ -69,7 +69,7 @@ Upgrades from older versions failed in 0 of 1120 starts after the fix. Before it
 
 **Agent runs (AC #6).** `AgentRuns_DB` needs no change. An operating system lease lets one process at a time open it for writing; the other gets "busy" and the file stays sound.
 
-**Two real windows** opened together on a new profile (with the TASK-66273 and TASK-68377 branches): before, both windows had no prompts, one had no media library, the Library said "Some Library sources are unavailable", and a later single start still had no prompts. After, both windows open Media and Prompts and the log has no database error.
+**Two real windows** opened together on a new profile (with the TASK-66273 and TASK-68377 branches): before, both windows had no prompts, one had no media library, the Library said "Some Library sources are unavailable", and a later single start still had no prompts. After, both windows open Media and Prompts, a later single start does too, and the log has no database error.
 
 **Schema text.** 22 databases (new, and upgraded from each older version) have the same stored text as on `dev`.
 
