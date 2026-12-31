@@ -1,5 +1,7 @@
 """Independent SQLite reopening must not borrow a config source's helpers."""
 
+import os
+
 import pytest
 
 from Tests.Backup_Recovery.test_bound_config_companions import _SCRIPT
@@ -145,3 +147,81 @@ print('retired and reopened')
 ])
 def test_native_sqlite_reopen_has_independent_admission_inside_config(tmp_path, case):
     _run(tmp_path, case, "sqlite-config-scope", script=_REOPEN, timeout=40)
+
+
+_OWNER_CHECK = _REOPEN.split("case=sys.argv[1]")[0] + (  # nosec B608 - fixed Python child script, not interpolated SQL.
+    r'''
+from tldw_chatbook.DB import console_execution_owner as owner_module
+from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionUnavailable
+from tldw_chatbook.Utils.private_paths import verify_trusted_directory
+folder=data/'fixture';store=folder/'agent-runs.db';lock=folder/'.agent-runs.db.execution.lock'
+db=owned_agent_runs_db(store,client_id='fixture')
+def read():assert db.count_subagents_by_conversation(['fixture-conversation'])=={}
+def refused(reason):
+ try:read()
+ except ConsoleExecutionUnavailable as error:assert error.args==(reason,),error.args
+ else:raise AssertionError('owner check accepted '+reason)
+def replaced(path,make):
+ kept=path.with_name(path.name+'.kept');path.rename(kept)
+ try:
+  make(path);yield
+ finally:
+  path.rmdir() if path.is_dir() else path.unlink()
+  kept.rename(path)
+def new_file(path):path.touch(mode=0o600)
+def new_folder(path):path.mkdir(mode=0o700)
+def folder_refused_to_step():
+ try:verify_trusted_directory(folder,allow_shared_sticky=False)
+ except RuntimeError as error:assert error.args==('raw_source_helper_not_supported',)
+ else:raise AssertionError('the settings step accepts the run folder')
+read()
+with config_participants.operation(config) as outer:
+ listed=set(raw._states[outer].directories)
+ folder_refused_to_step()
+ read()
+ for path,make,reason in (
+  (lock,new_file,'execution_resource_changed'),
+  (store,new_file,'execution_store_changed'),
+  (folder,new_folder,'execution_resource_changed'),
+ ):
+  for _ in replaced(path,make):refused(reason)
+  read()
+ for _ in replaced(folder,lambda path:(new_folder(path),os.link(folder.with_name('fixture.kept')/lock.name,path/lock.name))):
+  refused('execution_resource_changed')
+  (folder/lock.name).unlink()
+ read()
+ folder.chmod(0o777)
+ try:refused('execution_identity_unavailable')
+ finally:folder.chmod(0o700)
+ read()
+ db.close()
+ read()
+ # A step that ends during the check refuses it, also while the caller
+ # handles another error.
+ verify=owner_module.verify_trusted_directory
+ def revoke(*args,**kwargs):
+  os.environ['TLDW_CONFIG_PATH']=str(selected.with_name('other.toml'))
+  return verify(*args,**kwargs)
+ owner_module.verify_trusted_directory=revoke
+ try:
+  refused('execution_identity_unavailable')
+  os.environ['TLDW_CONFIG_PATH']=str(selected)
+  try:raise ValueError('handled by the caller')
+  except ValueError:refused('execution_identity_unavailable')
+ finally:
+  owner_module.verify_trusted_directory=verify
+  os.environ['TLDW_CONFIG_PATH']=str(selected)
+ read()
+ folder_refused_to_step()
+ assert set(raw._states[outer].directories)==listed
+ assert raw.runtime_operation() is outer
+db.close()
+print('retired and reopened')
+'''
+)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes and renames of open files")
+def test_owner_check_still_refuses_changed_resources_inside_config(tmp_path):
+    """TASK-62616: a step lets the read through, not a changed folder, lock or store."""
+    _run(tmp_path, "owner", "sqlite-config-scope", script=_OWNER_CHECK, timeout=40)

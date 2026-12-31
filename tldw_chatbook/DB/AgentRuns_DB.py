@@ -300,7 +300,6 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
     #: stays db.base, so no per-store policy entry is minted.
     _kernel_sqlite_owner = "db.base"
 
-
     def __init__(
         self,
         db_path: Union[str, Path],
@@ -3741,6 +3740,7 @@ _AGENT_RUNS_FACTORY_SLOTS = (
             "ConsoleExecutionUnavailable",
             "_identity",
             "_store_identity",
+            "_independent_sqlite_helpers",
             "lexical_path",
             "verify_trusted_directory",
             "PrivatePathStatus",
