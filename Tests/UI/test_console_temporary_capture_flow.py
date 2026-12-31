@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -47,6 +48,7 @@ from Tests.UI.test_console_runtime_ownership import (
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
 from tldw_chatbook.Chat import Chat_Functions
+from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
 from tldw_chatbook.Chat.console_message_actions import (
     SAVE_AND_SEND_NOT_NEXT_COPY,
@@ -63,6 +65,9 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     ConsoleTurnPreparationState,
 )
 from tldw_chatbook.UI.Console_Modules import workspace
+from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
+    blocked_turn_reason,
+)
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from Tests.Chat.console_controller_factory import bound_app
@@ -393,6 +398,196 @@ async def test_save_and_send_works_after_a_continue_that_sent_nothing(
         )
         assert len(case.provider_calls) == 1
         assert store.get_message(held.id).persisted_message_id
+
+
+@pytest.mark.parametrize("saved", [False, True], ids=["temporary", "saved"])
+@pytest.mark.parametrize("gone", ["not shown", "deleted"])
+async def test_a_held_send_is_not_sent_without_its_question(monkeypatch, gone, saved):
+    """TASK-59129: its request would lack the question, and keep the reply as its answer."""
+    async with _received_console_case(
+        monkeypatch, f"held-question-{gone[:3]}-{saved}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        for role in (ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT):
+            earlier = store.append_message(session_id, role=role, content="Earlier")
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        if saved:
+            await case.console._session._promote_console_temporary_session()
+        button = case.console.query_one("#console-trace-send-without", Button)
+        assert await _until(lambda: button.display and not button.disabled, 10)
+        if gone == "deleted":
+            store.delete_message(held.id)
+        else:
+            store.set_active_leaf(session_id, earlier.id)  # as /rewind to it does
+        status = case.console.query_one("#console-trace-status", Static)
+        notify = MagicMock()
+        monkeypatch.setattr(case.console._session.app_instance, "notify", notify)
+        submit = AsyncMock(wraps=case.controller.submit_draft)
+        monkeypatch.setattr(case.controller, "submit_draft", submit)
+
+        button.press()
+
+        assert await _until(
+            lambda: "held question" in _painted(case) or case.provider_calls, 15
+        ), (case.controller.run_state_for(session_id), status.content)
+        assert case.provider_calls == []
+        submit.assert_not_called()  # refused before the send goes on
+        assert "the question was deleted" in " ".join(
+            str(row.content) for row in case.console.query(".console-trace-detail")
+        )
+        assert blocked_turn_reason(case.controller) == "question hidden"
+        assert str(status.content) not in [c.args[0] for c in notify.call_args_list]
+        assert store.messages_for_session(session_id)[-1].id == earlier.id
+        if gone == "deleted":
+            cancel = case.console.query_one("#console-trace-cancel", Button)
+            assert await _until(lambda: cancel.display and not cancel.disabled, 10)
+            cancel.press()
+            assert await _until(
+                lambda: store.preparation_for_session(session_id) is None, 10
+            )
+            # A saved chat's send asks this service whether the chat is archived.
+            case.console.app_instance.local_chat_conversation_service = (
+                ChatConversationService(store.persistence.db)
+            )
+            # Off: with it on, a saved chat's older turns stop the send
+            # (`surface_provenance_mismatch`, recorded in TASK-58463).
+            await _turn_capture_off(case, session_id)
+            await _send_draft(case, "Next question")
+            assert await _until(lambda: _replied(case, session_id), 20)
+            return
+        store.set_active_leaf(session_id, held.id)
+        retry = case.console.query_one("#console-trace-retry", Button)
+        assert await _until(lambda: retry.display and not retry.disabled, 10)
+        retry.press()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        assert len(case.provider_calls) == 1
+        assert [row.content for row in store.messages_for_session(session_id)] == [
+            "Earlier",
+            "Earlier",
+            "Held question",
+            _REPLY,
+        ]
+
+
+@pytest.mark.parametrize(
+    ("step", "gone"),
+    [
+        ("_prepare_submission_hooks", "not-shown"),  # before the question is read
+        ("_prepare_submission_hooks", "deleted"),
+        ("_submission_hook_input", "not-shown"),  # after the request is built
+        ("_submission_hook_input", "deleted"),
+    ],
+)
+async def test_a_branch_change_while_a_held_send_goes_on_pauses_it_again(
+    monkeypatch, step, gone
+):
+    """TASK-59129: hooks and tool checks can take a while before the request."""
+    async with _received_console_case(
+        monkeypatch, f"held-branch-change-{step[1:5]}-{gone[:3]}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        for role in (ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT):
+            earlier = store.append_message(session_id, role=role, content="Earlier")
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        real = getattr(case.controller, step)
+
+        async def question_goes_during(*args, **kwargs):
+            result = await real(*args, **kwargs)
+            if gone == "deleted":
+                store.delete_message(held.id)
+            else:
+                store.set_active_leaf(session_id, earlier.id)
+            return result
+
+        button = case.console.query_one("#console-trace-send-without", Button)
+        assert await _until(lambda: button.display and not button.disabled, 10)
+        with monkeypatch.context() as slow:
+            slow.setattr(case.controller, step, question_goes_during)
+            button.press()
+            assert await _until(
+                lambda: "held question" in _painted(case) or case.provider_calls, 20
+            ), case.controller.run_state_for(session_id)
+        assert case.provider_calls == []
+        assert blocked_turn_reason(case.controller) == "question hidden"
+
+        if gone == "deleted":
+            cancel = case.console.query_one("#console-trace-cancel", Button)
+            assert await _until(lambda: cancel.display and not cancel.disabled, 10)
+            cancel.press()
+            assert await _until(
+                lambda: store.preparation_for_session(session_id) is None, 10
+            )
+            return
+        store.set_active_leaf(session_id, held.id)
+        retry = case.console.query_one("#console-trace-retry", Button)
+        assert await _until(lambda: retry.display and not retry.disabled, 10)
+        retry.press()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        assert len(case.provider_calls) == 1
+        assert store.messages_for_session(session_id)[-2].id == held.id
+
+
+@pytest.mark.parametrize("closed", [False, True])
+async def test_a_refusal_that_closes_the_card_says_why(monkeypatch, closed):
+    """TASK-59129: a send that is no longer paused has no card to show the reason."""
+    async with _received_console_case(
+        monkeypatch, f"held-refusal-notice-{closed}", durable=True
+    ) as case:
+        session_id = await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        button = case.console.query_one("#console-trace-send-without", Button)
+        assert await _until(lambda: button.display and not button.disabled, 10)
+        notify = MagicMock()
+        monkeypatch.setattr(case.console._session.app_instance, "notify", notify)
+
+        if closed:  # nothing to say about a send whose tab is gone
+
+            async def fails(*_args, **_kwargs):
+                case.store.close_session(session_id)
+                raise RuntimeError("private detail")
+
+            monkeypatch.setattr(case.controller, "submit_draft", fails)
+            # Awaited here, so that a late notice cannot be missed.
+            held = case.store.preparation_for_session(session_id)
+            result = await case.console._session._dispatch_console_trace_recovery(
+                "send_without_capture", held.preparation_id
+            )
+            assert result.accepted is False
+            assert result.visible_copy
+            assert notify.call_args_list == []
+            return
+
+        async def blocked(*_args, **_kwargs):  # drops the send, so its card goes
+            return SimpleNamespace(blocked=True, reason="not [allowed]", context="")
+
+        monkeypatch.setattr(case.controller, "_legacy_submission_hook_input", blocked)
+        button.press()
+
+        def told():
+            return [
+                shown
+                for shown in notify.call_args_list
+                if "not [allowed]" in shown.args[0]
+            ]
+
+        assert await _until(told, 15), notify.call_args_list
+        assert [shown.kwargs for shown in told()] == [
+            {"severity": "warning", "markup": False}
+        ]
+        assert case.store.preparation_for_session(session_id) is None
+        assert case.provider_calls == []
 
 
 @pytest.mark.parametrize("choice", ["save-send", "send-without", "cancel"])

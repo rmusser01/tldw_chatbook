@@ -397,6 +397,7 @@ from tldw_chatbook.Chat.console_turn_context import (
 from tldw_chatbook.Chat.console_turn_preparation import (
     LIBRARY_INITIALIZATION_TIMEOUT_SECONDS,
     SHELF_RELEASABLE_PAUSES,
+    QUESTION_NOT_SHOWN_COPY,
     library_pause_copy,
     prepared_cancel_copy,
     ConsolePreparationPauseKind,
@@ -8022,6 +8023,45 @@ class ConsoleChatController:
             return "Prepared destination changed."
         return ""
 
+    def _held_question_is_shown(self, preparation: ConsoleTurnPreparation) -> bool:
+        """Whether a request built now, from the branch shown, has the question.
+
+        TASK-59129: a swipe, /rewind or a delete can take it off that branch
+        while its send is held. A send without a question row always passes.
+        """
+        question_id = preparation.transient_user_message_id
+        try:
+            path = self.store.active_path_message_ids(preparation.session_id)
+        except KeyError:  # its tab was closed meanwhile
+            return False
+        return question_id is None or question_id in path
+
+    def _question_not_shown_refusal(
+        self,
+        preparation: ConsoleTurnPreparation | None,
+        origin: ConsoleSubmissionOrigin,
+        queue_entry_id: str | None,
+    ) -> ConsoleSubmitResult | None:
+        """Pause a send again when its question left the branch shown, or ``None``."""
+        if preparation is None or self._held_question_is_shown(preparation):
+            return None
+        self._pause_prepared_commit(
+            preparation.preparation_id, ConsolePreparationPauseKind.QUESTION_NOT_SHOWN
+        )
+        self._set_run_state(
+            ConsoleRunState.blocked(QUESTION_NOT_SHOWN_COPY),
+            session_id=preparation.session_id,
+        )
+        return ConsoleSubmitResult(
+            False,
+            False,
+            QUESTION_NOT_SHOWN_COPY,
+            session_id=preparation.session_id,
+            origin=origin,
+            queue_entry_id=queue_entry_id,
+            preparation_id=preparation.preparation_id,
+        )
+
     async def _continue_prepared_submission(
         self,
         preparation_id: str,
@@ -8082,11 +8122,14 @@ class ConsoleChatController:
         block_copy = self._prepared_continuation_block_copy(
             resolution, preparation.execution_context.resolved_destination
         )
+        pause_kind = ConsolePreparationPauseKind.DESTINATION_CHANGED
+        # After the check above: the user can change the branch while it runs.
+        if not (block_copy or committed or self._held_question_is_shown(preparation)):
+            block_copy = QUESTION_NOT_SHOWN_COPY
+            pause_kind = ConsolePreparationPauseKind.QUESTION_NOT_SHOWN
         if block_copy:
             if not committed:
-                self._pause_prepared_commit(
-                    preparation_id, ConsolePreparationPauseKind.DESTINATION_CHANGED
-                )
+                self._pause_prepared_commit(preparation_id, pause_kind)
             return self._prepared_action_refusal(
                 self._preparation_by_id(preparation_id), block_copy
             )
@@ -8258,12 +8301,60 @@ class ConsoleChatController:
                 "Prepared send could not continue.",
             )
         finally:
-            if queue_authorization is not None:
-                await self.prompt_queue_coordinator.finish_recovered_entry(
-                    preparation.session_id,
-                    preparation.queue_entry_id,
-                    result,
-                )
+            try:
+                self._settle_refused_continuation(preparation_id)
+            finally:
+                if queue_authorization is not None:
+                    await self.prompt_queue_coordinator.finish_recovered_entry(
+                        preparation.session_id,
+                        preparation.queue_entry_id,
+                        result,
+                    )
+
+    def _settle_refused_continuation(self, preparation_id: str) -> None:
+        """Hold a card's send again when it was refused before its commit.
+
+        TASK-59129: left READY or COMMITTING it had no card and locked its chat.
+        A question marked failed is left out of the next request, so a send
+        whose question is failed or gone is dropped instead.
+        """
+        preparation = self._preparation_by_id(preparation_id)
+        if (
+            preparation is None
+            or preparation.state
+            not in {
+                ConsoleTurnPreparationState.READY,
+                ConsoleTurnPreparationState.COMMITTING,
+            }
+            or self._commit_has_begun(preparation_id)
+        ):
+            return
+        question_id = preparation.transient_user_message_id
+        try:
+            sendable = (
+                question_id is None
+                or self.store.get_message(question_id).status != "failed"
+            )
+        except KeyError:
+            sendable = False
+        if not sendable:
+            self._abandon_preparation(preparation_id)
+            return
+        self._pause_prepared_commit(
+            preparation_id,
+            # Only its own card gives a compaction hold's text and files back.
+            ConsolePreparationPauseKind.CONTEXT_COMPACTION
+            if preparation_id in self._context_compaction_holds
+            else ConsolePreparationPauseKind.PERSISTENCE,
+        )
+
+    def _commit_has_begun(self, preparation_id: str) -> bool:
+        """Whether this send's durable commit is running or done."""
+        return (
+            self._ordinary_native_commit_owner(preparation_id) is not None
+            or preparation_id in self.store._durable_commit_in_flight
+            or preparation_id in self.store._durable_commit_by_preparation
+        )
 
     def cancel_library_preparation(
         self, preparation_id: str, *, restore_draft: bool = True
@@ -8457,13 +8548,21 @@ class ConsoleChatController:
             return self._prepared_action_refusal(
                 self._preparation_by_id(preparation_id)
             )
-        compacted, visible_copy = await self.compact_context_now(
-            preparation.session_id
-        )
-        if not compacted:
-            return self._prepared_action_refusal(
-                self._preparation_by_id(preparation_id), visible_copy
+        if not self._held_question_is_shown(preparation):  # before it compacts
+            return self._prepared_action_refusal(preparation, QUESTION_NOT_SHOWN_COPY)
+        hold = self._context_compaction_holds[preparation_id]
+        if not hold.compacted:
+            compacted, visible_copy = await self.compact_context_now(
+                preparation.session_id
             )
+            if not compacted:
+                return self._prepared_action_refusal(
+                    self._preparation_by_id(preparation_id), visible_copy
+                )
+            if preparation_id in self._context_compaction_holds:
+                self._context_compaction_holds[preparation_id] = replace(
+                    hold, compacted=True
+                )
         # The user approved compaction for this send; never ask again for it
         # even if the summary leaves it near the threshold.
         return await self._resume_compaction_hold(preparation_id)
@@ -8494,6 +8593,8 @@ class ConsoleChatController:
             return self._prepared_action_refusal(
                 self._preparation_by_id(preparation_id)
             )
+        if not self._held_question_is_shown(preparation):  # keep this card's Cancel
+            return self._prepared_action_refusal(preparation, QUESTION_NOT_SHOWN_COPY)
         ready = self.store.compare_and_set_preparation(
             preparation.session_id,
             ConsolePreparationTransition(
@@ -8508,7 +8609,6 @@ class ConsoleChatController:
             return self._prepared_action_refusal(
                 self._preparation_by_id(preparation_id)
             )
-        self._context_compaction_holds.pop(preparation_id, None)
         self._compaction_hold_answered.add(preparation_id)
         return await self._continue_prepared_submission(preparation_id)
 
@@ -8865,6 +8965,22 @@ class ConsoleChatController:
         preparation = self._preparation_by_id(preparation_id)
         if preparation is None:
             return
+        if preparation.input_draft_revision is None and preparation.state in {
+            ConsoleTurnPreparationState.READY,
+            ConsoleTurnPreparationState.COMMITTING,
+        }:
+            # Nothing says whether the draft is newer, so any typed text stays.
+            session = self.store._sessions.get(preparation.session_id)
+            restore_draft = (
+                restore_draft and session is not None and not session.draft.strip()
+            )
+        if preparation.state is ConsoleTurnPreparationState.COMMITTING:
+            # TASK-59129: a card's send, refused before its commit began.
+            if not self._commit_has_begun(preparation_id):
+                self._rollback_committing_preparation(
+                    preparation_id, restore_draft=restore_draft
+                )
+            return
         cancelled = self.store.cancel_preparation(
             preparation.session_id,
             preparation.preparation_id,
@@ -8877,7 +8993,9 @@ class ConsoleChatController:
                 expected_states=frozenset({ConsoleTurnPreparationState.CANCELLED}),
             )
 
-    def _rollback_committing_preparation(self, preparation_id: str) -> None:
+    def _rollback_committing_preparation(
+        self, preparation_id: str, *, restore_draft: bool = True
+    ) -> None:
         """Restore one failed preaccept commit through the legal store CAS path."""
 
         preparation = self._preparation_by_id(preparation_id)
@@ -8894,7 +9012,7 @@ class ConsoleChatController:
             ),
         )
         if paused is not None:
-            self._abandon_preparation(preparation_id)
+            self._abandon_preparation(preparation_id, restore_draft=restore_draft)
 
     def _settle_accepted_preparation(self, preparation_id: str) -> None:
         """Settle a volatile accepted owner after its live path exits."""
@@ -10849,6 +10967,10 @@ class ConsoleChatController:
         # message during a slow readiness probe; a machine notice has no
         # one watching for it, and appending late means a blocked wake
         # leaves no orphaned notice row to clean up).
+        if hidden := self._question_not_shown_refusal(
+            resumed_preparation, origin, queue_entry_id
+        ):
+            return hidden
         echoed_user = (
             self.store.get_message(resumed_preparation.transient_user_message_id)
             if resumed_preparation is not None
@@ -11412,6 +11534,12 @@ class ConsoleChatController:
         prompt_evidence_set_id: str | None = None
         citation_repair_contract: CitationRepairContract | None = None
         terminal_citation_finalizer: TerminalCitationFinalizer | None = None
+        # TASK-59129: the branch can change up to here (a tools check, hooks, a
+        # Library search); nothing below waits before the request is built.
+        if hidden := self._question_not_shown_refusal(
+            preparation, origin, queue_entry_id
+        ):
+            return hidden
         try:
             provider_messages = (
                 []
@@ -11904,6 +12032,13 @@ class ConsoleChatController:
                 ConsoleSubmissionOrigin.AGENT_CHAT_START,
             }
         require_mixin_current()
+        # TASK-59129: prompt hooks ran since; the reply goes under the branch shown.
+        if hidden := self._question_not_shown_refusal(
+            preparation, origin, queue_entry_id
+        ):
+            # Its notes are written: as for a compaction hold, not again.
+            self._compaction_hold_after_effects.add(preparation.preparation_id)
+            return hidden
         if preparation is not None:
             current_preparation = self._preparation_by_id(preparation.preparation_id)
             if current_preparation is None or (

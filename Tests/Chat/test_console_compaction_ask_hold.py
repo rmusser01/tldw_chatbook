@@ -32,6 +32,7 @@ from Tests.Chat.test_console_compaction_live_session import (
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_context_policy import ContextCompactionMode
 from tldw_chatbook.Chat.console_turn_preparation import (
+    QUESTION_NOT_SHOWN_COPY,
     ConsolePreparationPauseKind,
     ConsoleTurnPreparationState,
 )
@@ -118,6 +119,32 @@ async def test_compact_and_send_summarizes_then_sends_the_held_message_once(
 
 
 @pytest.mark.asyncio
+async def test_compact_and_send_refused_after_its_summary_makes_no_second_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-59129: the send is held again; pressing the button again sends it."""
+    db, store, controller, gateway = _live_controller(tmp_path, overrides=_ASK)
+    draft, held = await _send_until_held(controller, gateway)
+    streams = gateway.stream_calls
+    with monkeypatch.context() as refusing:
+        refusing.setattr(store, "capture_quiescent", lambda _session_id: True)
+        refused = await controller.compact_and_send(held.preparation_id)
+
+    assert refused.accepted is False
+    assert refused.visible_copy == "Stored captures are being updated; retry shortly."
+    assert controller.context_compaction_hold(held.preparation_id) is not None
+    assert gateway.auxiliary_calls == 1
+
+    result = await controller.compact_and_send(held.preparation_id)
+
+    assert result.accepted is True, result.visible_copy
+    assert gateway.auxiliary_calls == 1
+    assert _active_memory_count(db) == 1
+    assert gateway.stream_calls == streams + 1
+    assert _user_texts(store).count(draft) == 1
+
+
+@pytest.mark.asyncio
 async def test_send_without_compacting_sends_with_no_summary_call(
     tmp_path: Path,
 ) -> None:
@@ -133,6 +160,37 @@ async def test_send_without_compacting_sends_with_no_summary_call(
     assert gateway.stream_calls == streams + 1
     assert _user_texts(store).count(draft) == 1
     assert _failed_rows(store) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["compact_and_send", "send_without_compacting"])
+async def test_a_hold_is_not_answered_while_its_question_is_not_shown(
+    tmp_path: Path, action: str
+) -> None:
+    """TASK-59129: neither a summary nor a request is made from another branch."""
+    db, store, controller, gateway = _live_controller(tmp_path, overrides=_ASK)
+    draft, held = await _send_until_held(controller, gateway)
+    streams = gateway.stream_calls
+    path = store.active_path_message_ids("session-1")
+    question = store.preparation_for_session("session-1").transient_user_message_id
+    store.set_active_leaf("session-1", path[path.index(question) - 1])
+
+    result = await getattr(controller, action)(held.preparation_id)
+
+    assert result.accepted is False
+    assert result.visible_copy == QUESTION_NOT_SHOWN_COPY
+    assert (gateway.stream_calls, gateway.auxiliary_calls) == (streams, 0)
+    assert _active_memory_count(db) == 0
+    still = store.preparation_for_session("session-1")
+    assert still.state is ConsoleTurnPreparationState.PAUSED
+    assert still.pause_kind is ConsolePreparationPauseKind.CONTEXT_COMPACTION
+
+    store.set_active_leaf("session-1", path[-1])
+    result = await controller.send_without_compacting(held.preparation_id)
+
+    assert result.accepted is True
+    assert gateway.stream_calls == streams + 1
+    assert _user_texts(store).count(draft) == 1
 
 
 @pytest.mark.asyncio
