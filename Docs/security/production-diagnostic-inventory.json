@@ -5112,6 +5112,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "4719f048c7727121df67",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Widgets/Console/console_canvas_card.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "0b2624e9dfecb2836f43",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Widgets/Console/console_command_popup.py",

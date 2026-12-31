@@ -79,6 +79,10 @@ authorized preview, resetting page-local interaction state. **Follow latest**
 returns to the branch-resolved head. Choosing an older revision changes the base
 for the next edit: that edit creates a new branch instead of rewriting history.
 
+If a card, **Retry opening** or an automatic open cannot open its Canvas, for
+example because Canvas is turned off or that Canvas is not on this branch, the
+Console shows a short notice and the chat stays as it is.
+
 ## Revise, rename, and undo
 
 Tell the assistant to update the Canvas. It reads the selected complete source
