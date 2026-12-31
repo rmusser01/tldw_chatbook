@@ -439,9 +439,9 @@ class _ElidedPath(Static):
 
     def render(self) -> RenderResult:
         """Return the path fitted to the current width."""
-        width = self.size.width
+        width = self.content_size.width
         path = str(self.content)
-        return elide_path_middle(path, budget=width) if width else path
+        return elide_path_middle(path, budget=width) if width > 0 else path
 
 
 class FileNotesEditorTextArea(TextArea):

@@ -772,6 +772,7 @@ async def test_activation_names_the_limit_the_folder_went_over_since_the_check(
     assert controller.snapshot.phase == "review"
     assert "(limit: 1,000)" in controller.snapshot.status_line
     assert advice in controller.snapshot.status_line
+    assert "Check failed" not in controller.snapshot.status_line
 
 
 async def test_activation_of_an_outdated_review_does_not_blame_the_check() -> None:

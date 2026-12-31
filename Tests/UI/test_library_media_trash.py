@@ -62,9 +62,6 @@ from tldw_chatbook.UI.Library_Modules.library_media_trash_browse_controller impo
 )
 from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT, _contrast_ratio
 
-# TASK-41772: `_build_test_app` reads config, so a run of this file alone needs it.
-pytestmark = pytest.mark.bootstrap_profile
-
 
 def _canonical_trash_items(count: int = 45) -> list[dict[str, object]]:
     return [
@@ -1867,6 +1864,7 @@ async def test_media_trash_compact_status_folds_after_two_readable_rows():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     "click", (None, "before_rebuild", "before_grip_event", "before_restore")
 )
@@ -1999,6 +1997,7 @@ async def test_media_trash_search_focus_leaves_only_a_grip_the_user_did_not_choo
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_media_trash_delete_key_takes_focus_off_a_grip_the_user_chose():
     """Sitting on a pane grip does not keep "x" from focusing Cancel."""
     from Tests.UI.test_library_shell import _wait_for_condition

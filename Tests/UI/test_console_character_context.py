@@ -2209,6 +2209,8 @@ async def test_a_search_refreshed_while_hidden_shows_its_results_on_opening() ->
             await pilot.pause(0.02)
             if not widget._render_tasks and not widget._render_deferred:
                 break
+        else:
+            raise AssertionError("the shown list did not finish rendering")
         # The search drew the same number of rows before: they prove nothing alone.
         assert not widget._render_deferred, "the shown list was not drawn"
         assert app.screen.query_one("#console-character-search", Input).value == (

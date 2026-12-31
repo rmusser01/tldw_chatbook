@@ -74,8 +74,10 @@ def _populate_required_dependencies(preview):
         else:
             store = cls(paths[owner])
         store.close()
+    paths["tts.profile_store"].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with closing(open_profile_store(paths["tts.profile_store"])):
         pass
+    paths["skills"].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     paths["skills"].mkdir(mode=0o700)
     return message
 

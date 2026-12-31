@@ -3235,6 +3235,13 @@ class ConsoleMessageController:
                     severity="error",
                 )
                 return
+            except (CharactersRAGDBError, sqlite3.Error) as exc:
+                logger.warning(f"Console thinking edit was not saved: {type(exc).__name__}")
+                self.app_instance.notify(
+                    "Could not save the thinking edit.",
+                    severity="error",
+                )
+                return
             self._last_console_action = ConsoleActionResult(
                 action_id="edit",
                 status="completed",

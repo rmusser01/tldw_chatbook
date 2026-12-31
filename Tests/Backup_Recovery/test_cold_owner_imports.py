@@ -67,8 +67,15 @@ def test_store_opens_without_the_app_settings(check, tmp_path):
         "USERPROFILE": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "XDG_STATE_HOME": str(home / ".local/state"),
     }
-    for name in ("TLDW_CONFIG_PATH", "PYTEST_CURRENT_TEST"):
+    for name in (
+        "TLDW_CONFIG_PATH",
+        "PYTEST_CURRENT_TEST",
+        "TLDW_TEST_CONFIG_ROOT",
+        "TLDW_TEST_CONFIG_ROOT_OWNER",
+    ):
         environment.pop(name, None)
     module = "Tests.Backup_Recovery.test_cold_owner_imports"
     child = subprocess.run(
@@ -79,7 +86,7 @@ def test_store_opens_without_the_app_settings(check, tmp_path):
         text=True,
         timeout=120,
     )
-    assert child.returncode == 0, child.stderr
+    assert child.returncode == 0, child.stderr or child.stdout
 
 
 def _show_who_imports_config(event, args):
@@ -96,7 +103,8 @@ if __name__ == "__main__":
     CHECKS[sys.argv[1]](Path(sys.argv[2])).close()
 
     assert "tldw_chatbook.config" not in sys.modules, "config was loaded"
-    storage = sys.modules["tldw_chatbook.Backup_Recovery.storage_admission"]
+    storage = sys.modules.get("tldw_chatbook.Backup_Recovery.storage_admission")
+    assert storage is not None, "storage_admission was not loaded"
     assert not storage._startups, "a start-up admission was started"
     assert not storage._live_leases and not storage._holds
     assert not storage._operations and not storage._raw_operations

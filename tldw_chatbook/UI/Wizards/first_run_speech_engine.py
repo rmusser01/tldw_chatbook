@@ -486,7 +486,7 @@ def build_engine_commit(
         blanks = _own_key_blanks(remote)
         if (
             provider == REMOTE_WHISPER_PROVIDER
-            and model == _saved_model(transcription) == OPENAI_TRANSCRIPTION_MODEL
+            and model == str(remote.get("model") or "") == OPENAI_TRANSCRIPTION_MODEL
             and bool(remote.get("enabled"))
             and remote.get("api_endpoint") == OPENAI_TRANSCRIPTIONS_URL
             and not blanks

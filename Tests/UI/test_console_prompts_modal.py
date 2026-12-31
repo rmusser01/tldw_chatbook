@@ -1280,7 +1280,21 @@ async def test_focused_buttons_keep_their_label_readable(size: tuple[int, int]) 
             "#console-prompts-close",
         )
 
+        # AC #1: opening Mix-ins and returning via Back keeps the focused label readable.
+        mixins_trigger = modal.query_one("#console-prompts-mixins", Button)
+        mixins_trigger.focus()
+        await pilot.pause()
+        mixins_trigger.press()
+        assert await until(lambda: modal.state.mode == "mixins", 10), "Mix-ins never opened"
+        (await _mounted(modal, "#console-prompts-back")).press()
+        assert await until(lambda: modal.state.mode == "browse", 10), "Back never returned to Browse"
+        mixins_btn = await _mounted(modal, "#console-prompts-mixins")
+        assert await until(lambda: app.focused is mixins_btn, 10), "Mix-ins never regained focus"
+        painted = _composited_text(app, mixins_btn)
+        assert str(mixins_btn.label) in painted and "┃" in painted
+
         modal.query_one("#console-prompts-improve", Button).press()
+        await assert_labels_survive_focus("#console-prompts-structured-recipe")
         (await _mounted(modal, "#console-prompts-structured-recipe")).press()
         await assert_labels_survive_focus(
             "#console-prompts-recipe-outcome-first",

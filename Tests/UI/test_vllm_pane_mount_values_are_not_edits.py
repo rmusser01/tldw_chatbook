@@ -203,7 +203,7 @@ async def test_values_announced_on_mounting_do_not_replace_the_profile(
     async with app.run_test(size=(120, 40)) as pilot:
         screen = await _open_vllm(app, pilot, pane)
         assert {control_id for control_id, _ in pane.handled} == ANNOUNCED
-        assert ("vllm-python-environment", "python") in pane.handled
+        assert ("vllm-python-environment", DEFAULT.python_environment) in pane.handled
         assert ("vllm-port", "8000") in pane.handled
         assert pane.edits == []
         assert pane.invalidated == []

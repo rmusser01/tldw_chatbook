@@ -95,8 +95,21 @@ if route == 'capture':
     assert all(item.status == 'intentionally_excluded' for item in rows)
     assert sum(item.path == root for item in rows) == 2
     # The rest are the agent run lock and the mobile claim files.
-    known = ('.agent_runs.db.execution.lock', '.mobile-consolidation-')
-    strange = [item.path.name for item in rows if item.path != root and not item.path.name.startswith(known)]
+    strange = [
+        item.path
+        for item in rows
+        if item.path != root
+        and not (
+            item.path is not None
+            and (
+                item.path.name == '.agent_runs.db.execution.lock'
+                or (
+                    item.path.name.startswith('.mobile-consolidation-')
+                    and item.path.suffix in {'.lock', '.json'}
+                )
+            )
+        )
+    ]
     assert not strange, strange
     assert not any(row['owner_id'] == 'recovery.control' for row in manifest['files'])
 assert all((p.read_bytes(),p.stat().st_mode,p.stat().st_mtime_ns) == original for p,original in preserved.items())

@@ -3359,10 +3359,11 @@ class _LegacyTranscriptionBackend:
             "api_endpoint", "http://localhost:8000/v1/audio/transcriptions"
         )
         at_openai = is_openai_https_url(api_endpoint)
-        if (
-            at_openai
-            and os.path.getsize(audio_path) > openai_transcription.MAX_UPLOAD_BYTES
-        ):
+        if at_openai and os.path.getsize(audio_path) > openai_transcription.MAX_UPLOAD_BYTES:
+            if kwargs.get("recording_part"):
+                raise TranscriptionError(
+                    "Split audio part still exceeds OpenAI's upload limit."
+                )
             return openai_transcription.transcribe_in_parts(
                 audio_path,
                 convert=self._convert_to_wav,

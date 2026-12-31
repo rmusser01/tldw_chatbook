@@ -2461,6 +2461,7 @@ class NotesSyncRuntimeOwner:
         for root_id in tuple(self._dirty_hints):
             self.schedule_hint(root_id)
         self._reason_task = asyncio.create_task(self._name_stored_failure(roots))
+        self._reason_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
 
     async def _name_stored_failure(self, roots: dict[str, NotesSyncRootRecord]) -> None:
         """Let the row of a folder stored as ``failed`` name its reason again.
@@ -2469,24 +2470,23 @@ class NotesSyncRuntimeOwner:
         more, read-only. Its own task: the folder's drive can hang, and neither
         start, a Check, a backup nor shutdown may wait for that.
         """
-
+        walk = getattr(self._adapter, "walk_root", None)
+        if not callable(walk):
+            return
         for root_id, root in roots.items():
+            if self._closing:
+                return
             held = self._root_status.get(root_id)
             if held is None or held.status != "failed" or held.reason_code:
                 continue
             try:
-                await self._adapter.walk_root(root)
+                await walk(root)
             except Exception as error:
-                # Any other publication since then knows better than this walk.
-                if self._root_status.get(root_id) is held:
+                if not self._closing and self._root_status.get(root_id) is held:
                     _log_bounded_failure("startup pass", error)
                     await self._publish(
-                        root_id,
-                        "failed",
-                        held.next_action,
-                        action_id=held.action_id,
-                        persist=False,
-                        error=error,
+                        root_id, "failed", held.next_action,
+                        action_id=held.action_id, persist=False, error=error,
                     )
 
     def _watch_lease(self, root_id: str, *, persisted: bool) -> None:

@@ -2438,6 +2438,7 @@ class LibraryNotesSyncController:
                     error,
                     root_id=root_id if review.source == "migration" else "",
                     unknown=line,
+                    verb="Activation",
                 )
                 self._state = replace(
                     self._state,

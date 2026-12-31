@@ -463,6 +463,8 @@ class TraceCallRecoveryCallout(Vertical):
         if state != self.recovery_state:
             self._status_copy = ""
         self.recovery_state = state
+        if is_retired(self):
+            return
         self.display = state is not None
         temporary = bool(state is not None and state.temporary_capture)
         hold = state.context_hold if state is not None else None
@@ -838,6 +840,8 @@ class ProviderContinuationRecoveryCallout(Vertical):
     ) -> None:
         """Update fixed callout controls without removing or recomposing them."""
         self.recovery_state = state
+        if is_retired(self):
+            return
         if state is None:
             self.display = False
             return

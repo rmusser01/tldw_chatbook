@@ -616,7 +616,15 @@ async def test_saving_another_character_keeps_the_open_ones_chats(
         assert before
         async with leaving(chats.children[0], lambda: _saved_from_console(app, opened)):
             _saved_from_console(app, other)
-        await app.workers.wait_for_complete()
+        # The second coalesced reload spawns a new exclusive ccp-load-character
+        # worker, intentionally cancelling the first reload's thread worker.
+        from textual.worker import WorkerCancelled
+
+        while list(app.workers):
+            try:
+                await app.workers.wait_for_complete()
+            except WorkerCancelled:
+                await pilot.pause()
         await settle(pilot)
 
         assert [str(s.render()) for s in chats.query(Static)] == before
@@ -659,7 +667,15 @@ async def test_saving_the_open_character_twice_keeps_the_preview_chat(
         ):
             for _ in range(3):
                 _saved_from_console(app, opened)
-        await app.workers.wait_for_complete()
+        # The second coalesced reload spawns a new exclusive ccp-load-character
+        # worker, intentionally cancelling the first reload's thread worker.
+        from textual.worker import WorkerCancelled
+
+        while list(app.workers):
+            try:
+                await app.workers.wait_for_complete()
+            except WorkerCancelled:
+                await pilot.pause()
         await settle(pilot)
 
         assert reloads == [opened, opened]  # Saves that wait together share one.

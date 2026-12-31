@@ -16,7 +16,6 @@ from Tests.UI.test_console_character_activation_presentation import (
 )
 from Tests.UI.test_console_character_switcher_geometry import _GeometryApp
 from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
-from Tests.UI.test_console_native_chat_flow import _static_plain_text
 from Tests.UI.test_console_scope_row import (
     _AlwaysExistsMediaDB,
     _open_inspector_and_get_row,
@@ -481,7 +480,9 @@ async def test_history_reuse_preserves_exact_saved_identity(activation_library, 
 async def test_tab_of_a_chat_whose_id_is_not_a_widget_id_activates_and_closes(
     activation_library,  # noqa: F811
 ):
-    """TASK-51157: both tab buttons route back to the exact session id."""
+    """TASK-51157 + TASK-50117: persisted non-identifier ids resume safely and
+    tab buttons route back to the exact session id even if a session id itself
+    is not a valid Textual widget identifier."""
     owner, _, db = activation_library
     _seed(owner, db)
     owner.local_chat_conversation_service = ChatConversationService(db)
@@ -493,18 +494,22 @@ async def test_tab_of_a_chat_whose_id_is_not_a_widget_id_activates_and_closes(
         store = chat._ensure_console_chat_store()
         prior = store.active_session_id
         assert await chat._workspace._resume_console_workspace_conversation(target)
-        assert store.active_session_id == target
+        resumed = next(s for s in store.sessions() if s.id == store.active_session_id)
+        assert resumed.persisted_conversation_id == target
+
+        raw_id = "native:raw/tab"
+        store.create_session(session_id=raw_id, title="Raw tab")
         await chat._session._activate_native_console_session(prior)
-        token = message_dom_token(target)
+        token = message_dom_token(raw_id)
         tab, close = f"#console-session-tab-{token}", f"#console-close-session-tab-{token}"
         await _until_stage(lambda: chat.query(tab) and chat.query(close), "saved tab")
 
         chat.query_one(tab, Button).press()
-        await _until_stage(lambda: store.active_session_id == target, "tab press")
+        await _until_stage(lambda: store.active_session_id == raw_id, "tab press")
         await _until_stage(lambda: chat.query(close), "close button")
         chat.query_one(close, Button).press()
         await _until_stage(
-            lambda: target not in {s.id for s in store.sessions()}, "tab close"
+            lambda: raw_id not in {s.id for s in store.sessions()}, "tab close"
         )
 
 

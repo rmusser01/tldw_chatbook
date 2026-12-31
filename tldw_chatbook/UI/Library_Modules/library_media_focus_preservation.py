@@ -282,3 +282,31 @@ def restore_preserved_media_row(
     elif media_state is not None:
         media_state.pending_row_focus = None
         media_state.pending_row_focus_reset_target = None
+
+
+def note_trash_focused_grip_click(
+    owner: Any, *, browse_media_id: str, grip_class: str
+) -> None:
+    """Bump focus-intent generation on a click over an already-focused Trash grip."""
+    target = owner._library_input_focus
+    if (
+        target is not None
+        and target is owner.focused
+        and target.has_class(grip_class)
+        and owner._library_selected_row_id == browse_media_id
+        and owner._media_state.view == "trash"
+    ):
+        # TASK-49907: a click on the focused grip posts no focus event.
+        owner._notes_state.focus_intent_generation += 1
+
+
+def is_trash_reset_landing(
+    owner: Any, focused: Any, reset_landing: Any, *, browse_media_id: str
+) -> bool:
+    """Whether ``focused`` is Textual's own Trash reset landing (TASK-49907)."""
+    return bool(
+        focused is reset_landing
+        and focused is not owner._library_input_focus
+        and owner._library_selected_row_id == browse_media_id
+        and owner._media_state.view == "trash"
+    )

@@ -1702,7 +1702,7 @@ def _editable_ids(module, editable: set[str]) -> set[str]:
             name = getattr(node.func, "attr", getattr(node.func, "id", ""))
             if (owner if name == "__init__" else name) in editable:
                 for value in (k.value for k in node.keywords if k.arg == "id"):
-                    if isinstance(value, ast.Constant):
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
                         ids.add(value.value)
                     elif isinstance(value, ast.JoinedStr):
                         parts = (
@@ -1726,10 +1726,13 @@ def test_every_settings_control_has_a_row_whatever_opens_it() -> None:
     from tldw_chatbook.UI.Settings_Modules.unsaved_state import EDITABLE, PANES
 
     modules = _settings_modules()  # imported first, so their subclasses exist
-    classes = list(EDITABLE)
-    for cls in classes:
-        classes += cls.__subclasses__()
-    editable = {cls.__name__ for cls in classes}
+    pending = list(EDITABLE)
+    editable: set[str] = set()
+    while pending:
+        cls = pending.pop()
+        if cls.__name__ not in editable:
+            editable.add(cls.__name__)
+            pending.extend(cls.__subclasses__())
     ids = set().union(*(_editable_ids(module, editable) for module in modules))
     rows = {row for p in PANES.values() for row in (*p.staged, *p.form, *p.view)}
     unlisted = {

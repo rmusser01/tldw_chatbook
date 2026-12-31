@@ -7810,15 +7810,9 @@ class LibraryScreen(BaseAppScreen):
         # write: ``on_mouse_down`` reaches the screen some hops after it.
         self._media_state.first_row_landing_owed = False
         self._library_input_focus = super().get_focusable_widget_at(x, y)
-        if (
-            self._library_input_focus is not None
-            and self._library_input_focus is self.focused
-            and self._library_input_focus.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
-            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-            and self._media_state.view == "trash"
-        ):
-            # TASK-49907: a click on the focused grip posts no focus event.
-            self._notes_state.focus_intent_generation += 1
+        if self._media_state.view == "trash":
+            from ..Library_Modules.library_media_focus_preservation import note_trash_focused_grip_click
+            note_trash_focused_grip_click(self, browse_media_id=LIBRARY_ROW_BROWSE_MEDIA, grip_class=LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
         return self._library_input_focus
 
     def _library_focus_is_held(self) -> bool:
@@ -10948,26 +10942,16 @@ class LibraryScreen(BaseAppScreen):
                 pending_receipt.stable_id,
             )
         )
+        from ..Library_Modules.library_media_focus_preservation import (
+            handle_library_focus_reset,
+            is_trash_reset_landing,
+        )
         programmatic = bool(
             target_restore
             or successful_return_focus
             or self._library_notes_restoring_focus
             or self._notes_state.resize_settling
-            # TASK-49907: Textual's own reset in Trash, which can be handled
-            # after the restore guard is cleared.
-            or (
-                focused is reset_landing
-                and focused is not self._library_input_focus
-                and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                and self._media_state.view == "trash"
-            )
-        )
-        # TASK-42473: a grip landing in an entry window is Textual's reset on
-        # Notes (a click or key disarms first). On Media, only Textual's reset
-        # counts (a grip or retained filter chrome before the entry row lands):
-        # after that, repaints restore focus by identity.
-        from ..Library_Modules.library_media_focus_preservation import (
-            handle_library_focus_reset,
+            or is_trash_reset_landing(self, focused, reset_landing, browse_media_id=LIBRARY_ROW_BROWSE_MEDIA)
         )
         grip_reset = handle_library_focus_reset(
             self,

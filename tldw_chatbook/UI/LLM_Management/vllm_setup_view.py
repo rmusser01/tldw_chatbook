@@ -329,7 +329,7 @@ class VllmSetupView(VerticalScroll):
         self._profiles_ready = False
         self._profile_store_error = False
         self._rendering = False
-        self._mounted_at = 0.0
+        self._mounted_at = math.inf
         self._accepted_profile_name = initial_profile.name
         self._numeric_lexemes = self._numeric_lexemes_from_draft(self._draft)
 

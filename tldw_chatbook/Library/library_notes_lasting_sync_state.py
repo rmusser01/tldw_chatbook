@@ -1652,7 +1652,11 @@ def _log_check_refusal(error: BaseException, root_id: str) -> str:
 
 
 def check_failure_line(
-    error: BaseException, *, root_id: str = "", unknown: str = ""
+    error: BaseException,
+    *,
+    root_id: str = "",
+    unknown: str = "",
+    verb: str = "Check",
 ) -> str:
     """Name one refused Check for the user and for the log.
 
@@ -1670,7 +1674,7 @@ def check_failure_line(
         if root_id and "{limit}" in text:
             # TASK-66197: a connected folder can't be swapped for a smaller one,
             # and moving a synced file out would hold it: the row's advice.
-            text = f"Check failed — {_CHECK_FAILURE_ROW[reason][0]}, then Check again."
+            text = f"{verb} failed — {_CHECK_FAILURE_ROW[reason][0]}, then Check again."
         return _with_limit(text, reason, getattr(error, "limit", None))
     if unknown:
         return unknown

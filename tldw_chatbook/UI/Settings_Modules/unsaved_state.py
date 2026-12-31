@@ -513,7 +513,7 @@ PANES: dict[SettingsCategoryId, Pane] = {
     ),
     _C.HOOKS: Pane(
         staged=_ids(
-            "settings-hooks-", "enabled row-enabled event command matcher timeout"
+            "settings-hooks-", "enabled name row-enabled event command matcher timeout"
         ),
         owners=("#settings-hooks-panel",),
     ),
@@ -566,11 +566,16 @@ PANES: dict[SettingsCategoryId, Pane] = {
     _C.AGENTS: Pane(
         staged=_ids(
             "agents-",
+            "full-tools-checkbox max-live-input child-wall-seconds-input "
             "name-input description-input instructions-area model-input "
             "provider-select params-area fallback-models-area wall-seconds-input "
             "tools-input enabled-switch preset-select default-provider-select "
             "default-model-input override-enabled-checkbox override-allowlist-area "
             "review-preset review-focus review-verifier",
+        ),
+        view=_ids(
+            "agents-quick-",
+            "local-provider local-model create-implementer allow-override",
         ),
         owners=("#settings-agents-panel",),
     ),

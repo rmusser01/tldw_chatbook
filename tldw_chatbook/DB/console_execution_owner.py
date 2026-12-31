@@ -143,7 +143,7 @@ class ConsoleExecutionOwner:
                 current = _store_identity(path)
                 if self._store_identity is not None and current != self._store_identity:
                     raise ConsoleExecutionUnavailable("execution_store_changed")
-                self._store_identity = current
+            self._store_identity = current
         except ConsoleExecutionUnavailable:
             raise
         except Exception as exc:

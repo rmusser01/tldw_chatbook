@@ -154,34 +154,39 @@ async def test_path_lines_fit_the_pane_when_layout_comes_last(tmp_path: Path) ->
         root=root, replica=replica, poll_interval=3600
     )
     app = _WorkspaceHarness(workspace)
-    async with app.run_test(size=NARROW) as pilot:
-        await _wait_until(pilot, lambda: workspace.initialized, "scan did not finish")
-        assert await workspace.open_path(DEEP_PATH)
-        breadcrumb = workspace.query_one("#file-notes-breadcrumb", Static)
-        exact_path = workspace.query_one("#file-notes-exact-path", Static)
-        paths = {breadcrumb: DEEP_PATH, exact_path: str(root / DEEP_PATH)}
-        for _ in range(5):
-            await pilot.pause()
-
-        before = breadcrumb.size.width
-        with app.batch_update():
-            workspace.query_one("#file-notes-manage", Button).press()
-            for _ in range(10):
-                await pilot.pause()
-        await _wait_until(
-            pilot,
-            lambda: breadcrumb.size.width != before,
-            "Manage did not change the path line's width",
-        )
-        for _ in range(5):
-            await pilot.pause()
-        for line, path in paths.items():
-            painted = [row.rstrip() for row in painted_lines(line)]
-            assert painted == [elide_path_middle(path, budget=line.size.width)], (
-                f"{line.id} after {before} -> {breadcrumb.size.width} cells"
+    try:
+        async with app.run_test(size=NARROW) as pilot:
+            await _wait_until(
+                pilot, lambda: workspace.initialized, "scan did not finish"
             )
-    await workspace.shutdown()
-    replica.close()
+            assert await workspace.open_path(DEEP_PATH)
+            breadcrumb = workspace.query_one("#file-notes-breadcrumb", Static)
+            exact_path = workspace.query_one("#file-notes-exact-path", Static)
+            paths = {breadcrumb: DEEP_PATH, exact_path: str(root / DEEP_PATH)}
+            for _ in range(5):
+                await pilot.pause()
+
+            before = breadcrumb.size.width
+            with app.batch_update():
+                workspace.query_one("#file-notes-manage", Button).press()
+                for _ in range(10):
+                    await pilot.pause()
+            await _wait_until(
+                pilot,
+                lambda: breadcrumb.size.width != before,
+                "Manage did not change the path line's width",
+            )
+            for _ in range(5):
+                await pilot.pause()
+            for line, path in paths.items():
+                painted = [row.rstrip() for row in painted_lines(line)]
+                assert painted == [elide_path_middle(path, budget=line.size.width)], (
+                    f"{line.id} at {line.size.width} cells "
+                    f"(breadcrumb {before} -> {breadcrumb.size.width})"
+                )
+    finally:
+        await workspace.shutdown()
+        replica.close()
 
 
 def test_folder_files_no_longer_holds_the_narrowest_work_pane_in_the_library() -> None:

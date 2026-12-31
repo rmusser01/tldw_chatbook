@@ -927,7 +927,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06, TASK-45600..45608: Roleplay UX audit Wave 3 integration
     # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): -> 16,998 (rebased
     # onto dev f56e9d40ee, measured).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 16998,
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17015,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

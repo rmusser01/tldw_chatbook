@@ -159,7 +159,16 @@ def named_sync_refusal(error: BaseException | None) -> tuple[str, int | None]:
     from tldw_chatbook.Notes.note_import_discovery import ImportSelectionError
 
     if isinstance(error, (ImportSelectionError, NotesSyncRootRefused)):
-        return error.reason_code, getattr(error, "limit", None)
+        code = getattr(error, "reason_code", "")
+        if type(code) is not str:
+            code = ""
+        else:
+            try:
+                validate_notes_sync_reason_code(code or None)
+            except (TypeError, ValueError):
+                code = ""
+        limit = getattr(error, "limit", None)
+        return code, (limit if type(limit) is int else None)
     return "", None
 
 

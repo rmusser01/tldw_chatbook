@@ -800,7 +800,11 @@ class ConsoleSessionSurface(Vertical):
             tab_strip = self.query_one("#console-native-tab-strip", HorizontalScroll)
         except NoMatches:
             return
-        active_id = f"console-session-tab-{message_dom_token(session_id or '')}"
+        active_id = (
+            f"console-session-tab-{message_dom_token(session_id)}"
+            if session_id
+            else None
+        )
         for child in tab_strip.children:
             if (child.id or "").startswith("console-session-tab-"):
                 child.set_class(child.id == active_id, "console-session-tab-active")

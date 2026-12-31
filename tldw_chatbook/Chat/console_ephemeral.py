@@ -231,8 +231,8 @@ def message_change_outside_save(store, message_id: str):
     Raises:
         ValueError: If a save of the message's chat is running.
     """
-    session_id = store._message_session_index.get(message_id)
     with store._ephemeral_promotion_lock:
+        session_id = store._message_session_index.get(message_id)
         if session_id in store._ephemeral_promotion_reservations:
             raise ValueError("This chat is being saved. Try again in a moment.")
         session = store._sessions.get(session_id)
@@ -261,8 +261,8 @@ def refuse_edit_above_running_turn(store, session_id: str, message_id: str) -> N
     if not store._sessions[session_id].ephemeral:
         return
     nodes = store._nodes_by_session[session_id]
-    below = [nodes[key] for key in store._subtree_ids(session_id, message_id)[1:]]
-    if any(m.status in {"pending", "streaming"} or is_pending_echo(m) for m in below):
+    subtree = [nodes[key] for key in store._subtree_ids(session_id, message_id)]
+    if any(m.status in {"pending", "streaming"} or is_pending_echo(m) for m in subtree):
         raise ValueError("Wait for response to finish before editing this message.")
     if store.dispatch_recovery_for_session(session_id) is not None:
         raise ValueError("Resolve pending dispatch before editing this message.")

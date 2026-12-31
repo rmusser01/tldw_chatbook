@@ -155,7 +155,11 @@ def request_fields(data: Mapping[str, Any], *, part: bool = False) -> dict[str, 
     if str(fields.get("language") or "auto").strip().lower() == "auto":
         fields.pop("language", None)
     if part and fields.get("response_format") in {"srt", "vtt"}:
-        fields["response_format"] = "verbose_json"
+        fields["response_format"] = (
+            "json"
+            if str(fields.get("model") or "").startswith("gpt-4o-")
+            else "verbose_json"
+        )
     if str(fields.get("model") or "").startswith(DEFAULT_MODEL):
         fields["response_format"] = "json"
         language = fields.pop("language", None)
@@ -193,7 +197,10 @@ def refusal_message(status: int, body: str, model: str) -> str:
         detail = json.loads(body)["error"]["message"]
     except (ValueError, KeyError, TypeError):
         detail = body
-    answer = f"OpenAI answered {status}: {' '.join(str(detail).split())}"
+    text = " ".join(str(detail).split())
+    if len(text) > 400:
+        text = text[:399] + "…"
+    answer = f"OpenAI answered {status}: {text}"
     if status not in {400, 403, 404, 410}:
         return answer
     notice = model_end_notice(model, ended_only=True)
@@ -263,8 +270,21 @@ def transcribe_in_parts(
     result: dict[str, Any] = {}
     languages: list[str] = []
     with tempfile.TemporaryDirectory(prefix="tldw-openai-") as folder:
-        mono = str(Path(folder) / "recording.wav")
-        convert(audio_path, mono)
+        mono = ""
+        try:
+            with wave.open(audio_path, "rb") as probe:
+                if (
+                    probe.getnchannels() == 1
+                    and probe.getsampwidth() == 2
+                    and probe.getframerate() == 16000
+                    and probe.getcomptype() == "NONE"
+                ):
+                    mono = audio_path
+        except (wave.Error, OSError, EOFError):
+            mono = ""
+        if not mono:
+            mono = str(Path(folder) / "recording.wav")
+            convert(audio_path, mono)
         with wave.open(mono, "rb") as source:
             length = source.getnframes() / source.getframerate()
         for number, (start, seconds, part) in enumerate(split_wav(mono, folder), 1):
@@ -283,7 +303,11 @@ def transcribe_in_parts(
                 texts.append(result["text"].strip())
             for segment in result["segments"]:
                 begin, end = segment["start"] + start, segment["end"] + start
-                if not segment["end"]:  # Untimed text: the whole part.
+                if (
+                    not segment["start"]
+                    and not segment["end"]
+                    and len(result["segments"]) == 1
+                ):  # Untimed text: the whole part.
                     begin, end = start, start + seconds
                 segments.append(
                     {

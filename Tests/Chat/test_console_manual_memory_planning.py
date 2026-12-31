@@ -127,6 +127,41 @@ def test_a_notice_below_a_summary_keeps_its_boundary() -> None:
     assert unit.boundary_message_id == "a2"
 
 
+def test_manual_range_memory_accepts_trailing_notice_leaf_and_rejects_stale_leaf() -> None:
+    """TASK-54937: manual range planning validates current_leaf against all rows."""
+    messages = [
+        _message("u1", "user"),
+        _message("a1", "assistant"),
+        compaction.DurableMessageSnapshot(
+            message_id="u2", version=1, role="user", content="detailed question " * 20
+        ),
+        compaction.DurableMessageSnapshot(
+            message_id="a2", version=1, role="assistant", content="detailed answer " * 20
+        ),
+        _message("notice", "system"),
+    ]
+    common = dict(
+        messages=messages,
+        selected_prompt_message_id="u2",
+        system_messages=(),
+        prompt=compaction.CompactionPromptSnapshot("Preserve decisions."),
+        requested_output_cap=40,
+        candidate_memory="short memory",
+        prepare_projection=_prepare,
+        prepare_auxiliary=lambda rows, cap: _prepare(
+            PreparedConsoleRequest(active_request=rows), response_tokens=cap
+        ),
+    )
+    ok = compaction.plan_manual_range(current_leaf_message_id="notice", **common)
+    assert ok.reason is None
+    assert ok.plan is not None
+    assert ok.plan.boundary_message_id == "a2"
+
+    stale = compaction.plan_manual_range(current_leaf_message_id="a2", **common)
+    assert stale.plan is None
+    assert stale.reason == "incomplete_or_invalid_range_end"
+
+
 @pytest.mark.parametrize(
     ("changed_index", "changes"),
     [

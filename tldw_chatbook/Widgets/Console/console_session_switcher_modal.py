@@ -810,7 +810,9 @@ class ConsoleSessionSwitcherModal(
             group="console-session-switcher-reconcile",
         )
 
-    async def _refresh_results(self, query: str, *, reset_page: bool = False) -> bool:
+    async def _refresh_results(
+        self, query: str, *, reset_page: bool = False, preserve_position: bool = True
+    ) -> bool:
         """Resolve one view and commit only when all captured fences match."""
         # A reconcile worker may have been queued just before activation began.
         if self._activation_in_flight:
@@ -837,7 +839,8 @@ class ConsoleSessionSwitcherModal(
             if self._mode is SwitcherMode.CHARACTER_CHATS
             else "Searching…"
             if query.strip()
-            else "Loading…"
+            else "Loading…",
+            preserve_position=preserve_position,
         )
         self._widened_to_history = False
         self._character_search_error = ""
@@ -1137,6 +1140,7 @@ class ConsoleSessionSwitcherModal(
         }
         self._pending_retained_key = ""
         self._pending_retained_index = None
+        self._pending_selected_key = ""
         self._query_pending = False
         for widget in widgets:
             if isinstance(widget, Button):
@@ -1584,7 +1588,10 @@ class ConsoleSessionSwitcherModal(
             if self._selection_feedback:
                 event.stop()  # The row just vanished; do not press its stand-in.
             return
-        query = self.query_one("#console-switcher-query", Input).value
+        try:
+            query = self.query_one("#console-switcher-query", Input).value
+        except NoMatches:
+            return
         selected_key = self._selection_for_query(self._pending_retained_key, query)
         if selected_key:
             event.stop()
@@ -2071,6 +2078,7 @@ class ConsoleSessionSwitcherModal(
             self._set_feedback("This conversation is unavailable and cannot be opened.")
             return
         self._request_generation += 1
+        self._pending_enter = None
         self._cancel_query_debounce()
         self.dismiss(ConsoleSwitcherChoice(kind, entry))
 
@@ -2195,10 +2203,13 @@ class ConsoleSessionSwitcherModal(
         }:
             return
         self._pending_enter = None
-        query = self.query_one("#console-switcher-query", Input).value
+        try:
+            query = self.query_one("#console-switcher-query", Input).value
+        except NoMatches:
+            return
         self._explicit_navigation = False
         self.run_worker(
-            self._refresh_results(query),
+            self._refresh_results(query, preserve_position=False),
             exclusive=True,
             group="console-session-switcher-page",
         )
@@ -2892,6 +2903,7 @@ class ConsoleSessionSwitcherModal(
         if self._activation_phase is ConsoleActivationPhase.COMMITTING:
             return
         self._request_generation += 1
+        self._pending_enter = None
         self._cancel_query_debounce()
         self.dismiss_safe_once(None)
 

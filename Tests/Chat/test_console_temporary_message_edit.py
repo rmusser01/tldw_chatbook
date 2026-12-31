@@ -184,3 +184,17 @@ def test_a_change_while_the_chat_is_being_saved_is_refused(store, change):
         "rating": row["feedback"],
         "thinking": row["thinking_blocks_json"] or "",
     }[change].count("up" if change == "rating" else "in time")
+
+
+def test_editing_a_pending_echo_question_without_descendants_is_refused(store):
+    """TASK-75683: a pending-echo message itself cannot be edited while held."""
+    session = store.create_session(title="Temporary", ephemeral=True)
+    question = store.append_message(
+        session.id,
+        role=USER,
+        content="held question",
+        awaits_acceptance=True,
+    )
+    with pytest.raises(ValueError, match="Wait for response to finish"):
+        store.update_message_content(question.id, "changed while held")
+    assert store.get_message(question.id).content == "held question"

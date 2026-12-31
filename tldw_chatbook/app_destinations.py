@@ -38,6 +38,7 @@ from tldw_chatbook.Constants import (
     TAB_ARTIFACTS,
     TAB_CHAT,
     TAB_LIBRARY,
+    TAB_PERSONAS,
     TAB_RESEARCH_WORKSPACE,
     TAB_STUDY,
     TAB_WATCHLISTS_COLLECTIONS,
@@ -779,8 +780,11 @@ async def _complete_character_conversation_post_commit(
         nonlocal transferred
         # Only while Roleplay is still the screen being replaced; the transfer
         # refuses any other stack.
-        if app._screen_stack[-2:] == [caller, candidate]:
-            TldwCli._save_outgoing_screen_snapshot(app, caller, runtime_identity)
+        stack = app._screen_stack
+        if len(stack) >= 2 and stack[-2] is caller and stack[-1] is candidate:
+            TldwCli._save_outgoing_screen_snapshot(
+                app, caller, runtime_identity, outgoing_key=TAB_PERSONAS
+            )
         await TldwCli._transfer_pushed_console_to_content(
             app, candidate, caller
         )

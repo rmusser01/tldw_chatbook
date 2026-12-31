@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from rich.text import Text
@@ -14,6 +13,7 @@ from tldw_chatbook.Home.calendar_upcoming import (
     HomeCalendarUpcomingRow,
     HomeCalendarUpcomingState,
 )
+from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
 from tldw_chatbook.Utils.prune_safe_select import is_retired
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 
@@ -137,13 +137,13 @@ class HomeCalendarUpcomingWidget(RecomposeCaptureGuard, Vertical):
         # Shielded: a cancel inside the removal also cancels the removed rows'
         # message pumps, and would leave the body blank with `_state` current.
         body = self.query_one("#home-calendar-body", Vertical)
-        await asyncio.shield(self._replace_body(body, state, sync_gen))
+        await finish_removal(self._replace_body(body, state, sync_gen))
 
     async def _replace_body(
         self, body: Vertical, state: HomeCalendarUpcomingState, sync_gen: int
     ) -> None:
         await body.remove_children()
-        if is_retired(self) or sync_gen != self._sync_gen:
+        if not self.is_mounted or is_retired(self) or sync_gen != self._sync_gen:
             return
         await body.mount(*self._build_body_widgets(state))
 

@@ -187,8 +187,8 @@ with config_participants.operation(config) as outer:
   for _ in replaced(path,make):refused(reason)
   read()
  for _ in replaced(folder,lambda path:(new_folder(path),os.link(folder.with_name('fixture.kept')/lock.name,path/lock.name))):
-  refused('execution_resource_changed')
-  (folder/lock.name).unlink()
+  try:refused('execution_resource_changed')
+  finally:(folder/lock.name).unlink()
  read()
  folder.chmod(0o777)
  try:refused('execution_identity_unavailable')

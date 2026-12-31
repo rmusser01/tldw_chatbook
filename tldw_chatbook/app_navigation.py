@@ -861,11 +861,10 @@ class NavigationMixin:
             restore_active(route)
 
     def _save_outgoing_screen_snapshot(
-        self, current_screen: Any, runtime_identity: "RuntimeIdentity"
+        self, current_screen: Any, runtime_identity: "RuntimeIdentity", *, outgoing_key: str | None = None
     ) -> str:
         """Keep the leaving screen's snapshot for its next visit; return its route."""
-        # Shared with Resume chat, which leaves Roleplay on its own path.
-        outgoing_key = str(self.current_tab or "").strip()
+        outgoing_key = str(self.current_tab or "" if outgoing_key is None else outgoing_key).strip()
         if not outgoing_key:
             outgoing_screen_name = getattr(current_screen, "screen_name", None)
             if isinstance(outgoing_screen_name, str) and outgoing_screen_name.strip():

@@ -132,6 +132,21 @@ def test_other_changes_run_sanity_checks_only(path):
         assert not extra
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tldw_chatbook/Backup_Recovery/new.py",
+        "tldw_chatbook/Chunking/new.py",
+        "tldw_chatbook/DB/new.py",
+        "tldw_chatbook/Notes/new.py",
+    ],
+)
+def test_store_owner_packages_select_cold_owner_imports(path):
+    """TASK-62387: store-owner packages always run the cold-import gate."""
+    plan = policy.select_changes([("M", path)], ROOT)
+    assert policy.COLD_OWNER_IMPORTS in plan["targets"]
+
+
 def test_every_product_key_lists_the_ctrl_s_contract_and_the_catch_all_is_last():
     """TASK-34000.40.1: the contract's own self-check runs only when a product
     module changes, so a PR that edits only tier_policy is pinned here."""
