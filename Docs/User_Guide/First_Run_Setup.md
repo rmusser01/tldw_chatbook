@@ -398,7 +398,7 @@ If you set your own analysis model, it names that model instead.
 | Provider | API key or local server endpoint | Settings ▸ Providers & Models |
 | Model | Default chat model | Settings ▸ Providers & Models |
 | Search (full track) | When you chat: search your Library only when you ask (default) or automatically (by keyword without the optional search extras). Shows the embedding model RAG uses, read-only | Settings ▸ Domain Defaults ▸ RAG |
-| Speech (full track) | Dictation engine: none for now, one already installed, Parakeet on this computer, or OpenAI Whisper in the cloud | `[transcription]` in config.toml — no Settings category owns it yet; Parakeet models in Lab ▸ Models |
+| Speech (full track) | Dictation engine: none for now, one already installed, Parakeet on this computer, or OpenAI in the cloud | `[transcription]` in config.toml — no Settings category owns it yet; Parakeet models in Lab ▸ Models |
 | Tools (full track) | Tools beyond chat's light set: **Full agent tools** and the eight file, note and document tool switches (all off by default) | Settings ▸ Tools & MCP (Ctrl+9) ▸ Servers ▸ built-in row ▸ **Tool gates**, or `[tools]` in config.toml |
 | Appearance (full track) | Theme, startup animation (Off / Short / Full), Reduce motion, plain ASCII status marks | Settings ▸ Theme (themes), Settings ▸ Splash Screen (splash card and startup animation), Settings ▸ Appearance (motion, glyphs) |
 | Voice | Spoken replies — "No voice for now" (the default), PocketTTS (its own local server), OpenAI (your OpenAI key), a Custom endpoint, or OmniVoice (local, installs its model here); sample + "Test and Hear" (endpoint, model, voice and format under Advanced) | Settings ▸ Speech & TTS |
@@ -495,9 +495,10 @@ The Speech step opens with the dictation engine: **No dictation for now**
 an engine such as Parakeet MLX or faster-whisper is installed (nothing to
 download now; it fetches its speech model the first time you dictate),
 **On this computer — Parakeet (633 MiB download)**, and, when an OpenAI key is
-set up, **Cloud — OpenAI Whisper (audio is sent to OpenAI)**. Cloud Whisper is
-used when you transcribe audio and video files and reuses your OpenAI provider
-key — the key Console itself would use, so it is not offered when the OpenAI
+set up, **Cloud — OpenAI (audio is sent to OpenAI)**. Cloud uses OpenAI's
+`gpt-transcribe` model for the audio and video files you import into the
+Library with the transcription provider on **Auto**, and reuses your OpenAI
+provider key — the key Console itself would use, so it is not offered when the OpenAI
 provider is set to use no key, or names a variable that isn't set. It is not
 offered either when the OpenAI provider points at a server other than OpenAI's
 (an API base URL such as a company gateway): that key belongs to that server,
@@ -505,8 +506,12 @@ so it is never sent to OpenAI. Live dictation in the Console stays on this
 computer. If audio files already go to a
 Whisper server of your own, **No dictation for now** is chosen and says it
 keeps that server; choosing Cloud instead points it at OpenAI and clears that
-server's own key so it is never sent to OpenAI. If audio files are set to go to
-OpenAI Whisper but no OpenAI key is available, **No dictation for now** says
+server's own key so it is never sent to OpenAI. OpenAI ends its older
+transcription models (`whisper-1` and the `gpt-4o` ones) on 26 February 2027. If
+one of them is saved, **No dictation for now** is chosen, keeps it, and says
+when it ends; choosing Cloud changes it to `gpt-transcribe`. Setup never changes
+a saved model by itself. If audio files are set to go to
+OpenAI but no OpenAI key is available, **No dictation for now** says
 so and points to Settings ▸ Providers & Models, and the Summary's Speech row is
 marked for attention instead of ticked. Under Parakeet the
 step reads choice first, then action: a "Recommended:" card with the download

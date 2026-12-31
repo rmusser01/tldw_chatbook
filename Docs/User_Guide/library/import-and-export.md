@@ -400,8 +400,9 @@ away from Import is respected when model validation finishes.
 
 For local audio/video imports, the summary beside **Start import** names the
 transcription backend and effective model. **Auto** follows
-`[transcription] default_provider` when it is `parakeet-mlx` or `parakeet-onnx`,
-and uses Faster Whisper for anything else. A Mac set up with Parakeet MLX
+`[transcription] default_provider` when it is `parakeet-mlx`, `parakeet-onnx` or
+`remote-whisper` (setup's **Cloud** choice, or a Whisper server of your own), and
+uses Faster Whisper for anything else. A Mac set up with Parakeet MLX
 installed has `parakeet-mlx` there already. Auto also uses Faster Whisper for
 work Parakeet cannot do: translating to English, the language `auto`, and
 languages the model does not support (Parakeet v2 is English only). When
@@ -410,7 +411,8 @@ activity detection filter is ticked, Auto uses Faster Whisper too, and the
 summary says why. For Faster
 Whisper, Auto uses `[transcription] default_model`: fresh installs use `base`;
 existing configured choices, including `distil-large-v3`, are preserved. If that
-setting names another engine's model, such as a Parakeet one, Auto uses `base`.
+setting names another engine's model, such as a Parakeet or OpenAI one, Auto uses
+`base`.
 Choosing **Faster Whisper**
 explicitly uses the **Transcription model** selection instead. Custom model paths
 are shown as “custom model” in the summary; server imports use server settings.
@@ -418,6 +420,32 @@ Each local Auto submission keeps the engine and model shown beside Start,
 including while queued. Restart Chatbook after editing these settings
 externally to load the new choice; saved settings and the Auto selection stay
 unchanged.
+
+**OpenAI and your own Whisper server.** With `remote-whisper` as the default, Auto
+uploads the audio, and the summary says so: "Transcription: OpenAI ·
+gpt-transcribe (Auto; the audio is sent to OpenAI)", or the name of your server.
+The address and the model come from `[transcription.remote_whisper]` and are read
+when a file starts, so **Retry** uses a corrected setting. Choose another
+**Transcription provider** to keep one import on this computer.
+
+- Translating to English, the voice activity detection filter and speaker
+  diarization still run on this computer with Faster Whisper; the summary says
+  why.
+- `gpt-transcribe` returns text without times, so the transcript has no
+  timestamps, also with "Include timestamps" on.
+- OpenAI takes 25 MB per file. Chatbook sends a longer recording (more than about
+  12 minutes) in parts of about ten minutes, each cut at a quiet moment, and joins
+  the text. If one part fails, the import fails, and a retry sends every part
+  again. Your own server gets the whole file.
+- OpenAI needs a key in **Settings ▸ Providers & Models**; without one, Start says
+  so and queues nothing. OpenAI charges for each minute of audio.
+- If the upload fails, the row offers both **Retry** and **Retry with
+  faster-whisper**.
+- OpenAI ends `whisper-1` and its `gpt-4o` transcription models on 26 February
+  2027. While one of them is saved, the summary says so and names
+  `gpt-transcribe` instead: choose Cloud in Full setup, or change `model`
+  under `[transcription.remote_whisper]`. Chatbook does not change the saved name
+  itself. A model called `whisper-1` on your own server is not affected.
 
 **Parakeet MLX** (Apple Silicon Macs) uses the model named in
 `[transcription] parakeet_model`, normally `mlx-community/parakeet-tdt-0.6b-v2`.

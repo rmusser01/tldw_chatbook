@@ -1531,8 +1531,11 @@ def selected_stt_warnings(
     Returns:
         Warnings for non-STT dependencies and the selected STT backend.
     """
+    server = provider == "remote-whisper"  # Auto's own answer, never a form value.
     try:
-        selected_provider = validate_batch_transcription_provider(provider)
+        selected_provider = (
+            "default" if server else validate_batch_transcription_provider(provider)
+        )
     except ValueError:
         # The option validator blocks submission until the user corrects it.
         # An unknown selection must not erase the captured dependency evidence.
@@ -1544,7 +1547,7 @@ def selected_stt_warnings(
         "parakeet-onnx": "parakeet_onnx",
         "transcribe-cpp": "transcribe_cpp",
     }
-    selected = features[selected_provider]
+    selected = None if server else features[selected_provider]
     backends = set(features.values()) | {"lightning_whisper_mlx", "parakeet_mlx"}
     return [
         warning

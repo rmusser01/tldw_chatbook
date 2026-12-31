@@ -2940,9 +2940,15 @@ def _transcription_summary_line(
     gguf_configured: bool,
     auto: Mapping[str, Any],
 ) -> str:
-    """Describe the local route without exposing custom filesystem paths."""
+    """Describe the route without exposing custom filesystem paths."""
+    from tldw_chatbook.Chat.console_provider_endpoints import is_openai_https_url
+    from tldw_chatbook.Local_Ingestion.openai_transcription import (
+        CHANGE_MODEL_ADVICE,
+        model_end_notice,
+    )
     from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
         BatchSTTRoutingError,
+        remote_whisper_host,
         resolve_batch_stt_model,
         resolve_batch_stt_route,
     )
@@ -2960,10 +2966,23 @@ def _transcription_summary_line(
             if provider == "default"
             else options.get("transcription_precision"),
             vad_filter=bool(options.get("vad_filter")),
+            diarize=bool(options.get("diarization")),
             **auto,
         )
     except BatchSTTRoutingError:
         return ""
+    remote = auto.get("remote_whisper") or {}
+    server = "OpenAI"
+    if not is_openai_https_url(remote.get("endpoint")):
+        server = f"Whisper server at {remote_whisper_host(remote.get('endpoint'))}"
+    if route.provider == "remote-whisper":
+        there = "to OpenAI" if server == "OpenAI" else "there"
+        line = (
+            f"Transcription: {server} · {remote.get('model')} "
+            f"(Auto; the audio is sent {there})"
+        )
+        notice = model_end_notice(remote.get("model")) if server == "OpenAI" else ""
+        return f"{line}\n{notice} {CHANGE_MODEL_ADVICE}" if notice else line
     model = resolve_batch_stt_model(
         route,
         selected_model=options.get("model") or options.get("transcription_model"),
@@ -2973,7 +2992,12 @@ def _transcription_summary_line(
     if route.reason == "parakeet_mlx_not_ready":
         suffix = " (Auto; Parakeet MLX is not set up)"
     elif route.reason == "vad_requires_faster_whisper":
-        suffix = " (Auto; Parakeet MLX has no VAD filter)"
+        engine = server if remote else "Parakeet MLX"
+        suffix = f" (Auto; {engine} has no VAD filter)"
+    elif remote and route.reason == "diarization_requires_faster_whisper":
+        suffix = f" (Auto; {server} gives no times to tell speakers apart)"
+    elif remote and route.reason == "translation_requires_faster_whisper":
+        suffix = " (Auto; translation runs on this computer)"
     if route.provider == "faster-whisper":
         catalog = next(
             field.options

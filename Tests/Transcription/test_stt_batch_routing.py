@@ -307,7 +307,9 @@ def test_auto_keeps_faster_whisper_for_work_parakeet_cannot_do(
 
 
 @pytest.mark.parametrize(
-    "configured", [None, "", "faster-whisper", "remote-whisper", 7]
+    # ``remote-whisper`` without a server that is turned on.
+    "configured",
+    [None, "", "faster-whisper", "remote-whisper", 7],
 )
 def test_auto_ignores_engines_imports_do_not_offer(configured) -> None:
     route = resolve_batch_stt_route(
