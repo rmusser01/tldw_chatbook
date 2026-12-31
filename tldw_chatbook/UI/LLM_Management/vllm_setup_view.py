@@ -6,7 +6,7 @@ import ipaddress
 import math
 from dataclasses import replace
 
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, VerticalScroll
@@ -329,6 +329,7 @@ class VllmSetupView(VerticalScroll):
         self._profiles_ready = False
         self._profile_store_error = False
         self._rendering = False
+        self._mounted_at = 0.0
         self._accepted_profile_name = initial_profile.name
         self._numeric_lexemes = self._numeric_lexemes_from_draft(self._draft)
 
@@ -806,7 +807,8 @@ class VllmSetupView(VerticalScroll):
             runtime_active=active,
         )
 
-    def on_mount(self) -> None:
+    def on_mount(self, event: events.Mount) -> None:
+        self._mounted_at = event.time
         self._apply_width_class()
         self._render_projection()
 
@@ -1357,7 +1359,6 @@ class VllmSetupView(VerticalScroll):
 
     def _render_readiness(self) -> None:
         """Render only allowlisted status and Activity copy."""
-
         state_copy = {
             VllmReadinessState.NOT_CONFIGURED: "Setup incomplete",
             VllmReadinessState.CHECKING: "Checking setup…",
@@ -1430,7 +1431,6 @@ class VllmSetupView(VerticalScroll):
 
     def _render_readiness_checklist(self) -> None:
         """Keep four stable setup checks visible with bounded recovery copy."""
-
         local = self._draft.mode is VllmMode.LOCAL
         checking = bool(
             self._profiles_ready and self._state is VllmReadinessState.CHECKING
@@ -1553,7 +1553,6 @@ class VllmSetupView(VerticalScroll):
 
     def _change_numeric_lexeme(self, field: str, value: str) -> None:
         """Retain one exact numeric edit until an action requests normalization."""
-
         if not self._profiles_ready:
             return
         if (
@@ -1570,7 +1569,6 @@ class VllmSetupView(VerticalScroll):
 
     def _normalize_numeric_draft(self) -> VllmLaunchDraft | None:
         """Normalize exact numeric lexemes for a semantic action or show one error."""
-
         for field, control_id in _NUMERIC_CONTROL_IDS.items():
             try:
                 validate_vllm_draft_input(control_id, self._numeric_lexemes[field])
@@ -1645,20 +1643,22 @@ class VllmSetupView(VerticalScroll):
 
     def _show_lexical_error(self, help_id: str, copy: str) -> None:
         """Show fixed adjacent feedback without retaining or echoing rejected text."""
-
         help_label = self.query_one(f"#{help_id}", Label)
         help_label.update(copy)
         help_label.display = True
 
     def _restore_input_value(self, widget: Input, value: str) -> None:
         """Restore the last accepted input without recursively handling the edit."""
-
         with widget.prevent(Input.Changed):
             widget.value = value
 
+    def _is_not_an_edit(self, event: Message) -> bool:
+        """Spot our own paint, or a value a control announced before we mounted."""
+        return self._rendering or event.time <= self._mounted_at
+
     @on(Input.Changed)
     def _on_input_changed(self, event: Input.Changed) -> None:
-        if self._rendering:
+        if self._is_not_an_edit(event):
             return
         input_contracts = {
             "vllm-profile-name": ("profile_name", None, "vllm-profile-name-help"),
@@ -1699,7 +1699,7 @@ class VllmSetupView(VerticalScroll):
 
     @on(TextArea.Changed, "#vllm-raw-arguments")
     def _on_raw_arguments_changed(self, event: TextArea.Changed) -> None:
-        if self._rendering:
+        if self._is_not_an_edit(event):
             return
         value = event.text_area.text
         try:
@@ -1724,7 +1724,7 @@ class VllmSetupView(VerticalScroll):
     @on(Select.Changed, "#vllm-profile-select")
     def _on_profile_selected(self, event: Select.Changed) -> None:
         if (
-            self._rendering
+            self._is_not_an_edit(event)
             or not self._profiles_ready
             or self._draft.mode is not VllmMode.LOCAL
             or not isinstance(event.value, str)
@@ -1735,7 +1735,7 @@ class VllmSetupView(VerticalScroll):
     @on(Select.Changed, "#vllm-dtype")
     def _on_dtype_selected(self, event: Select.Changed) -> None:
         if (
-            self._rendering
+            self._is_not_an_edit(event)
             or not self._profiles_ready
             or not isinstance(event.value, str)
         ):
@@ -1745,7 +1745,7 @@ class VllmSetupView(VerticalScroll):
     @on(Select.Changed, "#vllm-existing-model")
     def _on_external_model_selected(self, event: Select.Changed) -> None:
         if (
-            self._rendering
+            self._is_not_an_edit(event)
             or not self._profiles_ready
             or not isinstance(event.value, str)
             or event.value not in self._discovered_model_ids
