@@ -1,0 +1,9 @@
+{
+  "deadline_ms": 1900000006000,
+  "payload": {
+    "refresh": true
+  },
+  "request_id": "plugins-snap-1",
+  "type": "plugins.snapshot.request",
+  "version": 3
+}

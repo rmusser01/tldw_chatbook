@@ -16,8 +16,19 @@ from textual.widgets import Button, Input, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from ..Navigation.base_app_screen import BaseAppScreen
-
-PAGE_SIZE = 25
+from ...Plugins.plugins_view_service import (
+    PAGE_SIZE,
+    PLUGINS_METADATA_UNAVAILABLE_DETAIL,
+    PLUGINS_METADATA_UNAVAILABLE_STATUS,
+    PluginsViewService,
+    derive_status_message,
+    display_text,
+    format_details_for_row,
+    format_readme_section,
+    format_scope_line,
+    row_display_name,
+    row_identity,
+)
 
 
 def _is_import_preview(preview) -> bool:
@@ -47,6 +58,7 @@ class PluginsScreen(BaseAppScreen):
         self._action_busy = False
         self._scope_generation = None
         self._source_service = None
+        self._view_service = None
         self._restore_focus = False
 
     @property
@@ -54,6 +66,24 @@ class PluginsScreen(BaseAppScreen):
         if self._source_service is None:
             self._source_service = self.app_instance.plugin_source_service
         return self._source_service
+
+    @property
+    def view_service(self) -> PluginsViewService:
+        """Lazily build the app-free ``PluginsViewService`` without eager startup."""
+        if self._view_service is None:
+            from ...Workspaces.display_state import library_workspace_display_name
+
+            async def _read_workspace() -> tuple[str | None, str]:
+                active = await self._workspace()
+                if active is None:
+                    return (None, "Global default")
+                return (active.workspace_id, library_workspace_display_name(active))
+
+            self._view_service = PluginsViewService.from_source_service(
+                self.sources,
+                read_active_workspace=_read_workspace,
+            )
+        return self._view_service
 
     def compose_content(self):
         with Vertical(id="plugins-shell"):
@@ -280,7 +310,6 @@ class PluginsScreen(BaseAppScreen):
     async def _load(self, generation):
         from ...Workspaces.display_state import library_workspace_display_name
         from ..Plugins_Modules.browse_state import accept_response
-        from ..Plugins_Modules.details import display_text
 
         if generation != self._load_generation:
             return
@@ -299,12 +328,10 @@ class PluginsScreen(BaseAppScreen):
             name = (
                 library_workspace_display_name(active)
                 if active is not None
-                else "Global default"
+                else None
             )
             self.query_one("#plugins-scope", Static).update(
-                "Activation in: "
-                + display_text(name, limit=256)
-                + " | Installation: this device"
+                format_scope_line(name)
             )
             token = self._token()
             state = self.browse
@@ -336,11 +363,9 @@ class PluginsScreen(BaseAppScreen):
             ):
                 self.rows = ()
                 self.query_one("#plugins-list", OptionList).clear_options()
-                self._status(
-                    "Plugin metadata unavailable. Unlock plugin authority or resolve recovery, then reopen this view."
-                )
+                self._status(PLUGINS_METADATA_UNAVAILABLE_STATUS)
                 self.query_one("#plugins-detail", Static).update(
-                    "No current details. Cached display state cannot authorize an operation."
+                    PLUGINS_METADATA_UNAVAILABLE_DETAIL
                 )
         finally:
             if generation == self._load_generation:
@@ -349,11 +374,7 @@ class PluginsScreen(BaseAppScreen):
                 self._update_actions()
 
     def _identity(self, row):
-        return (
-            getattr(row, "installation_id", None)
-            or getattr(row, "identity", None)
-            or row.source_id
-        )
+        return row_identity(row)
 
     def _selected_id(self):
         state = self.browse
@@ -370,24 +391,15 @@ class PluginsScreen(BaseAppScreen):
         )
 
     def _publish(self, rows):
-        from ..Plugins_Modules.details import display_text
-
         self.rows = tuple(rows[:PAGE_SIZE])
         listing = self.query_one("#plugins-list", OptionList)
         listing.clear_options()
         for row in self.rows:
-            name = (
-                getattr(row, "alias", None)
-                or getattr(row, "name", None)
-                or (row.locator.url if row.locator else "Unavailable source")
-            )
+            name = row_display_name(row)
             source = getattr(row, "source_id", None)
             listing.add_option(
                 Option(
-                    Text(
-                        display_text(name, limit=256)
-                        + ("\nSource: " + source if source else "")
-                    ),
+                    Text(name + ("\nSource: " + source if source else "")),
                     id=self._identity(row),
                 )
             )
@@ -403,30 +415,16 @@ class PluginsScreen(BaseAppScreen):
         self.query_one("#plugins-page", Static).update(f"Page {self.browse.page + 1}")
         self.query_one("#plugins-previous", Button).disabled = self.browse.page == 0
         self.query_one("#plugins-next", Button).disabled = len(rows) <= PAGE_SIZE
-        if self.rows:
-            sources = (
-                self.sources.list_sources() if self.browse.view != "installed" else ()
-            )
-            stale = any(row.cached and row.refresh_error for row in sources)
-            self._status(
-                "Showing stale cached results. Select a marketplace and Refresh."
-                if stale
-                else f"{len(self.rows)} results · Select with arrows and Enter"
-            )
-        elif self.browse.query:
-            self._status("No matches. Change or clear the search.")
-        elif self.browse.view == "installed":
-            self._status(
-                "No plugins installed. Choose Repository, Import, or Add source above."
-            )
-        elif not self.sources.list_sources():
-            self._status(
-                "No marketplace sources. Add a source or import a selected Cursor/Codex root."
-            )
-        else:
-            self._status(
-                "No cached entries. Select Marketplaces to inspect status and refresh a source."
-            )
+        sources = (
+            self.sources.list_sources() if self.browse.view != "installed" else ()
+        )
+        status_message, _stale = derive_status_message(
+            self.rows,
+            view=self.browse.view,
+            query=self.browse.query,
+            sources=sources,
+        )
+        self._status(status_message)
         self._render_details()
         focus = self.query(f"#{self.browse.focus_id}")
         if focus and (self._restore_focus or self.focused is None):
@@ -436,25 +434,11 @@ class PluginsScreen(BaseAppScreen):
     def _status(self, message):
         if not self.is_running:
             return
-        from ..Plugins_Modules.details import display_text
-
         self.query_one("#plugins-status", Static).update(display_text(message))
 
     def _render_details(self):
-        from ..Plugins_Modules.details import (
-            entry_details,
-            installed_details,
-            source_details,
-        )
-
         row = self._selected()
-        text = "Select a plugin or source to inspect its details."
-        if row:
-            text = {
-                "installed": installed_details,
-                "browse": entry_details,
-                "marketplaces": source_details,
-            }[self.browse.view](row)
+        text = format_details_for_row(self.browse.view, row)
         self.query_one("#plugins-detail", Static).update(text)
         self.query_one("#plugins-readme", Static).update("")
         self._update_actions()
@@ -739,8 +723,6 @@ class PluginsScreen(BaseAppScreen):
         )
 
     async def _perform(self, action, token, row, draft, catalog):
-        from ..Plugins_Modules.details import display_text
-
         focused_id = getattr(self.focused, "id", None)
         self._action_busy = True
         self._update_actions()
@@ -759,10 +741,7 @@ class PluginsScreen(BaseAppScreen):
                 if await self._current(token):
                     self._status("README loaded from the selected retained revision.")
                     self.query_one("#plugins-readme", Static).update(
-                        "\nREADME · untrusted literal text\n"
-                        + display_text(
-                            text or "No README.md in this revision.", limit=65536
-                        )
+                        format_readme_section(text)
                     )
                 return
             elif action == "preview-entry" and row:

@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use tldw_shell::acp_protocol::AcpCommandRequest;
+use tldw_shell::plugins_protocol::PluginsCommandRequest;
 use tldw_shell::protocol::{
     read_control_frame, write_control_frame, ControlMessage, LogsChangedEvent, LogsCommandRequest,
     LogsCommandResponse, LogsRenderedLine, LogsSnapshotResponse, CONTROL_PROTOCOL_VERSION,
@@ -685,6 +686,144 @@ fn broker_roundtrips_acp_snapshot_command_and_coalesces_acp_changed_highest_revi
     assert_eq!(evt.revision, 5);
     assert_eq!(evt.session_id, "sess-5");
     assert!(session.take_acp_changed().is_none());
+
+    drop(session);
+    child.join().expect("child join");
+}
+
+#[test]
+fn broker_roundtrips_plugins_snapshot_command_and_coalesces_plugins_changed_highest_revision() {
+    let broker = ShellControlBroker::bind(
+        "plugins-loopback-child",
+        VALID_SECRET.to_string(),
+        Some(VALID_SNAPSHOT_ID.to_string()),
+    )
+    .expect("bind");
+    let launch = broker.launch_env().clone();
+
+    let snap_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("Tests/fixtures/protocol/plugins/plugins_snapshot_response.json"),
+        )
+        .expect("read snap fixture"),
+    )
+    .expect("parse snap fixture");
+    let cmd_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("Tests/fixtures/protocol/plugins/plugins_command_response.json"),
+        )
+        .expect("read cmd fixture"),
+    )
+    .expect("parse cmd fixture");
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect((launch.host.as_str(), launch.port)).expect("connect");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-plugins-1",
+            None,
+            json!({
+                "child_id": launch.child_id,
+                "secret": launch.secret,
+                "runtime_snapshot_id": VALID_SNAPSHOT_ID,
+            }),
+        )
+        .expect("auth");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let _ = read_control_frame(&mut stream).expect("read auth resp");
+
+        let req1 = read_control_frame(&mut stream).expect("read snap req");
+        assert_eq!(req1.message_type, "plugins.snapshot.request");
+        let rep1 = ControlMessage::new(
+            "plugins.snapshot.response",
+            req1.request_id,
+            None,
+            snap_fixture["payload"].clone(),
+        )
+        .expect("snap reply");
+        write_control_frame(&mut stream, &rep1).expect("write snap reply");
+
+        let req2 = read_control_frame(&mut stream).expect("read cmd req");
+        assert_eq!(req2.message_type, "plugins.command.request");
+        let rep2 = ControlMessage::new(
+            "plugins.command.response",
+            req2.request_id,
+            None,
+            cmd_fixture["payload"].clone(),
+        )
+        .expect("cmd reply");
+        write_control_frame(&mut stream, &rep2).expect("write cmd reply");
+
+        // Push out-of-order plugins.changed burst: rev 7 then stale rev 4; highest rev 7 must win.
+        for (idx, rev) in [(1, 7u64), (2, 4u64)] {
+            let evt = ControlMessage::new(
+                "plugins.changed",
+                format!("plugins-evt-{idx}"),
+                None,
+                json!({
+                    "revision": rev,
+                    "view": "installed",
+                    "workspace_id": "workspace-a",
+                    "authority_status": "ready",
+                    "row_count": 1,
+                    "stale_cache": false,
+                }),
+            )
+            .expect("evt");
+            write_control_frame(&mut stream, &evt).expect("write evt");
+        }
+        let barrier = read_control_frame(&mut stream).expect("read barrier");
+        assert_eq!(barrier.message_type, "health.request");
+        let barrier_rep = ControlMessage::new(
+            "health.response",
+            barrier.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("barrier reply");
+        write_control_frame(&mut stream, &barrier_rep).expect("write barrier reply");
+        let _ = read_control_frame(&mut stream);
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    let snap = session
+        .request_plugins_snapshot(true, Duration::from_secs(5))
+        .expect("request_plugins_snapshot");
+    assert_eq!(snap.view, "installed");
+    assert_eq!(snap.plugin_rows.len(), 1);
+
+    let cmd = session
+        .send_plugins_command(
+            &PluginsCommandRequest {
+                action: "select_item".into(),
+                view: None,
+                query: None,
+                page: None,
+                item_id: Some("inst-review-001".into()),
+                source_id: None,
+                installation_id: None,
+            },
+            Duration::from_secs(5),
+        )
+        .expect("send_plugins_command");
+    assert!(cmd.accepted);
+    assert_eq!(cmd.status, "ok");
+
+    session
+        .send_health_check(Duration::from_secs(2))
+        .expect("fifo barrier");
+    let evt = session
+        .wait_plugins_changed(Duration::from_secs(2))
+        .expect("coalesced plugins.changed");
+    assert_eq!(evt.revision, 7);
+    assert_eq!(evt.workspace_id.as_deref(), Some("workspace-a"));
+    assert!(session.take_plugins_changed().is_none());
 
     drop(session);
     child.join().expect("child join");

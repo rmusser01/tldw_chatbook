@@ -16,10 +16,9 @@ import asyncio
 import contextlib
 import hashlib
 import os
-import sqlite3
 import sys
 import threading
-from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -53,10 +52,8 @@ from tldw_chatbook.Chat.console_remote_receipts import (
     ExpiredConsoleCommand,
 )
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
-from tldw_chatbook.DB.console_command_receipts import (
-    COMMAND_RECEIPT_MIGRATION,
-    ConsoleCommandReceiptRepository,
-)
+from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.DB.console_command_receipts import ConsoleCommandReceiptRepository
 from tldw_chatbook.Home.dashboard_state import (
     HOME_RESUME_KIND_CONVERSATION,
     HomeActiveWorkItem,
@@ -69,38 +66,6 @@ from tldw_chatbook.Logs.shell_host_bridge import (
     LogsShellHostBridge,
     _build_demo_logs_service,
 )
-
-
-class _InMemoryReceiptsDB:
-    """Minimal ``AgentRunsDB`` connection/transaction adapter over ``sqlite3(':memory:')``."""
-
-    def __init__(self) -> None:
-        self._conn = sqlite3.connect(":memory:", isolation_level=None)
-        self._conn.row_factory = sqlite3.Row
-        with self.transaction(immediate=True) as conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)"
-            )
-            for statement in COMMAND_RECEIPT_MIGRATION:
-                conn.execute(statement)
-
-    @contextlib.contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
-        yield self._conn
-
-    @contextlib.contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
-        self._conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
-        try:
-            yield self._conn
-        except BaseException:
-            self._conn.rollback()
-            raise
-        else:
-            self._conn.commit()
-
-    def close(self) -> None:
-        self._conn.close()
 
 
 class _DemoConsoleCommands(ConsoleRemoteCommands):
@@ -185,27 +150,36 @@ class DemoConsoleHost:
             self.runtime, host_identity, self.events
         )
         self.runtime._remote_projection = self.projection
-        self._db = _InMemoryReceiptsDB()
-        self._repo = ConsoleCommandReceiptRepository(self._db)  # type: ignore[arg-type]
-        self.commands = _DemoConsoleCommands(self.runtime, host_identity)
-        self.receipts = ConsoleRemoteReceipts(
-            self.commands, self._repo, host_identity
-        )
-        self.runtime._remote_receipts = self.receipts
-        self.seed_message_id: str | None = None
-        if seed_demo:
-            self.store.append_message(
-                self.session.id,
-                role=ConsoleMessageRole.USER,
-                content="Hello from demo seed",
+        self._db = AgentRunsDB(":memory:", "shell-demo", reconcile_on_init=False)
+        try:
+            self._repo = ConsoleCommandReceiptRepository(self._db)
+            self.commands = _DemoConsoleCommands(self.runtime, host_identity)
+            self.receipts = ConsoleRemoteReceipts(
+                self.commands, self._repo, host_identity
             )
-            assistant_msg = self.store.append_message(
-                self.session.id,
-                role=ConsoleMessageRole.ASSISTANT,
-                content="",
-            )
-            self.store.append_stream_chunk(assistant_msg.id, "Initial — ")
-            self.seed_message_id = assistant_msg.id
+            self.runtime._remote_receipts = self.receipts
+            self.seed_message_id: str | None = None
+            if seed_demo:
+                self.store.append_message(
+                    self.session.id,
+                    role=ConsoleMessageRole.USER,
+                    content="Hello from demo seed",
+                )
+                assistant_msg = self.store.append_message(
+                    self.session.id,
+                    role=ConsoleMessageRole.ASSISTANT,
+                    content="",
+                )
+                self.store.append_stream_chunk(assistant_msg.id, "Initial — ")
+                self.seed_message_id = assistant_msg.id
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self.projection.close()
+            with contextlib.suppress(Exception):
+                self.events.close()
+            with contextlib.suppress(Exception):
+                self._db.close()
+            raise
 
     async def handle_control_message(self, request: ControlMessage) -> ControlMessage:
         """Dispatch ``console.*`` RPCs with the exact wire contract of ``served_console_app``."""
@@ -378,10 +352,14 @@ class DemoConsoleHost:
             raise ControlProtocolError("authority_unavailable") from error
 
     async def aclose(self) -> None:
-        self.projection.close()
-        self.events.close()
-        await self.commands.aclose()
-        self._db.close()
+        try:
+            with contextlib.suppress(Exception):
+                self.projection.close()
+            with contextlib.suppress(Exception):
+                self.events.close()
+            await self.commands.aclose()
+        finally:
+            self._db.close()
 
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset({"home", "chat", "logs", "acp"})
@@ -896,9 +874,12 @@ async def _run_standalone_console_host(
                 task.cancel()
         if emitter_tasks:
             await asyncio.gather(*emitter_tasks, return_exceptions=True)
-        if host is not None:
-            await host.aclose()
-        await bridge.close()
+        host_holder.pop("host", None)
+        try:
+            await bridge.close()
+        finally:
+            if host is not None:
+                await host.aclose()
     return 0
 
 

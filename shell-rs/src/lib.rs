@@ -14,6 +14,7 @@ pub mod contract;
 pub mod home_protocol;
 pub mod home_view;
 pub mod logs_view;
+pub mod plugins_protocol;
 pub mod protocol;
 pub mod shell_router;
 pub mod transport;

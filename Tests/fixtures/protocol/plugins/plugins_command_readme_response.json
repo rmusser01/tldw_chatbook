@@ -1,0 +1,65 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "accepted": true,
+    "action": "read_readme",
+    "message": "README loaded from the selected retained revision.",
+    "revision": 3,
+    "severity": "information",
+    "snapshot": {
+      "authority_status": "ready",
+      "detail_text": "Code Review Helper\nInstallation on this device: Installed\nActivation: Enabled · workspace enabled (global default: enabled)\nTrust: reviewed\n1 of 1 selected components eligible by recorded metadata\nInstallation ID: inst-review-001\nRevision: sha256:rev001\nFormat: chatbook-native\nSource ID: src-official\nOrigin: https://plugins.example.test/review.git\nRef: v1.2.0\nCommit: abc123def456\n\nComponents (recorded metadata; package bytes not reverified):\nskill.review · supported · eligible (recorded)\n  Evidence: verified 2026-12-30T08:00:00+00:00",
+      "has_next": false,
+      "has_previous": false,
+      "page": 0,
+      "plugin_actions": [
+        {
+          "action": "read_readme",
+          "enabled": true,
+          "label": "Read README",
+          "visible": true
+        },
+        {
+          "action": "refresh_source",
+          "enabled": false,
+          "label": "Refresh — select source",
+          "visible": false
+        },
+        {
+          "action": "refresh",
+          "enabled": true,
+          "label": "Refresh view",
+          "visible": true
+        }
+      ],
+      "plugin_rows": [
+        {
+          "badge": "enabled · reviewed",
+          "cached": false,
+          "effective_active": true,
+          "item_id": "inst-review-001",
+          "label": "Code Review Helper",
+          "source_id": "src-official",
+          "stale": false,
+          "support": "",
+          "trusted": true
+        }
+      ],
+      "query": "",
+      "readme_text": "\nREADME · untrusted literal text\n# Code Review Helper\nChecks diffs for common regressions.",
+      "revision": 3,
+      "schema_version": 1,
+      "scope_line": "Activation in: Workspace Alpha | Installation: this device",
+      "selected_item_id": "inst-review-001",
+      "stale_cache": false,
+      "status_line": "1 results · Select with arrows and Enter",
+      "view": "installed",
+      "workspace_id": "workspace-a",
+      "workspace_label": "Workspace Alpha"
+    },
+    "status": "ok"
+  },
+  "request_id": "plugins-cmd-readme-1",
+  "type": "plugins.command.response",
+  "version": 3
+}

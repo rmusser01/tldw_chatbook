@@ -1,0 +1,57 @@
+{
+  "deadline_ms": null,
+  "payload": {
+    "authority_status": "ready",
+    "detail_text": "Select a plugin or source to inspect its details.",
+    "has_next": false,
+    "has_previous": false,
+    "page": 0,
+    "plugin_actions": [
+      {
+        "action": "read_readme",
+        "enabled": false,
+        "label": "README — select installed",
+        "visible": true
+      },
+      {
+        "action": "refresh_source",
+        "enabled": false,
+        "label": "Refresh — select source",
+        "visible": false
+      },
+      {
+        "action": "refresh",
+        "enabled": true,
+        "label": "Refresh view",
+        "visible": true
+      }
+    ],
+    "plugin_rows": [
+      {
+        "badge": "enabled · reviewed",
+        "cached": false,
+        "effective_active": true,
+        "item_id": "inst-review-001",
+        "label": "Code Review Helper",
+        "source_id": "src-official",
+        "stale": false,
+        "support": "",
+        "trusted": true
+      }
+    ],
+    "query": "",
+    "readme_text": "",
+    "revision": 1,
+    "schema_version": 1,
+    "scope_line": "Activation in: Workspace Alpha | Installation: this device",
+    "selected_item_id": null,
+    "stale_cache": false,
+    "status_line": "1 results · Select with arrows and Enter",
+    "view": "installed",
+    "workspace_id": "workspace-a",
+    "workspace_label": "Workspace Alpha"
+  },
+  "request_id": "plugins-snap-1",
+  "type": "plugins.snapshot.response",
+  "version": 3
+}
