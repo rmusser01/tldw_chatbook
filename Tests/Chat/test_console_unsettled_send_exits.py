@@ -593,9 +593,10 @@ async def test_a_first_send_being_saved_says_why_it_stopped(
     ]
 
 
+@pytest.mark.parametrize("source", ["typed", "phone"])
 @pytest.mark.parametrize("how", ["raises", "cancelled"])
 async def test_the_shelf_knows_the_card_of_a_send_that_ended_by_raising(
-    tmp_path, broken, owned_console_databases, how
+    tmp_path, broken, owned_console_databases, how, source
 ):
     """Else it offers Restore for a question that the card's Retry has sent."""
     db, app, runs_db, store, _saved, _gateway, _bridge, controller = _controller_rig(
@@ -608,7 +609,8 @@ async def test_the_shelf_knows_the_card_of_a_send_that_ended_by_raising(
     bind_runtime_app(controller, runtime)
     runtime.set_chat_controller(controller)
     chat = store.create_session(title="Temporary", ephemeral=True)
-    store.set_session_draft(chat.id, "stuck question")
+    if source == "typed":
+        store.set_session_draft(chat.id, "stuck question")
     reached = asyncio.Event()
 
     async def ends(*_args, **_kwargs):
@@ -626,7 +628,7 @@ async def test_the_shelf_knows_the_card_of_a_send_that_ended_by_raising(
                 session_id=chat.id,
                 draft="stuck question",
                 configuration=controller.resolve_turn_configuration_snapshot(chat.id),
-                draft_revision=chat.draft_revision,
+                draft_revision=chat.draft_revision if source == "typed" else None,
             )
         )
         task = runtime._turn_custody[turn].task

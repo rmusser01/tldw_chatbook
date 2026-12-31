@@ -228,9 +228,9 @@ def paused_send_of(record: Any) -> str | None:
     revision = claim._draft_transfer_revision
     if revision is None:
         revision = claim.draft_revision
+    # Phone and voice turns have no draft: both sides are None for them.
     if (
         getattr(current, "state", None) is not ConsoleTurnPreparationState.PAUSED
-        or revision is None
         or current.input_draft_revision != revision
     ):
         return None
