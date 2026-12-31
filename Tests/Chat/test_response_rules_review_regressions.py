@@ -54,6 +54,23 @@ def test_deleted_temporary_example_does_not_prevent_save(rule_store):
     assert surviving[0].origin.conversation_id is None
 
 
+@pytest.mark.parametrize("edited", ["question", "example"])
+def test_an_edit_around_a_temporary_example_does_not_prevent_save(rule_store, edited):
+    """Editing the question removes the reply the rule was learned from (TASK-75683)."""
+    rules, chats, session, answer, scope = temporary(rule_store)
+    question = chats.messages_for_session(session.id)[0]
+    chats.update_message_content(
+        question.id if edited == "question" else answer.id, "Edited"
+    )
+    if edited == "question":
+        assert rules.list_drafts(scope) == ()
+    conversation = chats.promote_ephemeral_session(session.id)
+    surviving = rules.effective_rules(
+        RuleScope("chat", conversation), None, RuleScope("global", "profile")
+    )
+    assert [r.rule_id for r in surviving] == ["rule"]
+
+
 def test_promoted_temporary_rule_can_be_reenabled_after_close(rule_store):
     rules, chats, session, _answer, _scope = temporary(rule_store)
     destination = RuleScope("global", "profile")

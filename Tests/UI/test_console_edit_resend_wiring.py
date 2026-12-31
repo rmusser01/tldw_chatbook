@@ -18,7 +18,9 @@ from unittest.mock import AsyncMock
 import pytest
 from textual.widgets import TextArea
 
+from Tests.UI.app_factory import attach_chachanotes_db
 from Tests.UI.test_console_native_chat_flow import (
+    _choose_message_more_action,
     _select_llamacpp_console,
     _select_when_ingested,
     _wait_for_modal,
@@ -36,6 +38,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunState,
     ConsoleRunStatus,
 )
+from tldw_chatbook.DB.ChaChaNotes_DB import ConflictError
 from tldw_chatbook.Widgets.Console import ConsoleTranscript
 
 
@@ -139,6 +142,115 @@ async def test_edit_save_still_routes_to_update_message_content_in_place():
     assert store.get_message(message.id).content == "edited in place"
     assert console._last_console_action.action_id == "edit"
     spy_resend.assert_not_awaited()
+
+
+def _write_refused(**_kwargs):
+    return False
+
+
+def _write_conflict(**_kwargs):
+    raise ConflictError("changed elsewhere")
+
+
+async def _save_an_edit(role, *, ephemeral, write=None):
+    """Edit one message through the mounted modal; return its text and the notices."""
+    app = _build_test_app()
+    attach_chachanotes_db(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        store = console._ensure_console_chat_store()
+        assert store.persistence is not None
+        session = store.create_session(title="t", ephemeral=ephemeral)
+        message = store.append_message(
+            session.id, role=role, content="original", persist=True
+        )
+        assert (message.persisted_message_id is None) is ephemeral
+        await console._sync_native_console_chat_ui()
+        if write is not None:
+            store.persistence.update_message_content = write
+        notices: list[str] = []
+        app.notify = lambda text, **_kwargs: notices.append(str(text))
+
+        edit_modal = await _open_edit_modal(console, pilot, message.id)
+        edit_modal.query_one("#console-edit-message-body", TextArea).text = "edited"
+        await pilot.click("#console-edit-message-save")
+        await _wait_until(
+            pilot,
+            lambda: any("dit" in notice for notice in notices),
+            lambda: f"the save said nothing: {notices!r}",
+        )
+        return store.get_message(message.id).content, notices
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role", [ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT]
+)
+async def test_edit_save_keeps_the_text_in_a_temporary_chat(role):
+    """TASK-75683: with a database attached the edit was dropped, yet confirmed."""
+    content, notices = await _save_an_edit(role, ephemeral=True)
+
+    assert content == "edited"
+    assert "Edited message." in notices
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", [_write_refused, _write_conflict])
+async def test_edit_save_never_confirms_an_edit_the_database_refused(write):
+    content, notices = await _save_an_edit(
+        ConsoleMessageRole.ASSISTANT, ephemeral=False, write=write
+    )
+
+    assert content == "original"
+    assert "Edited message." not in notices
+    assert "Could not save the edit. The message is unchanged." in notices
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("write", "notice"),
+    [
+        (_write_refused, "Could not save the rating."),
+        (_write_conflict, "Could not save the rating."),
+        (None, "This chat is being saved. Try again in a moment."),
+    ],
+    ids=["refused", "conflict", "being-saved"],
+)
+async def test_a_rating_that_was_not_kept_is_never_confirmed(write, notice):
+    app = _build_test_app()
+    attach_chachanotes_db(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        store = console._ensure_console_chat_store()
+        session = store.create_session(title="t", ephemeral=write is None)
+        message = store.append_message(
+            session.id, role=ConsoleMessageRole.ASSISTANT, content="a", persist=True
+        )
+        await console._sync_native_console_chat_ui()
+        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _select_when_ingested(pilot, transcript, message.id)
+        await console._sync_native_console_chat_ui()
+        await _wait_for_selector(
+            console, pilot, f"#console-message-action-more-{message.id}"
+        )
+        if write is None:
+            assert store._reserve_ephemeral_promotion(store._sessions[session.id])
+        else:
+            store.persistence.update_message_content = write
+        notices: list[str] = []
+        app.notify = lambda text, **_kwargs: notices.append(str(text))
+
+        await _choose_message_more_action(console, pilot, message.id, "feedback-up")
+        await _wait_until(pilot, lambda: notices, lambda: "the rating said nothing")
+
+    assert notices == [notice]
+    assert store.get_message(message.id).feedback is None
 
 
 @pytest.mark.asyncio
