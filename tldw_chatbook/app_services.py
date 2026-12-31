@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import traceback
 from typing import TYPE_CHECKING, Any, Protocol
 import weakref
 
@@ -893,6 +894,9 @@ class ConsoleApplicationServices(Protocol):
     def console_runtime(self) -> ConsoleRuntime | None: ...
 
     @property
+    def presentation_hidden(self) -> bool: ...
+
+    @property
     def raw_cli_runtime(self) -> RawCliRuntime | None: ...
 
     @property
@@ -928,6 +932,107 @@ def read_console_runtime(
         return app.console_runtime if app is not None else None
     except AttributeError:
         return None
+
+
+def read_presentation_hidden(
+    app: ConsoleApplicationServices | None,
+) -> bool:
+    """Return True only when the host explicitly reports hidden presentation (ADR-385 Rule 3).
+
+    Uses identity comparison (``is True``) so test doubles such as ``MagicMock``
+    do not silently read as hidden.
+    """
+    if app is None:
+        return False
+    try:
+        return app.presentation_hidden is True
+    except AttributeError:
+        return False
+
+
+def _format_traceback_exception_without_locals(
+    tb_exc: traceback.TracebackException,
+    seen: set[int],
+) -> list[str]:
+    """Emit standard headers, stack frames, and exception types with zero locals or messages."""
+    obj_id = id(tb_exc)
+    if obj_id in seen:
+        return []
+    seen.add(obj_id)
+
+    parts: list[str] = []
+    if tb_exc.__cause__ is not None:
+        parts.extend(_format_traceback_exception_without_locals(tb_exc.__cause__, seen))
+        parts.append("\nThe above exception was the direct cause of the following exception:\n\n")
+    elif tb_exc.__context__ is not None and not tb_exc.__suppress_context__:
+        parts.extend(_format_traceback_exception_without_locals(tb_exc.__context__, seen))
+        parts.append("\nDuring handling of the above exception, another exception occurred:\n\n")
+
+    if tb_exc.stack:
+        parts.append("Traceback (most recent call last):\n")
+        parts.extend(tb_exc.stack.format())
+    exc_type_name = getattr(tb_exc, "exc_type_str", None)
+    if not exc_type_name:
+        exc_type = tb_exc.exc_type
+        if exc_type is None:
+            exc_type_name = "BaseException"
+        elif exc_type.__module__ in ("builtins", "__main__"):
+            exc_type_name = exc_type.__qualname__
+        else:
+            exc_type_name = f"{exc_type.__module__}.{exc_type.__qualname__}"
+    parts.append(f"{exc_type_name}\n")
+
+    sub_exceptions = getattr(tb_exc, "exceptions", None)
+    if sub_exceptions:
+        for index, sub in enumerate(sub_exceptions, start=1):
+            parts.append(f"  +--- Sub-exception {index} ---\n")
+            for line in _format_traceback_exception_without_locals(sub, seen):
+                for sub_line in line.splitlines(keepends=True):
+                    parts.append(f"  | {sub_line}")
+    return parts
+
+
+def format_plain_traceback_without_locals(exc: BaseException) -> str:
+    """Return a plain Python traceback with zero frame locals or exception messages (ADR-385 Rule 2).
+
+    Preserves standard ``Traceback (most recent call last):`` headers, chained
+    ``__cause__`` / ``__context__`` traces, and ``ExceptionGroup`` sub-exceptions
+    without capturing frame locals or exception message payloads.
+    """
+    tb_exc = traceback.TracebackException(
+        type(exc),
+        exc,
+        exc.__traceback__,
+        capture_locals=False,
+    )
+    return "".join(_format_traceback_exception_without_locals(tb_exc, set())).rstrip("\n")
+
+
+def _clamp_nonzero_exit_code(code: int) -> int:
+    """Clamp a non-zero exit code to POSIX 1..255 so multiples of 256 never wrap to 0."""
+    return (code & 0xFF) or 1
+
+
+def resolve_app_exit_code(app_instance: object, *, crashed: bool) -> int:
+    """Return a non-zero exit status whenever the UI crashed (ADR-385 Rule 2).
+
+    Textual's ``App.run()`` catches internal fatal errors, sets ``return_code``
+    to a non-zero integer, and returns ``None``. Dropping that return code made
+    the host exit ``0`` after a UI crash.
+    """
+    try:
+        raw_code = app_instance.return_code  # type: ignore[attr-defined]
+    except AttributeError:
+        raw_code = None
+    if isinstance(raw_code, int) and not isinstance(raw_code, bool) and raw_code != 0:
+        return _clamp_nonzero_exit_code(raw_code)
+    try:
+        fatal_flag = app_instance.fatal_ui_crash is True  # type: ignore[attr-defined]
+    except AttributeError:
+        fatal_flag = False
+    if crashed or fatal_flag:
+        return 1
+    return 0
 
 
 def read_raw_cli_runtime(

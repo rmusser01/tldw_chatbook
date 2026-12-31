@@ -19,16 +19,14 @@ from loguru import logger
 from loguru import logger as loguru_logger
 from textual import work
 from textual.message_pump import active_message_pump
-from textual.worker import Worker, WorkerState
-from textual.worker import (
-    WorkerCancelled as WorkerCancelled,  # noqa: PLC0414 -- retained late shutdown patch point.
-)
+from textual.worker import Worker, WorkerState, WorkerCancelled as WorkerCancelled  # noqa: PLC0414 -- retained late shutdown patch point.
 
 from tldw_chatbook.app_keep_alive import (
     _PUMP_DISPATCH_FRAMES,
     keep_alive_notice,
     retire_dead_pump,
 )
+from tldw_chatbook.app_host_presentation import HostPresentationMixin
 from tldw_chatbook.app_service_wiring import TldwCli  # class proxy (see its docstring)
 from tldw_chatbook.app_services import shutdown_writing_helper_runtime
 from tldw_chatbook.Chat.console_runtime import dispose_console_runtime
@@ -74,8 +72,7 @@ _QUIT_CLOSE_BUSY_SECONDS = 0.5
 # here belongs to the application lifecycle.
 _DIAGNOSTICS_COMPONENT_APP = "app"
 
-
-class LifecycleMixin:
+class LifecycleMixin(HostPresentationMixin):
     """``TldwCli``'s lifecycle, shutdown and quit members (moved from ``app.py``)."""
 
     @property
@@ -1058,6 +1055,7 @@ class LifecycleMixin:
                 pass
             else:
                 return
+        self._record_fatal_ui_crash(raised)
         super()._handle_exception(error)
 
     def _get_artifact_share_controller(self):

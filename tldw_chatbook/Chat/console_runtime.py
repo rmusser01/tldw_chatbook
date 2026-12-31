@@ -45,6 +45,7 @@ from loguru import logger
 
 from tldw_chatbook.app_services import (
     read_console_runtime,
+    read_presentation_hidden,
     read_raw_cli_runtime,
 )
 from tldw_chatbook.Chat.console_chat_models import (
@@ -1651,6 +1652,8 @@ class ConsoleRuntime:
         A modal suspends the view (``_reconciled_view`` is cleared), but the
         screen still shows behind it, so only the stack above it counts.
         """
+        if self.host_presentation_hidden:
+            return False
         if self.has_answerable_view():
             return True
         view = self.view
@@ -1992,6 +1995,11 @@ class ConsoleRuntime:
                     _publish()
             return needs_attention
 
+    @property
+    def host_presentation_hidden(self) -> bool:
+        """Return True while the host's Textual UI is hidden (ADR-385 Rule 3)."""
+        return read_presentation_hidden(self._app)
+
     def acknowledge_rendered_terminal_receipts(
         self,
         rendered: tuple[tuple[str, str], ...],
@@ -2000,17 +2008,11 @@ class ConsoleRuntime:
         attachment_generation: int | None = None,
     ) -> tuple[str, ...]:
         """Acknowledge exact durable receipts, serialized with attention reads."""
-        if not rendered:
+        if not rendered or self.host_presentation_hidden:
             return ()
-        attached_view = self.view
-        attached_generation = self._attached_generation
-        if (
-            attached_view is not None
-            or view is not None
-            or attachment_generation is not None
-        ) and (
-            view is not attached_view
-            or attachment_generation != attached_generation
+        attached_view, attached_generation = self.view, self._attached_generation
+        if (attached_view is not None or view is not None or attachment_generation is not None) and (
+            view is not attached_view or attachment_generation != attached_generation
         ):
             return ()
         service = self._console_local_marks_service()
@@ -2019,15 +2021,11 @@ class ConsoleRuntime:
             return ()
         self._reserve_attention_revision()
         with self._attention_operation_lock:
-            attached_view = self.view
-            attached_generation = self._attached_generation
-            if (
-                attached_view is not None
-                or view is not None
-                or attachment_generation is not None
-            ) and (
-                view is not attached_view
-                or attachment_generation != attached_generation
+            if self.host_presentation_hidden:
+                return ()
+            attached_view, attached_generation = self.view, self._attached_generation
+            if (attached_view is not None or view is not None or attachment_generation is not None) and (
+                view is not attached_view or attachment_generation != attached_generation
             ):
                 return ()
             acknowledged: list[str] = []
@@ -2786,8 +2784,10 @@ class ConsoleRuntime:
             )
             decision.answerable_since = None
 
-    def _pause_project_instruction_generation(self, generation: int | None) -> None:
-        """Pause and unclaim decisions projected by one retiring view."""
+    def _pause_project_instruction_generation(
+        self, generation: int | None, *, clear_projection: bool = True
+    ) -> None:
+        """Pause (and optionally unclaim) decisions projected by one view."""
         if generation is None:
             return
         with self._project_decision_lock:
@@ -2798,7 +2798,8 @@ class ConsoleRuntime:
                 if decision.projected_generation != generation:
                     continue
                 self._pause_project_dispatch_locked(decision)
-                decision.projected_generation = None
+                if clear_projection:
+                    decision.projected_generation = None
 
     def _project_decision_for_id_locked(self, decision_id: str) -> Any | None:
         return self._project_binding_decisions.get(
@@ -5531,7 +5532,7 @@ class ConsoleRuntime:
     def has_answerable_view(self) -> bool:
         """A reconciled attachment must also be the currently displayed screen."""
         view = self.view
-        if view is None or self._reconciled_view is not view:
+        if view is None or self._reconciled_view is not view or self.host_presentation_hidden:
             return False
         try:
             return view.app.screen is view

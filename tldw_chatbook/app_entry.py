@@ -22,7 +22,6 @@ import os
 import re
 import subprocess
 import sys
-import traceback
 from pathlib import Path
 
 from loguru import logger as loguru_logger
@@ -352,6 +351,15 @@ def _generated_css_is_stale(package_root: Path) -> tuple[bool, str]:
     return False, ""
 
 
+from tldw_chatbook.app_services import (
+    format_plain_traceback_without_locals,
+    resolve_app_exit_code,
+)
+
+_format_plain_crash_traceback = format_plain_traceback_without_locals
+_resolve_app_exit_code = resolve_app_exit_code
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     """Build the tldw-cli argument parser (extracted from main_cli_runner() for testability).
 
@@ -540,13 +548,20 @@ def _run_module_main() -> None:
     apply_launch_options(app_instance, _main_args)  # --focus, --no-splash
     # Set the early logging flag so _setup_logging knows logging was already initialized
     app_instance._early_logging_initialized = True
+    crashed = False
     try:
         app_instance.run()
     except KeyboardInterrupt:
         loguru_logger.info("--- KeyboardInterrupt received ---")
-    except Exception:
-        loguru_logger.exception("--- CRITICAL ERROR DURING app.run() ---")
-        traceback.print_exc()  # Make sure traceback prints
+    except Exception as exc:
+        crashed = True
+        plain_tb = _format_plain_crash_traceback(exc)
+        loguru_logger.opt(exception=False).error(
+            "--- CRITICAL ERROR DURING app.run() ({}) ---\n{}",
+            type(exc).__name__,
+            plain_tb,
+        )
+        print(plain_tb, file=sys.stderr)
     finally:
         # This might run even if app exits early internally in run()
         loguru_logger.info("--- FINALLY block after app.run() ---")
@@ -557,6 +572,9 @@ def _run_module_main() -> None:
         # holds a tighter deadline and this call leaves it alone.
         arm_exit_watchdog(reason="interpreter exit")
 
+    exit_code = _resolve_app_exit_code(app_instance, crashed=crashed)
+    if exit_code != 0:
+        raise SystemExit(exit_code)
     loguru_logger.info("--- AFTER app.run() call (if not crashed hard) ---")
 
 
@@ -614,8 +632,10 @@ def main_cli_runner() -> object:
     It initializes logging early and then runs the TldwCli app.
 
     Returns:
-        The app's pending recovery-restart request, or None when there is none
-        (``cli.main_cli_runner`` passes it on).
+        A non-zero ``int`` exit code when the UI crashed (ADR-385 Rule 2), or
+        the app's pending recovery-restart request, or ``None`` on a clean exit
+        (``cli.main_cli_runner`` passes non-zero exit codes and restart requests
+        on).
     """
     # Record the launch directory at the earliest point in the process, before
     # anything can chdir. The workspace-context note appended to agent prompts
@@ -774,14 +794,21 @@ def main_cli_runner() -> object:
     # Set the early logging flag so _setup_logging knows logging was already initialized
     app_instance._early_logging_initialized = True
     recovery_restart_request = None
+    crashed = False
     try:
         app_instance.run()
         recovery_restart_request = getattr(app_instance, "_recovery_restart_request", None)
     except KeyboardInterrupt:
         loguru_logger.info("--- KeyboardInterrupt received ---")
-    except Exception:
-        loguru_logger.exception("--- CRITICAL ERROR DURING app.run() ---")
-        traceback.print_exc()  # Make sure traceback prints
+    except Exception as exc:
+        crashed = True
+        plain_tb = _format_plain_crash_traceback(exc)
+        loguru_logger.opt(exception=False).error(
+            "--- CRITICAL ERROR DURING app.run() ({}) ---\n{}",
+            type(exc).__name__,
+            plain_tb,
+        )
+        print(plain_tb, file=sys.stderr)
     finally:
         # This might run even if app exits early internally in run()
         loguru_logger.info("--- FINALLY block after app.run() ---")
@@ -789,5 +816,8 @@ def main_cli_runner() -> object:
         # `__main__` block for why this is the last placeable bound).
         arm_exit_watchdog(reason="interpreter exit")
 
+    exit_code = _resolve_app_exit_code(app_instance, crashed=crashed)
+    if exit_code != 0:
+        return exit_code
     loguru_logger.info("--- AFTER app.run() call (if not crashed hard) ---")
     return recovery_restart_request
