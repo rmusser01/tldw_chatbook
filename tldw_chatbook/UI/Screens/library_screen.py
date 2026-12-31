@@ -525,7 +525,10 @@ from ..destination_recovery import (
     policy_denied_recovery_state,
     sync_load_failure_callout,
 )
-from ...Model_Artifacts.model_browser_state import install_failure_message
+from ...Model_Artifacts.model_browser_state import (
+    detector_failure_message,
+    install_failure_message,
+)
 from ..Library_Modules.skills_trust_modals import (
     SkillRecoveryReviewModal,
 )
@@ -28410,6 +28413,7 @@ class LibraryScreen(BaseAppScreen):
         worker = get_current_worker()
         service = self.app_instance._ensure_parakeet_source_service()
         prepared: PreparedExternalSelection | None = None
+        error, reason = "validation_failed", ""
         try:
             prepared = service.prepare_external(
                 key,
@@ -28430,6 +28434,8 @@ class LibraryScreen(BaseAppScreen):
                         run_parakeet_vad_preflight()
                     )
                 except Exception as preflight_error:
+                    error = "vad_failed"  # the folder itself is verified by now
+                    reason = detector_failure_message(preflight_error, "")
                     logger.warning(
                         "Library VAD preflight failed (error_type={}).",
                         type(preflight_error).__name__,
@@ -28475,7 +28481,8 @@ class LibraryScreen(BaseAppScreen):
                 prepared,
                 submit_kwargs,
                 None,
-                "validation_failed",
+                error,
+                reason,
             )
 
     def _library_external_backend_is_current(self) -> bool:
@@ -28494,6 +28501,7 @@ class LibraryScreen(BaseAppScreen):
         submit_kwargs: dict[str, Any],
         vad_report: "PreflightReport | None",
         error: str | None,
+        reason: str = "",
     ) -> None:
         """Apply only the current generation's path-free verification result."""
 
@@ -28517,6 +28525,8 @@ class LibraryScreen(BaseAppScreen):
             if error == "vad_failed":
                 message = "Silero VAD could not be installed; no import was queued."
                 status = "Retry, choose Faster Whisper, or install the managed model."
+                if reason:
+                    message = status = f"{reason} No import was queued."
             else:
                 message = "That Parakeet model directory could not be verified."
                 status = "Directory verification failed. Correct the folder and retry."
@@ -28695,6 +28705,7 @@ class LibraryScreen(BaseAppScreen):
                 submit_kwargs,
                 None,
                 "vad_failed",
+                detector_failure_message(exc, ""),
             )
             return
         self._apply_library_external_preparation(

@@ -3830,3 +3830,32 @@ def test_an_install_can_free_the_apps_idle_speech_process(
     executor.recycle_idle_managed_reference.assert_called_once_with(
         ("silero-vad", "immutable-revision", "onnx")
     )
+
+
+def test_an_install_leaves_the_speech_process_alone_during_a_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-45163: between two phrases no request runs, but dictation goes on."""
+    from tldw_chatbook.Local_Ingestion.transcription_service import (
+        TranscriptionService,
+    )
+    from tldw_chatbook.Model_Artifacts.idle_users import release_idle_users
+
+    app = _minimal_stt_app()
+    executor = MagicMock()
+    executor.recycle_idle_managed_reference.return_value = True
+    monkeypatch.setattr(app, "_create_local_stt_executor", lambda: executor)
+    app._ensure_parakeet_source_service = lambda: MagicMock()  # type: ignore[method-assign]
+    reference = ArtifactRef("silero-vad", "immutable-revision", "onnx")
+
+    dictation = app._create_console_dictation_service(
+        transcription_provider="parakeet-onnx"
+    )
+    assert type(dictation.transcription_service) is TranscriptionService
+    dictation._hold_speech_model()
+
+    assert release_idle_users(reference) is False
+    executor.recycle_idle_managed_reference.assert_not_called()
+
+    dictation._release_speech_model_hold()
+    assert release_idle_users(reference) is True

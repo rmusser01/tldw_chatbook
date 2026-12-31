@@ -14,6 +14,7 @@ import asyncio
 import builtins
 from pathlib import Path
 import threading
+import time
 from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -3018,3 +3019,45 @@ async def test_a_late_progress_tick_never_rewrites_a_finished_install_status():
     assert before == "Not installed. Download cancelled — nothing was saved."
     assert after == before
     assert step._progress is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["preflight", "provision"])
+async def test_a_folder_of_your_own_says_why_its_detector_is_missing(
+    monkeypatch, tmp_path, stage
+):
+    """TASK-45163: it said only that the dependency could not be prepared."""
+    import tldw_chatbook.UI.Wizards.first_run_speech_step as speech_step_module
+    from Tests.Model_Artifacts.detector_errors import (
+        detector_in_use,
+        detector_unreadable,
+    )
+
+    error = detector_unreadable() if stage == "preflight" else detector_in_use()
+
+    async def fails(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(speech_step_module, f"run_parakeet_vad_{stage}", fails)
+    prepared = SimpleNamespace(key=ParakeetSourceKey.V2_INT8)
+    step = _step(wizard=_wizard_with_source(_OwnerTrackingSource()))
+    app = _StepHost(step)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        step.notify = MagicMock()
+        token = step._next_external_token()
+        if stage == "preflight":
+            step._preflight_external_vad(token, prepared)
+        else:
+            step._provision_external_vad(
+                token, prepared, _vad_report(destination=tmp_path / "vad")
+            )
+        deadline = time.monotonic() + 20
+        while not step.notify.called and time.monotonic() < deadline:
+            await pilot.pause(0.01)
+        shown = step._external_status
+
+    message = step.notify.call_args.args[0]
+    expected = "could not be read" if stage == "preflight" else "Stop dictation"
+    assert expected in message
+    assert shown == message

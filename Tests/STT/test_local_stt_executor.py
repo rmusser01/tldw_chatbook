@@ -2923,3 +2923,92 @@ def test_url_ingest_source_requires_text_and_a_library_job():
             identity=_identity(),
             options={},
         )
+
+
+@pytest.mark.allow_network
+def test_an_install_does_not_stop_the_process_between_two_phrases(
+    tmp_path: Path,
+) -> None:
+    """TASK-45163: the real worker process, idle inside a reserved capture."""
+    import asyncio
+
+    from Tests.Model_Artifacts.provision_processes import DictCatalog
+    from Tests.Model_Artifacts.fixture_http import FixtureArtifactServer
+    from tldw_chatbook.Model_Artifacts.acquisition import (
+        ArtifactAcquisitionService,
+        TransferError,
+    )
+    from tldw_chatbook.Model_Artifacts.idle_users import register_idle_release
+    from tldw_chatbook.STT.dispatch_coordinator import LocalSTTDispatchCoordinator
+    from tldw_chatbook.STT.parakeet_dispatch import ParakeetDispatch
+    from urllib.parse import urlsplit
+
+    _service, root, dependency, identity = _managed_request_values(tmp_path)
+    executor = _resident_executor()
+    coordinator = LocalSTTDispatchCoordinator(executor)
+    callbacks = _Callbacks()
+
+    class Owner:
+        def release(self, reference: ArtifactRef) -> bool:
+            return coordinator.recycle_idle_managed_reference(
+                _managed_reference_tuple(reference)
+            )
+
+    owner = Owner()
+    store = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.5)
+    [file] = dependency.files
+    payload = store.artifact_path(dependency.reference) / file.path
+    try:
+        _submit_managed_runtime(
+            executor, tmp_path, root, identity, callbacks, attempt_id="phrase"
+        )
+        _wait_for_terminal(callbacks)
+        capture = coordinator.begin_dictation(
+            capture_generation=1,
+            dispatch=ParakeetDispatch(
+                identity=identity,
+                local_source=None,
+                managed_store_root=tmp_path / "store",
+                managed_artifact_ref=_managed_reference_tuple(root.reference),
+                option_updates={},
+            ),
+            sample_rate=16_000,
+            channels=1,
+            sample_width=2,
+            language="en",
+            on_logical_segment=lambda _sequence, _text: None,
+        )
+        payload.write_bytes(b"damaged")
+        register_idle_release(owner.release)
+        with FixtureArtifactServer() as server:
+            server.serve("/vad", b"dependency", etag='"vad"')
+            url = server.url("/vad")
+            acquisition = ArtifactAcquisitionService(
+                store,
+                free_bytes_probe=lambda _path: 10**12,
+                trusted_origins=frozenset({urlsplit(url).hostname}),
+            )
+            catalog = DictCatalog(
+                {root.reference: root, dependency.reference: dependency}
+            )
+            sources = {dependency.reference: {file.path: url}}
+
+            async def install() -> None:
+                report = await acquisition.preflight(
+                    root.reference, catalog, sources=sources
+                )
+                await acquisition.provision(
+                    root.reference, report.grant(), catalog, sources=sources
+                )
+
+            with pytest.raises(TransferError) as caught:
+                asyncio.run(install())
+            assert caught.value.in_use_ref == dependency.reference
+            assert executor.resident_identity == identity
+
+            capture.finish()
+            asyncio.run(install())
+        assert payload.read_bytes() == b"dependency"
+        assert executor.resident_identity is None
+    finally:
+        executor.close()

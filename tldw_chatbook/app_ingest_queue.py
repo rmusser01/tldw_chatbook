@@ -2652,9 +2652,13 @@ class LibraryIngestQueueMixin:
             if self._ingest_shutdown:
                 return False
             executor = getattr(self, "_local_stt_executor", None)
-        if executor is None:
+            # Between two phrases of a capture only the coordinator knows that
+            # the process is still needed; without one nothing has used it yet.
+            coordinator = getattr(self, "_local_stt_dispatch_coordinator", None)
+        owner = coordinator if coordinator is not None else executor
+        if owner is None:
             return False
-        return executor.recycle_idle_managed_reference(
+        return owner.recycle_idle_managed_reference(
             (reference.artifact_id, reference.revision, reference.variant)
         )
 

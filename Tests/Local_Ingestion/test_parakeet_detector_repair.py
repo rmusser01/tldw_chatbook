@@ -463,3 +463,41 @@ async def test_an_install_during_a_store_check_does_not_blame_dictation(
     assert "busy" in message
     await store.install(V2, report)
     assert store.usable() == {V2: (True, True)}
+
+
+async def test_retrying_an_interrupted_install_is_not_a_repair(store: Store) -> None:
+    """The model is stored before its detector, so a retry finds it installed.
+    Lab then took the retry for a repair and did not switch to the model."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import only_repairs
+
+    await store.install(V2)
+    store.damage("altered")
+    with store.core.acquire(artifact.parakeet_v2_reference()):
+        with pytest.raises(TransferError):
+            await store.install(V3)
+
+    retry = await store.plan(V3)
+    planned = {entry.ref: entry.already_installed for entry in retry.entries}
+    assert planned[retry.root] is True
+    assert store.usable()[V3] == (False, False)
+    assert only_repairs(store.core, retry) is False
+
+    assert only_repairs(store.core, await store.plan(V2)) is True
+
+
+async def test_a_first_install_is_not_a_repair(store: Store) -> None:
+    from tldw_chatbook.Model_Artifacts.dependency_repair import only_repairs
+
+    assert only_repairs(store.core, await store.plan(V2)) is False
+
+
+@pytest.mark.parametrize(
+    "damage", ["altered", "file gone", "manifest gone", "manifest altered"]
+)
+async def test_every_kind_of_damage_leaves_a_repair(store: Store, damage: str) -> None:
+    from tldw_chatbook.Model_Artifacts.dependency_repair import only_repairs
+
+    await store.install(V2)
+    store.damage(damage)
+
+    assert only_repairs(store.core, await store.plan(V2)) is True

@@ -37,7 +37,7 @@ from ...Event_Handlers.LLM_Management_Events.server_lifecycle import (
 from ...Local_Ingestion.parakeet_v2_artifact import parakeet_reference
 from ...Model_Artifacts.dependency_repair import (
     another_variant_active,
-    root_already_installed,
+    only_repairs,
 )
 from ...Model_Artifacts.machine_memory import (
     MachineMemorySnapshot,
@@ -143,7 +143,10 @@ from ..Navigation.vllm_handoff import (
 )
 from ..Workbench.workbench_state import WorkbenchHeaderState
 from .lab_frame import LabInspectorRow, LabScreen, LabStatusChip
-from ...Model_Artifacts.model_browser_state import install_failure_message
+from ...Model_Artifacts.model_browser_state import (
+    detector_failure_message,
+    install_failure_message,
+)
 from .model_curated_view import CuratedView
 from .model_external_view import ExternalModelView
 from .model_installed_view import InstalledView
@@ -1472,7 +1475,9 @@ class LLMScreen(LabScreen):
                 token,
                 prepared,
                 None,
-                "The managed VAD dependency could not be prepared.",
+                detector_failure_message(
+                    exc, "The managed VAD dependency could not be prepared."
+                ),
             )
             return
         self.app.call_from_thread(
@@ -1590,7 +1595,9 @@ class LLMScreen(LabScreen):
             self._apply_external_vad_provision_result(
                 token,
                 prepared,
-                "The managed VAD dependency could not be installed.",
+                detector_failure_message(
+                    exc, "The managed VAD dependency could not be installed."
+                ),
             )
             return
         self._apply_external_vad_provision_result(
@@ -2072,7 +2079,7 @@ class LLMScreen(LabScreen):
             raise RuntimeError("curated model registry is unavailable")
         descriptor = registry.descriptor(report.root)
         if descriptor.consumer == "audio_cpp" or (
-            root_already_installed(report)
+            only_repairs(self._model_install_service, report)
             and another_variant_active(self._model_install_service, report.root)
         ):
             kwargs["activate"] = False
@@ -2393,6 +2400,7 @@ class LLMScreen(LabScreen):
             )
             return
         try:
+            repair = only_repairs(self._model_install_service, report)
             reference = asyncio.run(
                 self._provision_curated(report)
             )  # policy-exception: worker-thread loop
@@ -2410,7 +2418,7 @@ class LLMScreen(LabScreen):
             )
             app.call_from_thread(self._apply_curated_provision_result, error)
             return
-        if root_already_installed(report):
+        if repair:
             app.call_from_thread(
                 self._apply_curated_provision_result,
                 None,

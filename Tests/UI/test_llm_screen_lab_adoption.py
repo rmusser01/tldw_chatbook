@@ -504,16 +504,19 @@ async def test_ordinary_curated_provision_keeps_activation_default(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("root_installed", "active_variant", "activates"),
+    ("root_installed", "root_ready", "active_variant", "activates"),
     [
-        (True, "f32", False),
-        (True, "int8", True),
-        (True, None, True),
-        (False, "f32", True),
+        (True, True, "f32", False),
+        (True, True, "int8", True),
+        (True, True, None, True),
+        (False, False, "f32", True),
+        # An install that stopped before the shared files is finished, not
+        # repaired: the user chose this model.
+        (True, False, "f32", True),
     ],
 )
 async def test_a_repair_of_shared_files_does_not_switch_the_active_variant(
-    monkeypatch, root_installed, active_variant, activates
+    monkeypatch, root_installed, root_ready, active_variant, activates
 ):
     """TASK-45163: only installing a model picks it."""
     from tldw_chatbook.Model_Artifacts import acquisition as acquisition_module
@@ -536,6 +539,7 @@ async def test_a_repair_of_shared_files_does_not_switch_the_active_variant(
     screen._model_install_service.list_installed.return_value = [
         SimpleNamespace(
             active=variant == active_variant,
+            ready=root_ready or variant != "int8",
             descriptor=SimpleNamespace(
                 reference=ArtifactRef("parakeet-v2", "a" * 40, variant)
             ),
@@ -555,9 +559,15 @@ async def test_a_repair_of_shared_files_does_not_switch_the_active_variant(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("root_installed", [True, False])
-async def test_a_repair_in_lab_keeps_the_users_own_model_folder(root_installed):
-    """TASK-45163: installing picks the managed copy; repairing shared files does not."""
+@pytest.mark.parametrize(
+    ("root_installed", "root_ready"), [(True, True), (True, False), (False, False)]
+)
+async def test_a_repair_in_lab_keeps_the_users_own_model_folder(
+    root_installed, root_ready
+):
+    """TASK-45163: installing picks the managed copy; repairing shared files does not.
+
+    Finishing an interrupted install is installing."""
     from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import parakeet_reference
     from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V2_MODEL
 
@@ -570,7 +580,11 @@ async def test_a_repair_in_lab_keeps_the_users_own_model_folder(root_installed):
         reference = parakeet_reference(PARAKEET_V2_MODEL, "int8")
         screen._model_install_kind = "curated"
         screen._model_install_reference = reference
+        item = SimpleNamespace(
+            ready=root_ready, descriptor=SimpleNamespace(reference=reference)
+        )
         screen._model_install_service = MagicMock()
+        screen._model_install_service.list_installed.return_value = [item]
         screen._model_install_registry = MagicMock()
         screen._model_install_sources = {}
         screen._model_install_pending_report = SimpleNamespace(
@@ -579,16 +593,17 @@ async def test_a_repair_in_lab_keeps_the_users_own_model_folder(root_installed):
         )
 
         async def provision_succeeds(_report):
+            item.ready = True  # what the install leaves behind is no answer
             return reference
 
         screen._provision_curated = provision_succeeds
         screen._model_install_worker = screen._run_curated_provision()
 
         assert await _wait_for(lambda: screen._model_install_kind is None, pilot)
-        assert bool(service.preferred) is not root_installed
+        assert bool(service.preferred) is not root_ready
         screen.notify.assert_called_once_with(
             "Missing or damaged shared files were replaced."
-            if root_installed
+            if root_ready
             else "Model installed and activated.",
             severity="information",
         )
@@ -7264,3 +7279,41 @@ async def test_queued_import_unmount_releases_host_before_thread_body(
         screen.post_message(_task6_install_request("curated"))
         await pilot.pause()
         screen._run_curated_preflight.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step", ["preflight", "provision"])
+async def test_a_folder_of_your_own_says_why_its_detector_is_missing(monkeypatch, step):
+    """TASK-45163: it said only that the dependency could not be prepared."""
+    from types import SimpleNamespace
+
+    from Tests.Model_Artifacts.detector_errors import (
+        detector_in_use,
+        detector_unreadable,
+    )
+    from tldw_chatbook.Local_Ingestion import parakeet_v2_artifact as artifact
+
+    error = detector_unreadable() if step == "preflight" else detector_in_use()
+
+    async def fails(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(artifact, f"run_parakeet_vad_{step}", fails)
+    app = _app()
+    app._parakeet_source_service = _FakeExternalSourceService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = await _models_screen(app)
+        screen.notify = MagicMock()
+        token = screen._next_external_token()
+        prepared = SimpleNamespace()
+        if step == "preflight":
+            screen._run_external_vad_preflight(token, prepared)
+        else:
+            screen._run_external_vad_provision(token, prepared, SimpleNamespace())
+        assert await _wait_for(lambda: screen.notify.called, pilot)
+
+    message = screen.notify.call_args.args[0]
+    expected = "could not be read" if step == "preflight" else "Stop dictation"
+    assert expected in message
+    assert screen._external_operation_status == message
+    assert screen._external_operation_error is True

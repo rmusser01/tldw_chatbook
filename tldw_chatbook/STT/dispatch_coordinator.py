@@ -199,6 +199,22 @@ class DictationCaptureHandle:
         return self._coordinator._take_retry(self._capture)
 
 
+class ResidentHold:
+    """One capture's claim on the speech process, also between its phrases."""
+
+    __slots__ = ("_coordinator",)
+
+    def __init__(self, coordinator: LocalSTTDispatchCoordinator) -> None:
+        self._coordinator: LocalSTTDispatchCoordinator | None = coordinator
+
+    def release(self) -> None:
+        """Give the claim up; a second call does nothing."""
+
+        coordinator, self._coordinator = self._coordinator, None
+        if coordinator is not None:
+            coordinator._release_hold()
+
+
 def _settled_dispatch_call(function):
     """Retain synchronous paths through their out-of-lock idle callbacks."""
 
@@ -227,7 +243,7 @@ class LocalSTTDispatchCoordinator:
         self._executor = executor
         self._on_dictation_idle = on_dictation_idle or (lambda: None)
         self._lock = threading.RLock()
-        self._active_kind: Literal["library", "dictation"] | None = None
+        self._active_kind: Literal["library", "dictation", "recycle"] | None = None
         self._active_attempt_id: str | None = None
         self._reservation: _Capture | None = None
         self._pending: _Pending | None = None
@@ -235,6 +251,7 @@ class LocalSTTDispatchCoordinator:
         self._closed = False
         self._maintenance_paused = False
         self._publications = 0
+        self._resident_holds = 0
 
     def maintenance_close_admission(self) -> None:
         """Fence new work while accepted capture segments keep their slot."""
@@ -276,6 +293,56 @@ class LocalSTTDispatchCoordinator:
 
         with self._lock:
             return self._reservation is not None
+
+    def hold_resident(self) -> ResidentHold:
+        """Keep the speech process for a capture that reserves nothing.
+
+        Returns:
+            The claim; the process may be recycled again after its release.
+        """
+
+        with self._lock:
+            self._resident_holds += 1
+        return ResidentHold(self)
+
+    def _release_hold(self) -> None:
+        with self._lock:
+            self._resident_holds -= 1
+
+    @_settled_dispatch_call
+    def recycle_idle_managed_reference(self, reference: tuple[str, str, str]) -> bool:
+        """Stop the speech process to free one artifact, unless it is needed.
+
+        Between two phrases of a capture the executor has nothing to do, so
+        only this owner knows whether the process is idle. Work that arrives
+        meanwhile waits: the recycle takes the slot a request would.
+
+        Args:
+            reference: Canonical artifact ID, revision, and variant.
+
+        Returns:
+            True only when the process that held the artifact is proven gone.
+        """
+
+        with self._lock:
+            if (
+                self._closed
+                or self._reservation is not None
+                or self._active_kind is not None
+                or self._resident_holds
+            ):
+                return False
+            self._claim_locked("recycle", uuid.uuid4().hex)
+        try:
+            return self._executor.recycle_idle_managed_reference(reference)
+        finally:
+            with self._lock:
+                self._clear_active_locked()
+                next_request, done, _notify = self._advance_locked()
+            if next_request is not None:
+                submit_done, _notify = self._submit_dictation(next_request)
+                done = submit_done or done
+            self._post(done, True)  # a Library job may have been turned away
 
     @_settled_dispatch_call
     def submit_library(self, **executor_kwargs: Any) -> int:
@@ -852,7 +919,7 @@ class LocalSTTDispatchCoordinator:
 
     def _claim_locked(
         self,
-        kind: Literal["library", "dictation"],
+        kind: Literal["library", "dictation", "recycle"],
         attempt_id: str,
     ) -> None:
         self._active_kind, self._active_attempt_id = kind, attempt_id

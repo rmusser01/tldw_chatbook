@@ -176,17 +176,30 @@ def roots_to_repair(
     return frozenset(root for root, refs in needs.items() if damaged.intersection(refs))
 
 
-def root_already_installed(report: PreflightReport) -> bool:
-    """Whether an install only replaces files the model shares with others.
+def only_repairs(core: ModelArtifactService, report: PreflightReport) -> bool:
+    """Whether an install only replaces files a finished model shares with others.
 
     Then it is a repair and not a choice of this model: a model folder of the
-    user's own, or another active variant, stays the one in use.
+    user's own, or another active variant, stays the one in use. A model's own
+    files are stored before the shared ones, so an install that stopped in
+    between also finds the model there; only one that was ready before was
+    ever finished. Ask before the install, which makes the model ready.
 
     Args:
+        core: The managed store.
         report: The plan the user agreed to.
+
+    Returns:
+        False for a first install and for finishing an interrupted one.
     """
-    return any(
+    planned = any(
         entry.ref == report.root and entry.already_installed for entry in report.entries
+    )
+    return planned and any(
+        item.ready
+        and item.descriptor is not None
+        and item.descriptor.reference == report.root
+        for item in core.list_installed()
     )
 
 

@@ -2032,11 +2032,15 @@ async def test_a_detector_repair_names_its_own_size_and_leaves_delete(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model_installed", [True, False])
+@pytest.mark.parametrize(
+    ("model_installed", "model_ready"), [(True, True), (True, False), (False, False)]
+)
 async def test_a_detector_repair_keeps_the_users_own_folder(
-    monkeypatch, model_installed
+    monkeypatch, model_installed, model_ready
 ) -> None:
-    """Installing the model picks the managed copy; repairing its detector does not."""
+    """Installing the model picks the managed copy; repairing its detector does not.
+
+    Finishing an install that stopped before the detector is installing."""
     from tldw_chatbook.UI.Wizards import first_run_speech_step as module
 
     wizard, step = _outranked_step(monkeypatch, dictation="", folder=True)
@@ -2044,9 +2048,18 @@ async def test_a_detector_repair_keeps_the_users_own_folder(
     wizard.app_instance._ensure_parakeet_source_service = lambda: SimpleNamespace(
         prefer_managed=preferred.append
     )
+    item = SimpleNamespace(
+        descriptor=SimpleNamespace(reference=step._reference),
+        active=model_ready,
+        ready=model_ready,
+        error=None,
+    )
+    step._service_factory = lambda: SimpleNamespace(
+        list_installed=lambda: [item] if model_installed else []
+    )
 
     async def provision(*_args, **_kwargs) -> None:
-        return None
+        item.ready = True  # what the install leaves behind is no answer
 
     monkeypatch.setattr(module, "run_parakeet_provision", provision)
     async with _Host(step).run_test(size=(120, 50)) as pilot:
@@ -2063,7 +2076,7 @@ async def test_a_detector_repair_keeps_the_users_own_folder(
             if step._acted_this_run:
                 break
         assert step._acted_this_run
-    assert bool(preferred) is not model_installed
+    assert bool(preferred) is not model_ready
 
 
 # -- seventh review of TASK-45163 ------------------------------------------------
@@ -2087,7 +2100,8 @@ async def test_an_unreadable_detector_offers_another_look_and_no_repair(
         assert "could not be read" in status
         assert "damaged" not in status
         assert not step.query("#setup-speech-install")
-        assert not step.query(".model-delete")
+        assert not step.query(".model-activate")
+        assert not step.query_one(".model-delete", Button).disabled
 
         states.append(DependencyState.INTACT)
         monkeypatch.setattr(engines, "parakeet_source_ready", lambda *_source: ready)
@@ -2099,3 +2113,24 @@ async def test_an_unreadable_detector_offers_another_look_and_no_repair(
             if step._loaded and status and "could not be read" not in status:
                 break
         assert "activate it" in status.lower() or "Installed and active." in status
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_detector_does_not_hide_the_models_own_error(
+    monkeypatch,
+) -> None:
+    """It said the model was fine, and Check again led nowhere."""
+    _wizard, step = _outranked_step(monkeypatch, dictation="", active=True, loads=False)
+    monkeypatch.setattr(
+        engines, "voice_detector_state", lambda: DependencyState.UNREADABLE
+    )
+    [item] = step._service_factory().list_installed()
+    item.ready = item.active = False
+    item.error = "readiness: invalid record"
+    async with _Host(step).run_test(size=(120, 50)) as pilot:
+        await _loaded(pilot, step)
+        await _pick(pilot, step, "parakeet")
+        status = str(step.query_one("#setup-speech-status", Static).render())
+        assert "not ready to use" in status
+        assert not step.query_one(".model-activate", Button).disabled
+        assert not step.query_one(".model-delete", Button).disabled

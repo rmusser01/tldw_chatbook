@@ -429,6 +429,8 @@ explicit download command. These checks do not download anything automatically.
 Missing Parakeet models point to **Lab > Models** or the matching local folder;
 a missing **Silero VAD** is identified separately with its install remedy.
 External Parakeet folders still offer the existing VAD install-consent dialog.
+When the voice detection files are in use or cannot be read, the Import screen
+says that, and no import is queued; your folder is not the problem then.
 An unsuccessful check keeps your import draft and queues no jobs. Server-targeted
 imports use the server's environment and are not blocked by missing local STT tools.
 

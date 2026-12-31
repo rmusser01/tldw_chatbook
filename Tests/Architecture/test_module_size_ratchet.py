@@ -315,7 +315,9 @@ _BUDGETS: dict[str, int] = {
     # lines): 5081 -> 5107, measured; the startup research resume tries again after a slow open.
     # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 -> 5112 -- the
     # idle speech process registers so that an install can free its files.
-    "tldw_chatbook/app_ingest_queue.py": 5112,
+    # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 -> 5116 --
+    # the dispatch coordinator decides whether the speech process is idle.
+    "tldw_chatbook/app_ingest_queue.py": 5116,
     # TASK-33011: TldwCli's service composition moved verbatim out of app.py.
     # It was governed there; without its own row, wiring code could regrow in
     # the mixin unchecked.
@@ -1490,7 +1492,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-30, sixth review (same owner decision): -> 1,738. A detector repair
     # names its own size and keeps Delete; a model that is not ready can be activated.
     # Seventh review: -> 1754. A detector that could not be read is its own state.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1754,
+    # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 -> 1764 --
+    # Delete beside Check again, and own-folder detector reasons.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1764,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained
@@ -1521,7 +1525,9 @@ _BUDGETS: dict[str, int] = {
     # PR #4301 (5146 -> 5142): clarify the screen-owned status poll guard.
     # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 -> 5143 -- a
     # repair of shared files keeps the active variant and has its own message.
-    "tldw_chatbook/UI/Screens/llm_screen.py": 5143,
+    # owner decision 2026-10-04 (expand limits): 2026-12-30, TASK-45163 -> 5151 --
+    # finishing an interrupted install selects the model; detector reasons.
+    "tldw_chatbook/UI/Screens/llm_screen.py": 5151,
     "tldw_chatbook/UI/Screens/change_review_screen.py": 4138,
     # TASK-36942.1 (architecture review 2026-10-25, F16): every module of
     # 4,000+ lines that had no row in any of the three size ratchets, each

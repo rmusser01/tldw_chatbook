@@ -51,7 +51,7 @@ from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
 )
 from tldw_chatbook.Model_Artifacts.dependency_repair import (
     DependencyState,
-    root_already_installed,
+    only_repairs,
 )
 from tldw_chatbook.Model_Artifacts.download_control import DownloadControl
 from tldw_chatbook.STT.parakeet_external import (
@@ -73,7 +73,10 @@ from tldw_chatbook.Third_Party.textual_fspicker import (
     Filters,
     SelectDirectory,
 )
-from tldw_chatbook.Model_Artifacts.model_browser_state import install_failure_message
+from tldw_chatbook.Model_Artifacts.model_browser_state import (
+    detector_failure_message,
+    install_failure_message,
+)
 from tldw_chatbook.UI.Screens.model_installed_view import lifecycle_failure_message
 from tldw_chatbook.UI.Wizards import first_run_speech_engine as engines
 from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
@@ -490,12 +493,14 @@ class SpeechSetupStep(SetupStep):
                 return self._load_error, Button("Retry", id="setup-speech-retry")
             return "Checking installed models…", None
         item = self._installed_item
-        if item is not None and self._detector is DependencyState.UNREADABLE:
-            return (
-                speech_state.DETECTOR_UNREADABLE_COPY,
+        healthy = item is not None and item.error is None
+        if healthy and self._detector is DependencyState.UNREADABLE:
+            return speech_state.DETECTOR_UNREADABLE_COPY, VerticalGroup(
                 Button("Check again", id="setup-speech-retry"),
+                self._activation_controls(item, active=False, allow=False),
+                disabled=self._lifecycle_pending,
             )
-        if item is None or (self._lacks_detector and item.error is None):
+        if item is None or (self._lacks_detector and healthy):
             status = (
                 self._install_status
                 if self._operation == "install" and self._install_status
@@ -901,7 +906,9 @@ class SpeechSetupStep(SetupStep):
                 token,
                 prepared,
                 None,
-                "The managed VAD dependency could not be prepared.",
+                detector_failure_message(
+                    exc, "The managed VAD dependency could not be prepared."
+                ),
             )
             return
         self.app.call_from_thread(
@@ -1008,7 +1015,9 @@ class SpeechSetupStep(SetupStep):
             self._apply_external_vad_provision_result(
                 token,
                 prepared,
-                "The managed VAD dependency could not be installed.",
+                detector_failure_message(
+                    exc, "The managed VAD dependency could not be installed."
+                ),
             )
             return
         self._apply_external_vad_provision_result(
@@ -1296,6 +1305,7 @@ class SpeechSetupStep(SetupStep):
             return
         try:
             selection = self._selection()
+            repair = only_repairs(self._service_for_worker(), report)
             asyncio.run(  # policy-exception: worker-thread loop
                 run_parakeet_provision(
                     selection.model_id,
@@ -1321,7 +1331,7 @@ class SpeechSetupStep(SetupStep):
             )
             return
         try:
-            if not root_already_installed(report):
+            if not repair:
                 self._source_service().prefer_managed(self._source_key())
         except Exception as exc:
             logger.warning(

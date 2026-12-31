@@ -4363,6 +4363,18 @@ class _LegacyTranscriptionBackend:
             return None
 
 
+class _CaptureHold:
+    """The claims one capture has on the models it may use, released together."""
+
+    def __init__(self, *holds: Any) -> None:
+        self._holds = holds
+
+    def release(self) -> None:
+        """Release every claim; each of them ignores a second call."""
+        for hold in self._holds:
+            hold.release()
+
+
 class TranscriptionService:
     """Explicit compatibility facade over the retained transcription backend."""
 
@@ -4436,9 +4448,13 @@ class TranscriptionService:
             label: The reason Backup shows while the claim is held.
 
         Returns:
-            The claim (TASK-33621.110.1).
+            The claim (TASK-33621.110.1). With the app's shared executor it
+            also keeps the speech process from being recycled.
         """
-        return self._bridge.hold_speech_model_legacy(label)
+        hold = self._bridge.hold_speech_model_legacy(label)
+        if self._local_stt_dispatcher is None:
+            return hold
+        return _CaptureHold(self._local_stt_dispatcher.hold_resident(), hold)
 
     def transcribe(
         self,

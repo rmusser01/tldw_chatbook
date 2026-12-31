@@ -4858,3 +4858,84 @@ async def test_import_form_fields_share_one_border_idiom():
         await pilot.pause()
         assert _edge_glyphs(app, title) == heavy
         assert _edge_glyphs(app, path) == thin
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("step", "failure", "expected"),
+    [
+        ("preflight", "unreadable", "could not be read"),
+        ("preflight", "other", "Silero VAD could not be installed"),
+        ("provision", "in use", "Stop dictation"),
+    ],
+)
+async def test_a_detector_problem_is_not_blamed_on_the_users_folder(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    step: str,
+    failure: str,
+    expected: str,
+) -> None:
+    """TASK-45163: "Correct the folder and retry", for a folder that was fine."""
+    from Tests.Model_Artifacts.detector_errors import (
+        detector_in_use,
+        detector_unreadable,
+    )
+    from tldw_chatbook.STT.parakeet_sources import (
+        ParakeetSourceError,
+        ParakeetSourceErrorCode,
+    )
+
+    error = {
+        "unreadable": detector_unreadable(),
+        "in use": detector_in_use(),
+        "other": RuntimeError("raw"),
+    }[failure]
+
+    async def fails(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(library_screen_module, f"run_parakeet_vad_{step}", fails)
+    service = MagicMock()
+    service.prepare_config_commit.side_effect = ParakeetSourceError(
+        ParakeetSourceErrorCode.VAD_UNAVAILABLE
+    )
+    app = _build_test_app()
+    _seed_conversations(app, ())
+    screen = LibraryScreen(app)
+    screen.apply_navigation_context({LIBRARY_NAV_CONTEXT_INGEST: True})
+    host = LibraryHarness(app, screen=screen)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        app._ensure_parakeet_source_service = lambda: service
+        app.submit_library_ingest_job = MagicMock()
+        app.notify = MagicMock()
+        screen._library_external_submit_generation += 1
+        screen._library_external_submit_scope_id = "scope"
+        screen._library_external_submit_backend = "local"
+        screen._library_external_submit_busy = True
+        call = (screen._library_external_submit_generation, "scope", MagicMock())
+        if step == "preflight":
+            screen._prepare_library_external_submission(*call, tmp_path, {})
+        else:
+            screen._provision_library_external_vad(
+                *call, {}, _vad_only_report(tmp_path)
+            )
+        deadline = asyncio.get_running_loop().time() + 20
+        while not app.notify.called and asyncio.get_running_loop().time() < deadline:
+            await pilot.pause(0.02)
+        busy = screen._library_external_submit_busy
+        status = screen._library_external_submit_status
+
+    app.notify.assert_called_once()
+    message = app.notify.call_args.args[0]
+    assert expected in message
+    assert "no import was queued" in message.lower()
+    shown = message + status
+    assert "folder" not in shown and "directory" not in shown.lower()
+    assert "raw" not in shown
+    assert busy is False
+    app.submit_library_ingest_job.assert_not_called()
+    service.release_scope.assert_called_with("scope")

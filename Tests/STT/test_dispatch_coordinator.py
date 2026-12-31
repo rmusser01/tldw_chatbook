@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -1321,3 +1322,120 @@ def test_blocking_one_shot_rejects_pcm_over_limit_before_submit(
             dispatch=_dispatch(),
             language="en",
         )
+
+
+# -- TASK-45163: a repair asks for the files the speech process holds ------------
+
+_VAD = ("silero-vad", "vad-revision", "f32")
+
+
+class RecyclableExecutor(FakeExecutor):
+    """Says yes to every recycle, like a real executor with nothing in flight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.recycled: list[tuple[str, str, str]] = []
+        self.during_recycle: Callable[[], None] = lambda: None
+
+    def recycle_idle_managed_reference(self, reference: tuple[str, str, str]) -> bool:
+        self.recycled.append(reference)
+        self.during_recycle()
+        return True
+
+
+def test_the_speech_process_is_kept_between_two_dictated_phrases(
+    coordinator_module: Any,
+) -> None:
+    executor = RecyclableExecutor()
+    coordinator = coordinator_module.LocalSTTDispatchCoordinator(executor)
+    handle = _begin(coordinator_module, coordinator)
+    handle.append_segment(b"\x01\x00")
+    executor.succeed()
+    _settle(coordinator)
+    assert executor.active is None
+
+    assert coordinator.recycle_idle_managed_reference(_VAD) is False
+    assert executor.recycled == []
+
+    handle.finish()
+    handle.wait()
+    assert coordinator.recycle_idle_managed_reference(_VAD) is True
+    assert executor.recycled == [_VAD]
+
+
+def test_the_speech_process_is_kept_while_library_work_runs(
+    coordinator_module: Any,
+) -> None:
+    executor = RecyclableExecutor()
+    coordinator = coordinator_module.LocalSTTDispatchCoordinator(executor)
+    coordinator.submit_library(**_library_kwargs())
+
+    assert coordinator.recycle_idle_managed_reference(_VAD) is False
+    assert executor.recycled == []
+
+
+def test_a_held_capture_keeps_the_speech_process_until_every_hold_is_gone(
+    coordinator_module: Any,
+) -> None:
+    """The Speech Recognition view sends whole phrases and reserves nothing."""
+    executor = RecyclableExecutor()
+    coordinator = coordinator_module.LocalSTTDispatchCoordinator(executor)
+    first, second = coordinator.hold_resident(), coordinator.hold_resident()
+
+    first.release()
+    first.release()
+    assert coordinator.recycle_idle_managed_reference(_VAD) is False
+    second.release()
+    assert coordinator.recycle_idle_managed_reference(_VAD) is True
+
+
+def test_work_that_arrives_during_a_recycle_waits_for_it(
+    coordinator_module: Any,
+) -> None:
+    executor = RecyclableExecutor()
+    idle: list[bool] = []
+    coordinator = coordinator_module.LocalSTTDispatchCoordinator(
+        executor, on_dictation_idle=lambda: idle.append(True)
+    )
+    captures: list[Any] = []
+
+    def meanwhile() -> None:
+        with pytest.raises(ExecutorBusyError):
+            coordinator.submit_library(**_library_kwargs())
+        captures.append(_begin(coordinator_module, coordinator))
+        captures[0].append_segment(b"\x01\x00")
+        captures[0].finish()
+        assert executor.submissions == []
+        assert not coordinator.maintenance_ready
+
+    executor.during_recycle = meanwhile
+    assert coordinator.recycle_idle_managed_reference(_VAD) is True
+
+    assert idle  # the refused Library job is tried again
+    assert [item["job_id"] for item in executor.submissions] == [None]
+    executor.succeed()
+    captures[0].wait()
+
+
+def test_a_recycle_that_fails_does_not_block_later_work(
+    coordinator_module: Any,
+) -> None:
+    executor = RecyclableExecutor()
+
+    def broken() -> None:
+        raise RuntimeError("could not stop")
+
+    executor.during_recycle = broken
+    coordinator = coordinator_module.LocalSTTDispatchCoordinator(executor)
+    with pytest.raises(RuntimeError):
+        coordinator.recycle_idle_managed_reference(_VAD)
+
+    coordinator.submit_library(**_library_kwargs())
+    assert len(executor.submissions) == 1
+
+
+def _settle(coordinator: Any) -> None:
+    deadline = time.monotonic() + 2.0
+    while coordinator._active_kind is not None or coordinator._publications:
+        assert time.monotonic() < deadline
+        time.sleep(0.005)

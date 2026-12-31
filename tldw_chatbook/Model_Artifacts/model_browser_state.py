@@ -840,6 +840,31 @@ def _held_up_message(exc: TransferError) -> str | None:
     return None
 
 
+def detector_failure_message(exc: BaseException, fallback: str) -> str:
+    """Why the voice detector for a model folder of the user's own is missing.
+
+    Only the reasons the user can do something about here; the other texts of
+    ``install_failure_message`` name buttons that these flows do not have.
+
+    Args:
+        exc: What planning or running the detector's install raised.
+        fallback: What to say for any other failure.
+
+    Returns:
+        A message that does not expose raw exception details.
+    """
+    from tldw_chatbook.Model_Artifacts.acquisition import (
+        AcquisitionBusyError,
+        InsufficientSpaceError,
+        TransferError,
+    )
+
+    if isinstance(exc, (AcquisitionBusyError, InsufficientSpaceError)):
+        return install_failure_message(exc, model_label="Silero VAD")
+    held_up = _held_up_message(exc) if isinstance(exc, TransferError) else None
+    return held_up or fallback
+
+
 def install_failure_message(exc: BaseException, *, model_label: str) -> str:
     """Map acquisition failures to stable, sanitized user-visible text.
 
