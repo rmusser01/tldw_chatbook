@@ -10,7 +10,7 @@ from Tests.Chat.response_rules_store_fixtures import rule_store as _rule_store_f
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-from tldw_chatbook.Chat.response_rules.models import RuleScope
+from tldw_chatbook.Chat.response_rules.models import RuleBinding, RuleScope
 from tldw_chatbook.Chat.response_rules.repository import RuleBindingConflict
 
 rule_store = _rule_store_fixture
@@ -69,6 +69,117 @@ def test_an_edit_around_a_temporary_example_does_not_prevent_save(rule_store, ed
         RuleScope("chat", conversation), None, RuleScope("global", "profile")
     )
     assert [r.rule_id for r in surviving] == ["rule"]
+
+
+def temporary_choice(rule_store, state):
+    """Choose ``state`` in a temporary chat for a rule that applies everywhere."""
+    rules, db, origin = rule_store
+    result = learning(origin)
+    owner = RuleScope("chat", origin.conversation_id)
+    rules.activate(result.rule, result.validation, owner, expected_binding_revision=0)
+    rules.promote(
+        "rule", 1, RuleScope("global", "profile"), expected_binding_revision=0
+    )
+    chats = ConsoleChatStore(
+        persistence=ChatPersistenceService(db), response_rule_store=rules
+    )
+    session = chats.create_session(ephemeral=True)
+    chats.append_message(session.id, role=ConsoleMessageRole.USER, content="Question")
+    scope = RuleScope("chat", session.id)
+    # The rules manager offers "Enable here" only after "Disable here".
+    steps = ("disabled", "enabled") if state == "enabled" else (state,)
+    for expected, step in enumerate(steps):
+        rules.set_binding(
+            RuleBinding(scope, "rule", 1, step, 1), expected_binding_revision=expected
+        )
+    return rules, chats, session, owner
+
+
+@pytest.mark.parametrize("state", ["excluded", "disabled", "enabled"])
+def test_temporary_choice_for_a_deleted_rule_does_not_prevent_save(rule_store, state):
+    rules, chats, session, owner = temporary_choice(rule_store, state)
+    global_scope = RuleScope("global", "profile")
+    for scope in (owner, global_scope):
+        rules.delete_binding(scope, "rule", expected_binding_revision=1)
+
+    saved = RuleScope("chat", chats.promote_ephemeral_session(session.id))
+
+    assert rules.list_bindings(saved) == ()
+    assert rules.effective_rules(saved, None, global_scope) == ()
+    with pytest.raises(KeyError):
+        rules.get_revision("rule", 1)
+
+
+@pytest.mark.parametrize("state", ["excluded", "disabled", "enabled"])
+def test_temporary_choice_is_saved_while_the_rule_still_exists(rule_store, state):
+    rules, chats, session, _owner = temporary_choice(rule_store, state)
+    global_scope = RuleScope("global", "profile")
+    rules.delete_binding(global_scope, "rule", expected_binding_revision=1)
+
+    saved = RuleScope("chat", chats.promote_ephemeral_session(session.id))
+
+    assert [(b.revision, b.state) for b in rules.list_bindings(saved)] == [(1, state)]
+
+
+def learning_at(origin, revision):
+    result = learning(origin)
+    return replace(
+        result,
+        rule=replace(result.rule, revision=revision),
+        validation=replace(
+            result.validation,
+            case_results=tuple(
+                replace(c, check=replace(c.check, revision=revision))
+                for c in result.validation.case_results
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize("state", ["excluded", "disabled"])
+def test_temporary_choice_still_covers_an_edited_rule_after_save(rule_store, state):
+    rules, chats, session, owner = temporary_choice(rule_store, state)
+    global_scope = RuleScope("global", "profile")
+    edited = learning_at(rule_store[2], 2)
+    untried = learning_at(rule_store[2], 3)
+    rules.activate(
+        edited.rule, edited.validation, global_scope, expected_binding_revision=1
+    )
+    rules.save_draft(owner, rule_store[2], untried, complaint="not saved as a rule")
+    rules.delete_binding(owner, "rule", expected_binding_revision=1)
+    with pytest.raises(KeyError):
+        rules.get_revision("rule", 1)
+    live = RuleScope("chat", session.id)
+    assert rules.effective_rules(live, None, global_scope) == ()
+
+    saved = RuleScope("chat", chats.promote_ephemeral_session(session.id))
+
+    assert rules.effective_rules(saved, None, global_scope) == ()
+    assert [(b.revision, b.state) for b in rules.list_bindings(saved)] == [(2, state)]
+
+
+def test_enabled_rule_held_by_another_temporary_chat_is_saved_with_this_one(rule_store):
+    rules, chats, holder, _answer, _scope = temporary(rule_store)
+    global_scope = RuleScope("global", "profile")
+    rules.promote("rule", 1, global_scope, expected_binding_revision=0)
+    session = chats.create_session(ephemeral=True)
+    chats.append_message(session.id, role=ConsoleMessageRole.USER, content="Question")
+    live = RuleScope("chat", session.id)
+    for expected, state in enumerate(("disabled", "enabled")):
+        rules.set_binding(
+            RuleBinding(live, "rule", 1, state, 1), expected_binding_revision=expected
+        )
+    rules.delete_binding(global_scope, "rule", expected_binding_revision=1)
+    assert [r.rule_id for r in rules.effective_rules(live, None, global_scope)] == [
+        "rule"
+    ]
+
+    # The chat that learned the rule can still be saved after this one.
+    for chat in (session, holder):
+        saved = RuleScope("chat", chats.promote_ephemeral_session(chat.id))
+        effective = rules.effective_rules(saved, None, global_scope)
+        assert [r.rule_id for r in effective] == ["rule"]
+        assert rules.repository.get_validation("rule", 1) is not None
 
 
 def test_promoted_temporary_rule_can_be_reenabled_after_close(rule_store):

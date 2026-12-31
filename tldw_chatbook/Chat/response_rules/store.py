@@ -554,6 +554,39 @@ class ResponseRuleStore:
                     assessment
                 )
 
+    def _pin_to_save(
+        self, cursor: sqlite3.Cursor, pin: RuleBinding
+    ) -> RuleBinding | None:
+        """Fit a memory pin to the saved definitions; None once its rule is gone.
+
+        Memory pins do not keep a definition from being garbage collected.
+        """
+        if pin.revision is None:
+            return pin
+        # Each saved revision, and whether a saved pin uses it (else only a draft).
+        saved = {
+            row[0]: row[1]
+            for row in cursor.execute(
+                "SELECT revision,EXISTS(SELECT 1 FROM console_response_rule_bindings b WHERE b.rule_id=r.rule_id AND b.revision=r.revision) FROM console_response_rule_revisions r WHERE rule_id=?",
+                (pin.rule_id,),
+            )
+        }
+        if pin.revision in saved:
+            return pin
+        if pin.state != "enabled":
+            # It covers the rule at every revision: point it at the newest in use.
+            newest = max(saved, key=lambda key: (saved[key], key), default=None)
+            return replace(pin, revision=newest) if newest else None
+        try:
+            # Another open temporary Chat may hold it, and it applies here too.
+            rule = self.get_revision(pin.rule_id, pin.revision)
+        except KeyError:
+            return None
+        self.repository._put_revision(cursor, rule)
+        if validation := self.get_validation(pin.rule_id, pin.revision):
+            self.repository._retain_validation_provenance(cursor, rule, validation)
+        return pin
+
     def adopt_temporary(
         self,
         session_id: str,
@@ -628,7 +661,8 @@ class ResponseRuleStore:
                 )
             scope = RuleScope("chat", conversation_id)
             for binding in memory.bindings.values():
-                self.repository._set_binding(cursor, replace(binding, scope=scope), 0)
+                if pin := self._pin_to_save(cursor, binding):
+                    self.repository._set_binding(cursor, replace(pin, scope=scope), 0)
             for origin, result, complaint in memory.drafts:
                 updated_result = replace(
                     result,
