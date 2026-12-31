@@ -284,9 +284,13 @@ _UNJUDGED_SPAWNS = {
     ("Tests/Sync_Interop/test_settings_binary_companion.py", "binary_home"): 1,
     ("Tests/test_config_library_defaults.py", "read_profile"): 1,
     ("Tests/test_tiktoken_vendored_cache.py", "_run_source_child"): 1,
-    # Both mobile fixtures forward the same _prepare_profile mapping. Its
+    # These mobile tests forward the same _prepare_profile mapping. Its
     # setup subprocess is checked above the tuple/fixture handoff and
     # uses the private HOME and the explicit null keyring pin.
+    (
+        "Tests/Backup_Recovery/test_app_on_moved_mobile_history.py",
+        "test_app_on_moved_history_starts_nothing_old_and_sends_a_new_message",
+    ): 1,
     (
         "Tests/Backup_Recovery/test_mobile_live_completion.py",
         "test_completed_cutover_allows_native_wal_commits",
