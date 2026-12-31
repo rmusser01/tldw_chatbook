@@ -16,10 +16,13 @@ from types import SimpleNamespace
 
 import pytest
 from textual.css.query import NoMatches
-from textual.widgets import Button, Label, Select, Static
+from textual.widgets import Button, Input, Label, Select, Static
 
 from Tests.UI.test_study_flashcards_real_service_contract import _wait_until
-from Tests.UI.test_study_flashcards_screen import FakeStudyScopeService
+from Tests.UI.test_study_flashcards_screen import (
+    FakeStudyScopeService,
+    _review_candidates,
+)
 from Tests.UI.test_study_quizzes_screen import (  # noqa: F401
     FakeQuizScopeService,
     _build_full_study_app,
@@ -418,6 +421,17 @@ async def test_coming_back_opens_the_research_item_left_while_it_loaded(
         assert notices == []
 
 
+def _fails_once(scope, method: str) -> None:
+    real, failures = getattr(scope, method), iter([APIConnectionError("offline")])
+
+    async def fails_once(**kwargs):
+        for failure in failures:
+            raise failure
+        return await real(**kwargs)
+
+    setattr(scope, method, fails_once)
+
+
 async def _to_the_dashboard_and_back(app, pilot, section: str) -> None:
     for button in ("dashboard", section):
         app.screen.query_one(f"#view-{button}-btn", Button).press()
@@ -432,14 +446,7 @@ async def _to_the_dashboard_and_back(app, pilot, section: str) -> None:
 async def test_coming_back_keeps_an_attempt_started_after_a_research_load_failed(quiz):
     """The request waits after a lost connection; the attempt is newer."""
     app, scope = _app_with_two_quizzes()
-    real, failures = scope.list_attempts, iter([APIConnectionError("offline")])
-
-    async def fails_once(**kwargs):
-        for failure in failures:
-            raise failure
-        return await real(**kwargs)
-
-    scope.list_attempts = fails_once
+    _fails_once(scope, "list_attempts")
     async with app.run_test(size=(160, 45)) as pilot:
         await _wait_until(
             pilot, lambda: bool(app.screen.query("#view-quizzes-btn")), what="Study"
@@ -500,3 +507,95 @@ async def test_coming_back_keeps_what_was_picked_while_the_research_item_loaded(
         await _to_the_dashboard_and_back(app, pilot, section)
         assert picker.value == f"{item}-1"
         assert notices == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "newer",
+    [
+        "start a review",
+        "delete the deck",
+        "attempt still starting",
+        "attempt during the reload",
+        "create a quiz",
+        "delete the quiz",
+    ],
+)
+async def test_coming_back_keeps_what_was_done_after_a_research_load_failed(newer):
+    """The waiting request is older than what the user did in its section."""
+    app, quizzes = _app_with_two_quizzes()
+    decks = app.study_scope_service = FakeStudyScopeService()
+    if newer in {"start a review", "delete the deck"}:
+        section, item, scope, load, channel = (
+            "flashcards", "deck", decks, "list_flashcards",
+            HandoffChannel.RESEARCH_STUDY_DECK_TARGET,
+        )
+        decks.candidates = _review_candidates(1)
+    else:
+        section, item, scope, load, channel = (
+            "quizzes", "quiz", quizzes, "list_attempts",
+            HandoffChannel.RESEARCH_QUIZ_TARGET,
+        )
+    _fails_once(scope, load)
+    async with app.run_test(size=(160, 45)) as pilot:
+        button = f"#view-{section}-btn"
+        await _wait_until(pilot, lambda: bool(app.screen.query(button)), what="Study")
+        notices, used_up = _asked_from_research(app, channel, f"{item}-local-2")
+        app.screen.query_one(button, Button).press()
+        await _wait_until(pilot, lambda: bool(notices), what="the failed load")
+        await pilot.pause()
+        window = app.screen.study_window_widget
+        picker = app.screen.query_one(f"#{item}-select", Select)
+        assert picker.value == f"{item}-local-2"
+        assert app.pending_handoffs.has_pending(channel)
+        del notices[:]
+        kept = picker.value
+        if newer == "start a review":
+            await window.flashcards_controller.start_review()
+            assert window.flashcards_controller.current_review_card
+            await _to_the_dashboard_and_back(app, pilot, section)
+            assert window.flashcards_controller.current_review_card
+        elif newer == "delete the deck":
+            await window.flashcards_controller.delete_selected_deck()
+            await _to_the_dashboard_and_back(app, pilot, section)
+            kept = picker.value
+            assert kept != "deck-local-2"
+        elif newer == "attempt still starting":
+            held = _hold(scope, "start_attempt")
+            app.screen.query_one("#start-quiz-attempt-button", Button).press()
+            await _reached(held.reached)
+            reload = _hold(scope, "list_quizzes")
+            for name in ("dashboard", section):
+                app.screen.query_one(f"#view-{name}-btn", Button).press()
+                await asyncio.sleep(0.2)
+            held.release.set()
+            async with asyncio.timeout(15):
+                while not picker.disabled:  # noqa: ASYNC110 - no event
+                    await asyncio.sleep(0.01)
+            reload.release.set()  # Lands last, had it begun.
+            await pilot.pause(0.3)
+            assert picker.disabled
+        elif newer == "attempt during the reload":
+            held = _hold(scope, "list_quizzes")
+            for name in ("dashboard", section):
+                app.screen.query_one(f"#view-{name}-btn", Button).press()
+                await asyncio.sleep(0.2)
+            await _reached(held.reached)
+            await window.quizzes_controller.start_attempt()
+            held.release.set()
+            await _wait_until(pilot, used_up, what="the reload")
+            await pilot.pause(0.3)
+            assert picker.disabled
+        elif newer == "create a quiz":
+            app.screen.query_one("#new-quiz-name-input", Input).value = "Mine"
+            await window.quizzes_controller.create_quiz()
+            kept = picker.value
+            assert kept != "quiz-local-2"
+            await _to_the_dashboard_and_back(app, pilot, section)
+        else:
+            await window.quizzes_controller.delete_quiz()
+            await _to_the_dashboard_and_back(app, pilot, section)
+            kept = "quiz-local-1"
+        assert picker.value == kept
+        assert used_up()
+        assert not any("unavailable" in notice for notice in notices)

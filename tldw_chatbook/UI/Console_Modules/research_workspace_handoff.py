@@ -5,17 +5,23 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...app_services import read_workspace_registry
+from ..Navigation.pending_handoff_store import HandoffChannel
 
 if TYPE_CHECKING:
     from ..Screens.chat_screen import ChatScreen
 
 
-def queue_workspace_handoff(
+async def queue_workspace_handoff(
     screen: ChatScreen,
     ref: object,
     *,
     create_chat: bool,
 ) -> None:
+    """Keep the asked workspace until Console has attached.
+
+    Navigation calls this before Console is shown, so a chat link that an
+    earlier visit left unopened is dropped before it could open over this one.
+    """
     from ...Research_Workspace.contracts import (
         QualifiedWorkspaceRef,
         WorkspaceDataSource,
@@ -26,17 +32,13 @@ def queue_workspace_handoff(
         or ref.data_source is not WorkspaceDataSource.LOCAL
     ):
         return
+    await screen._retire_resume_navigation_startup()
+    for channel in (
+        HandoffChannel.CONSOLE_CONVERSATION_RESUME,
+        HandoffChannel.CONSOLE_FLEET_COMPLETION,
+    ):
+        screen.app_instance.pending_handoffs.clear_pending(channel)
     screen._pending_research_console_workspace = (ref.workspace_id, create_chat)
-    consume_workspace_handoff(screen)
-
-
-def drop_for_newer_choice(screen: ChatScreen) -> None:
-    """Forget the asked workspace, as a chat the user chose since then opens.
-
-    A link that an earlier visit left unopened is older than the request.
-    """
-    if not getattr(screen, "_resume_navigation_startup_in_progress", False):
-        screen._pending_research_console_workspace = None
 
 
 def consume_workspace_handoff(screen: ChatScreen) -> None:

@@ -1055,6 +1055,7 @@ class StudyFlashcardsController:
             self._notify("Failed to delete deck.", severity="error")
             return
 
+        self.window._note_picked_item("flashcards")
         if self.current_review_card:
             await self.end_review_session_if_needed()
         self.selected_deck_record = None
@@ -1162,6 +1163,7 @@ class StudyFlashcardsController:
         if deck_id is None:
             self._notify("Select a deck before starting review.")
             return
+        self.window._note_picked_item("flashcards")
         await self._load_next_review_candidate(deck_id=deck_id)
         if self.current_review_card is not None:
             self._record_flashcards_study_session()

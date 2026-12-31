@@ -3460,7 +3460,9 @@ class ChatScreen(BaseAppScreen):
             self._suspended_conversation_settings_token = None
         return reopened
 
-    def apply_navigation_context(self, context: Mapping[str, object]) -> None:
+    def apply_navigation_context(
+        self, context: Mapping[str, object]
+    ) -> Awaitable[None] | None:
         """Capture a saved-chat resume or claim a typed Settings return."""
 
         if (
@@ -3469,12 +3471,11 @@ class ChatScreen(BaseAppScreen):
         ):
             self._workspace.apply_character_navigation_context(context)
 
-        if CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE in context:  # kept for a Retry
+        if CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE in context:
             from ..Console_Modules.research_workspace_handoff import queue_workspace_handoff
 
             ref, create_chat = context[CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE]
-            queue_workspace_handoff(self, ref, create_chat=create_chat)
-            return
+            return queue_workspace_handoff(self, ref, create_chat=create_chat)
 
         resume_value = context.get(CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID)
         if isinstance(resume_value, str):

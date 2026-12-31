@@ -129,9 +129,10 @@ async def test_retry_opens_the_workspace_when_another_window_had_console(
             app.screen.query_one(selector, Button).press()
             await _until(
                 pilot,
-                lambda: bool(getattr(app.screen, "requested_context", None)),
-                "The request kept for Retry",
+                lambda: bool(app.screen.query("#console-unavailable-retry")),
+                "Console refused",
             )
+            assert app.screen.requested_context
             monkeypatch.setattr(stand_in, "claim_console", claim)  # The other window closed.
             app.screen.query_one("#console-unavailable-retry", Button).press()
             await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console destination")
@@ -289,12 +290,10 @@ async def test_a_dialog_opened_as_console_arrives_keeps_the_asked_workspace(
     app.workspace_registry_service.create_workspace(workspace_id="other", name="Other")
     dialog = ModalScreen()
 
-    def navigate(route, *, on_completion):
-        def arrived(ok):
-            app.push_screen(dialog)
-            on_completion(ok)
-
-        return NavigateToScreen(route, on_completion=arrived)
+    def navigate(route, context):
+        return NavigateToScreen(
+            route, context, on_completion=lambda _ok: app.push_screen(dialog)
+        )
 
     monkeypatch.setattr(owner_navigation, "NavigateToScreen", navigate)
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
@@ -314,6 +313,154 @@ async def test_a_dialog_opened_as_console_arrives_keeps_the_asked_workspace(
             )
 
 
+@pytest.mark.parametrize("action", ["console", "agent-task"])
+@pytest.mark.parametrize(
+    "older", ["saved-chat link", "character link", "Library resume", "finished agent"]
+)
+async def test_the_asked_workspace_wins_over_an_older_link(
+    tmp_path, monkeypatch, older, action
+):
+    """The user left Console before the older link's chat had opened."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleFleetCompletionTarget
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+        ConsoleConversationResumeIntent,
+        HandoffChannel,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    provider.cached_context_window = lambda settings: None
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="other", name="Other")
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(110, 32)) as pilot:
+            screen, _ = await open_chat(app, pilot)
+            app.post_message(NavigateToScreen("chat"))
+            await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console")
+            console = app.screen
+            await _until(pilot, lambda: console._console_attach_reconciled, "Console ready")
+            store = console._ensure_console_chat_store()
+            console._workspace._switch_console_workspace("other")
+            old_chat = store.active_session_id
+            console._workspace._switch_console_workspace("study")
+            assert store.active_session_id != old_chat
+            opened = []
+
+            async def open_old_chat(*_args, **_kwargs):
+                opened.append(older)
+                console._workspace._switch_console_workspace("other")
+                return True
+
+            workspace = type(console._workspace)
+            app.post_message(NavigateToScreen("research_workspace"))
+            await _until(pilot, lambda: app.screen is not console, "Research again")
+            await _until(
+                pilot,
+                lambda: bool(app.screen.query("#research-workspace-help"))
+                and not app.screen.query_one("#research-workspace-help").disabled,
+                "Research ready",
+            )
+            screen = app.screen
+            if older == "saved-chat link":
+                console._pending_resume_local_conversation_id = f"native:{old_chat}"
+            elif older == "character link":
+                monkeypatch.setattr(
+                    workspace, "open_character_navigation_target", open_old_chat
+                )
+                console._pending_character_conversation_target = _character_chat("old")
+            elif older == "Library resume":
+                monkeypatch.setattr(
+                    workspace, "_resume_console_workspace_conversation", open_old_chat
+                )
+                chacha = app.chachanotes_db
+                app.pending_handoffs.stage(
+                    HandoffChannel.CONSOLE_CONVERSATION_RESUME,
+                    ConsoleConversationResumeIntent(
+                        chacha.add_conversation({"title": "Old", "character_id": None})
+                    ),
+                )
+            else:
+                app.pending_handoffs.stage(
+                    HandoffChannel.CONSOLE_FLEET_COMPLETION,
+                    ConsoleFleetCompletionTarget(old_chat, session_id=old_chat),
+                )
+            before = {session.id for session in store.sessions()}
+            screen.query_one("#research-workspace-help", Button).press()
+            selector = f"#research-help-{action}"
+            await _until(pilot, lambda: bool(app.screen.query(selector)), "Console owner link")
+            app.screen.query_one(selector, Button).press()
+            await _until(pilot, lambda: app.screen is console, "Console destination")
+            await _until(
+                pilot, lambda: console._console_attach_reconciled, "Console ready again"
+            )
+            await pilot.pause(1)  # Past the time at which older links open.
+            assert opened == []
+            assert registry.get_workspace("study").active
+            [front] = [s for s in store.sessions() if s.id == store.active_session_id]
+            assert front.workspace_id == "study"
+            if action == "agent-task":
+                assert front.id not in before
+
+
+async def test_undoing_a_delete_wins_over_the_asked_workspace(tmp_path, monkeypatch):
+    """Undo in the "deleted messages" dialog opens that chat again."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import console_delete_receipts
+    from tldw_chatbook.UI.Console_Modules import message_delete
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    provider.cached_context_window = lambda settings: None
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="other", name="Other")
+    registry.create_workspace(workspace_id="third", name="Third")
+    receipts = [
+        SimpleNamespace(
+            receipt_id="r", conversation_id="saved", title="Saved", tombstones=[("m", 1)]
+        )
+    ]
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(110, 32)) as pilot:
+            await open_chat(app, pilot)
+            app.post_message(NavigateToScreen("chat"))
+            await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console")
+            console = app.screen
+            await _until(pilot, lambda: console._console_attach_reconciled, "Console ready")
+            console._workspace._switch_console_workspace("third")
+            await pilot.pause()
+            monkeypatch.setattr(
+                console_delete_receipts,
+                "pending_delete_receipt",
+                lambda _db: receipts.pop() if receipts else None,
+            )
+
+            async def reopen(_workspace, _conversation_id, **_kwargs):
+                registry.set_active_workspace("other")
+                return True
+
+            monkeypatch.setattr(
+                type(console._workspace), "_resume_console_workspace_conversation", reopen
+            )
+            activated = []
+            monkeypatch.setattr(
+                console._workspace, "activate_workspace_id", activated.append
+            )
+            console._delete_receipts_checked = False
+            await message_delete.recover_pending_delete(console)
+            await _until(pilot, lambda: app.screen is not console, "The Undo dialog")
+            console._pending_research_console_workspace = ("study", False)
+            app.screen.dismiss("undo")
+            await _until(
+                pilot,
+                lambda: app.screen is console and console._console_attach_reconciled,
+                "Console ready again",
+            )
+            await pilot.pause(0.5)
+            assert activated == []
+            assert registry.get_workspace("other").active
+
+
 def _character_chat(conversation_id):
     from tldw_chatbook.Character_Chat.character_conversation_navigation import (
         LocalCharacterConversationTarget,
@@ -328,6 +475,7 @@ def _character_chat(conversation_id):
 @pytest.mark.parametrize("choice", [
         "tab",
         "saved chat",
+        "saved chat while a link loads",
         "switcher",
         "new chat",
         "new tab",
@@ -392,7 +540,9 @@ async def test_a_chat_opened_in_another_workspace_wins_over_the_asked_one(
             monkeypatch.setattr(console, "_console_setup_modal_blocking", lambda: False)
             if choice == "tab":
                 await session._activate_native_console_session(chat)
-            elif choice == "saved chat":
+            elif choice.startswith("saved chat"):
+                # As a saved-chat link sets it until its chat is open.
+                console._resume_navigation_startup_in_progress = "loads" in choice
                 await workspace.open_console_workspace_conversation(f"native:{chat}")
             elif choice == "switcher":
                 profile, token = session._switcher_authority_accessor()
@@ -475,6 +625,7 @@ async def test_a_chat_opened_in_another_workspace_wins_over_the_asked_one(
                     )
                 )
             await _until(pilot, lambda: asked() is None, "The request dropped")
+            console._resume_navigation_startup_in_progress = False
             await app.pop_screen()
             await _until(
                 pilot,
@@ -492,7 +643,6 @@ async def test_a_chat_opened_in_another_workspace_wins_over_the_asked_one(
     [
         "tab",
         "saved chat",
-        "older link",
         "stale switcher row",
         "stale character chat",
         "missing workspace",
@@ -544,12 +694,6 @@ async def test_what_is_not_a_newer_choice_keeps_the_asked_workspace(
                 await console._workspace.open_console_workspace_conversation(
                     f"native:{chat}", resume_if=lambda: True
                 )
-            elif route == "older link":  # kept from an earlier visit
-                console._resume_navigation_startup_in_progress = True
-                await console._workspace.open_console_workspace_conversation(
-                    f"native:{chat}"
-                )
-                console._resume_navigation_startup_in_progress = False
             elif route == "stale character chat":
 
                 async def gone(_target):

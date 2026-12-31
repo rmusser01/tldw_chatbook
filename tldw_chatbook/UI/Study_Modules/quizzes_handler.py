@@ -739,6 +739,7 @@ class StudyQuizzesController:
             self._notify("Quiz could not be deleted.", severity="error")
             return
 
+        self.window._note_picked_item("quizzes")
         await self.refresh_quizzes(preserve_selection=False)
         if self.has_quizzes:
             self._set_attempt_status("Quiz deleted.")
@@ -839,6 +840,7 @@ class StudyQuizzesController:
             self._notify("Failed to create quiz.", severity="error")
             return
 
+        self.window._note_picked_item("quizzes")
         if name_input.value == submitted_name:
             name_input.value = ""
         if description_input.value == submitted_description:
@@ -958,6 +960,7 @@ class StudyQuizzesController:
         start_scope = self._scope_arguments()
         start_context = self._scope_generation, start_mode, start_scope
         self._attempt_start_pending = True
+        self.window._note_picked_item("quizzes")
         try:
             try:
                 attempt = await service.start_attempt(

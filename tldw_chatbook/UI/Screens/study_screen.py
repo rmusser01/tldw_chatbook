@@ -571,22 +571,14 @@ class StudyScreen(BaseAppScreen):
         self._update_section_button_states()
 
     def _research_item_waits(self) -> bool:
-        """Return whether a Research item can open here now.
-
-        Not over a running quiz attempt, which a reload would end.
-        """
+        """Return whether an item that Research asked for can open here now."""
         channel = self._RESEARCH_CHANNELS.get(self.current_section)
-        return (
-            channel is not None
-            and self.app_instance.pending_handoffs.has_pending(channel)
-            and not (
-                self.current_section == "quizzes"
-                and self.study_window_widget.quizzes_controller.current_attempt_id
-            )
+        return channel is not None and self.app_instance.pending_handoffs.has_pending(
+            channel
         )
 
     def drop_research_item_for_a_pick(self, section: str, picked: str) -> None:
-        """Forget the item Research asked for once the user picks another one."""
+        """Forget the item Research asked for, unless `picked` is that one."""
         store = self.app_instance.pending_handoffs
         channel = self._RESEARCH_CHANNELS[section]
         claim = self._research_claims.get(section)

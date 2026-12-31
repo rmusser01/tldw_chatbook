@@ -1089,8 +1089,12 @@ class StudyWindow(Container):
             return
         await initialize()
 
-    def _note_picked_item(self, section: str, value: object) -> None:
-        """Tell the screen which item its picker shows now, if any."""
+    def _note_picked_item(self, section: str, value: object = "") -> None:
+        """Tell the screen which item was picked, or "" for work begun on one.
+
+        A Research item still waiting to open is older than either. Opening it
+        would end that attempt or review.
+        """
         picked = getattr(self.screen, "drop_research_item_for_a_pick", None)
         if callable(picked) and isinstance(value, str):  # not Select's blank
             picked(section, value)

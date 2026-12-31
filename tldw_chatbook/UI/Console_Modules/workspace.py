@@ -5657,9 +5657,7 @@ class ConsoleWorkspaceController:
             )
             return False
         if resume_if is None:
-            from .research_workspace_handoff import drop_for_newer_choice
-
-            drop_for_newer_choice(self._screen)
+            self._screen._pending_research_console_workspace = None  # a newer choice
         if session_id is None:
             self._set_conversation_row_loading_fn(row_conversation_id, True)
             try:
