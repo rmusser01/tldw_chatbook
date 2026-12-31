@@ -13,6 +13,7 @@ from .console_provider_composition import (
     prepare_project_instructions,
     session_run_kwargs,
 )
+from .console_queued_wake import wake_failure_copy
 
 
 def _keep_unsent_recovery_card(*args) -> None:
@@ -798,7 +799,7 @@ async def _run_agent_reply(
         # the pre-regenerate base + status for a failed regenerate;
         # preserves whatever partial content already streamed
         # otherwise).
-        visible_copy = host.wake_failure_copy(host.console_failure_copy(exc, "Agent run failed"))
+        visible_copy = wake_failure_copy(host.console_failure_copy(exc, "Agent run failed"))
         visible_copy += host.image_refusal_hint(  # TASK-33621.11 AC#3: typed
             exc, lambda: self._session_history_carries_images(session_id)
         )

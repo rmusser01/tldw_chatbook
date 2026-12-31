@@ -36,14 +36,6 @@ from tldw_chatbook.Chat.console_fleet_attention import (
     clear_fleet_unseen_completion,
     set_fleet_unseen_completion,
 )
-from tldw_chatbook.Chat.console_queued_wake import (
-    REQUEST_MISSING,
-    left_branch,
-    off_branch_runs,
-    review_after_restart,
-    shows,
-    wake_source,
-)
 from tldw_chatbook.Chat.conversation_local_marks_service import (
     ConversationLocalMarksService,
 )
@@ -602,6 +594,10 @@ class ConsoleFleetWakeCoordinator:
             for item, run_id in waiting.items()
             if (conversation_id, self._result_chains.get(item)) not in self._paused
         }
+        if not runs:
+            return False
+        from .console_queued_wake import off_branch_runs
+
         # ``_waits_for_branch`` learns a result's branch from a delivery attempt,
         # and none is made while the queue goes first.
         # ponytail: an agent started by an agent-result reply has no request row,
@@ -875,6 +871,8 @@ class ConsoleFleetWakeCoordinator:
         """
         store = self._controller.store
         for delivery in tuple(self._active.values()):
+            from .console_queued_wake import shows  # not loaded before it is needed
+
             source = getattr(
                 getattr(delivery.authorization, "context", None), "queued_source", None
             )
@@ -892,6 +890,8 @@ class ConsoleFleetWakeCoordinator:
         held = self._off_branch.get(conversation_id)
         if not held:
             return False
+        from .console_queued_wake import shows
+
         with self._registry_lock:
             ids = (
                 *self._pending.get(conversation_id, ()),
@@ -1347,6 +1347,12 @@ class ConsoleFleetWakeCoordinator:
         from tldw_chatbook.Chat.console_chat_models import ConsoleSubmissionOrigin
         from tldw_chatbook.Chat.console_configuration_preparation import (
             publish_cold_skill_trust,
+        )
+        from tldw_chatbook.Chat.console_queued_wake import (
+            REQUEST_MISSING,
+            left_branch,
+            shows,
+            wake_source,
         )
 
         authorization = None
@@ -1967,6 +1973,8 @@ class ConsoleFleetWakeCoordinator:
                 return
             with self._registry_lock:
                 pending = {cid: dict(bucket) for cid, bucket in self._pending.items()}
+            from .console_queued_wake import review_after_restart
+
             await review_after_restart(self, ledger._db, tuple(pending))
             if self._disposed:
                 return

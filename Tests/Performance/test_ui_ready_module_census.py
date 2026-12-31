@@ -248,6 +248,9 @@ ABSENT_AT_READY_PREFIXES = (
     "tldw_chatbook.Tool_Packs",
 )
 ABSENT_AT_READY_MODULES = (
+    # TASK-32472: a queued agent's branch rules matter once a reply or an agent
+    # result exists; the first reply loads them.
+    "tldw_chatbook.Chat.console_queued_wake",
     # Native prefill is editor, restored-pin, or provider-request work.
     "tldw_chatbook.Chat.reasoning_prefill",
     "tldw_chatbook.Chat.reasoning_prefill_output",

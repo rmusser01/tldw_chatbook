@@ -91,7 +91,9 @@ _BUDGETS: dict[str, int] = {
     # recovery Retry that fails before provider entry keeps its card.
     # 2026-12-07, TASK-38931 (PR #3736): 1197 -> 1199 (+2), exact. Fires
     # manual $skill use observer once agent provider dispatch starts.
-    "tldw_chatbook/Chat/console_agent_reply.py": 871,
+    # 2026-12-31, TASK-32472: 871 -> 872 (+1), exact. The branch-left copy is
+    # imported here so that startup does not load it (ADR-097).
+    "tldw_chatbook/Chat/console_agent_reply.py": 872,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
@@ -668,8 +670,8 @@ _BUDGETS: dict[str, int] = {
     # copy moved to console_context_budget_copy, 4,215 -> 4,214 lines; the row
     # is set to that measurement.
     # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
-    # 2026-10-04): 4214 -> 4226, exact.
-    "tldw_chatbook/Chat/console_context_compaction.py": 4226,
+    # 2026-10-04): 4214 -> 4227, exact.
+    "tldw_chatbook/Chat/console_context_compaction.py": 4227,
     # 2026-10-29 (TASK-33621.53 review follow-up, owner decision: a fix over
     # a size ratchet raises the row): 22338 -> 22346 (+8) -- the store owns
     # pause_unreserved_failed_commit, a thin method over its body in

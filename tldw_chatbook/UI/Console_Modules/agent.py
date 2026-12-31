@@ -162,7 +162,6 @@ from ...Chat.console_chat_models import (
     console_pending_round_copy_for,
 )
 from ...Chat.console_glyphs import STATUS_GLYPHS
-from ...Chat.console_queued_wake import REQUEST_MISSING
 from ...Widgets.Console.console_agent_steering_bar import (
     STEERING_STATE_HIDDEN,
     ConsoleAgentSteeringState,
@@ -306,6 +305,8 @@ class _FleetResizeReplay:
 
 def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> str:
     """Explain body-free pause codes beside the existing history action."""
+    from ...Chat.console_queued_wake import REQUEST_MISSING
+
     limits = {
         "generation_budget": "turn limit",
         "child_launch_budget": "agent limit",

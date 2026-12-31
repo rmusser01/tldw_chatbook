@@ -443,13 +443,6 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     publish_queue_chain_terminal,
 )
 from tldw_chatbook.Chat.console_queued_delegation import submit_queued_agent
-from tldw_chatbook.Chat.console_queued_wake import (
-    BRANCH_LEFT_COPY,
-    left_branch,
-    may_answer,
-    refuse_left_branch,
-    wake_failure_copy,
-)
 from tldw_chatbook.Chat.console_fleet_wake import (
     AgentWakeAuthorization,
     ConsoleFleetWakeCoordinator,
@@ -10413,6 +10406,7 @@ class ConsoleChatController:
             once the turn actually proceeds.
         """
         from .console_automatic_submission import resolve_automatic_authorization
+        from .console_queued_wake import left_branch, refuse_left_branch
 
         coordinator, wake_authorization = resolve_automatic_authorization(
             self, origin, session_id, wake_authorization, goal_authorization
@@ -23263,6 +23257,8 @@ class ConsoleChatController:
 
     def _append_failure_system_row(self, session_id: str, visible_copy: str) -> None:
         """Append a transcript-only system row describing a provider failure."""
+        from .console_queued_wake import BRANCH_LEFT_COPY
+
         if visible_copy == BRANCH_LEFT_COPY:
             return  # its reply is on another branch than the one shown now
         try:
@@ -24866,6 +24862,7 @@ class ConsoleChatController:
             MixinAttemptWrite,
             MixinSnapshotUnavailableError,
         )
+        from .console_queued_wake import left_branch, may_answer, refuse_left_branch
 
         # The transcript owner supplies the anchor, never a tool/hook role=user row.
         # A wake or goal iteration (the turns given a wake authorization) writes
@@ -26097,6 +26094,8 @@ class ConsoleChatController:
         except KeyError:
             return self._session_closed_result()
         from .console_skill_cost_report import direct_request_observer
+        from .console_queued_wake import wake_failure_copy
+
         observe_cost = direct_request_observer(self.store, owner_id)
         one_shot_used = one_shot_prefill_revision if prefill_from_one_shot else None
         if reasoning_prefill is None:
@@ -27447,6 +27446,8 @@ class ConsoleChatController:
         never-persisted reply no-ops (row stays NULL -> ordinal fallback -- see
         ``_record_run_assistant_message``).
         """
+        from .console_queued_wake import wake_failure_copy
+
         visible_copy = wake_failure_copy(self._agent_failure_visible_copy(outcome))
         visible_copy += image_refusal_hint(  # TASK-33621.11 AC#3: typed
             outcome, lambda: self._session_history_carries_images(session_id)
