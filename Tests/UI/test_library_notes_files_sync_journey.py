@@ -955,7 +955,13 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             screen.query_one("#library-row-browse-notes", Button).press()
             await _open_import_once(screen, pilot, source)
             screen.query_one("#note-import-destination").value = "Inbox"
-            await pilot.pause()
+            # One pause is not enough on a busy machine: until the screen has
+            # the destination the button is disabled and swallows the press.
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen.query_one("#note-import-check", Button).disabled,
+                message="the destination never enabled Check selection",
+            )
             screen.query_one("#note-import-check", Button).press()
             await _wait_for_selector(screen, pilot, "#note-import-import")
             assert database.count_notes() == 0
@@ -1009,7 +1015,13 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             await _wait_for_selector(screen, pilot, "#library-notes-add-from-files")
             await _open_import_once(screen, pilot, source)
             screen.query_one("#note-import-destination").value = "Inbox"
-            await pilot.pause()
+            # One pause is not enough on a busy machine: until the screen has
+            # the destination the button is disabled and swallows the press.
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen.query_one("#note-import-check", Button).disabled,
+                message="the destination never enabled Check selection",
+            )
             screen.query_one("#note-import-check", Button).press()
             await _wait_for_selector(screen, pilot, "#note-import-import")
             assert database.count_notes() == 0
@@ -1482,7 +1494,8 @@ async def test_lasting_review_activation_receipt_and_remount_recovery_journey(
         await enter_setup(screen, pilot)
         screen.query_one("#notes-sync-check", Button).press()
         activate = await _wait_for_selector(screen, pilot, "#notes-sync-activate")
-        attention_choice = screen.query_one("#notes-sync-attention-1-0", Button)
+        # WF7-02 (#4457): rows that need attention come first.
+        attention_choice = screen.query_one("#notes-sync-attention-0-0", Button)
         assert activate.disabled
         assert attention_choice.disabled
         assert "1 safe · 1 need attention" in _painted_text(host)
