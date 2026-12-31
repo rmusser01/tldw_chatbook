@@ -481,6 +481,9 @@ _DYNAMIC_TARGET_EVIDENCE: dict[
             mode="sequence-values",
         )
     ),
+    "tldw_chatbook/DB/chachanotes_history.py::repair_early_objects": (
+        _ContainerTargetEvidence(symbol="_SEARCHED_ROWS", mode="mapping-keys")
+    ),
     "tldw_chatbook/Chat/console_trace_maintenance.py::"
     "TraceGarbageCollector._sweep_unmarked": _ContainerTargetEvidence(
         symbol="statements",
@@ -763,6 +766,9 @@ _DYNAMIC_TARGET_EVIDENCE_FINGERPRINTS = {
     ),
     "tldw_chatbook/Plugins/registry.py::PluginRegistry.restore_authority": (
         "4a3b2c2af3146f9d6c79f3e0ee4b8a2cdf28cf36459d698f159d7ec39ee2b4f7"
+    ),
+    "tldw_chatbook/DB/chachanotes_history.py::repair_early_objects": (
+        "7cf3afd5da29580cd827e9cd19eeb7ce5455fd4e55bdb789e286a68079b79653"
     ),
     "tldw_chatbook/DB/keyword_store.py::KeywordStore.add_keyword_full": (
         "4c6a6cf34e3610c6f9f31d03d4844b1972d2fcd83d1f392bfccf92b63e5801b6"
@@ -1355,6 +1361,39 @@ _PROVEN_NON_SEMANTIC_DYNAMIC_SQL = dict(
                     "goal_payload_reservations",
                     "goal_reports",
                     "goal_waits",
+                }
+            ),
+        ),
+        # TASK-69217: refills a search index of an early file from its own table.
+        _reviewed_dynamic_sql_site(
+            "tldw_chatbook/DB/chachanotes_history.py::repair_early_objects",
+            "INSERT INTO {expression}({expression}) VALUES('delete-all')",
+            "f\"INSERT INTO {index}({index}) VALUES('delete-all')\"",
+            domain="search index refill of early chat files",
+            exact_targets=frozenset(
+                {
+                    "character_cards_fts",
+                    "chat_dictionaries_fts",
+                    "conversations_fts",
+                    "notes_fts",
+                    "world_book_entries_fts",
+                }
+            ),
+        ),
+        _reviewed_dynamic_sql_site(
+            "tldw_chatbook/DB/chachanotes_history.py::repair_early_objects",
+            "INSERT INTO {expression}(rowid,{expression}) SELECT rowid,{expression} "
+            "FROM {expression} WHERE {expression}",
+            "f'INSERT INTO {index}(rowid,{columns}) SELECT rowid,{columns} "
+            "FROM {table} WHERE {rows}'",
+            domain="search index refill of early chat files",
+            exact_targets=frozenset(
+                {
+                    "character_cards_fts",
+                    "chat_dictionaries_fts",
+                    "conversations_fts",
+                    "notes_fts",
+                    "world_book_entries_fts",
                 }
             ),
         ),

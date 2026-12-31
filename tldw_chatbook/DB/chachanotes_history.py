@@ -69,11 +69,11 @@ _INCOMPLETE_STEPS = (
 # reports "malformed". Other builds left such totals behind too. Messages, keyword
 # collections and world books are not here: step 46 fills their indexes again.
 _SEARCHED_ROWS = {
-    "conversations": "deleted = 0 AND title IS NOT NULL",
-    "character_cards": "deleted = 0",
-    "notes": "deleted = 0",
-    "world_book_entries": "true",
-    "chat_dictionaries": "deleted = 0",
+    "conversations_fts": "deleted = 0 AND title IS NOT NULL",
+    "character_cards_fts": "deleted = 0",
+    "notes_fts": "deleted = 0",
+    "world_book_entries_fts": "true",
+    "chat_dictionaries_fts": "deleted = 0",
 }
 
 
@@ -116,8 +116,8 @@ def repair_early_objects(db: CharactersRAGDB, conn: sqlite3.Connection, version:
             if current:
                 conn.execute(current)
             miscounted.add(old.split(" ON ", 1)[1].split()[0])
-    for table, rows in _SEARCHED_ROWS.items():
-        index = f"{table}_fts"
+    for index, rows in _SEARCHED_ROWS.items():
+        table = index.removesuffix("_fts")
         if index in objects and (table in miscounted or _search_total_is_wrong(conn, index)):
             columns = ",".join(row[1] for row in conn.execute(f"PRAGMA table_info({index})"))
             conn.execute(f"INSERT INTO {index}({index}) VALUES('delete-all')")  # nosec B608
