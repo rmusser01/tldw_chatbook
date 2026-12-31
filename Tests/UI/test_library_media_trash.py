@@ -62,6 +62,9 @@ from tldw_chatbook.UI.Library_Modules.library_media_trash_browse_controller impo
 )
 from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT, _contrast_ratio
 
+# TASK-41772: `_build_test_app` reads config, so a run of this file alone needs it.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _canonical_trash_items(count: int = 45) -> list[dict[str, object]]:
     return [
@@ -1861,6 +1864,163 @@ async def test_media_trash_compact_status_folds_after_two_readable_rows():
         assert items.region.contains_region(actions.region)
         painted = _compositor_text(host.export_screenshot(simplify=True))
         assert "▼ more status" in painted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "click", (None, "before_rebuild", "before_grip_event", "before_restore")
+)
+async def test_media_trash_search_focus_leaves_only_a_grip_the_user_did_not_choose(
+    monkeypatch, click
+):
+    """A late grip event is Textual's reset; a click on that grip is the user's.
+
+    A click on the old search box, about to be removed, still gets focus back.
+
+    The rebuild removes the focused search box and Textual parks focus on the
+    Library grip. The screen's queue is held until the rebuilt canvas has asked
+    for its focus back, so the grip's event is handled after the restore guard
+    is gone.
+    """
+    from textual.events import MouseDown
+
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_library_shell import (
+        LibraryHarness,
+        _active_library_screen,
+        _seed_conversations,
+        _two_media_items,
+        _wait_for_condition,
+        _wait_for_library_shell,
+        _wait_for_selector,
+    )
+
+    app = _build_test_app()
+    app.library_new_profile_admission = False
+    _seed_conversations(app, [], media=_two_media_items())
+    feed = _MountedTrashFeed(_canonical_trash_items())
+    feed.install(app.media_reading_scope_service)
+    host = LibraryHarness(app)
+
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media", Button).press()
+        await _wait_for_first_media_page(screen, pilot)
+        screen.query_one("#library-media-trash-open", Button).press()
+        browse = screen._library_media_trash_browse_controller
+        await _wait_for_condition(
+            pilot,
+            lambda: browse.state.applied_result is not None,
+            message="Initial Trash page never applied.",
+        )
+        await _wait_for_selector(screen, pilot, "#library-media-trash-search")
+        screen.query_one("#library-media-trash-search", Input).focus()
+        await pilot.press("t", "r", "a", "s", "h")
+
+        grip = screen.query_one("#library-browse-library-grip")
+        media = screen._media_controller
+        real_sync = media._sync_library_media_trash_state
+        real_intent = media._focus_library_media_trash_intent
+        real_restore = media._focus_library_media_trash_after_paint
+        restore_asked = asyncio.Event()
+        parked_on: list[object] = []
+        syncs: list[str] = []
+        restores: list[str] = []
+        clicked_at: list[int] = []
+
+        def press_mouse_on(widget) -> None:
+            assert screen.focused is widget
+            x, y = widget.region.center
+            screen._forward_event(
+                MouseDown(
+                    widget, int(x), int(y), 0, 0, 1, False, False, False, int(x), int(y)
+                )
+            )
+            clicked_at.append(screen._notes_state.focus_intent_generation)
+
+        async def hold_screen_queue() -> None:
+            await asyncio.wait_for(restore_asked.wait(), 30)
+            parked_on.append(screen.focused)
+            if click == "before_grip_event":
+                press_mouse_on(grip)
+
+        def sync_then_stall(focus_identity) -> None:
+            real_sync(focus_identity)
+            syncs.append(focus_identity)
+            if len(syncs) == 1:
+                screen.call_next(hold_screen_queue)
+                if click == "before_rebuild":
+                    press_mouse_on(screen.query_one("#library-media-trash-search"))
+
+        def intent() -> None:
+            real_intent()
+            restore_asked.set()
+
+        def restore(identity, generation) -> None:
+            if click == "before_restore" and not restores:
+                press_mouse_on(grip)
+            restores.append(identity)
+            real_restore(identity, generation)
+
+        monkeypatch.setattr(media, "_sync_library_media_trash_state", sync_then_stall)
+        monkeypatch.setattr(media, "_focus_library_media_trash_intent", intent)
+        monkeypatch.setattr(media, "_focus_library_media_trash_after_paint", restore)
+
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                browse.state.applied_result.scope.query == "trash"
+                and not browse.state.loading
+                and restores
+            ),
+            message=lambda: (
+                f"Query applied: {browse.state.applied_result.scope.query!r}; "
+                f"focus restores run: {restores}; focus is on {screen.focused!r}."
+            ),
+        )
+        assert parked_on[0] is grip, "The rebuild never parked focus on the grip."
+        if click in (None, "before_rebuild"):
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    getattr(screen.focused, "id", None) == "library-media-trash-search"
+                ),
+                message=lambda: f"Trash focus stayed on {screen.focused!r}.",
+            )
+        else:
+            for _ in range(5):
+                await pilot.pause(0.05)
+            assert screen.focused is grip
+        if click == "before_grip_event":
+            # The late event itself counts as the user's once they clicked.
+            assert screen._notes_state.focus_intent_generation > clicked_at[0]
+
+
+@pytest.mark.asyncio
+async def test_media_trash_delete_key_takes_focus_off_a_grip_the_user_chose():
+    """Sitting on a pane grip does not keep "x" from focusing Cancel."""
+    from Tests.UI.test_library_shell import _wait_for_condition
+
+    host = _trash_production_host()
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = await _open_trash_production(host, pilot, _one_trash_item())
+        grip = screen.query_one("#library-browse-library-grip")
+        screen.query_one("#library-media-trash-back", Button).focus()
+        await pilot.press("shift+tab")
+        assert screen.focused is grip
+        assert screen._library_input_focus is grip
+
+        await pilot.press("x")
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen.focused
+                is screen.query_one("#library-media-trash-delete-cancel", Button)
+            ),
+            message=lambda: f"Cancel never took focus: {screen.focused!r}.",
+        )
 
 
 @pytest.mark.asyncio
