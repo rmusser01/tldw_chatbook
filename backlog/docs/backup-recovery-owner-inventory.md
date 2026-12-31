@@ -515,6 +515,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Local_Ingestion/audio_processing.py | LocalAudioProcessor.download_audio_file | mkdir | 2 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/audio_processing.py | LocalAudioProcessor.download_audio_file | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/diarization_service.py | _lazy_import_silero_vad | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Local_Ingestion/openai_transcription.py | split_wav | open | 2 | process_artifact | process |
+| tldw_chatbook/Local_Ingestion/openai_transcription.py | transcribe_in_parts | open | 2 | process_artifact | process |
 | tldw_chatbook/Local_Ingestion/parakeet_v2_installer.py | _sha256 | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/parakeet_v2_installer.py | install_verified_parakeet_v2 | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/parakeet_v2_installer.py | install_verified_parakeet_v2 | open | 1 | unsupported | miscellaneous |
@@ -1069,6 +1071,7 @@ The control owner now exclusively creates bounded version-1 before/after write i
 | --- | --- | --- | --- | --- | --- |
 | tldw_chatbook/Local_Ingestion/Image_Processing_Lib.py | extract_text_from_image | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/OCR_Backends.py | DocextOCRBackend.process_pdf | os.unlink | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Local_Ingestion/openai_transcription.py | transcribe_in_parts | os.unlink | 1 | process_artifact | process |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe_buffer | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_buffer_with_parakeet_mlx | os.unlink | 1 | unsupported | miscellaneous |
@@ -3155,6 +3158,7 @@ subprocess writer is the owner review's job, not the census's.
 | tldw_chatbook/Local_Ingestion/OCR_Backends.py | DocextOCRBackend.process_pdf | NamedTemporaryFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/PDF_Processing_Lib.py | process_pdf | mkdtemp | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/audio_processing.py | LocalAudioProcessor.process_audio_files | TemporaryDirectory | 1 | process_artifact | process |
+| tldw_chatbook/Local_Ingestion/openai_transcription.py | transcribe_in_parts | TemporaryDirectory | 1 | process_artifact | process |
 | tldw_chatbook/Local_Ingestion/parakeet_v2_installer.py | install_verified_parakeet_v2 | mkdtemp | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._ensure_wav_format | NamedTemporaryFile | 1 | process_artifact | process |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend._transcribe_buffer_with_parakeet_mlx | NamedTemporaryFile | 1 | unsupported | miscellaneous |
