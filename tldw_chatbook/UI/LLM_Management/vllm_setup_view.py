@@ -20,6 +20,7 @@ from tldw_chatbook.Utils.input_validation import (
     validate_vllm_draft_input,
 )
 
+from ...Utils.prune_safe_select import PruneSafeMountMixin, PruneSafeSelect, is_retired
 from .vllm_connection import VllmConnectionSnapshot
 from .vllm_profiles import (
     VllmProfileDocumentV1,
@@ -185,7 +186,7 @@ def _draft_network_exposed(draft: VllmLaunchDraft) -> bool:
         return False
 
 
-class VllmSetupView(VerticalScroll):
+class VllmSetupView(PruneSafeMountMixin, VerticalScroll):
     """Collect a vLLM draft and render only current preflight evidence."""
 
     BINDINGS = [
@@ -412,7 +413,7 @@ class VllmSetupView(VerticalScroll):
         yield Label("Launch mode", classes="section_label")
         yield Label("", id="vllm-mode-summary")
         yield Label("Profile", classes="section_label")
-        yield Select(
+        yield PruneSafeSelect(
             [(profile.name, profile.profile_id) for profile in self._profiles.profiles],
             value=self._profiles.selected_profile_id,
             allow_blank=False,
@@ -554,7 +555,7 @@ class VllmSetupView(VerticalScroll):
                 classes="description",
             )
             yield Label("Returned model", classes="inline-label")
-            yield Select(
+            yield PruneSafeSelect(
                 [],
                 allow_blank=True,
                 prompt="Check connection, then choose a model",
@@ -596,7 +597,7 @@ class VllmSetupView(VerticalScroll):
         advanced._title.add_class("vllm-focus-target")
         with advanced:
             yield Label("dtype", classes="inline-label")
-            yield Select(
+            yield PruneSafeSelect(
                 [
                     ("Auto", ""),
                     ("Half", "half"),
@@ -753,7 +754,7 @@ class VllmSetupView(VerticalScroll):
             self._profiles_ready = profiles_ready
         if profile_store_error is not None:
             self._profile_store_error = profile_store_error
-        if self.is_mounted and not (self._pruning or self._closing):  # TASK-47106
+        if self.is_mounted and not is_retired(self):  # TASK-47106
             self._render_projection()
 
     def project_lifecycle(self, *, active: bool, status: str | None = None) -> None:
@@ -814,12 +815,10 @@ class VllmSetupView(VerticalScroll):
 
     def on_resize(self) -> None:
         """Recompose layout from the allocated vLLM body width."""
-
         self._apply_width_class()
 
     def _apply_width_class(self) -> None:
         """Apply exactly one width class from this mounted body's allocation."""
-
         width = self.size.width
         width_class = (
             "vllm-compact"
@@ -909,7 +908,7 @@ class VllmSetupView(VerticalScroll):
         self, field: str, classification: str | None = None
     ) -> None:
         """Place bounded profile repair beside the exact editable control."""
-        if self._pruning or self._closing:  # TASK-47106: removal drops them first.
+        if is_retired(self):  # TASK-47106: removal drops them first.
             return
         targets = {
             "profile": ("vllm-profile-help", "vllm-profile-select"),
@@ -1658,7 +1657,7 @@ class VllmSetupView(VerticalScroll):
 
     @on(Input.Changed)
     def _on_input_changed(self, event: Input.Changed) -> None:
-        if self._is_not_an_edit(event):
+        if self._is_not_an_edit(event) or is_retired(self):  # Also posted while mounting.
             return
         input_contracts = {
             "vllm-profile-name": ("profile_name", None, "vllm-profile-name-help"),
@@ -1736,6 +1735,7 @@ class VllmSetupView(VerticalScroll):
     def _on_dtype_selected(self, event: Select.Changed) -> None:
         if (
             self._is_not_an_edit(event)
+            or is_retired(self)  # Also posted while mounting.
             or not self._profiles_ready
             or not isinstance(event.value, str)
         ):
