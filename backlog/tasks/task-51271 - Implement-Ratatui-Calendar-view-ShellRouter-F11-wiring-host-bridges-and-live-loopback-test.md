@@ -1,7 +1,7 @@
 ---
 id: task-51271
 title: Implement Ratatui Calendar view, ShellRouter F11 wiring, host bridges, and live loopback test
-status: In Progress
+status: Done
 assignee:
   - '@agent'
 created_date: '2026-12-30 21:16'
@@ -34,12 +34,21 @@ Reason: Direct implementation of ADR-385 Rule 5 Steps 3–4 for the Calendar des
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] `shell-rs/src/calendar_view.rs` implements a pure Ratatui `CalendarView` covering all 6 Calendar views (`agenda`, `week`, `sync`, `month`, `day`, `free_busy`), view-gated CRUD/occurrence-exception/sync modals & actions, `Ctrl`/`Alt` modal guards, item-bound modal reconciliation, `PageUp`/`PageDown` scrolling, ANSI/OSC/C1 sanitization, revision monotonicity, and ADR-299 footer hints.
-- [ ] `ShellRouter` (`shell-rs/src/shell_router.rs`) and `shell-rs/src/main.rs` wire `NativeDestination::Calendar` (`F11`), Home deep-link handoff, `open_linked` navigation routing, `--demo-calendar`, `--demo-shell`/`--live-shell --start calendar`, and `CHATBOOK_SHELL_FLIPPED_ROUTES` support.
-- [ ] Python host bridges (`Logs/shell_host_bridge.py`, `Chat/console_shell_host.py`, `Web_Server/external_shell_host.py`) wire `calendar_handler`, highest-revision `publish_calendar_changed`, `"calendar"` route-guard flip/rollback, lazy demo & app service resolution (zero eager DB open), and subscription cleanup.
-- [ ] Rust view/router tests, Python bridge tests, live Python↔Rust loopback test, `ruff`, `mypy`, `check_persistent_diagnostic_inventory.py --diff`, `test_layer_direction.py`, `test_module_size_ratchet.py`, `cargo fmt/clippy/test`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
+- [x] `shell-rs/src/calendar_view.rs` implements a pure Ratatui `CalendarView` covering all 6 Calendar views (`agenda`, `week`, `sync`, `month`, `day`, `free_busy`), view-gated CRUD/occurrence-exception/sync modals & actions, `Ctrl`/`Alt` modal guards, item-bound modal reconciliation, `PageUp`/`PageDown` scrolling, ANSI/OSC/C1 sanitization, revision monotonicity, and ADR-299 footer hints.
+- [x] `ShellRouter` (`shell-rs/src/shell_router.rs`) and `shell-rs/src/main.rs` wire `NativeDestination::Calendar` (`F11`), Home deep-link handoff, `open_linked` navigation routing, `--demo-calendar`, `--demo-shell`/`--live-shell --start calendar`, and `CHATBOOK_SHELL_FLIPPED_ROUTES` support.
+- [x] Python host bridges (`Logs/shell_host_bridge.py`, `Chat/console_shell_host.py`, `Web_Server/external_shell_host.py`) wire `calendar_handler`, highest-revision `publish_calendar_changed`, `"calendar"` route-guard flip/rollback, lazy demo & app service resolution (zero eager DB open), and subscription cleanup.
+- [x] Rust view/router tests, Python bridge tests, live Python↔Rust loopback test, `ruff`, `mypy`, `check_persistent_diagnostic_inventory.py --diff`, `test_layer_direction.py`, `test_module_size_ratchet.py`, `cargo fmt/clippy/test`, and **Gemini 4 Neon** `/requesting-code-review` all pass.
 <!-- AC:END -->
 
 ## Implementation Notes
 
-Pending implementation.
+- Commits on `arch/calendar-ratatui-view` (base `480068fee7`, PR #4687):
+  - `19d0144f6e`: Pure Ratatui `CalendarView` (`shell-rs/src/calendar_view.rs`), `CalendarCommandRequest::validate()` (`shell-rs/src/calendar_protocol.rs`), `ShellRouter` (`F11`) & CLI wiring (`shell-rs/src/shell_router.rs`, `shell-rs/src/main.rs`, `shell-rs/src/lib.rs`), Python host bridges (`Calendar_Interop/protocol.py`, `Logs/shell_host_bridge.py`, `Chat/console_shell_host.py`, `Web_Server/external_shell_host.py`), and Rust/Python/live-loopback test suites.
+  - `d66ee5dbcd`: Addressed all 14 Gemini 4 Neon Round 1 findings (3 Critical, 7 Important, 4 Minor), including UTF-8 char-boundary clipping & submit-time protocol bounds (`CreateReminder` <= 200B, `EditItem` <= 500B, `EditTags` <= 128B per tag), ADR-299 modal/loading footer hints, modal cancellation on destination switch, `c` (`NewCalendar`) sync/`route_disabled` gating & full modal reconciliation, `e`/`d` notices for non-editable items, `b` (`select_binding`) cycling in Sync view, wrapped inspector scroll clamping, uniform `error_message` banner rendering across all 6 views, and expanded regression tests.
+- Verification:
+  - `ruff check` + `mypy` on all touched Python files: 0 issues.
+  - `scripts/check_persistent_diagnostic_inventory.py --diff`: no drift.
+  - `cargo fmt --check` + `cargo clippy --all-targets --locked -- -D warnings`: 0 warnings.
+  - Targeted pytest (`Tests/Calendar/test_calendar_workbench_service_and_protocol.py`, `Tests/Calendar/test_calendar_shell_host_bridge.py`, `Tests/Architecture/test_layer_direction.py`, `Tests/Architecture/test_module_size_ratchet.py`): all passing.
+  - Full Rust test & live loopback suite (`CHATBOOK_LOOPBACK_PYTHON=... cargo test --locked`): 23/23 test binaries passed including `real_python_host_and_rust_shell_router_drive_live_calendar`.
+  - Gemini 4 Neon `/requesting-code-review`: Round 2 `Ready to merge? Yes`.
