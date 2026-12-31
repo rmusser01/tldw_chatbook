@@ -3416,6 +3416,8 @@ class BackupRestoreScreen(Screen):
                 self.service.issue_message("rollback_credential_review_unavailable")
                 + f" ({credentials.unavailable})"
             )
+            if credentials.unavailable == "database_check_timeout":
+                rows.append(self.service.issue_message("database_check_timeout"))
         rows.extend(
             f"Metadata: {key}: {old} → {new}" for key, old, new in plan.metadata
         )

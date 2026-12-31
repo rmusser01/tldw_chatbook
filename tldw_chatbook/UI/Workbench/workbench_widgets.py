@@ -438,12 +438,16 @@ class CommandStrip(Horizontal):
         with nothing recorded as pushed, on a detached strip (TASK-48180).
         """
         actions = tuple(actions)
-        self.actions = actions
-        if actions == self._synced_actions or not self._initial_children_ready:
+        if getattr(self, "_initial_children_ready", False) and not getattr(
+            self, "is_attached", True
+        ):
+            # TASK-48180: once the app is exiting every node is detached and `mount`
+            # raises. Change nothing and record nothing, so a later sync redoes it.
             return
-        # TASK-48180: once the app is exiting every node is detached and `mount`
-        # raises. Change nothing and record nothing, so a later sync redoes it.
-        if not self.is_attached:
+        self.actions = actions
+        if actions == self._synced_actions or not getattr(
+            self, "_initial_children_ready", False
+        ):
             return
         actions_by_id = {action.id: action for action in actions}
         desired_button_ids = {action.id: self._button_id(action) for action in actions}
@@ -565,12 +569,16 @@ class ModeStrip(Horizontal):
         with nothing recorded as pushed, on a detached strip (TASK-48180).
         """
         modes = tuple(modes)
-        self.modes = modes
-        if modes == self._synced_modes or not self._initial_children_ready:
+        if getattr(self, "_initial_children_ready", False) and not getattr(
+            self, "is_attached", True
+        ):
+            # TASK-48180: once the app is exiting every node is detached and `mount`
+            # raises. Change nothing and record nothing, so a later sync redoes it.
             return
-        # TASK-48180: once the app is exiting every node is detached and `mount`
-        # raises. Change nothing and record nothing, so a later sync redoes it.
-        if not self.is_attached:
+        self.modes = modes
+        if modes == self._synced_modes or not getattr(
+            self, "_initial_children_ready", False
+        ):
             return
         modes_by_id = {mode.id: mode for mode in modes}
         mounted = 0

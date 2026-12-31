@@ -56,7 +56,7 @@ See ``Docs/superpowers/specs/2026-07-31-temporary-conversations-design.md``
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 #: Composer-menu action id for promoting a temporary chat.
 ACTION_SAVE_CHAT = "save-chat"
@@ -321,7 +321,9 @@ def tool_blocked_reason(
 
 def temporary_save_running(store, session_id: str) -> bool:
     """Whether a save of this temporary chat took its snapshot and has not ended."""
-    return session_id in store._ephemeral_promotion_reservations
+    lock = getattr(store, "_ephemeral_promotion_lock", None)
+    with lock if lock is not None else nullcontext():
+        return session_id in getattr(store, "_ephemeral_promotion_reservations", ())
 
 
 async def wait_for_temporary_save(store, session_id: str) -> None:

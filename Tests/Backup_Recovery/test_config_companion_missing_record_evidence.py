@@ -88,7 +88,7 @@ def _companion_record_calls(source):
     # TASK-66273 lets startup_permission look again while another process creates
     # the control folder; _records is untouched.
     assert hashlib.sha256(defining_source).hexdigest() == (
-        "769c22e89e793e1a025b1bae2e7ad361c9d495188c728d7f2f7e41d3f0891e13"
+        "559c748a503793be0f1dd7f4152e0bfa26d737d76f59d5aabdd473a9e2f63441"
     )
     assert bootstrap.__spec__.name == bootstrap.__name__
     assert Path(bootstrap.__spec__.origin).resolve() == defining_path

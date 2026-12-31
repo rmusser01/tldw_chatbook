@@ -583,36 +583,37 @@ def stop_reply(controller: Any, reply_id: str, *, must_save: bool = False) -> An
     from .console_chat_store import ConsoleDispatchSettlementError
 
     store = controller.store
-    message = store._message_or_raise(reply_id)
-    # First, because the store refuses a quarantined reply before it looks.
-    store._validate_can_mark_terminal(message)
-    version = message.provider_continuation_message_version
-    try:
-        return store.mark_message_stopped(reply_id)
-    except (ConsoleDispatchSettlementError, ValueError):
-        raise  # a recovery card owns it, or it had ended already
-    except Exception as exc:
-        if must_save:
-            raise
-        # A store that cannot read either may call the reply stopped although
-        # nothing was saved, so its status decides nothing here.
-        session_id = store.session_id_for_message(reply_id)
-        owner = store.dispatch_recovery_for_session(session_id)
-        if owner is not None and owner.assistant_message_id == reply_id:
-            raise ConsoleDispatchSettlementError(
-                "The stopped reply could not be saved."
-            ) from exc
-        if _was_saved(message, version):
-            persist_failure("console", "stop_saved_then_failed", exc)
-        else:
-            persist_failure("console", "stop_not_saved", exc)
-            controller._unsaved_stopped_replies.add(reply_id)
-            end_unsaved_reply(store, reply_id, "stopped")
-            store.append_message(
-                session_id,
-                role=ConsoleMessageRole.SYSTEM,
-                content=STOP_NOT_SAVED_COPY,
-            )
+    with store._generation_owner_scope(reply_id):
+        message = store._message_or_raise(reply_id)
+        # First, because the store refuses a quarantined reply before it looks.
+        store._validate_can_mark_terminal(message)
+        version = message.provider_continuation_message_version
+        try:
+            return store.mark_message_stopped(reply_id)
+        except (ConsoleDispatchSettlementError, ValueError):
+            raise  # a recovery card owns it, or it had ended already
+        except Exception as exc:
+            if must_save:
+                raise
+            # A store that cannot read either may call the reply stopped although
+            # nothing was saved, so its status decides nothing here.
+            session_id = store.session_id_for_message(reply_id)
+            owner = store.dispatch_recovery_for_session(session_id)
+            if owner is not None and owner.assistant_message_id == reply_id:
+                raise ConsoleDispatchSettlementError(
+                    "The stopped reply could not be saved."
+                ) from exc
+            if _was_saved(message, version):
+                persist_failure("console", "stop_saved_then_failed", exc)
+            else:
+                persist_failure("console", "stop_not_saved", exc)
+                controller._unsaved_stopped_replies.add(reply_id)
+                end_unsaved_reply(store, reply_id, "stopped")
+                store.append_message(
+                    session_id,
+                    role=ConsoleMessageRole.SYSTEM,
+                    content=STOP_NOT_SAVED_COPY,
+                )
     return store.get_message(reply_id)
 
 
@@ -649,7 +650,11 @@ async def save_stopped_replies(
 
     try:
         if closing:
-            await controller._run_durable_db_call(save)
+            try:
+                await controller._run_durable_db_call(save)
+            finally:
+                for reply_id in reply_ids:
+                    controller._unsaved_stopped_replies.discard(reply_id)
             return  # a new row would change the chat that is being closed
         if not controller._durable_db_call_offloadable():
             changed = await controller._run_durable_db_call(save)
@@ -691,6 +696,8 @@ def _save_stopped_replies(controller: Any, reply_ids: list[str]) -> dict[str, An
         message = version = None
         try:
             with store._generation_owner_scope(reply_id):
+                if reply_id not in controller._unsaved_stopped_replies:
+                    continue
                 message = store._message_or_raise(reply_id)
                 version = message.provider_continuation_message_version
                 if (
@@ -700,24 +707,35 @@ def _save_stopped_replies(controller: Any, reply_ids: list[str]) -> dict[str, An
                     try:
                         store._persist_terminal_generation(message)
                     except ConflictError:
+                        if message.persisted_message_id is None:
+                            changed[reply_id] = None
+                            continue
                         row = store.persistence.db.get_message_by_id(
                             message.persisted_message_id
                         )
-                        if row is None or row["content"]:
+                        if (
+                            row is None
+                            or row.get("content")
+                            or row.get("thinking_blocks_json")
+                            or row.get("assistant_generation_state")
+                            not in {None, "pending", "streaming", "failed"}
+                        ):
                             changed[reply_id] = row
                             continue
-                        # The other writer saved no text, so none is lost.
+                        # The other writer saved no text or thinking, so none is lost.
                         version = row["version"]
                         message.provider_continuation_message_version = version
                         store._persist_terminal_generation(message)
+                controller._unsaved_stopped_replies.discard(reply_id)
         except KeyError:
+            controller._unsaved_stopped_replies.discard(reply_id)
             continue  # deleted meanwhile
         except Exception as exc:  # noqa: BLE001 -- the send meets the same fault
             if message is None or not _was_saved(message, version):
                 persist_failure("console", "stop_not_saved", exc)
                 continue
             persist_failure("console", "stop_saved_then_failed", exc)
-        controller._unsaved_stopped_replies.discard(reply_id)
+            controller._unsaved_stopped_replies.discard(reply_id)
     return changed
 
 

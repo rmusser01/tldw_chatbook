@@ -107,8 +107,8 @@ async def test_a_request_made_under_another_screen_outlives_that_screen(sync_spy
 
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
-        screen = ChatScreen(app)
-        await app.push_screen(screen)
+        screen = await _wait_for_production_chat_screen(app, pilot, timeout=30)
+        await _wait_for_console_quiet(pilot, screen)
 
         async def ran_since(count: int) -> bool:
             for _ in range(250):
@@ -118,10 +118,6 @@ async def test_a_request_made_under_another_screen_outlives_that_screen(sync_spy
                 ):
                     return True
             return False
-
-        for _ in range(8):
-            await pilot.pause()
-        assert await ran_since(0), "the mount's own run never finished"
 
         await app.push_screen(ClosesBeforeItsNextIdle())
         settled = len(sync_spy)

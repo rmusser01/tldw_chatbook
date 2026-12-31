@@ -236,7 +236,7 @@ def _after_unsaved_text(screen: SettingsScreen, open_card: Callable[[], None]) -
         ConfirmationDialog(
             title="Discard unsaved workspace changes?",
             message="The open workspace has changes that are not saved, added or "
-            "applied. Opening a workspace from the list drops them.\n\n"
+            "applied. Opening that workspace drops them.\n\n"
             "Stay to keep them, or discard them.",
             confirm_label="Discard",
             cancel_label="Stay",
@@ -248,7 +248,11 @@ def _after_unsaved_text(screen: SettingsScreen, open_card: Callable[[], None]) -
 def open_workspace_row(screen: SettingsScreen, event: Button.Pressed) -> None:
     """Select a workspace row, then refresh so its card renders (task 9)."""
     event.stop()
-    workspace_id = str(event.button.id or "").removeprefix("settings-workspace-row-")
+    button_id = str(event.button.id or "")
+    prefix = "settings-workspace-row-"
+    if not button_id.startswith(prefix):
+        return
+    workspace_id = button_id.removeprefix(prefix)
     if not workspace_id:
         return
 

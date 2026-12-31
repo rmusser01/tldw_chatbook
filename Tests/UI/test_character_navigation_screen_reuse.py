@@ -247,7 +247,14 @@ async def test_unavailable_route_returns_to_originating_console_character(
         app.post_message(NavigateToScreen(TAB_LIBRARY, {"mode": "conversations"}))
         for _ in range(100):
             await pilot.pause(0.05)
-            if app.screen is library:
+            if (
+                app.screen is library
+                and not library._recompose_required
+                and not any(
+                    w.group == "library_nav_context" and not w.is_finished
+                    for w in library.workers
+                )
+            ):
                 break
         assert not library.query("#library-character-back-console")
         settled_frames = 0

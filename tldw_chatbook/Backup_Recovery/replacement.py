@@ -2706,7 +2706,7 @@ def recover_replacement(
                 )
             try:
                 finalize_candidate(candidate, plan, journal, session=session)
-            except (OSError, ValueError, RuntimeError):
+            except (OSError, ValueError, RuntimeError) as error:
                 with journal._locked(exclusive=False) as parent:
                     current = journal._records(parent)
                 if any(row.event == "committed" for row in current):
@@ -2716,7 +2716,12 @@ def recover_replacement(
                     journal, prepared, session, check_credentials, Event()
                 )
                 _forget_personal_context_keys(plan, candidate)
-                raise ValueError("replacement_rolled_back") from None
+                reason = (
+                    "replacement_check_timeout"
+                    if isinstance(error, HelperTimeoutError)
+                    else "replacement_rolled_back"
+                )
+                raise ValueError(reason) from None
             return "committed"
 
 

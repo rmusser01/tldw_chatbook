@@ -6529,7 +6529,13 @@ class LibraryNotesController:
         from. The Library that is open then re-reads, not the one that is gone.
         """
         if not self._screen.is_attached:
-            for screen in self.app.screen_stack:
+            try:
+                app = self.app
+            except Exception:
+                return
+            if not getattr(app, "is_running", True):
+                return
+            for screen in app.screen_stack:
                 if isinstance(screen, type(self._screen)) and screen.is_attached:
                     screen._refresh_after_library_note_import()
             return

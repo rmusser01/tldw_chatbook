@@ -246,6 +246,12 @@ class ConsoleControlBar(Vertical):
         except NoMatches:
             return
 
+        if not row.is_attached:
+            # TASK-48180: once the app is exiting, every node is detached and
+            # `mount` raises. Change nothing and forget these actions, so a
+            # later sync on a live bar redoes it.
+            self.actions = previous
+            return
         visible_actions = self._visible_actions()
         desired_ids = tuple(action.id for action in visible_actions)
         current_ids = tuple(
@@ -254,12 +260,6 @@ class ConsoleControlBar(Vertical):
             if getattr(child, "_workbench_action_id", "")
         )
         if current_ids != desired_ids:
-            # TASK-48180: once the app is exiting, every node is detached and
-            # `mount` raises. Change nothing and forget these actions, so a
-            # later sync on a live bar redoes it.
-            if not row.is_attached:
-                self.actions = previous
-                return
             for child in list(row.children):
                 if getattr(child, "_workbench_action_id", ""):
                     child.remove()

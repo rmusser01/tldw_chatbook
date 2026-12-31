@@ -1801,6 +1801,7 @@ _T45911_FILES = frozenset(
         "TTS/test_tts_app_ownership.py",  # 4 -> 2 of 45
         "TTS/test_tts_connection_error_copy.py",  # 1 -> 0 of 4
         "TTS/test_tts_logging_privacy.py",  # 4 -> 0 of 23
+        "UI/test_audio_cpp_model_library_handoff.py",  # uses _StyledPanelHarness (source-bound config)
         "UI/test_console_command_composer.py",  # 50 -> 0 of 106
         "UI/test_settings_speech_tts_panel.py",  # 115 -> 0 of 132 (with probe + lambda fixes)
         "UI/test_speech_kokoro_defaults.py",  # 9 -> 0 of 10

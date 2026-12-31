@@ -739,12 +739,11 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
             lambda: len(notices) > 1,
             message="nobody was told that the activation failed",
         )
-        if route == "rail":
-            await _wait_for_condition(
-                pilot,
-                lambda: abandoned == ["provisional-root"],
-                message="the failed activation kept its folder",
-            )
+        await _wait_for_condition(
+            pilot,
+            lambda: abandoned == ["provisional-root"],
+            message="the failed activation kept its folder",
+        )
         assert notices[1:] == [
             "Activating the sync folder failed. Open Notes to check it or add it again."
         ]

@@ -730,8 +730,9 @@ def _startup_permission_from_records(
 def _half_created(root: Path) -> bool:
     """Whether the control folder looks as it does during its first creation."""
     try:
-        names = set(os.listdir(root))
-    except OSError:
+        with pinned_directory(root) as root_fd:
+            names = set(os.listdir(root_fd))
+    except (OSError, ValueError):
         return False
     if not names <= _CREATION_NAMES:
         return False

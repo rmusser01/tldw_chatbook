@@ -259,13 +259,13 @@ def focus_library_pane(owner: Any, direction: int) -> None:
     """
     owner._mark_library_notes_user_interaction()
     targets = owner._library_workbench_focus_targets()
-    target = focus_relative_workbench_pane(owner, targets, direction=direction)
+    target = focus_relative_workbench_pane(
+        owner, targets, direction=direction, immediate=True
+    )
     owner._library_input_focus = target
-    if target is not None:
-        owner.set_focus(target)
 
 
-def count_trash_user_focus(focused: Any) -> None:
+def count_trash_user_focus(focused: Any, owner: Any = None) -> None:
     """Count a user's focus move from Trash that the screen has not counted.
 
     The screen counts a move when it handles the queued focus event. That can be
@@ -276,14 +276,17 @@ def count_trash_user_focus(focused: Any) -> None:
     Args:
         focused: The Library control that has focus, or is losing it to a
             rebuild.
+        owner: Optional owning Library screen (falls back to ``focused.screen``).
 
     Returns:
         None.
     """
-    if focused is None or not focused.is_attached:
+    if focused is None or (owner is None and not getattr(focused, "is_attached", False)):
         return
-    owner = focused.screen
-    media_state = owner._media_state
+    owner = owner if owner is not None else getattr(focused, "screen", None)
+    media_state = getattr(owner, "_media_state", None)
+    if owner is None or media_state is None:
+        return
     by_input = focused is owner._library_input_focus
     by_app = focused is owner._library_notes_programmatic_focus_target
     if (

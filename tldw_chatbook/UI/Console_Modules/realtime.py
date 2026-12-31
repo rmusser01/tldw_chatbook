@@ -801,6 +801,7 @@ class ConsoleRealtimeController:
         drop takes.
         """
         session.connect_attempt += 1
+        session.requested_model = ""
         # No credential, no connect (fix round 1): dispatching one anyway
         # would spend the connect timeout to come back with whatever 401
         # text the provider chose, and the fallback toast would quote THAT
@@ -846,7 +847,6 @@ class ConsoleRealtimeController:
             # the fragmenting these settings exist to stop, halfway
             # through a conversation, with nothing to show for it.
         )
-        session.requested_model = config.model
         callbacks = self._build_console_realtime_callbacks(session, attempt)
         try:
             provider_session = self._build_console_realtime_session(config, callbacks)
@@ -859,6 +859,7 @@ class ConsoleRealtimeController:
             # a live transport nobody owns.
             await self._close_console_realtime_session(provider_session)
             return
+        session.requested_model = config.model
         session.session = provider_session
         try:
             await asyncio.wait_for(

@@ -1070,7 +1070,8 @@ class SpeechTTSSettingsPanel(Vertical):
         if type(snapshot) is not SpeechTTSPanelDraftSnapshot:
             raise TypeError("Speech/TTS panel draft snapshot is invalid")
         restored = replace(snapshot)  # revalidates a copy of every field
-        self._syncing = True
+        if self.is_mounted:
+            self._syncing = True
         focus_id = self._focused_id() if self.is_mounted else None
         live_metadata = self.state
         original_metadata = self.original_state
@@ -4574,6 +4575,8 @@ class SpeechTTSSettingsPanel(Vertical):
         who switches modes can see what they had configured instead of
         wondering where it went.
         """
+        if self._is_late(event):
+            return
         server_vad = event.value == "server_vad"
         for widget_id in (
             "#settings-speech-realtime-vad-threshold",
@@ -5313,9 +5316,9 @@ class SpeechTTSSettingsPanel(Vertical):
         self._restore_focus(focus_id)
         return False
 
-    def _is_late(self, event: Select.Changed) -> bool:
-        """Whether the event's Select shows a draft the panel has replaced."""
-        return self._syncing or not event.select.is_attached
+    def _is_late(self, event: Input.Changed | Select.Changed) -> bool:
+        """Whether the event's control shows a draft the panel has replaced."""
+        return self._syncing or not event.control.is_attached
 
     @on(Select.Changed, "#settings-speech-configure-provider")
     async def handle_configure_provider_changed(self, event: Select.Changed) -> None:
@@ -5588,6 +5591,8 @@ class SpeechTTSSettingsPanel(Vertical):
 
     @on(Input.Changed, "#settings-speech-audio_cpp-base-url")
     def handle_audio_cpp_base_url_changed(self, event: Input.Changed) -> None:
+        if self._is_late(event):
+            return
         try:
             warning = self.query_one(
                 "#settings-speech-audio-cpp-transport-warning",
@@ -5963,6 +5968,7 @@ class SpeechTTSSettingsPanel(Vertical):
                 await self.recompose()
                 self._announce_draft_state()
             finally:
+                self._syncing = False
                 self._transfer_managed_refs()
         else:
             # A worker awaiting recompose can deadlock against the same
@@ -6014,6 +6020,7 @@ class SpeechTTSSettingsPanel(Vertical):
             await self.recompose()
             self._announce_draft_state()
         finally:
+            self._syncing = False
             self._transfer_managed_refs()
 
     @on(Button.Pressed, "#settings-speech-open-lab-bottom")

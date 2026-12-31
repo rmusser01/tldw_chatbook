@@ -29,7 +29,8 @@ from typing import Any, ClassVar, Mapping
 
 from rich.cells import cell_len
 from textual import on
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenStackError
+from textual.dom import NoActiveAppError
 from textual.binding import Binding
 from textual.content import Content
 from textual.containers import Horizontal
@@ -434,9 +435,13 @@ class AdaptivePaneShell(Horizontal):
         """Return currently reachable pane targets in Textual focus order."""
         if not self.is_mounted:
             return []
+        try:
+            screen = self.app.screen
+        except (NoActiveAppError, ScreenStackError):
+            return []
         return [
             target
-            for target in self.app.screen.focus_chain
+            for target in screen.focus_chain
             if target is pane or pane in target.ancestors
         ]
 

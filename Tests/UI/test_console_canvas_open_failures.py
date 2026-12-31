@@ -58,7 +58,7 @@ def _card_metadata(message_id: str):
 @pytest.mark.parametrize("canvas", ("off", "unknown"))
 @private_profile_test
 async def test_canvas_buttons_leave_the_real_app_open(
-    monkeypatch, tmp_path, canvas, request
+    monkeypatch, canvas, request
 ):
     """The card and Retry stay pressable while Canvas is off or the id is gone."""
     _populate_selected_profile(monkeypatch)

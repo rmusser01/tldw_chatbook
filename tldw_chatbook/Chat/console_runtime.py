@@ -2019,13 +2019,15 @@ class ConsoleRuntime:
         acknowledge = getattr(service, "acknowledge_console_unseen", None)
         if not callable(acknowledge):
             return ()
+        rendered = tuple(p for p in rendered if p[0] and p[1])
         with self._attention_lock:
-            known = self._last_known_terminal_marks
+            known = frozenset(self._last_known_terminal_marks) if self._last_known_terminal_marks is not None else None
+            done = frozenset(self._acknowledged_receipt_pairs)
         if known is not None:
-            done = self._acknowledged_receipt_pairs
             rendered = tuple(p for p in rendered if p in known or p not in done)
         if not rendered:
             return ()  # All acknowledged before: a mark read under way stays valid.
+        voided = (t := self._attention_refresh_task) is not None and not t.done()
         self._reserve_attention_revision()
         with self._attention_operation_lock:
             if self.host_presentation_hidden:
@@ -2038,8 +2040,6 @@ class ConsoleRuntime:
             acknowledged: list[str] = []
             removed_pairs: set[tuple[str, str]] = set()
             for conversation_id, receipt_id in rendered:
-                if not conversation_id or not receipt_id:
-                    continue
                 pair = (conversation_id, receipt_id)
                 try:
                     removed = acknowledge(conversation_id, receipt_id) is True
@@ -2050,7 +2050,8 @@ class ConsoleRuntime:
                         type(exc).__name__,
                     )
                     continue
-                self._acknowledged_receipt_pairs.add(pair)
+                with self._attention_lock:
+                    self._acknowledged_receipt_pairs.add(pair)
                 if removed:
                     acknowledged.append(receipt_id)
                     removed_pairs.add((conversation_id, receipt_id))
@@ -2063,8 +2064,7 @@ class ConsoleRuntime:
                             for pair in self._last_known_terminal_marks
                             if pair not in removed_pairs
                         )
-            refresh = self._attention_refresh_task
-            if acknowledged or (refresh is not None and not refresh.done()):
+            if acknowledged or voided:
                 self.request_console_attention_refresh()  # Any read under way is void.
             return tuple(acknowledged)
 
@@ -6155,9 +6155,9 @@ class ConsoleRuntime:
             )
         from .console_pre_provider_stop import save_stopped_replies
 
-        await save_stopped_replies(controller, session_id, closing=True)
         self._admission_fenced_sessions.add(session_id)
         try:
+            await save_stopped_replies(controller, session_id, closing=True)
             ticket = controller.begin_session_close(
                 session_id,
                 expected_revision=expected_revision,

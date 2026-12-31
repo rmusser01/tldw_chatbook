@@ -612,7 +612,7 @@ def request_transcript_sync(screen: Any) -> None:
     Only a repaint clears the mark, so an unchanged transcript repaints too.
     A user who left meanwhile sees no paint; the runtime asks again on return.
     """
-    if not screen.is_current:
+    if not getattr(screen, "is_current", True):
         return
     screen._last_native_transcript_refresh_key = None
     screen._console_transcript_sync_token = None  # past TASK-34958's gate

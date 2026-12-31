@@ -70,13 +70,18 @@ def run_lasting_sync_step(
     activation = step == host._library_notes_sync_controller.activate_root
 
     async def run() -> None:
-        result = await step(*args, **kwargs)
-        await _land(host, began_on, failed=activation and result is False)
+        try:
+            result = await asyncio.shield(step(*args, **kwargs))
+        except asyncio.CancelledError:
+            return
+        await _land(host, app, began_on, failed=activation and result is False)
 
-    app.run_worker(asyncio.shield(run()), name=SYNC_STEP_GROUP, group=SYNC_STEP_GROUP)
+    app.run_worker(
+        run(), name=SYNC_STEP_GROUP, group=SYNC_STEP_GROUP, exit_on_error=False
+    )
 
 
-async def _land(host: Any, began_on: str, *, failed: bool) -> None:
+async def _land(host: Any, app: Any, began_on: str, *, failed: bool) -> None:
     """Show the page a finished step ended on, if the user is still there.
 
     task-32604 AC#3: a folder check that found effects lands on its review
@@ -87,27 +92,31 @@ async def _land(host: Any, began_on: str, *, failed: bool) -> None:
 
     Args:
         host: The Notes controller.
+        app: The running Textual application captured when the step began.
         began_on: The Notes view the step was started from.
         failed: The step was an activation and the folder is not active.
     """
 
+    if app is None or not getattr(app, "is_running", True):
+        return
     view = host._library_notes_view
     attached = host._screen.is_attached
+    on_stack = host._screen in app.screen_stack
     left = (
         not attached
+        or not on_stack
         or host._library_selected_row_id != LIBRARY_ROW_BROWSE_NOTES
         or view not in {"lasting_add", "lasting_roots"}
     )
-    # Another tab keeps this screen, and coming back starts Library afresh.
-    if failed and (left or host._screen not in host.app.screen_stack):
-        host.app.notify(
+    if failed and left:
+        app.notify(
             "Activating the sync folder failed. "
             "Open Notes to check it or add it again.",
             severity="warning",
         )
     if left:
         if attached:
-            # Left by the rail, which lets a running step be: release it now.
+            # Left by the rail or another tab, which lets a running step be: release it now.
             await host._library_notes_sync_controller.abandon_setup()
         return
     snapshot = host._library_notes_sync_controller.snapshot

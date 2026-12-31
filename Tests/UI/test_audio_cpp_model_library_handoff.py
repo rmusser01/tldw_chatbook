@@ -1648,6 +1648,7 @@ async def test_real_worker_cancel_on_screen_unmount_drains_before_request_releas
     async with app.run_test(size=(120, 40)) as pilot:
         screen = LLMScreen(app)
         await app.push_screen(screen)
+        await pilot.pause()
         screen._model_install_kind = "curated"
         screen._model_install_reference = reference
         screen._model_install_service = MagicMock()
@@ -1861,6 +1862,7 @@ async def test_mounted_unmount_during_blocked_audio_preflight_drains_once(
     async with app.run_test(size=(120, 40)) as pilot:
         screen = LLMScreen(app)
         await app.push_screen(screen)
+        await pilot.pause()
         screen._model_install_kind = "curated"
         screen._model_install_reference = reference
         screen._model_install_service = MagicMock()
@@ -1964,6 +1966,7 @@ async def test_mounted_unmount_with_audio_consent_pending_invalidates_generation
     async with app.run_test(size=(120, 40)) as pilot:
         screen = LLMScreen(app)
         await app.push_screen(screen)
+        await pilot.pause()
         screen._model_install_kind = "curated"
         screen._model_install_reference = reference
         screen._model_install_service = MagicMock()

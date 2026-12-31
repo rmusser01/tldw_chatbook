@@ -210,8 +210,16 @@ def handle_workspace_ssh_add_finished(
     screen._set_workspace_ssh_result(
         f"SSH folder added ({access_word}). Probing host…"
     )
-    clear_added_ssh_fields(screen, added or ())
-    screen._refresh_settings_workspaces_pane()
+    def _clear_and_refresh() -> None:
+        if not screen.is_attached:
+            return
+        clear_added_ssh_fields(screen, added or ())
+        screen._refresh_settings_workspaces_pane()
+
+    if screen._category_pane_swap_pending:
+        screen._after_category_panes(_clear_and_refresh)
+    else:
+        _clear_and_refresh()
 
     def _finish_add_reenable(buttons: list[Any]) -> None:
         if not screen.is_attached:

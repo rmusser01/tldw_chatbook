@@ -643,6 +643,7 @@ async def retry_message_body(
         return self._block(
             session_id, "Nothing to retry: this reply answers no message of yours."
         )
+    from .console_ephemeral import wait_for_temporary_save
     from .console_retry_capture import freeze_retry_capture, stream_retry
 
     prefill = (
@@ -650,6 +651,7 @@ async def retry_message_body(
         if retained is not None and retained.reasoning_prefill is not None
         else self._pinned_prefill_for_session(session_id)
     )
+    await wait_for_temporary_save(self.store, session_id)
     capture, refusal = freeze_retry_capture(
         self, session_id, message_id, prefill=prefill, hook_rows=hook_rows
     )

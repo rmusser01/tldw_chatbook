@@ -1720,9 +1720,22 @@ class ConsoleMessageController:
                     "Canvas repair is unavailable in this Console.", severity="warning"
                 )
                 return True
-            applied = self._prefill_canvas_repair_fn(repair)
-            if inspect.isawaitable(applied):
-                await applied
+            try:
+                applied = self._prefill_canvas_repair_fn(repair)
+                if inspect.isawaitable(applied):
+                    await applied
+            except Exception as exc:  # noqa: BLE001 - leaving this handler ends the app
+                logger.warning(
+                    "Canvas repair prefill failed: {} at {}",
+                    type(exc).__name__,
+                    _raise_site(exc),
+                )
+                self.app_instance.notify(
+                    "Canvas repair is unavailable in this Console.",
+                    severity="warning",
+                    markup=False,
+                )
+                return True
             self._last_console_action = replace(result, target_content=None)
             return True
         if result.status == "canvas_open_requested":
