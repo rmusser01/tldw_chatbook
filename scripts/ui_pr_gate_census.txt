@@ -5004,3 +5004,5 @@ Tests/UI/test_screen_navigation.py::test_a_quit_landing_while_the_splash_closes_
 # TASK-45604 (PR #4033): enroll two Roleplay dictionary form ergonomics & Try It tests added to split file test_personas_dictionaries.py.
 Tests/UI/test_personas_dictionaries.py::TestDictionaryFormErgonomicsAndTryItPolish::test_humanized_strategy_labels_and_discard_and_dirty_entry_tracking
 Tests/UI/test_personas_dictionaries.py::TestDictionaryFormErgonomicsAndTryItPolish::test_tryit_scrollable_collapsible_headers_and_unsaved_warning
+# TASK-61894: the first-chat handoff controller, 12 cases without a mounted app; never passed on dev, unseen.
+Tests/UI/test_console_first_chat_controller.py

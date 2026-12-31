@@ -1745,6 +1745,8 @@ MINIMUM_FILES = 3493
 MINIMUM_FILES = 3494
 # TASK-45604 (PR #4033): enroll two new TestDictionaryFormErgonomicsAndTryItPolish nodes in test_personas_dictionaries.py; 3494 + 2.
 MINIMUM_FILES = 3496
+# TASK-61894: append the first-chat handoff controller file; 3496 + 1.
+MINIMUM_FILES = 3497
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
