@@ -109,6 +109,10 @@ pub enum WatchlistsInputMode {
         rule_id: String,
         name: String,
     },
+    ConfirmDismissNotification {
+        notification_id: i64,
+        title: String,
+    },
 }
 
 /// Intent emitted by `WatchlistsViewState::handle_key_event`.
@@ -126,6 +130,7 @@ pub enum WatchlistsUiIntent {
 pub struct WatchlistsViewState {
     pub snapshot: Option<WatchlistsSnapshotResponse>,
     pub last_applied_revision: u64,
+    pub latest_known_revision: u64,
     pub pending_reconcile: bool,
     pub needs_host_refresh: bool,
     pub pane_focus: WatchlistsPaneFocus,
@@ -148,6 +153,7 @@ impl WatchlistsViewState {
         Self {
             snapshot: None,
             last_applied_revision: 0,
+            latest_known_revision: 0,
             pending_reconcile: false,
             needs_host_refresh: false,
             pane_focus: WatchlistsPaneFocus::Main,
@@ -185,6 +191,7 @@ impl WatchlistsViewState {
         if snap.revision < self.last_applied_revision && !was_explicit_refresh {
             return false;
         }
+        let prev_backend = self.snapshot.as_ref().map(|prev| prev.backend.clone());
         let selection_changed = self.snapshot.as_ref().is_none_or(|prev| {
             prev.section != snap.section
                 || prev.backend != snap.backend
@@ -199,36 +206,81 @@ impl WatchlistsViewState {
             self.inspector_scroll = 0;
         }
         self.last_applied_revision = snap.revision;
-        self.pending_reconcile = false;
+        if was_explicit_refresh {
+            self.latest_known_revision = snap.revision;
+            self.pending_reconcile = false;
+        } else {
+            self.latest_known_revision = self.latest_known_revision.max(snap.revision);
+            self.pending_reconcile = self.latest_known_revision > snap.revision;
+        }
         self.needs_host_refresh = false;
-        self.reconcile_modal_against_snapshot(&snap);
+        self.reconcile_modal_against_snapshot(&snap, prev_backend.as_deref());
         self.snapshot = Some(snap);
         true
     }
 
-    fn reconcile_modal_against_snapshot(&mut self, snap: &WatchlistsSnapshotResponse) {
+    fn reconcile_modal_against_snapshot(
+        &mut self,
+        snap: &WatchlistsSnapshotResponse,
+        prev_backend: Option<&str>,
+    ) {
         match &self.input_mode {
-            WatchlistsInputMode::EditSource { source_id, .. }
-            | WatchlistsInputMode::ConfirmDeleteSource { source_id, .. } => {
-                if !snap.sources.iter().any(|s| s.item_id == *source_id) {
+            WatchlistsInputMode::NewSource { .. } => {
+                if snap.section != "sources" || prev_backend.is_some_and(|b| b != snap.backend) {
                     self.input_mode = WatchlistsInputMode::Normal;
                     self.notice = Some(TransientNotice::info(
-                        "Closed source prompt: target source is no longer present.",
+                        "Closed new-source prompt: section or backend changed.",
+                    ));
+                }
+            }
+            WatchlistsInputMode::EditSource { source_id, .. }
+            | WatchlistsInputMode::ConfirmDeleteSource { source_id, .. } => {
+                if snap.section != "sources"
+                    || !snap.sources.iter().any(|s| s.item_id == *source_id)
+                {
+                    self.input_mode = WatchlistsInputMode::Normal;
+                    self.notice = Some(TransientNotice::info(
+                        "Closed source prompt: target source is no longer active.",
+                    ));
+                }
+            }
+            WatchlistsInputMode::NewRule { .. } => {
+                if snap.section != "rules" {
+                    self.input_mode = WatchlistsInputMode::Normal;
+                    self.notice = Some(TransientNotice::info(
+                        "Closed new-rule prompt: section changed.",
                     ));
                 }
             }
             WatchlistsInputMode::ConfirmDeleteRule { rule_id, .. } => {
-                if !snap.rules.iter().any(|r| r.item_id == *rule_id) {
+                if snap.section != "rules" || !snap.rules.iter().any(|r| r.item_id == *rule_id) {
                     self.input_mode = WatchlistsInputMode::Normal;
                     self.notice = Some(TransientNotice::info(
-                        "Closed rule prompt: target rule is no longer present.",
+                        "Closed rule prompt: target rule is no longer active.",
                     ));
                 }
             }
-            WatchlistsInputMode::NewWatchlist { .. } if !snap.capabilities.supports_bundles => {
+            WatchlistsInputMode::NewWatchlist { .. } => {
+                if !snap.capabilities.supports_bundles
+                    || (snap.section != "sources" && snap.section != "overview")
+                {
+                    self.input_mode = WatchlistsInputMode::Normal;
+                    self.notice = Some(TransientNotice::info(
+                        "Closed watchlist prompt: bundles unavailable in current view.",
+                    ));
+                }
+            }
+            WatchlistsInputMode::ConfirmDismissNotification {
+                notification_id, ..
+            } if snap.section != "notifications"
+                || !snap
+                    .notifications
+                    .iter()
+                    .any(|n| n.notification_id == *notification_id) =>
+            {
                 self.input_mode = WatchlistsInputMode::Normal;
                 self.notice = Some(TransientNotice::info(
-                    "Closed watchlist prompt: bundles unavailable on active backend.",
+                    "Closed notification prompt: target notification is no longer active.",
                 ));
             }
             _ => {}
@@ -236,6 +288,9 @@ impl WatchlistsViewState {
     }
 
     pub fn note_changed(&mut self, evt: &WatchlistsChangedEvent) -> bool {
+        if evt.revision > self.latest_known_revision {
+            self.latest_known_revision = evt.revision;
+        }
         if evt.revision > self.last_applied_revision {
             self.pending_reconcile = true;
             true
@@ -246,9 +301,11 @@ impl WatchlistsViewState {
 
     pub fn apply_command_response(&mut self, resp: WatchlistsCommandResponse) {
         let rev = resp.revision;
+        self.latest_known_revision = self.latest_known_revision.max(rev);
+        let is_refresh = resp.action == "refresh" || resp.action == "apply_nav_context";
         let has_inline_snap = resp.snapshot.is_some();
         if let Some(snap) = resp.snapshot {
-            self.apply_snapshot_with_refresh(snap, true);
+            self.apply_snapshot_with_refresh(snap, is_refresh);
         } else if rev > self.last_applied_revision {
             self.pending_reconcile = true;
         }
@@ -280,13 +337,6 @@ impl WatchlistsViewState {
         }
     }
 
-    pub fn unread_attention_count(&self) -> usize {
-        self.snapshot
-            .as_ref()
-            .map(|s| s.overview.unread_notifications as usize)
-            .unwrap_or(0)
-    }
-
     pub fn handle_key_event(
         &mut self,
         key: KeyEvent,
@@ -297,23 +347,40 @@ impl WatchlistsViewState {
             return WatchlistsUiIntent::None;
         }
 
-        if !matches!(self.input_mode, WatchlistsInputMode::Normal) {
-            return self.handle_modal_key(key);
-        }
-
-        if let Some(dest) = resolve_destination_shortcut(key, contract) {
-            return WatchlistsUiIntent::SwitchDestination(dest.to_string());
-        }
-
-        if let Some(quit_binding) = contract
+        // ADR-299: global quit and destination shortcuts work even while a modal is open.
+        let quit_key = contract
             .keybindings
             .global
             .iter()
             .find(|b| b.action == "quit")
-        {
-            if matches_binding_key(&key, &quit_binding.key) {
-                return WatchlistsUiIntent::Quit;
+            .map_or("ctrl+q", |b| b.key.as_str());
+        if matches_binding_key(&key, quit_key) {
+            self.input_mode = WatchlistsInputMode::Normal;
+            return WatchlistsUiIntent::Quit;
+        }
+
+        if let Some(dest) = resolve_destination_shortcut(key, contract) {
+            self.input_mode = WatchlistsInputMode::Normal;
+            if dest == "watchlists_collections" {
+                return WatchlistsUiIntent::None;
             }
+            return WatchlistsUiIntent::SwitchDestination(dest.to_string());
+        }
+
+        // Ctrl+C cancels active modals or quits in Normal mode (raw-mode parity with other views).
+        if matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT)
+        {
+            if !matches!(self.input_mode, WatchlistsInputMode::Normal) {
+                self.input_mode = WatchlistsInputMode::Normal;
+                return WatchlistsUiIntent::None;
+            }
+            return WatchlistsUiIntent::Quit;
+        }
+
+        if !matches!(self.input_mode, WatchlistsInputMode::Normal) {
+            return self.handle_modal_key(key);
         }
 
         let no_ctrl_alt = !key.modifiers.contains(KeyModifiers::CONTROL)
@@ -321,7 +388,7 @@ impl WatchlistsViewState {
 
         match key.code {
             KeyCode::Char('q') if no_ctrl_alt => return WatchlistsUiIntent::Quit,
-            KeyCode::Tab if no_ctrl_alt => {
+            KeyCode::Tab | KeyCode::F(6) if no_ctrl_alt => {
                 if self.last_layout_mode != WatchlistsLayoutMode::MainOnly && self.inspector_open {
                     self.pane_focus = match self.pane_focus {
                         WatchlistsPaneFocus::Main => WatchlistsPaneFocus::Inspector,
@@ -514,6 +581,16 @@ impl WatchlistsViewState {
                     self.notice = Some(TransientNotice::info("No item selected."));
                     return WatchlistsUiIntent::None;
                 };
+                if snap
+                    .selected_item
+                    .as_ref()
+                    .is_some_and(|d| !d.can_toggle_star)
+                {
+                    self.notice = Some(TransientNotice::info(
+                        "Starring is disabled for the selected item.",
+                    ));
+                    return WatchlistsUiIntent::None;
+                }
                 WatchlistsUiIntent::SendCommand(Box::new(WatchlistsCommandRequest {
                     action: "toggle_item_star".into(),
                     item_id: Some(item.item_id.clone()),
@@ -530,6 +607,16 @@ impl WatchlistsViewState {
                     self.notice = Some(TransientNotice::info("No item selected."));
                     return WatchlistsUiIntent::None;
                 };
+                if snap
+                    .selected_item
+                    .as_ref()
+                    .is_some_and(|d| !d.can_update_status)
+                {
+                    self.notice = Some(TransientNotice::info(
+                        "Status updates are disabled for the selected item.",
+                    ));
+                    return WatchlistsUiIntent::None;
+                }
                 let next_status = match item.status.as_str() {
                     "new" => "reviewed",
                     "reviewed" => "ingested",
@@ -551,6 +638,16 @@ impl WatchlistsViewState {
                     self.notice = Some(TransientNotice::info("No item selected."));
                     return WatchlistsUiIntent::None;
                 };
+                if snap
+                    .selected_item
+                    .as_ref()
+                    .is_some_and(|d| !d.can_update_status)
+                {
+                    self.notice = Some(TransientNotice::info(
+                        "Status updates are disabled for the selected item.",
+                    ));
+                    return WatchlistsUiIntent::None;
+                }
                 WatchlistsUiIntent::SendCommand(Box::new(WatchlistsCommandRequest {
                     action: "set_item_status".into(),
                     item_id: Some(item.item_id.clone()),
@@ -792,11 +889,17 @@ impl WatchlistsViewState {
                     self.notice = Some(TransientNotice::info("No notification selected."));
                     return WatchlistsUiIntent::None;
                 };
-                WatchlistsUiIntent::SendCommand(Box::new(WatchlistsCommandRequest {
-                    action: "dismiss_notification".into(),
-                    notification_id: Some(nid),
-                    ..Default::default()
-                }))
+                let title = snap
+                    .notifications
+                    .iter()
+                    .find(|n| n.notification_id == nid)
+                    .map(|n| n.title.clone())
+                    .unwrap_or_else(|| format!("Notification #{nid}"));
+                self.input_mode = WatchlistsInputMode::ConfirmDismissNotification {
+                    notification_id: nid,
+                    title,
+                };
+                WatchlistsUiIntent::None
             }
             _ => WatchlistsUiIntent::None,
         }
@@ -860,7 +963,7 @@ impl WatchlistsViewState {
         match mode {
             WatchlistsInputMode::Normal => WatchlistsUiIntent::None,
             WatchlistsInputMode::FilterEdit { mut draft } => match key.code {
-                KeyCode::Enter => {
+                KeyCode::Enter if no_ctrl_alt => {
                     let query = draft.trim().to_string();
                     WatchlistsUiIntent::SendCommand(Box::new(WatchlistsCommandRequest {
                         action: "set_filter".into(),
@@ -868,7 +971,7 @@ impl WatchlistsViewState {
                         ..Default::default()
                     }))
                 }
-                KeyCode::Backspace => {
+                KeyCode::Backspace if no_ctrl_alt => {
                     draft.pop();
                     self.input_mode = WatchlistsInputMode::FilterEdit { draft };
                     WatchlistsUiIntent::None
@@ -891,7 +994,7 @@ impl WatchlistsViewState {
             } => {
                 let types = self.available_source_types();
                 match key.code {
-                    KeyCode::Tab => {
+                    KeyCode::Tab if no_ctrl_alt => {
                         field_index = (field_index + 1) % 2;
                         self.input_mode = WatchlistsInputMode::NewSource {
                             field_index,
@@ -917,7 +1020,7 @@ impl WatchlistsViewState {
                         };
                         WatchlistsUiIntent::None
                     }
-                    KeyCode::Backspace => {
+                    KeyCode::Backspace if no_ctrl_alt => {
                         if field_index == 0 {
                             draft_name.pop();
                         } else {
@@ -945,7 +1048,7 @@ impl WatchlistsViewState {
                         };
                         WatchlistsUiIntent::None
                     }
-                    KeyCode::Enter => {
+                    KeyCode::Enter if no_ctrl_alt => {
                         let name = draft_name.trim().to_string();
                         let url = draft_url.trim().to_string();
                         if name.is_empty() || url.is_empty() {
@@ -989,7 +1092,7 @@ impl WatchlistsViewState {
                 mut draft_name,
                 mut draft_url,
             } => match key.code {
-                KeyCode::Tab => {
+                KeyCode::Tab if no_ctrl_alt => {
                     field_index = (field_index + 1) % 2;
                     self.input_mode = WatchlistsInputMode::EditSource {
                         source_id,
@@ -999,7 +1102,7 @@ impl WatchlistsViewState {
                     };
                     WatchlistsUiIntent::None
                 }
-                KeyCode::Backspace => {
+                KeyCode::Backspace if no_ctrl_alt => {
                     if field_index == 0 {
                         draft_name.pop();
                     } else {
@@ -1027,7 +1130,7 @@ impl WatchlistsViewState {
                     };
                     WatchlistsUiIntent::None
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter if no_ctrl_alt => {
                     let name = draft_name.trim().to_string();
                     let url = draft_url.trim().to_string();
                     if name.is_empty() || url.is_empty() {
@@ -1075,7 +1178,7 @@ impl WatchlistsViewState {
                 }
             },
             WatchlistsInputMode::NewWatchlist { mut draft_name } => match key.code {
-                KeyCode::Backspace => {
+                KeyCode::Backspace if no_ctrl_alt => {
                     draft_name.pop();
                     self.input_mode = WatchlistsInputMode::NewWatchlist { draft_name };
                     WatchlistsUiIntent::None
@@ -1085,7 +1188,7 @@ impl WatchlistsViewState {
                     self.input_mode = WatchlistsInputMode::NewWatchlist { draft_name };
                     WatchlistsUiIntent::None
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter if no_ctrl_alt => {
                     let name = draft_name.trim().to_string();
                     if name.is_empty() {
                         self.notice = Some(TransientNotice::error("Watchlist name is required."));
@@ -1108,7 +1211,7 @@ impl WatchlistsViewState {
                 mut sev_index,
                 mut draft_name,
             } => match key.code {
-                KeyCode::Tab => {
+                KeyCode::Tab if no_ctrl_alt => {
                     cond_index = (cond_index + 1) % WATCHLISTS_RULE_CONDITIONS.len();
                     self.input_mode = WatchlistsInputMode::NewRule {
                         cond_index,
@@ -1131,7 +1234,7 @@ impl WatchlistsViewState {
                     };
                     WatchlistsUiIntent::None
                 }
-                KeyCode::Backspace => {
+                KeyCode::Backspace if no_ctrl_alt => {
                     draft_name.pop();
                     self.input_mode = WatchlistsInputMode::NewRule {
                         cond_index,
@@ -1149,7 +1252,7 @@ impl WatchlistsViewState {
                     };
                     WatchlistsUiIntent::None
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter if no_ctrl_alt => {
                     let name = draft_name.trim().to_string();
                     if name.is_empty() {
                         self.notice = Some(TransientNotice::error("Alert rule name is required."));
@@ -1199,12 +1302,121 @@ impl WatchlistsViewState {
                     WatchlistsUiIntent::None
                 }
             },
+            WatchlistsInputMode::ConfirmDismissNotification {
+                notification_id,
+                title,
+            } => match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter if no_ctrl_alt => {
+                    WatchlistsUiIntent::SendCommand(Box::new(WatchlistsCommandRequest {
+                        action: "dismiss_notification".into(),
+                        notification_id: Some(notification_id),
+                        ..Default::default()
+                    }))
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') if no_ctrl_alt => WatchlistsUiIntent::None,
+                _ => {
+                    self.input_mode = WatchlistsInputMode::ConfirmDismissNotification {
+                        notification_id,
+                        title,
+                    };
+                    WatchlistsUiIntent::None
+                }
+            },
         }
     }
 }
 
 fn sanitize_multiline_lines(text: &str) -> Vec<String> {
     text.split('\n').map(sanitize_display_line).collect()
+}
+
+fn has_active_filters(snap: &WatchlistsSnapshotResponse) -> bool {
+    !snap.filters.query.is_empty()
+        || snap.filters.scope_kind != "all"
+        || snap.filters.item_status != "all"
+        || snap.filters.unread_notifications_only
+}
+
+/// Tail-window a single-line draft so the trailing cursor stays visible inside narrow modals.
+fn tail_window_display(text: &str, max_cols: usize) -> String {
+    let clean = sanitize_display_line(text);
+    if max_cols == 0 {
+        return String::new();
+    }
+    if Span::raw(&clean).width() <= max_cols {
+        return clean;
+    }
+    let mut rev_chars: Vec<char> = Vec::new();
+    let mut used = 1usize; // reserve 1 col for leading ellipsis '…'
+    for ch in clean.chars().rev() {
+        let mut buf = [0u8; 4];
+        let w = Span::raw(&*ch.encode_utf8(&mut buf)).width();
+        if used + w > max_cols {
+            break;
+        }
+        used += w;
+        rev_chars.push(ch);
+    }
+    rev_chars.reverse();
+    let mut out = String::from("…");
+    for ch in rev_chars {
+        out.push(ch);
+    }
+    out
+}
+
+/// Estimate rendered visual rows under `Wrap { trim: false }` respecting word boundaries
+/// and wide Unicode display cells so scrolling can always reach the final line.
+fn wrapped_line_count(lines: &[Line<'_>], inner_width: usize) -> usize {
+    if inner_width == 0 {
+        return 0;
+    }
+    let mut total = 0usize;
+    for line in lines {
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        if text.is_empty() {
+            total += 1;
+            continue;
+        }
+        let mut rows = 1usize;
+        let mut col = 0usize;
+        let mut chars = text.chars().peekable();
+        while let Some(&first) = chars.peek() {
+            let is_ws = first.is_whitespace();
+            let mut token = String::new();
+            while let Some(&ch) = chars.peek() {
+                if ch.is_whitespace() != is_ws {
+                    break;
+                }
+                token.push(ch);
+                chars.next();
+            }
+            let tok_w = Span::raw(&token).width();
+            if tok_w == 0 {
+                continue;
+            }
+            if col == 0 && tok_w <= inner_width {
+                col = tok_w;
+            } else if col + tok_w <= inner_width {
+                col += tok_w;
+            } else if !is_ws && tok_w <= inner_width {
+                rows += 1;
+                col = tok_w;
+            } else {
+                for ch in token.chars() {
+                    let mut buf = [0u8; 4];
+                    let cw = Span::raw(&*ch.encode_utf8(&mut buf)).width().max(1);
+                    if col > 0 && col + cw > inner_width {
+                        rows += 1;
+                        col = 0;
+                    }
+                    col = col.saturating_add(cw).min(inner_width);
+                }
+            }
+        }
+        total += rows;
+    }
+    total
 }
 
 /// Render Watchlists standalone (no global attention badge).
@@ -1237,12 +1449,13 @@ pub fn render_watchlists_view_with_attention(
     };
     let notice_height: u16 = if state.notice.is_some() { 1 } else { 0 };
 
+    let main_min = if modal_height > 0 { 0 } else { 3 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(1),
             Constraint::Length(2),
-            Constraint::Min(3),
+            Constraint::Min(main_min),
             Constraint::Length(modal_height),
             Constraint::Length(notice_height),
             Constraint::Length(1),
@@ -1341,13 +1554,21 @@ fn render_header_strip(
             Style::default().fg(palette.status_warning_readable),
         ));
     }
-    if !snap.filters.query.is_empty()
-        || snap.filters.scope_kind != "all"
-        || snap.filters.item_status != "all"
-    {
+    if !snap.error_message.is_empty() {
+        line1.push(Span::styled(
+            format!("[ERR: {}] ", sanitize_display_line(&snap.error_message)),
+            Style::default().fg(palette.status_error_readable),
+        ));
+    }
+    if has_active_filters(snap) {
+        let unread_tag = if snap.filters.unread_notifications_only {
+            " unread:only"
+        } else {
+            ""
+        };
         line1.push(Span::styled(
             format!(
-                "[scope:{} status:{} q:{}]",
+                "[scope:{} status:{} q:{}{unread_tag}]",
                 sanitize_display_line(&snap.filters.scope_kind),
                 sanitize_display_line(&snap.filters.item_status),
                 sanitize_display_line(&snap.filters.query)
@@ -1954,6 +2175,13 @@ fn render_inspector_pane(
             }
         }
         _ => {
+            if !snap.error_message.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    format!("Error: {}", sanitize_display_line(&snap.error_message)),
+                    Style::default().fg(palette.status_error_readable),
+                )));
+                lines.push(Line::from(""));
+            }
             if !snap.warnings.is_empty() {
                 lines.push(Line::from(Span::styled(
                     "Warnings:",
@@ -1976,21 +2204,22 @@ fn render_inspector_pane(
                         sanitize_display_line(&n.user_message)
                     )));
                 }
-            } else if snap.warnings.is_empty() {
+            } else if snap.warnings.is_empty() && snap.error_message.is_empty() {
                 lines.push(Line::from(sanitize_display_line(&snap.status_line)));
             }
         }
     }
 
-    let inner_width = area.width.saturating_sub(2).max(1) as usize;
+    let inner_width = area.width.saturating_sub(2) as usize;
     let inner_height = area.height.saturating_sub(2) as usize;
-    let wrapped_lines: usize = lines
-        .iter()
-        .map(|l| l.width().max(1).div_ceil(inner_width))
-        .sum();
-    let max_scroll = wrapped_lines
-        .saturating_sub(inner_height)
-        .min(u16::MAX as usize) as u16;
+    let wrapped_lines = wrapped_line_count(&lines, inner_width);
+    let max_scroll = if inner_height == 0 {
+        0
+    } else {
+        wrapped_lines
+            .saturating_sub(inner_height)
+            .min(u16::MAX as usize) as u16
+    };
     state.rendered_inspector_max_scroll = max_scroll;
     state.inspector_scroll = state.inspector_scroll.min(max_scroll);
 
@@ -2007,15 +2236,24 @@ fn render_modal_strip(
     frame: &mut Frame,
     area: Rect,
 ) {
+    let inner_cols = area.width.saturating_sub(2) as usize;
+    let budget_for = |prefix: &str, cursor_cols: usize| -> usize {
+        inner_cols
+            .saturating_sub(Span::raw(prefix).width().saturating_add(cursor_cols))
+            .max(1)
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(palette.focus_accent));
     let lines: Vec<Line> = match &state.input_mode {
         WatchlistsInputMode::Normal => return,
-        WatchlistsInputMode::FilterEdit { draft } => vec![Line::from(format!(
-            "Filter query: {}▌  (Enter apply · Esc cancel)",
-            sanitize_display_line(draft)
-        ))],
+        WatchlistsInputMode::FilterEdit { draft } => {
+            let prefix = "Filter query: ";
+            vec![Line::from(format!(
+                "{prefix}{}▌  (Enter apply · Esc cancel)",
+                tail_window_display(draft, budget_for(prefix, 1))
+            ))]
+        }
         WatchlistsInputMode::NewSource {
             field_index,
             type_index,
@@ -2029,14 +2267,22 @@ fn render_modal_strip(
                 .unwrap_or("rss");
             let n_cur = if *field_index == 0 { "▌" } else { "" };
             let u_cur = if *field_index == 1 { "▌" } else { "" };
+            let name_prefix = format!("New Source [type:{stype} ←/→]  Name: ");
+            let url_prefix = "URL: ";
             vec![
                 Line::from(format!(
-                    "New Source [type:{stype} ←/→]  Name: {}{n_cur}",
-                    sanitize_display_line(draft_name)
+                    "{name_prefix}{}{n_cur}",
+                    tail_window_display(
+                        draft_name,
+                        budget_for(&name_prefix, usize::from(*field_index == 0))
+                    )
                 )),
                 Line::from(format!(
-                    "URL: {}{u_cur}  (Tab switch · Enter create · Esc cancel)",
-                    sanitize_display_line(draft_url)
+                    "{url_prefix}{}{u_cur}  (Tab switch · Enter create · Esc cancel)",
+                    tail_window_display(
+                        draft_url,
+                        budget_for(url_prefix, usize::from(*field_index == 1))
+                    )
                 )),
             ]
         }
@@ -2048,14 +2294,22 @@ fn render_modal_strip(
         } => {
             let n_cur = if *field_index == 0 { "▌" } else { "" };
             let u_cur = if *field_index == 1 { "▌" } else { "" };
+            let name_prefix = "Edit Source  Name: ";
+            let url_prefix = "URL: ";
             vec![
                 Line::from(format!(
-                    "Edit Source  Name: {}{n_cur}",
-                    sanitize_display_line(draft_name)
+                    "{name_prefix}{}{n_cur}",
+                    tail_window_display(
+                        draft_name,
+                        budget_for(name_prefix, usize::from(*field_index == 0))
+                    )
                 )),
                 Line::from(format!(
-                    "URL: {}{u_cur}  (Tab switch · Enter save · Esc cancel)",
-                    sanitize_display_line(draft_url)
+                    "{url_prefix}{}{u_cur}  (Tab switch · Enter save · Esc cancel)",
+                    tail_window_display(
+                        draft_url,
+                        budget_for(url_prefix, usize::from(*field_index == 1))
+                    )
                 )),
             ]
         }
@@ -2063,10 +2317,13 @@ fn render_modal_strip(
             "Delete source '{}'?  (y/Enter confirm · n/Esc cancel)",
             sanitize_display_line(name)
         ))],
-        WatchlistsInputMode::NewWatchlist { draft_name } => vec![Line::from(format!(
-            "New Watchlist name: {}▌  (Enter create · Esc cancel)",
-            sanitize_display_line(draft_name)
-        ))],
+        WatchlistsInputMode::NewWatchlist { draft_name } => {
+            let prefix = "New Watchlist name: ";
+            vec![Line::from(format!(
+                "{prefix}{}▌  (Enter create · Esc cancel)",
+                tail_window_display(draft_name, budget_for(prefix, 1))
+            ))]
+        }
         WatchlistsInputMode::NewRule {
             cond_index,
             sev_index,
@@ -2074,14 +2331,19 @@ fn render_modal_strip(
         } => {
             let cond = WATCHLISTS_RULE_CONDITIONS[cond_index % WATCHLISTS_RULE_CONDITIONS.len()];
             let sev = WATCHLISTS_RULE_SEVERITIES[sev_index % WATCHLISTS_RULE_SEVERITIES.len()];
+            let prefix = format!("New Rule [{cond} Tab · {sev} ←/→] Name: ");
             vec![Line::from(format!(
-                "New Rule [{cond} Tab · {sev} ←/→] Name: {}▌  (Enter create · Esc cancel)",
-                sanitize_display_line(draft_name)
+                "{prefix}{}▌  (Enter create · Esc cancel)",
+                tail_window_display(draft_name, budget_for(&prefix, 1))
             ))]
         }
         WatchlistsInputMode::ConfirmDeleteRule { name, .. } => vec![Line::from(format!(
             "Delete alert rule '{}'?  (y/Enter confirm · n/Esc cancel)",
             sanitize_display_line(name)
+        ))],
+        WatchlistsInputMode::ConfirmDismissNotification { title, .. } => vec![Line::from(format!(
+            "Dismiss notification '{}'?  (y/Enter confirm · n/Esc cancel)",
+            sanitize_display_line(title)
         ))],
     };
     frame.render_widget(Paragraph::new(lines).block(block), area);
@@ -2093,14 +2355,29 @@ fn build_footer_hints(state: &WatchlistsViewState) -> Vec<(&'static str, &'stati
     }
     let mut hints: Vec<(&'static str, &'static str)> = vec![("1-7", "section"), ("/", "filter")];
     if let Some(snap) = &state.snapshot {
+        if has_active_filters(snap) {
+            hints.push(("c", "clear"));
+        }
         match snap.section.as_str() {
             "items" => {
                 hints.push(("v", "status"));
                 hints.push(("o", "scope"));
                 if !snap.selected_item_id.is_empty() {
-                    hints.push(("s", "star"));
-                    hints.push(("m", "mark"));
-                    hints.push(("x", "ignore"));
+                    if snap
+                        .selected_item
+                        .as_ref()
+                        .is_none_or(|d| d.can_toggle_star)
+                    {
+                        hints.push(("s", "star"));
+                    }
+                    if snap
+                        .selected_item
+                        .as_ref()
+                        .is_none_or(|d| d.can_update_status)
+                    {
+                        hints.push(("m", "mark"));
+                        hints.push(("x", "ignore"));
+                    }
                 }
                 if snap.overview.unread_items > 0 {
                     hints.push(("a", "all read"));
@@ -2111,9 +2388,20 @@ fn build_footer_hints(state: &WatchlistsViewState) -> Vec<(&'static str, &'stati
             }
             "sources" => {
                 hints.push(("n", "new"));
-                if !snap.selected_source_id.is_empty() {
+                if let Some(src) = snap
+                    .sources
+                    .iter()
+                    .find(|s| s.item_id == snap.selected_source_id)
+                {
                     hints.push(("e", "edit"));
-                    hints.push(("p", "pause"));
+                    hints.push((
+                        "p",
+                        if src.active && !src.paused {
+                            "pause"
+                        } else {
+                            "resume"
+                        },
+                    ));
                     if snap.backend == "local" {
                         hints.push(("t", "check"));
                     }
@@ -2148,7 +2436,9 @@ fn build_footer_hints(state: &WatchlistsViewState) -> Vec<(&'static str, &'stati
                 }
             }
             "artifacts"
-                if state.inspector_open
+                if !snap.briefings.is_empty()
+                    && state.pane_focus == WatchlistsPaneFocus::Main
+                    && state.inspector_open
                     && state.last_layout_mode != WatchlistsLayoutMode::MainOnly =>
             {
                 hints.push(("Enter", "read"));

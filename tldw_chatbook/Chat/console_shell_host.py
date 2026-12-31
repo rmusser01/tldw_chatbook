@@ -1109,41 +1109,44 @@ async def _build_demo_watchlists_service(
     *, seed_demo: bool
 ) -> tuple[WatchlistsViewService, WatchlistsProtocolHostHandler]:
     """Build an in-memory profile-free WatchlistsViewService for loopback testing."""
-    subs_db = SubscriptionsDB(":memory:", "shell-demo")
-    notif_db = ClientNotificationsDB(":memory:", "shell-demo")
-
-    def _demo_executor(_ctx: Any) -> dict[str, Any]:
-        return {
-            "items": [
-                {
-                    "title": "Rust Loopback Engineering Notes",
-                    "url": "https://example.test/rust-loopback",
-                    "content": "# Rust Loopback\nDeterministic demo check item.",
-                    "content_hash": "demo-hash-rust-loopback-1",
-                    "author": "Systems Bot",
-                }
-            ],
-            "stats": {"items_found": 1, "items_ingested": 1},
-        }
-
-    local_svc = LocalWatchlistsService(
-        db_factory=lambda: subs_db,
-        run_executor=_demo_executor,
-    )
-    scope = WatchlistScopeService(local_service=local_svc, server_service=None)
-    bundles = WatchlistBundleService(subs_db)
-    fixed_now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
-    service = WatchlistsViewService(
-        scope,
-        bundle_service=bundles,
-        notifications_db=notif_db,
-        backend="local",
-        section="items",
-        server_configured=False,
-        now_provider=lambda: fixed_now,
-        owns_service=True,
-    )
+    subs_db: SubscriptionsDB | None = None
+    notif_db: ClientNotificationsDB | None = None
+    service: WatchlistsViewService | None = None
     try:
+        subs_db = SubscriptionsDB(":memory:", "shell-demo")
+        notif_db = ClientNotificationsDB(":memory:", "shell-demo")
+
+        def _demo_executor(_ctx: Any) -> dict[str, Any]:
+            return {
+                "items": [
+                    {
+                        "title": "Rust Loopback Engineering Notes",
+                        "url": "https://example.test/rust-loopback",
+                        "content": "# Rust Loopback\nDeterministic demo check item.",
+                        "content_hash": "demo-hash-rust-loopback-1",
+                        "author": "Systems Bot",
+                    }
+                ],
+                "stats": {"items_found": 1, "items_ingested": 1},
+            }
+
+        local_svc = LocalWatchlistsService(
+            db_factory=lambda: subs_db,
+            run_executor=_demo_executor,
+        )
+        scope = WatchlistScopeService(local_service=local_svc, server_service=None)
+        bundles = WatchlistBundleService(subs_db)
+        fixed_now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        service = WatchlistsViewService(
+            scope,
+            bundle_service=bundles,
+            notifications_db=notif_db,
+            backend="local",
+            section="items",
+            server_configured=False,
+            now_provider=lambda: fixed_now,
+            owns_service=True,
+        )
         if seed_demo:
             wl_res = await service.apply_command(
                 "create_watchlist",
@@ -1186,8 +1189,16 @@ async def _build_demo_watchlists_service(
         handler = WatchlistsProtocolHostHandler(service)
         return service, handler
     except BaseException:
-        with contextlib.suppress(Exception):
-            await service.aclose()
+        if service is not None:
+            with contextlib.suppress(Exception):
+                await service.aclose()
+        else:
+            if notif_db is not None:
+                with contextlib.suppress(Exception):
+                    notif_db.close()
+            if subs_db is not None:
+                with contextlib.suppress(Exception):
+                    subs_db.close()
         raise
 
 

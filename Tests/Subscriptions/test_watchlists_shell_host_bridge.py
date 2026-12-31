@@ -94,7 +94,8 @@ async def test_resolve_app_watchlists_service_is_lazy_and_never_opens_sqlite() -
         services_app = SimpleNamespace(services=SimpleNamespace(watchlists_service=svc))
         assert _resolve_app_watchlists_service(services_app) is svc
     finally:
-        await svc.aclose()
+        if svc is not None:
+            await svc.aclose()
 
 
 @pytest.mark.asyncio
@@ -282,4 +283,5 @@ async def test_build_demo_watchlists_service_seeds_all_sections_profile_free(
         assert "Systems Daily" in snap.selected_briefing_body
         assert proto.service is svc
     finally:
-        await svc.aclose()
+        if svc is not None:
+            await svc.aclose()

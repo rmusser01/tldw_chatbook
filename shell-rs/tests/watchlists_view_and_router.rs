@@ -414,3 +414,387 @@ fn shell_router_watchlists_ctrl5_fallback_modal_reset_and_home_deeplink() {
     assert_eq!(cmd.section.as_deref(), Some("artifacts"));
     assert_eq!(cmd.briefing_id, Some(501));
 }
+
+#[test]
+fn watchlists_view_r1_regressions_ctrl_q_ctrl_c_monotonicity_modals_footer_scroll_and_handoff() {
+    use tldw_shell::protocol::ShellHandoffReturnedEvent;
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let now = Instant::now();
+    let mut snap = load_fixture_snapshot();
+    snap.revision = 10;
+    let mut state = WatchlistsViewState::new();
+    state.apply_snapshot(snap.clone());
+
+    // 1. Ctrl+Q quits even while a modal is open; Ctrl+C cancels modal or quits in Normal mode
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert!(matches!(
+        state.input_mode,
+        WatchlistsInputMode::FilterEdit { .. }
+    ));
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &contract,
+            now
+        ),
+        WatchlistsUiIntent::None
+    );
+    assert_eq!(state.input_mode, WatchlistsInputMode::Normal);
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &contract,
+            now
+        ),
+        WatchlistsUiIntent::Quit
+    );
+
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+            &contract,
+            now
+        ),
+        WatchlistsUiIntent::Quit
+    );
+    assert_eq!(state.input_mode, WatchlistsInputMode::Normal);
+
+    // Self-destination shortcut Ctrl+5 closes modal without SwitchDestination
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
+            &contract,
+            now
+        ),
+        WatchlistsUiIntent::None
+    );
+    assert_eq!(state.input_mode, WatchlistsInputMode::Normal);
+
+    // 2. Revision monotonicity + latest_known_revision preservation across partial snapshots
+    assert!(state.note_changed(&WatchlistsChangedEvent {
+        revision: 15,
+        backend: "local".into(),
+        section: "items".into(),
+        unread_items: 1,
+        unread_notifications: 1,
+    }));
+    assert!(state.pending_reconcile);
+    assert_eq!(state.latest_known_revision, 15);
+
+    // An older declined command response cannot regress last_applied_revision
+    let mut older_snap = snap.clone();
+    older_snap.revision = 8;
+    state.apply_command_response(WatchlistsCommandResponse {
+        action: "toggle_item_star".into(),
+        accepted: false,
+        revision: 8,
+        status: "declined".into(),
+        message: "Stale".into(),
+        severity: "warning".into(),
+        snapshot: Some(older_snap),
+        reason: Some("stale".into()),
+    });
+    assert_eq!(state.last_applied_revision, 10);
+    assert!(state.pending_reconcile);
+
+    // An intermediate non-refresh snapshot (rev 12 < 15) keeps pending_reconcile true
+    let mut mid_snap = snap.clone();
+    mid_snap.revision = 12;
+    assert!(state.apply_snapshot(mid_snap));
+    assert_eq!(state.last_applied_revision, 12);
+    assert!(state.pending_reconcile);
+
+    // Reaching rev 15 clears pending_reconcile
+    let mut caught_up = snap.clone();
+    caught_up.revision = 15;
+    assert!(state.apply_snapshot(caught_up));
+    assert!(!state.pending_reconcile);
+
+    // 3. Destructive notification dismissal ('d') requires confirmation modal & reconciles on section switch
+    let mut n_snap = snap.clone();
+    n_snap.revision = 16;
+    n_snap.section = "notifications".into();
+    state.apply_snapshot(n_snap.clone());
+
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+            &contract,
+            now
+        ),
+        WatchlistsUiIntent::None
+    );
+    assert!(matches!(
+        state.input_mode,
+        WatchlistsInputMode::ConfirmDismissNotification { .. }
+    ));
+    let WatchlistsUiIntent::SendCommand(dis_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected dismiss_notification after confirm");
+    };
+    assert_eq!(dis_cmd.action, "dismiss_notification");
+    assert!(dis_cmd.validate().is_ok());
+
+    // Open confirm modal again, then switch section in snapshot -> modal closes cleanly
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    let mut sec_changed = n_snap.clone();
+    sec_changed.revision = 17;
+    sec_changed.section = "rules".into();
+    state.apply_snapshot(sec_changed.clone());
+    assert_eq!(state.input_mode, WatchlistsInputMode::Normal);
+
+    // 4. NewRule, ConfirmDeleteRule, NewSource, EditSource, ConfirmDeleteSource, NewWatchlist + UTF-8 bounds
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    for _ in 0..60 {
+        let _ = state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('🔔'), KeyModifiers::NONE),
+            &contract,
+            now,
+        );
+    }
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    let WatchlistsUiIntent::SendCommand(rule_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected create_rule");
+    };
+    assert_eq!(rule_cmd.action, "create_rule");
+    assert!(rule_cmd.validate().is_ok());
+
+    let WatchlistsUiIntent::SendCommand(tog_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected toggle_rule");
+    };
+    assert_eq!(tog_cmd.action, "toggle_rule");
+
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    let WatchlistsUiIntent::SendCommand(del_rule_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected delete_rule");
+    };
+    assert_eq!(del_rule_cmd.action, "delete_rule");
+
+    // Sources modals: NewSource (with long URL tail-windowing) + NewWatchlist + EditSource + ConfirmDeleteSource + pause ('p')
+    let mut s_snap = snap.clone();
+    s_snap.revision = 18;
+    s_snap.section = "sources".into();
+    state.apply_snapshot(s_snap.clone());
+
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    for ch in "Long Feed".chars() {
+        let _ = state.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+            now,
+        );
+    }
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    for ch in "https://example.test/very/long/path/to/a/monitored/rss/feed.xml".chars() {
+        let _ = state.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+            now,
+        );
+    }
+    // Tight terminal size renders without panic even with NewSource modal + notice
+    state.notice = Some(TransientNotice::info("Modal notice"));
+    let _ = render_to_string(&mut state, &contract, 3, 3);
+    let tight_buf = render_to_string(&mut state, &contract, 40, 10);
+    assert!(tight_buf.contains('▌'));
+    let WatchlistsUiIntent::SendCommand(new_src_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected create_source");
+    };
+    assert!(new_src_cmd.validate().is_ok());
+
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    for ch in "Core".chars() {
+        let _ = state.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+            now,
+        );
+    }
+    let WatchlistsUiIntent::SendCommand(wl_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected create_watchlist");
+    };
+    assert_eq!(wl_cmd.action, "create_watchlist");
+    assert!(wl_cmd.validate().is_ok());
+
+    let WatchlistsUiIntent::SendCommand(pause_cmd) = state.handle_key_event(
+        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+        &contract,
+        now,
+    ) else {
+        panic!("expected update_source active toggle");
+    };
+    assert_eq!(pause_cmd.action, "update_source");
+    assert_eq!(pause_cmd.active, Some(false));
+
+    // 5. Footer hint truthfulness: paused source shows 'resume'; server hides 't check';
+    //    error_message & unread_notifications_only render in header/overview; F6 switches pane focus
+    let mut paused_snap = s_snap.clone();
+    paused_snap.revision = 19;
+    paused_snap.backend = "server".into();
+    paused_snap.sources[0].paused = true;
+    paused_snap.capabilities.can_switch_backend = true;
+    paused_snap.filters.unread_notifications_only = true;
+    paused_snap.error_message = "Partial server warning".into();
+    state.apply_snapshot(paused_snap);
+    let footer_buf = render_to_string(&mut state, &contract, 120, 24);
+    assert!(footer_buf.contains("resume"));
+    assert!(!footer_buf.contains("t check"));
+    assert!(footer_buf.contains("b backend"));
+    assert!(footer_buf.contains("c clear"));
+    assert!(footer_buf.contains("unread:only"));
+    assert!(footer_buf.contains("Partial server warning"));
+
+    let _ = state.handle_key_event(
+        KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE),
+        &contract,
+        now,
+    );
+    assert_eq!(state.pane_focus, WatchlistsPaneFocus::Inspector);
+
+    // 6. Word-wrapped + wide Unicode inspector scroll reaches the final sentinel line
+    let mut wrap_snap = snap.clone();
+    wrap_snap.revision = 20;
+    wrap_snap.section = "artifacts".into();
+    wrap_snap.selected_briefing_id = wrap_snap.briefings.first().map(|b| b.briefing_id);
+    let mut body_lines: Vec<String> = (0..18)
+        .map(|i| format!("Line {i} 漢字テスト wrappingwordboundary_{i} alpha beta gamma delta"))
+        .collect();
+    body_lines.push("FINAL_SENTINEL_LINE".into());
+    wrap_snap.selected_briefing_body = body_lines.join("\n");
+    state.apply_snapshot(wrap_snap);
+    let _ = render_to_string(&mut state, &contract, 108, 20);
+    assert!(state.rendered_inspector_max_scroll > 0);
+    state.inspector_scroll = state.rendered_inspector_max_scroll;
+    let bottom_buf = render_to_string(&mut state, &contract, 108, 20);
+    assert!(
+        bottom_buf.contains("FINAL_SENTINEL_LINE"),
+        "final wrapped line must be reachable at max_scroll:\n{bottom_buf}"
+    );
+
+    // 7. ShellRouter: Home deep-link with "briefings" alias + mixed-case section,
+    //    UnmigratedDestination handoff resets modal, and apply_handoff_return resets modal & replays late_keys
+    let mut app = ShellAppState::new(NativeDestination::Home);
+    let nav_resp = HomeCommandResponse {
+        action: "open_destination".into(),
+        accepted: true,
+        revision: 3,
+        persisted: Some(false),
+        snapshot: None,
+        navigation: Some(HomeNavigationPayload {
+            target_route: "watchlists_collections".into(),
+            screen_context: json!({
+                "section": "Briefings",
+                "backend": "LOCAL",
+                "briefing_id": 501
+            })
+            .as_object()
+            .expect("obj")
+            .clone(),
+        }),
+        reason: None,
+    };
+    let routed = app.apply_home_command_response(nav_resp, &contract);
+    assert_eq!(app.active, NativeDestination::Watchlists);
+    let ShellUiIntent::WatchlistsCommand(nav_cmd) = routed else {
+        panic!("expected WatchlistsCommand(apply_nav_context), got {routed:?}");
+    };
+    assert_eq!(nav_cmd.section.as_deref(), Some("artifacts"));
+    assert_eq!(nav_cmd.backend.as_deref(), Some("local"));
+    assert_eq!(nav_cmd.briefing_id, Some(501));
+
+    app.apply_watchlists_snapshot_with_refresh(load_fixture_snapshot(), true);
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+        &contract,
+    );
+    assert!(matches!(
+        app.watchlists.input_mode,
+        WatchlistsInputMode::FilterEdit { .. }
+    ));
+    // Returning via handoff resets any open Watchlists modal before replaying late_keys
+    let outcome = app.apply_handoff_return(
+        &ShellHandoffReturnedEvent {
+            handoff_id: "ho-wl-1".into(),
+            return_destination: Some("watchlists_collections".into()),
+            late_keys: Some(vec!["2".into()]),
+            reason: None,
+        },
+        &contract,
+    );
+    assert_eq!(app.watchlists.input_mode, WatchlistsInputMode::Normal);
+    assert!(outcome.intents.iter().any(|it| matches!(
+        it,
+        ShellUiIntent::WatchlistsCommand(c) if c.action == "set_section" && c.section.as_deref() == Some("sources")
+    )));
+}

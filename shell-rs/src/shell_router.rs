@@ -68,7 +68,7 @@ use crate::schedules_view::{
 };
 use crate::watchlists_protocol::{
     WatchlistsChangedEvent, WatchlistsCommandRequest, WatchlistsCommandResponse,
-    WatchlistsSnapshotResponse,
+    WatchlistsSnapshotResponse, WATCHLISTS_BACKENDS, WATCHLISTS_SECTIONS,
 };
 use crate::watchlists_view::{
     render_watchlists_view_with_attention, WatchlistsUiIntent, WatchlistsViewState,
@@ -688,16 +688,21 @@ impl ShellAppState {
                 .screen_context
                 .get("section")
                 .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
+                .map(|s| s.trim().to_ascii_lowercase())
+                .map(|s| {
+                    if s == "briefings" {
+                        "artifacts".to_string()
+                    } else {
+                        s
+                    }
+                })
+                .filter(|s| WATCHLISTS_SECTIONS.contains(&s.as_str()));
             let watchlists_backend = nav
                 .screen_context
                 .get("backend")
                 .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| WATCHLISTS_BACKENDS.contains(&s.as_str()));
             let watchlists_wl_id = nav
                 .screen_context
                 .get("watchlist_id")
@@ -1296,6 +1301,9 @@ impl ShellAppState {
             ));
             return ShellUiIntent::None;
         }
+        if self.active == NativeDestination::Watchlists {
+            self.watchlists.reset_transient_modals();
+        }
         let resolved_dest = contract
             .routes
             .route_aliases
@@ -1352,6 +1360,7 @@ impl ShellAppState {
         self.calendar.needs_host_refresh = true;
         self.watchlists.pending_reconcile = true;
         self.watchlists.needs_host_refresh = true;
+        self.watchlists.reset_transient_modals();
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
