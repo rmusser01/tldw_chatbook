@@ -21,7 +21,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Awaitable, Callable, Iterator, Mapping, MutableMapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -36,6 +36,15 @@ from tldw_chatbook.ACP_Interop.runtime_process import (
     ACPRuntimeProcessStatus,
 )
 from tldw_chatbook.ACP_Interop.runtime_session import ACPRuntimeSessionState
+from tldw_chatbook.Calendar_Interop.calendar_scope_service import CalendarScopeService
+from tldw_chatbook.Calendar_Interop.calendar_workbench_service import (
+    CalendarWorkbenchService,
+)
+from tldw_chatbook.Calendar_Interop.local_calendar_service import LocalCalendarService
+from tldw_chatbook.Calendar_Interop.protocol import (
+    CalendarChangedEvent,
+    CalendarProtocolHostHandler,
+)
 from tldw_chatbook.Canvas.control_protocol import (
     CONTROL_PROTOCOL_VERSION,
     ControlMessage,
@@ -410,7 +419,17 @@ class DemoConsoleHost:
 
 
 _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
-    {"home", "chat", "logs", "acp", "plugins", "kanban", "schedules", "workflows"}
+    {
+        "home",
+        "chat",
+        "logs",
+        "acp",
+        "plugins",
+        "kanban",
+        "schedules",
+        "workflows",
+        "calendar",
+    }
 )
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
 _SHELL_LAUNCH_MARKERS: tuple[str, ...] = (
@@ -481,7 +500,7 @@ class ConsoleShellRouteGuard:
     """ADR-385 Rule 5 one-owner route-flip policy for an external Ratatui shell.
 
     Tracks which canonical routes (``home``, ``chat``, ``logs``, ``acp``,
-    ``plugins``, ``kanban``, ``schedules``, ``workflows``) are currently owned by the parent ``tldw-shell`` process. When
+    ``plugins``, ``kanban``, ``schedules``, ``workflows``, ``calendar``) are currently owned by the parent ``tldw-shell`` process. When
     a route is flipped to the shell:
     - Its Textual screen must not be treated as the active owner.
     - For ``chat``, Textual's hidden 0.2 s Console run-poll timer must stay
@@ -988,6 +1007,92 @@ async def _build_demo_workflows_service(
         raise
 
 
+async def _build_demo_calendar_service(
+    *, seed_demo: bool
+) -> tuple[CalendarWorkbenchService, CalendarProtocolHostHandler]:
+    """Build an in-memory profile-free CalendarWorkbenchService for loopback testing."""
+    initial_day = date(2026, 12, 30)
+    local_svc = LocalCalendarService(db_path=":memory:")
+    scope = CalendarScopeService(local_service=local_svc, server_service=None)
+    auto_sync_box = {"enabled": False}
+
+    def _set_auto_sync(enabled: bool) -> bool:
+        auto_sync_box["enabled"] = bool(enabled)
+        return True
+
+    service = CalendarWorkbenchService(
+        scope,
+        initial_date=initial_day,
+        timezone_name="UTC",
+        source_mode="local",
+        server_configured=False,
+        auto_sync_getter=lambda: auto_sync_box["enabled"],
+        auto_sync_setter=_set_auto_sync,
+        today_provider=lambda: initial_day,
+        owns_service=True,
+    )
+    try:
+        if seed_demo:
+            cal_res = await service.apply_command(
+                "create_calendar",
+                {"name": "Work", "timezone": "UTC", "color": "#4f8cff"},
+            )
+            cal_id = (
+                cal_res.snapshot.calendars[0].calendar_id
+                if cal_res.snapshot.calendars
+                else None
+            )
+            if cal_id is not None:
+                ev_res = await service.apply_command(
+                    "create_item",
+                    {
+                        "calendar_id": cal_id,
+                        "kind": "event",
+                        "title": "Daily Standup",
+                        "start_at": "2026-12-30T09:00:00+00:00",
+                        "end_at": "2026-12-30T09:30:00+00:00",
+                        "location": "Bridge A",
+                        "description": "Review blockers and release tasks",
+                    },
+                )
+                first_item_id = ev_res.snapshot.selected_item_id
+                first_cal_item_id = (
+                    ev_res.snapshot.selected_item.calendar_item_id
+                    if ev_res.snapshot.selected_item is not None
+                    else None
+                )
+                if first_cal_item_id is not None:
+                    await service.apply_command(
+                        "create_link",
+                        {
+                            "calendar_id": cal_id,
+                            "calendar_item_id": first_cal_item_id,
+                            "target_type": "scheduled_task",
+                            "target_id": "task-standup-1",
+                            "label": "Daily Standup Task",
+                        },
+                    )
+                await service.apply_command(
+                    "create_item",
+                    {
+                        "calendar_id": cal_id,
+                        "kind": "todo",
+                        "title": "Prepare release notes",
+                        "due_at": "2026-12-30T17:00:00+00:00",
+                    },
+                )
+                if first_item_id:
+                    await service.apply_command(
+                        "select_item", {"item_id": first_item_id}
+                    )
+        handler = CalendarProtocolHostHandler(service)
+        return service, handler
+    except BaseException:
+        with contextlib.suppress(Exception):
+            await service.aclose()
+        raise
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
@@ -999,6 +1104,7 @@ async def _run_standalone_console_host(
     emit_kanban_after_ms: int | None = None,
     emit_schedules_after_ms: int | None = None,
     emit_workflows_after_ms: int | None = None,
+    emit_calendar_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
@@ -1080,6 +1186,28 @@ async def _run_standalone_console_host(
         _svc, proto = await _ensure_workflows_ready()
         return await proto.handle_message(request)
 
+    calendar_lock = asyncio.Lock()
+    calendar_state: dict[str, Any] = {}
+
+    async def _ensure_calendar_ready() -> tuple[
+        CalendarWorkbenchService, CalendarProtocolHostHandler
+    ]:
+        existing = calendar_state.get("pair")
+        if existing is not None:
+            return existing
+        async with calendar_lock:
+            existing = calendar_state.get("pair")
+            if existing is not None:
+                return existing
+            svc, proto = await _build_demo_calendar_service(seed_demo=seed_demo)
+            pair = (svc, proto)
+            calendar_state["pair"] = pair
+            return pair
+
+    async def _calendar_handler(request: ControlMessage) -> ControlMessage:
+        _svc, proto = await _ensure_calendar_ready()
+        return await proto.handle_message(request)
+
     snapshot_id = hashlib.sha256(
         f"console-shell-host-{os.getpid()}".encode("utf-8")
     ).hexdigest()
@@ -1134,6 +1262,7 @@ async def _run_standalone_console_host(
         kanban_handler=_kanban_handler,
         schedules_handler=_schedules_handler,
         workflows_handler=_workflows_handler,
+        calendar_handler=_calendar_handler,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -1370,6 +1499,41 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_workflows_later()))
 
+        if emit_calendar_after_ms is not None and emit_calendar_after_ms >= 0:
+
+            async def _emit_calendar_later() -> None:
+                await asyncio.sleep(emit_calendar_after_ms / 1000.0)
+                calendar_service, _calendar_protocol = await _ensure_calendar_ready()
+                snap = await calendar_service.get_snapshot()
+                if not snap.calendars:
+                    cal_res = await calendar_service.apply_command(
+                        "create_calendar", {"name": "Work", "timezone": "UTC"}
+                    )
+                    cal_id = (
+                        cal_res.snapshot.calendars[0].calendar_id
+                        if cal_res.snapshot.calendars
+                        else None
+                    )
+                else:
+                    cal_id = snap.calendars[0].calendar_id
+                if cal_id is None:
+                    return
+                created = await calendar_service.apply_command(
+                    "create_item",
+                    {
+                        "calendar_id": cal_id,
+                        "kind": "event",
+                        "title": "Live pushed Calendar check",
+                        "start_at": "2026-12-30T14:00:00+00:00",
+                        "end_at": "2026-12-30T14:45:00+00:00",
+                    },
+                )
+                bridge.publish_calendar_changed(
+                    CalendarChangedEvent.from_snapshot(created.snapshot)
+                )
+
+            emitter_tasks.append(asyncio.create_task(_emit_calendar_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -1396,6 +1560,10 @@ async def _run_standalone_console_host(
         if workflows_db is not None:
             with contextlib.suppress(Exception):
                 workflows_db.close()
+        calendar_pair = calendar_state.get("pair")
+        if calendar_pair is not None:
+            with contextlib.suppress(Exception):
+                await calendar_pair[0].aclose()
     return 0
 
 
@@ -1458,6 +1626,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: create a live workflow and emit workflows.changed after N ms.",
     )
     parser.add_argument(
+        "--emit-calendar-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: create a live Calendar event and emit calendar.changed after N ms.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -1476,6 +1650,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_kanban_after_ms=args.emit_kanban_after_ms,
                 emit_schedules_after_ms=args.emit_schedules_after_ms,
                 emit_workflows_after_ms=args.emit_workflows_after_ms,
+                emit_calendar_after_ms=args.emit_calendar_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )

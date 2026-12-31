@@ -2524,6 +2524,13 @@ impl CalendarCommandRequest {
         Self::from_payload_value(&msg.payload)
     }
 
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        let payload = serde_json::to_value(self)
+            .map_err(|err| ProtocolError::new("invalid_payload", err.to_string()))?;
+        let _ = Self::from_payload_value(&payload)?;
+        Ok(())
+    }
+
     pub fn to_control_message(
         &self,
         request_id: String,

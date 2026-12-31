@@ -17,6 +17,14 @@ from typing import Any
 
 from tldw_chatbook.ACP_Interop.acp_view_service import ACPViewService
 from tldw_chatbook.ACP_Interop.protocol import ACPProtocolHandler
+from tldw_chatbook.Calendar_Interop.calendar_workbench_service import (
+    CalendarChangeNotification,
+    CalendarWorkbenchService,
+)
+from tldw_chatbook.Calendar_Interop.protocol import (
+    CalendarChangedEvent,
+    CalendarProtocolHostHandler,
+)
 from tldw_chatbook.Canvas.control_protocol import ControlMessage, ControlProtocolError
 from tldw_chatbook.Chat.console_shell_host import (
     _ENV_FLIPPED_ROUTES,
@@ -82,6 +90,7 @@ class AppConsoleShellBridge:
         kanban_protocol: KanbanProtocolHostHandler | None = None,
         schedules_protocol: SchedulesProtocolHostHandler | None = None,
         workflows_protocol: WorkflowsProtocolHostHandler | None = None,
+        calendar_protocol: CalendarProtocolHostHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -99,6 +108,7 @@ class AppConsoleShellBridge:
         self._kanban_protocol = kanban_protocol
         self._schedules_protocol = schedules_protocol
         self._workflows_protocol = workflows_protocol
+        self._calendar_protocol = calendar_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -109,6 +119,7 @@ class AppConsoleShellBridge:
         self._kanban_unsubscribe: Callable[[], None] | None = None
         self._schedules_unsubscribe: Callable[[], None] | None = None
         self._workflows_unsubscribe: Callable[[], None] | None = None
+        self._calendar_unsubscribe: Callable[[], None] | None = None
 
     @classmethod
     def from_environment(
@@ -124,6 +135,7 @@ class AppConsoleShellBridge:
         kanban_service: KanbanViewService | None = None,
         schedules_service: SchedulesViewService | None = None,
         workflows_service: WorkflowsViewService | None = None,
+        calendar_service: CalendarWorkbenchService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -200,6 +212,15 @@ class AppConsoleShellBridge:
             else None
         )
 
+        calendar_protocol = (
+            CalendarProtocolHostHandler(calendar_service)
+            if calendar_service is not None
+            else None
+        )
+        calendar_handler = (
+            calendar_protocol.handle_message if calendar_protocol is not None else None
+        )
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -213,6 +234,7 @@ class AppConsoleShellBridge:
             kanban_handler=kanban_handler,
             schedules_handler=schedules_handler,
             workflows_handler=workflows_handler,
+            calendar_handler=calendar_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -242,6 +264,10 @@ class AppConsoleShellBridge:
             # Never claim shell ownership of "workflows" unless a real WorkflowsViewService is wired
             # so Textual WorkflowsScreen stays authoritative and handoff to "workflows" succeeds.
             resolved_guard.rollback_route("workflows")
+        if calendar_service is None:
+            # Never claim shell ownership of "calendar" unless a real CalendarWorkbenchService is wired
+            # so Textual CalendarScreen stays authoritative and handoff to "calendar" succeeds.
+            resolved_guard.rollback_route("calendar")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -254,6 +280,7 @@ class AppConsoleShellBridge:
             kanban_protocol=kanban_protocol,
             schedules_protocol=schedules_protocol,
             workflows_protocol=workflows_protocol,
+            calendar_protocol=calendar_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -285,6 +312,10 @@ class AppConsoleShellBridge:
     @property
     def workflows_protocol(self) -> WorkflowsProtocolHostHandler | None:
         return self._workflows_protocol
+
+    @property
+    def calendar_protocol(self) -> CalendarProtocolHostHandler | None:
+        return self._calendar_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -397,6 +428,22 @@ class AppConsoleShellBridge:
                     _on_workflows_changed
                 )
 
+            if (
+                self._calendar_protocol is not None
+                and self._calendar_unsubscribe is None
+            ):
+                calendar_proto = self._calendar_protocol
+
+                def _on_calendar_changed(note: CalendarChangeNotification) -> None:
+                    with contextlib.suppress(Exception):
+                        self._bridge.publish_calendar_changed(
+                            CalendarChangedEvent.from_notification(note)
+                        )
+
+                self._calendar_unsubscribe = calendar_proto.service.subscribe(
+                    _on_calendar_changed
+                )
+
             def _projection_source() -> Any:
                 runtime = getattr(self._app, "console_runtime", None)
                 if runtime is None:
@@ -430,6 +477,11 @@ class AppConsoleShellBridge:
         if callable(unsub_workflows):
             with contextlib.suppress(Exception):
                 unsub_workflows()
+        unsub_calendar = self._calendar_unsubscribe
+        self._calendar_unsubscribe = None
+        if callable(unsub_calendar):
+            with contextlib.suppress(Exception):
+                unsub_calendar()
         try:
             self._route_guard.release_all()
             if self._installed_route_guard:
@@ -542,6 +594,27 @@ def _resolve_app_workflows_service(app: Any) -> WorkflowsViewService | None:
         getattr(app, "workflows_view_service", None),
     ):
         if isinstance(candidate, WorkflowsViewService):
+            return candidate
+    return None
+
+
+def _resolve_app_calendar_service(app: Any) -> CalendarWorkbenchService | None:
+    """Resolve an app-owned ``CalendarWorkbenchService`` without eagerly opening Calendar SQLite."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "calendar_workbench_service", None)
+        if services is not None
+        else None,
+        getattr(services, "calendar_service", None) if services is not None else None,
+        getattr(platform, "calendar_workbench_service", None)
+        if platform is not None
+        else None,
+        getattr(platform, "calendar_service", None) if platform is not None else None,
+        getattr(app, "calendar_workbench_service", None),
+        getattr(app, "calendar_view_service", None),
+    ):
+        if isinstance(candidate, CalendarWorkbenchService):
             return candidate
     return None
 
@@ -841,6 +914,7 @@ def start_external_shell_host(
             kanban_service=_resolve_app_kanban_service(app),
             schedules_service=_resolve_app_schedules_service(app),
             workflows_service=_resolve_app_workflows_service(app),
+            calendar_service=_resolve_app_calendar_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,

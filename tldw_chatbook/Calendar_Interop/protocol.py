@@ -21,6 +21,7 @@ from tldw_chatbook.Calendar_Interop.calendar_workbench_service import (
     CalendarAnnotationRowView,
     CalendarCapabilitiesView,
     CalendarCapabilityNoticeView,
+    CalendarChangeNotification,
     CalendarCommandResult,
     CalendarDayBucketView,
     CalendarExternalAccountRowView,
@@ -429,6 +430,44 @@ class CalendarChangedEvent:
             ),
             visible_item_count=_validate_int(
                 data["visible_item_count"], min_value=0, max_value=MAX_CALENDAR_ITEMS
+            ),
+        )
+
+    @classmethod
+    def from_notification(
+        cls, note: CalendarChangeNotification
+    ) -> CalendarChangedEvent:
+        return cls(
+            revision=_clamp_int(int(note.revision), 0, _U64_MAX),
+            view_mode=(
+                note.view_mode if note.view_mode in CALENDAR_VIEW_MODES else "agenda"
+            ),
+            source_mode=(
+                note.source_mode
+                if note.source_mode in CALENDAR_SOURCE_MODES
+                else "local"
+            ),
+            visible_item_count=_clamp_int(
+                int(note.visible_item_count), 0, MAX_CALENDAR_ITEMS
+            ),
+        )
+
+    @classmethod
+    def from_snapshot(cls, snapshot: CalendarViewSnapshot) -> CalendarChangedEvent:
+        return cls(
+            revision=_clamp_int(int(snapshot.revision), 0, _U64_MAX),
+            view_mode=(
+                snapshot.view_mode
+                if snapshot.view_mode in CALENDAR_VIEW_MODES
+                else "agenda"
+            ),
+            source_mode=(
+                snapshot.source_mode
+                if snapshot.source_mode in CALENDAR_SOURCE_MODES
+                else "local"
+            ),
+            visible_item_count=_clamp_int(
+                int(snapshot.visible_item_count), 0, MAX_CALENDAR_ITEMS
             ),
         )
 
