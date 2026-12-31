@@ -19541,9 +19541,10 @@ class ChatScreen(BaseAppScreen):
                     severity="error",
                 )
                 return
-            self._message.apply_rewind_position(
+            if not self._message.apply_rewind_position(
                 session_id, choice.message_id, path, index
-            )
+            ):
+                return  # refused; the draft stays
             # The lookup above proves `choice.message_id` is a live message, so
             # this can't raise -- fetch the FULL text rather than reusing
             # `choice.prompt_text`, which is only the modal row's truncated

@@ -2760,6 +2760,9 @@ def pending_dispatch_branch_refusal(
 #: The store's refusal to move the cursor off a dispatch checkpoint's reply.
 CURSOR_REFUSAL = "Conversation cursor change was refused."
 
+#: The reply that caused a refusal settled before its owner was read again.
+DISPATCH_REFUSAL_OVER_COPY = "The pending response has just ended. Try again."
+
 
 def branch_move_refused(move: Callable[..., Any], *args: Any) -> bool:
     """Run one branch change; True when a dispatch checkpoint's guard refused it.
@@ -2777,21 +2780,33 @@ def branch_move_refused(move: Callable[..., Any], *args: Any) -> bool:
     return False
 
 
-def pending_dispatch_refusal_copy(controller: Any, session_id: str) -> str:
+def pending_dispatch_refusal_copy(
+    controller: Any, session_id: str, before: str = "sending another message"
+) -> str:
     """Re-read the chat's owner, so its card appears, and return the refusal.
 
     For a branch guard's refusal, and for a pending reply's save that found
     another owner: a Continue, or a Regenerate or Edit & resend that passed the
-    guard before the other window's reply started.
+    guard before the other window's reply started. ``before`` names the action
+    the user must wait with.
+
+    This window's own live owner is not re-read: the stored one is never live,
+    and putting it in its place ends the turn that holds the claim (a card's
+    Retry still checking its provider, a turn paused on its trace card).
     """
     store = controller.store
     session = store._sessions.get(session_id)
     conversation_id = getattr(session, "persisted_conversation_id", None)
-    if conversation_id is not None:
-        store._hydrate_dispatch_recovery(session_id, conversation_id)
+    owner = store.dispatch_recovery_for_session(session_id)
+    live = owner is not None and (
+        owner.in_flight or (owner.runtime_active and not owner.recovery_needed)
+    )
+    if conversation_id is not None and not live:
+        if store._hydrate_dispatch_recovery(session_id, conversation_id) is None:
+            return DISPATCH_REFUSAL_OVER_COPY
     if dispatch_held_elsewhere(store, session_id):
         return CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
-    return "Finish or discard the pending response before sending another message."
+    return f"Finish or discard the pending response before {before}."
 
 
 def unconfirmed_row_copy(
