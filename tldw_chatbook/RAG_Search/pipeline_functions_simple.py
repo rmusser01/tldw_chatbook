@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 import tempfile
 import threading
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from loguru import logger
 
@@ -26,7 +26,6 @@ from ..Chat.rag_scope import (
     note_id_params,
 )
 from ..Backup_Recovery.participants import run_finite_local_worker
-from .media_passages import MediaPassage, read_media_passages
 from .pipeline_types import SearchResult
 from .local_citation_capture import (
     FINAL_SCORE_KIND_KEY,
@@ -43,6 +42,9 @@ from .semantic_availability import (
     resolve_semantic_rag_service,
     semantic_index_is_empty,
 )
+
+if TYPE_CHECKING:
+    from .media_passages import MediaPassage
 
 #: Key under which pipeline diagnostics record scope-enforcement state
 #: (mirrors semantic_availability.SEMANTIC_DIAGNOSTICS_KEY's pattern).
@@ -139,7 +141,7 @@ def _record_scope_empty(
 # ==============================================================================
 
 
-def media_passage_result(item: MediaPassage) -> SearchResult:
+def media_passage_result(item: "MediaPassage") -> SearchResult:
     """Present a passage of a media item as a search result."""
     title, text = item.media.get("title") or "", item.text
     return SearchResult(
@@ -217,6 +219,9 @@ async def search_media_fts5(
     logger.debug("RAG retrieval starting; source=media; search=fts5")
 
     if passages:
+        # ADR-097: this module loads at start-up, the passage reader need not.
+        from .media_passages import read_media_passages
+
         found = await asyncio.to_thread(
             run_finite_local_worker,
             read_media_passages,
