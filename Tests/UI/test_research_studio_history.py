@@ -136,6 +136,13 @@ async def test_studio_history_keeps_stale_sources_visible_and_edits_the_exact_ar
                 lambda: notes_section.can_append_note and not notes_section.is_dirty,
                 "saved Quick Note",
             )
+            # A save starts a list refresh that turns note actions off until it finishes.
+            count = notes_section.query_one("#research-quick-note-count", Static)
+            await _until(
+                pilot,
+                lambda: str(count.render()) == "1 notes",
+                "note list refreshed after saving",
+            )
             _, first_note = notes_section.capture_save_request()
             assert first_note.content == "Manually revised"
             actions.press()
