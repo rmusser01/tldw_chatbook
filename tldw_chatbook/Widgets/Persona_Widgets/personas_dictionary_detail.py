@@ -666,12 +666,15 @@ class PersonasDictionaryDetailWidget(Vertical):
             )
         self.query_one("#personas-dict-stats-body", Static).update("\n".join(lines))
 
-    def load_versions(self, summaries: list[dict], unwritten: bool = False) -> None:
+    def load_versions(
+        self, summaries: list[dict], unwritten: bool | None = None
+    ) -> None:
         """Render version summaries (newest first, as the service returns them).
 
         Args:
             summaries: list_versions()["versions"] records (no snapshots).
-            unwritten: Whether the history file is missing recent revisions.
+            unwritten: Whether the history file is missing recent revisions;
+                None when unknown, which leaves the note as it is.
         """
         table = self.query_one("#personas-dict-versions-table", DataTable)
         table.clear()
@@ -685,10 +688,12 @@ class PersonasDictionaryDetailWidget(Vertical):
             )
         self.query_one("#personas-dict-version-snapshot", Static).update("")
         self._sync_version_action_buttons()
+        if unwritten is None:
+            return
         note = self.query_one("#personas-dict-versions-unwritten", Static)
         if unwritten and not note.display:
             self.notify(HISTORY_UNWRITTEN, severity="warning", markup=False)
-        note.display = bool(unwritten)
+        note.display = unwritten
 
     def show_version_snapshot(self, record: dict) -> None:
         """Render a get_version() record as a summary line block.

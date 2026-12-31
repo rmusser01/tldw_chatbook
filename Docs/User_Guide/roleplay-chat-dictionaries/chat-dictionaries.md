@@ -126,7 +126,9 @@ revision {n}? Current settings and entries are replaced." first, and is itself
 recorded as a revision. A change is still saved when the history file cannot be
 written (a full disk, no permission, or a leftover `.json.tmp` file next to it).
 A warning and a line at the top of the tab then say so: recent revisions are lost
-when the app closes unless a later change can write the file. **Attachments** lists the
+when the app closes unless a later change can write the file. After a delete,
+or an import that is not opened for you, they appear when you next open a
+dictionary. **Attachments** lists the
 conversations this dictionary is live in ("Not attached to any conversation
 yet." until it is), with **Attach to conversation…** and **Detach**.
 

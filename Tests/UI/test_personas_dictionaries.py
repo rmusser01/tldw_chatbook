@@ -2351,8 +2351,11 @@ class TestDictionaryVersionsTab:
         """The change is reported as saved, so only this note and one notification warn."""
         listed = fake_dict_service.list_versions
         behind = True
+        fails = False
 
         async def list_versions(*args, **kwargs):
+            if fails:
+                raise RuntimeError("versions unavailable")
             return {**await listed(*args, **kwargs), "unwritten": behind}
 
         monkeypatch.setattr(fake_dict_service, "list_versions", list_versions)
@@ -2365,6 +2368,10 @@ class TestDictionaryVersionsTab:
             await screen._refresh_dictionary_versions()
             told = [n for n in app._notifications if "history file" in n.message]
             assert len(told) == 1, "say it when it starts, not on every change"
+            fails = True
+            await screen._refresh_dictionary_versions()
+            assert note.display, "a failed listing says nothing about the file"
+            fails = False
             behind = False
             await screen._refresh_dictionary_versions()
             assert not note.display
