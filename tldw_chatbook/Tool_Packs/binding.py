@@ -12,7 +12,10 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 from typing import Any, Iterator, Literal, Mapping
 
+from loguru import logger
+
 from tldw_chatbook.MCP.permission_store import (
+    PermissionStoreSnapshotError,
     ProfileMutationError as ProfileMutationError,
     ProfileMutationResult as ProfileMutationResult,
     profile_policy_digest,
@@ -473,6 +476,21 @@ class ToolProfileBindingGuard:
     def _strict_snapshot(self):
         try:
             snapshot = self._permission_store.read_snapshot_strict()
+        except PermissionStoreSnapshotError as exc:
+            # Only stable codes may cross the persistent diagnostic boundary.
+            category = exc.category
+            if type(category) is not str or category not in (
+                "invalid_shape",
+                "invalid_json",
+                "duplicate_key",
+                "io_error",
+                "unavailable",
+            ):
+                category = "unknown"
+            logger.warning(
+                "tool_pack.bind.lifecycle_invalid permission_snapshot={}", category
+            )
+            raise ToolPackError("bind", "lifecycle_invalid") from None
         except Exception:
             raise ToolPackError("bind", "lifecycle_invalid") from None
         if not isinstance(getattr(snapshot, "payload", None), Mapping):

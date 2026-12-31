@@ -5629,14 +5629,15 @@ class UnifiedMCPControlPlaneService:
                 payload, (tool,), profile_id=profile_id
             )[(tool.server_key, tool.name)]
             results[(tool.server_key, tool.name)] = effective
-            if effective.config_changed:
+            owner = effective.config_changed_profile_id
+            if owner is not None:
                 if _captured_execution_log is None:
-                    self._audit_downgrade_if_fresh(store, tool, profile_id=profile_id)
+                    self._audit_downgrade_if_fresh(store, tool, profile_id=owner)
                 else:
                     self._audit_downgrade_if_fresh(
                         store,
                         tool,
-                        profile_id=profile_id,
+                        profile_id=owner,
                         _captured_execution_log=_captured_execution_log,
                     )
         return results
@@ -5655,7 +5656,12 @@ class UnifiedMCPControlPlaneService:
         # computed.
         try:
             newly_marked = store.mark_config_changed(
-                tool.server_key, tool.name, profile_id=profile_id
+                tool.server_key,
+                tool.name,
+                profile_id=profile_id,
+                current_definition_hash=definition_hash(
+                    tool.description, tool.input_schema
+                ),
             )
             if not newly_marked:
                 return

@@ -5,14 +5,134 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 
+from loguru import logger
+
+from tldw_chatbook.Character_Chat.local_character_persona_service import (
+    LocalCharacterPersonaService,
+)
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+from tldw_chatbook.MCP.hub_tool_catalog import local_tools_from_record
+from tldw_chatbook.MCP.local_control_service import LocalMCPControlService
+from tldw_chatbook.MCP.local_store import LocalExternalMCPProfile, LocalMCPStore
 from tldw_chatbook.MCP.permission_store import MCPPermissionStore
+from tldw_chatbook.MCP.unified_control_plane_service import (
+    UnifiedMCPControlPlaneService,
+)
+from tldw_chatbook.Tool_Packs.catalog_snapshot import PermissionInventoryRegistry
+from tldw_chatbook.Tool_Packs.service import ToolPackService
 from tldw_chatbook.Workspaces.agent_provisioning import (
     WorkspaceAgentProvisioner,
     run_workspace_agent_backfill,
 )
 from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID
-from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryService
+from tldw_chatbook.Workspaces.registry_service import (
+    DeferredWorkspaceToolProfileGuard,
+    LocalWorkspaceRegistryService,
+)
+
+
+@contextmanager
+def _bound_registry(root, permissions):
+    db = WorkspaceDB(root / "ws.sqlite", client_id="workspace-test")
+    try:
+        registry = LocalWorkspaceRegistryService(db)
+        guard = DeferredWorkspaceToolProfileGuard()
+        registry.attach_tool_profile_guard(guard)
+        registry.ensure_default_workspace()
+        personas = LocalCharacterPersonaService(
+            None, persona_store_path=root / "personas.json"
+        )
+        packs = ToolPackService.compose(
+            permission_store=permissions,
+            inventory=PermissionInventoryRegistry(current_permission_namespaces=set),
+            workspace_registry=registry,
+            receipt_root=root / "receipts",
+        )
+        guard.activate(packs.binding_guard)
+        registry.set_agent_provisioner(
+            WorkspaceAgentProvisioner(personas, permissions).provision
+        )
+        yield registry
+    finally:
+        db.close()
+
+
+def test_workspace_creation_after_real_inherited_downgrade(tmp_path):
+    local = LocalMCPControlService(
+        store=LocalMCPStore(tmp_path / "local_mcp_store.json")
+    )
+    service = UnifiedMCPControlPlaneService(
+        local_service=local, server_service=None, target_store=None, context_store=None
+    )
+    permissions = service.permission_store
+    local.save_external_profile(
+        LocalExternalMCPProfile(profile_id="demo", command="python")
+    )
+
+    def discover(description):
+        tool = {
+            "name": "search",
+            "description": description,
+            "inputSchema": {"type": "object"},
+        }
+        local.store.save_discovery_snapshot("demo", {"tools": [tool]})
+        return local_tools_from_record(local.get_external_servers()[0])[0]
+
+    with _bound_registry(tmp_path, permissions) as registry:
+        first = registry.create_workspace(workspace_id="first", name="First")
+        profile = first.assistant_defaults.tool_policy_profile_id
+        key = "local:demo", "search"
+        old = discover("Search docs")
+        service.set_tool_state(*key, "allow", tool=old)
+        assert (
+            service.effective_tool_states([old], profile_id=profile)[key].state
+            == "allow"
+        )
+        new = discover("Search current docs")
+        changed = service.effective_tool_states([new], profile_id=profile)[key]
+        assert changed.state == "ask" and changed.config_changed
+        registry.create_workspace(workspace_id="second", name="Second")
+        defaults = registry.get_workspace("second").assistant_defaults
+        assert defaults is not None and defaults.tool_policy_profile_id == "ws-second"
+        permissions.read_snapshot_strict()
+
+
+def test_workspace_setup_runs_marker_repair_before_binding(tmp_path):
+    store = MCPPermissionStore(tmp_path / "permissions.json")
+    store.set_tool_state("local:demo", "search", "allow", definition_hash="a" * 64)
+    payload = store.load()
+    payload["profiles"]["ws-first"] = {
+        "servers": {"local:demo": {"tools": {"search": {"config_changed": True}}}}
+    }
+    store.save(payload)
+    reopened = MCPPermissionStore(store.path)
+    with _bound_registry(tmp_path, reopened) as registry:
+        registry.create_workspace(workspace_id="second", name="Second")
+        defaults = registry.get_workspace("second").assistant_defaults
+        assert defaults is not None and defaults.tool_policy_profile_id == "ws-second"
+        reopened.read_snapshot_strict()
+        assert reopened.get_tool_entry("local:demo", "search")["config_changed"] is True
+
+
+def test_workspace_binding_diagnostic_identifies_invalid_shape_without_user_data(
+    tmp_path,
+):
+    store = MCPPermissionStore(tmp_path / "permissions.json")
+    payload = store.load()
+    payload["profiles"]["private-name"] = {"servers": {}, "unknown": "secret-value"}
+    store.save(payload)
+    messages = []
+    sink = logger.add(
+        lambda message: messages.append(message.record["message"]), level="WARNING"
+    )
+    try:
+        with _bound_registry(tmp_path, store) as registry:
+            row = registry.create_workspace(workspace_id="second", name="Second")
+            assert row.assistant_defaults is None
+    finally:
+        logger.remove(sink)
+    assert any("bind.lifecycle_invalid" in m and "invalid_shape" in m for m in messages)
+    assert all("private-name" not in m and "secret-value" not in m for m in messages)
 
 
 class StubPersonaService:

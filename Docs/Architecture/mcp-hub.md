@@ -38,13 +38,14 @@ profiles:
 - **States**: `allow` / `ask` / `deny`; the default global is `ask`.
 - **Profiles**: every mutator and resolver takes `profile_id` (default `"default"`). Named workspace profiles exist so an "Always allow" persists into the active workspace profile. The resolver walks `[named, default]` per level: named tool override → named server default → named global → the same three in `default` → `ask`.
 - **Atomicity**: `.tmp` sibling + `Path.replace`; per-path locks. Corruption policy: never raise out of `load()` — missing file → fresh default; corrupt or wrong-version file → renamed `.bak` + fresh default.
+- **Profile repair** ([ADR-437](../../backlog/decisions/437-inherited-tool-permission-markers.md)) runs when the app sets up Tool Packs, before workspace binding. Older versions could leave a true `config_changed` marker without a tool state in a named profile. The repair preserves exact-input rules and denials, flags an inherited explicit Allow for review, and sets Ask if only a broader Allow remains. It saves once after strict validation of the whole document. Strict reads stay read-only. Other invalid entries still block binding and the log identifies the snapshot error category.
 - `SCHEMA_VERSION` stays 1 even though `profiles` was added — a bump would trigger the corrupt-file reset and destroy every user's permissions (ADR-325).
 
 ### Decision semantics (`resolve_effective_state`)
 
 1. Lifecycle block (imported/tombstone profiles) → deny.
 2. Precedence per profile in the chain: tool override > server default > global default; absent = inherit.
-3. **Rug-pull guard**: a tool-level `allow` is downgraded to `ask` (flagged `config_changed`) when the stored `definition_hash` no longer matches the live tool's description+schema hash. A fresh explicit `set_tool_state` clears the flag.
+3. **Rug-pull guard**: a tool-level `allow` is downgraded to `ask` (flagged `config_changed`) when the stored `definition_hash` no longer matches the live tool's description+schema hash. A fresh explicit `set_tool_state` clears the flag. Console and the control plane persist the flag on the profile that supplied the tool override, including `default` when a named profile inherits it. A rule for specific arguments alone never owns a tool-level flag.
 4. **High-risk floor**: an *inherited* allow (server/global origin) is downgraded to `ask` for tools tagged `mutates` or `process`. Explicit tool-level allows are never floored. Builtins use a wider high-risk set (adds `reads`, `network`) and skip hash comparison; their fallback default is `allow` because they are in-process code.
 5. **Arg rules**: an exact canonical `args_json` match (the shape the approval card writes) or a hand-written `field`+`pattern` fnmatch rule. Never applies to high-risk tools; inert on hash mismatch.
 6. Resolver failures degrade to "Ask" with a gate-error origin — never a `KeyError`, never a false "set to Off" claim.

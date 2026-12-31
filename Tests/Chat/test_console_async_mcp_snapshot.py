@@ -348,6 +348,24 @@ async def test_async_snapshot_wrong_source_during_read_freezes_empty_maximum(
 
 
 @pytest.mark.asyncio
+async def test_console_inherited_downgrade_keeps_profile_valid(snapshot_case):
+    from tldw_chatbook.MCP.console_snapshot import capture_console_definition_maximum
+
+    case = snapshot_case
+    _loop_projection(case)
+    key = "local:one", "first"
+    case.permissions.ensure_profile("research")
+    case.permissions.set_tool_state(*key, "allow", definition_hash="0" * 64)
+    definitions = await capture_console_definition_maximum(
+        case.service, frozenset(), profile_id="research"
+    )
+    assert "local:one::first" in definitions
+    assert case.permissions.get_tool_entry(*key, profile_id="research") is None
+    assert case.permissions.get_tool_entry(*key)["config_changed"] is True
+    case.permissions.read_snapshot_strict()
+
+
+@pytest.mark.asyncio
 async def test_async_snapshot_preserves_default_downgrade_audit_and_fresh_gate(
     snapshot_case,
 ):
