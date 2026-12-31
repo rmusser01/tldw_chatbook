@@ -91,7 +91,7 @@ fn writing_changed_fixture_decodes_and_validates() {
 #[test]
 fn writing_protocol_rejects_invalid_fixtures_and_invariants() {
     let cases: Vec<Value> = serde_json::from_str(INVALID_JSON).expect("parse invalid list");
-    assert!(cases.len() >= 20);
+    assert!(cases.len() >= 27);
 
     for case in &cases {
         let name = case["name"].as_str().unwrap_or("unnamed");

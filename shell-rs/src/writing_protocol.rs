@@ -94,11 +94,12 @@ fn check_enum(val: &str, allowed: &[&str], field: &str) -> Result<(), ProtocolEr
     }
 }
 
-fn check_str(
+fn check_str_opts(
     val: &str,
     field: &str,
     max_bytes: usize,
     allow_empty: bool,
+    allow_multiline: bool,
 ) -> Result<(), ProtocolError> {
     if !allow_empty && val.trim().is_empty() {
         return Err(err(format!("{field}: must be non-empty")));
@@ -106,7 +107,51 @@ fn check_str(
     if val.len() > max_bytes {
         return Err(err(format!("{field}: exceeds {max_bytes} UTF-8 bytes")));
     }
+    for ch in val.chars() {
+        let code = ch as u32;
+        if allow_multiline && (ch == '\n' || ch == '\t') {
+            continue;
+        }
+        if code < 0x20 || code == 0x7F || (0x80..=0x9F).contains(&code) {
+            return Err(err(format!(
+                "{field}: contains forbidden control character U+{code:04X}"
+            )));
+        }
+    }
     Ok(())
+}
+
+fn check_str(
+    val: &str,
+    field: &str,
+    max_bytes: usize,
+    allow_empty: bool,
+) -> Result<(), ProtocolError> {
+    check_str_opts(val, field, max_bytes, allow_empty, false)
+}
+
+fn reject_null_values(val: &Value, path: &str) -> Result<(), ProtocolError> {
+    match val {
+        Value::Null => Err(err(format!("{path}: explicit null is not allowed"))),
+        Value::Object(map) => {
+            for (k, v) in map {
+                let child = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                reject_null_values(v, &child)?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                reject_null_values(item, &format!("{path}[{idx}]"))?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn check_u64(val: u64, field: &str, min: u64, max: u64) -> Result<(), ProtocolError> {
@@ -169,6 +214,7 @@ impl WritingSnapshotRequest {
 
     pub fn from_control_message(msg: &ControlMessage) -> Result<Self, ProtocolError> {
         check_envelope(msg, "writing.snapshot.request")?;
+        reject_null_values(&msg.payload, "writing.snapshot.request")?;
         let parsed: Self =
             serde_json::from_value(msg.payload.clone()).map_err(|e| err(e.to_string()))?;
         parsed.validate()?;
@@ -322,10 +368,11 @@ impl WritingSceneDetail {
             WRITING_MUTABLE_STATUSES,
             "active_scene.status",
         )?;
-        check_str(
+        check_str_opts(
             &self.body_markdown,
             "active_scene.body_markdown",
             MAX_WRITING_BODY_BYTES,
+            true,
             true,
         )?;
         check_u64(
@@ -754,6 +801,7 @@ impl WritingSnapshotResponse {
 
     pub fn from_control_message(msg: &ControlMessage) -> Result<Self, ProtocolError> {
         check_envelope(msg, "writing.snapshot.response")?;
+        reject_null_values(&msg.payload, "writing.snapshot.response")?;
         let parsed: Self =
             serde_json::from_value(msg.payload.clone()).map_err(|e| err(e.to_string()))?;
         parsed.validate()?;
@@ -892,7 +940,7 @@ impl WritingCommandRequest {
             check_u64(twc, "target_word_count", 0, MAX_WRITING_COUNT)?;
         }
         if let Some(ref body) = self.body_markdown {
-            check_str(body, "body_markdown", MAX_WRITING_BODY_BYTES, true)?;
+            check_str_opts(body, "body_markdown", MAX_WRITING_BODY_BYTES, true, true)?;
         }
         if let Some(ref st) = self.status {
             check_enum(st, WRITING_MUTABLE_STATUSES, "status")?;
@@ -991,6 +1039,7 @@ impl WritingCommandRequest {
 
     pub fn from_control_message(msg: &ControlMessage) -> Result<Self, ProtocolError> {
         check_envelope(msg, "writing.command.request")?;
+        reject_null_values(&msg.payload, "writing.command.request")?;
         let parsed: Self =
             serde_json::from_value(msg.payload.clone()).map_err(|e| err(e.to_string()))?;
         parsed.validate()?;
@@ -1035,6 +1084,7 @@ impl WritingCommandResponse {
 
     pub fn from_control_message(msg: &ControlMessage) -> Result<Self, ProtocolError> {
         check_envelope(msg, "writing.command.response")?;
+        reject_null_values(&msg.payload, "writing.command.response")?;
         let parsed: Self =
             serde_json::from_value(msg.payload.clone()).map_err(|e| err(e.to_string()))?;
         parsed.validate()?;
@@ -1090,6 +1140,7 @@ impl WritingChangedEvent {
 
     pub fn from_control_message(msg: &ControlMessage) -> Result<Self, ProtocolError> {
         check_envelope(msg, "writing.changed")?;
+        reject_null_values(&msg.payload, "writing.changed")?;
         let parsed: Self =
             serde_json::from_value(msg.payload.clone()).map_err(|e| err(e.to_string()))?;
         parsed.validate()?;

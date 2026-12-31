@@ -140,6 +140,7 @@ def _ensure_str(
     field: str,
     max_bytes: int,
     allow_empty: bool = True,
+    allow_multiline: bool = False,
 ) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{field}: expected string")
@@ -147,6 +148,12 @@ def _ensure_str(
         raise ValueError(f"{field}: must be non-empty")
     if len(value.encode("utf-8")) > max_bytes:
         raise ValueError(f"{field}: exceeds {max_bytes} UTF-8 bytes")
+    for ch in value:
+        code = ord(ch)
+        if allow_multiline and ch in ("\n", "\t"):
+            continue
+        if code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
+            raise ValueError(f"{field}: contains forbidden control character U+{code:04X}")
     return value
 
 
@@ -174,12 +181,14 @@ class WritingSnapshotRequest:
     def to_control_message(
         self, request_id: str, deadline_ms: int | None = None
     ) -> ControlMessage:
+        payload = self.to_payload()
+        type(self).from_payload(payload)
         return ControlMessage(
             CONTROL_PROTOCOL_VERSION,
             "writing.snapshot.request",
             request_id,
             deadline_ms,
-            self.to_payload(),
+            payload,
         )
 
     @classmethod
@@ -436,6 +445,7 @@ def _scene_detail_from_dict(data: Any) -> WritingSceneDetailView:
             data["body_markdown"],
             field="active_scene.body_markdown",
             max_bytes=MAX_WRITING_BODY_BYTES,
+            allow_multiline=True,
         ),
         word_count=_ensure_u64(
             data["word_count"],
@@ -849,12 +859,14 @@ class WritingSnapshotResponse:
         return payload
 
     def to_control_message(self, request_id: str) -> ControlMessage:
+        payload = self.to_payload()
+        type(self).from_payload(payload)
         return ControlMessage(
             CONTROL_PROTOCOL_VERSION,
             "writing.snapshot.response",
             request_id,
             None,
-            self.to_payload(),
+            payload,
         )
 
     @classmethod
@@ -905,7 +917,7 @@ class WritingSnapshotResponse:
             raise ValueError("capabilities.backend must match snapshot backend")
 
         sel_vnum: int | None = None
-        if data.get("selected_version_number") is not None:
+        if "selected_version_number" in data:
             sel_vnum = _ensure_u64(
                 data["selected_version_number"],
                 field="selected_version_number",
@@ -914,7 +926,7 @@ class WritingSnapshotResponse:
             )
 
         active_scene: WritingSceneDetailView | None = None
-        if data.get("active_scene") is not None:
+        if "active_scene" in data:
             active_scene = _scene_detail_from_dict(data["active_scene"])
 
         projects = tuple(
@@ -1113,12 +1125,14 @@ class WritingCommandRequest:
     def to_control_message(
         self, request_id: str, deadline_ms: int | None = None
     ) -> ControlMessage:
+        payload = self.to_payload()
+        type(self).from_payload(payload)
         return ControlMessage(
             CONTROL_PROTOCOL_VERSION,
             "writing.command.request",
             request_id,
             deadline_ms,
-            self.to_payload(),
+            payload,
         )
 
     @classmethod
@@ -1132,21 +1146,21 @@ class WritingCommandRequest:
         action = _ensure_enum(data["action"], WRITING_ACTIONS, field="action")
         kwargs: dict[str, Any] = {"action": action}
 
-        if data.get("section") is not None:
+        if "section" in data:
             kwargs["section"] = _ensure_enum(
                 data["section"], WRITING_SECTIONS, field="section"
             )
-        if data.get("mode") is not None:
+        if "mode" in data:
             kwargs["mode"] = _ensure_enum(data["mode"], WRITING_MODES, field="mode")
-        if data.get("backend") is not None:
+        if "backend" in data:
             kwargs["backend"] = _ensure_enum(
                 data["backend"], WRITING_BACKENDS, field="backend"
             )
-        if data.get("query") is not None:
+        if "query" in data:
             kwargs["query"] = _ensure_str(
                 data["query"], field="query", max_bytes=MAX_WRITING_QUERY_BYTES
             )
-        if data.get("status_filter") is not None:
+        if "status_filter" in data:
             kwargs["status_filter"] = _ensure_enum(
                 data["status_filter"], WRITING_STATUS_FILTERS, field="status_filter"
             )
@@ -1160,27 +1174,27 @@ class WritingCommandRequest:
             "chapter_id",
             "entity_id",
         ):
-            if data.get(id_key) is not None:
+            if id_key in data:
                 kwargs[id_key] = _ensure_str(
                     data[id_key], field=id_key, max_bytes=MAX_WRITING_ID_BYTES
                 )
-        if data.get("delta") is not None:
+        if "delta" in data:
             delta = _ensure_i64(data["delta"], field="delta", min_val=-1000, max_val=1000)
             if delta == 0:
                 raise ValueError("delta: must be non-zero")
             kwargs["delta"] = delta
-        if data.get("version_number") is not None:
+        if "version_number" in data:
             kwargs["version_number"] = _ensure_u64(
                 data["version_number"],
                 field="version_number",
                 min_val=1,
                 max_val=MAX_WRITING_COUNT,
             )
-        if data.get("bible_kind") is not None:
+        if "bible_kind" in data:
             kwargs["bible_kind"] = _ensure_enum(
                 data["bible_kind"], WRITING_BIBLE_KINDS, field="bible_kind"
             )
-        if data.get("entity_kind") is not None:
+        if "entity_kind" in data:
             kwargs["entity_kind"] = _ensure_enum(
                 data["entity_kind"], WRITING_ENTITY_KINDS, field="entity_kind"
             )
@@ -1195,27 +1209,28 @@ class WritingCommandRequest:
             "summary",
             "world_kind",
         ):
-            if data.get(text_key) is not None:
+            if text_key in data:
                 kwargs[text_key] = _ensure_str(
                     data[text_key], field=text_key, max_bytes=MAX_WRITING_TEXT_BYTES
                 )
-        if data.get("target_word_count") is not None:
+        if "target_word_count" in data:
             kwargs["target_word_count"] = _ensure_u64(
                 data["target_word_count"],
                 field="target_word_count",
                 max_val=MAX_WRITING_COUNT,
             )
-        if data.get("body_markdown") is not None:
+        if "body_markdown" in data:
             kwargs["body_markdown"] = _ensure_str(
                 data["body_markdown"],
                 field="body_markdown",
                 max_bytes=MAX_WRITING_BODY_BYTES,
+                allow_multiline=True,
             )
-        if data.get("status") is not None:
+        if "status" in data:
             kwargs["status"] = _ensure_enum(
                 data["status"], WRITING_MUTABLE_STATUSES, field="status"
             )
-        if data.get("expected_version") is not None:
+        if "expected_version" in data:
             kwargs["expected_version"] = _ensure_u64(
                 data["expected_version"],
                 field="expected_version",
@@ -1324,12 +1339,14 @@ class WritingCommandResponse:
         return payload
 
     def to_control_message(self, request_id: str) -> ControlMessage:
+        payload = self.to_payload()
+        type(self).from_payload(payload)
         return ControlMessage(
             CONTROL_PROTOCOL_VERSION,
             "writing.command.response",
             request_id,
             None,
-            self.to_payload(),
+            payload,
         )
 
     @classmethod
@@ -1345,12 +1362,12 @@ class WritingCommandResponse:
         revision = _ensure_u64(data["revision"], field="revision")
         snapshot = (
             WritingSnapshotResponse.from_payload(data["snapshot"])
-            if data.get("snapshot") is not None
+            if "snapshot" in data
             else None
         )
         reason = (
             _ensure_str(data["reason"], field="reason", max_bytes=MAX_WRITING_TEXT_BYTES)
-            if data.get("reason") is not None
+            if "reason" in data
             else None
         )
         return cls(
@@ -1422,12 +1439,14 @@ class WritingChangedEvent:
         }
 
     def to_control_message(self, request_id: str) -> ControlMessage:
+        payload = self.to_payload()
+        type(self).from_payload(payload)
         return ControlMessage(
             CONTROL_PROTOCOL_VERSION,
             "writing.changed",
             request_id,
             None,
-            self.to_payload(),
+            payload,
         )
 
     @classmethod

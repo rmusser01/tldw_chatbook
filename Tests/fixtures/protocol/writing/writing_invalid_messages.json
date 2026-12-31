@@ -285,5 +285,180 @@
         "total_words": 10
       }
     }
+  },
+  {
+    "name": "snapshot_request_explicit_null_refresh",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.request",
+      "request_id": "bad-21",
+      "deadline_ms": null,
+      "payload": {
+        "refresh": null
+      }
+    }
+  },
+  {
+    "name": "command_request_explicit_null_optional_field",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-22",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "title": null
+      }
+    }
+  },
+  {
+    "name": "command_response_explicit_null_snapshot",
+    "message": {
+      "version": 3,
+      "type": "writing.command.response",
+      "request_id": "bad-23",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": 1,
+        "snapshot": null
+      }
+    }
+  },
+  {
+    "name": "command_request_ansi_escape_in_title",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-24",
+      "deadline_ms": null,
+      "payload": {
+        "action": "create_project",
+        "title": "Novel \u001b[31mRed\u001b[0m"
+      }
+    }
+  },
+  {
+    "name": "command_request_nul_in_body_markdown",
+    "message": {
+      "version": 3,
+      "type": "writing.command.request",
+      "request_id": "bad-25",
+      "deadline_ms": null,
+      "payload": {
+        "action": "save_scene",
+        "body_markdown": "Hello\u0000World"
+      }
+    }
+  },
+  {
+    "name": "snapshot_response_bad_schema_version",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.response",
+      "request_id": "bad-26",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 99,
+        "revision": 1,
+        "backend": "local",
+        "mode": "workbench",
+        "section": "outline",
+        "filter_query": "",
+        "status_filter": "all",
+        "selected_project_id": "",
+        "selected_scene_id": "",
+        "selected_outline_row_id": "",
+        "selected_trash_id": "",
+        "selected_bible_kind": "character",
+        "selected_bible_id": "",
+        "projects": [],
+        "outline": [],
+        "versions": [],
+        "trash": [],
+        "bible_entries": [],
+        "overview": {
+          "project_count": 0,
+          "manuscript_count": 0,
+          "chapter_count": 0,
+          "scene_count": 0,
+          "total_words": 0,
+          "target_words": 0,
+          "version_count": 0,
+          "trash_count": 0,
+          "bible_count": 0
+        },
+        "capabilities": {
+          "backend": "local",
+          "can_switch_backend": false,
+          "server_configured": false,
+          "supports_direct_manuscript_scenes": true,
+          "supports_versions": true,
+          "supports_trash_restore": true,
+          "supports_story_bible": true,
+          "notices": []
+        },
+        "header_line": "",
+        "status_line": "",
+        "warnings": [],
+        "error_message": ""
+      }
+    }
+  },
+  {
+    "name": "snapshot_response_explicit_null_active_scene",
+    "message": {
+      "version": 3,
+      "type": "writing.snapshot.response",
+      "request_id": "bad-27",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "backend": "local",
+        "mode": "workbench",
+        "section": "outline",
+        "filter_query": "",
+        "status_filter": "all",
+        "selected_project_id": "",
+        "selected_scene_id": "",
+        "selected_outline_row_id": "",
+        "selected_trash_id": "",
+        "selected_bible_kind": "character",
+        "selected_bible_id": "",
+        "active_scene": null,
+        "projects": [],
+        "outline": [],
+        "versions": [],
+        "trash": [],
+        "bible_entries": [],
+        "overview": {
+          "project_count": 0,
+          "manuscript_count": 0,
+          "chapter_count": 0,
+          "scene_count": 0,
+          "total_words": 0,
+          "target_words": 0,
+          "version_count": 0,
+          "trash_count": 0,
+          "bible_count": 0
+        },
+        "capabilities": {
+          "backend": "local",
+          "can_switch_backend": false,
+          "server_configured": false,
+          "supports_direct_manuscript_scenes": true,
+          "supports_versions": true,
+          "supports_trash_restore": true,
+          "supports_story_bible": true,
+          "notices": []
+        },
+        "header_line": "",
+        "status_line": "",
+        "warnings": [],
+        "error_message": ""
+      }
+    }
   }
 ]

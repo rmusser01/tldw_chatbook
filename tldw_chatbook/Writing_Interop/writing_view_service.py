@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -66,22 +67,29 @@ _MAX_TRASH = 100
 _MAX_BIBLE_ENTRIES = 150
 _MAX_WARNINGS = 32
 _MAX_CAPABILITY_NOTICES = 32
+_MAX_COUNT = 10_000_000
 _MAX_BODY_BYTES = 65_536
 _MAX_TEXT_BYTES = 1024
 _MAX_QUERY_BYTES = 256
 
 _SQL_INTERNAL_RE = re.compile(
     r"(?is)("
-    r"\bSELECT\b.+\bFROM\b"
+    r"\bSELECT\s+(?:\*|[A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)*)\s+FROM\s+[A-Za-z_][A-Za-z0-9_]*"
     r"|\bINSERT\s+INTO\b"
     r"|\bUPDATE\s+[A-Za-z_][A-Za-z0-9_]*\s+SET\b"
     r"|\bDELETE\s+FROM\b"
     r"|\bCREATE\s+TABLE\b"
     r"|\bsqlite3?\b"
+    r"|\bno\s+such\s+(?:table|column)\b"
+    r"|\bconstraint\s+failed\b"
+    r"|\bdatabase\s+is\s+locked\b"
+    r"|\bdisk\s+i/o\s+error\b"
     r"|Traceback\s+\(most\s+recent\s+call\s+last\)"
     r"|\bFile\s+\"[^\"]+\",\s+line\s+\d+"
-    r"|/(?:Users|home|var|tmp|private|etc)/[^\s]+"
+    r"|/(?:Users|home|var|tmp|private|etc|opt|Volumes|Library|usr)/[^\s]+"
     r"|[A-Za-z]:\\[^\s]+"
+    r"|\bBearer\s+[A-Za-z0-9._\-+/=]+"
+    r"|\b(?:api[_-]?key|token|authorization|password|secret)\s*[:=]\s*[^\s,;]+"
     r")"
 )
 _WORD_RE = re.compile(r"\S+")
@@ -95,23 +103,54 @@ def _count_words(text: str) -> int:
     return len(_WORD_RE.findall(text or ""))
 
 
+def _strip_controls(text: str, *, preserve_newlines: bool = False) -> str:
+    """Remove C0/DEL/C1 control characters (preserving ``\\n`` when requested)."""
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if ch == "\r":
+            if not preserve_newlines:
+                out.append(" ")
+            continue
+        if ch == "\n":
+            out.append("\n" if preserve_newlines else " ")
+            continue
+        if ch == "\t":
+            out.append("\t" if preserve_newlines else " ")
+            continue
+        if code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def _truncate_utf8(value: str, max_bytes: int) -> str:
     raw = str(value or "")
     encoded = raw.encode("utf-8")
     if len(encoded) <= max_bytes:
         return raw
-    if max_bytes <= 1:
+    if max_bytes <= 0:
         return ""
-    cut = encoded[: max_bytes - 1].decode("utf-8", errors="ignore")
-    return cut.rstrip() + "…"
+    if max_bytes < 3:
+        return encoded[:max_bytes].decode("utf-8", errors="ignore")
+    # Reserve 3 UTF-8 bytes for the trailing ellipsis '…' (U+2026 = \xe2\x80\xa6).
+    cut = encoded[: max_bytes - 3].decode("utf-8", errors="ignore").rstrip()
+    return cut + "…"
 
 
 def _clean_single_line(value: Any, max_bytes: int = _MAX_TEXT_BYTES) -> str:
-    text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
+    text = _strip_controls(str(value or ""), preserve_newlines=False).strip()
+    return _truncate_utf8(text, max_bytes)
+
+
+def _clean_multiline(value: Any, max_bytes: int = _MAX_BODY_BYTES) -> str:
+    text = _strip_controls(str(value or ""), preserve_newlines=True)
     return _truncate_utf8(text, max_bytes)
 
 
 def _sanitize_error(exc: BaseException, *, fallback: str) -> str:
+    if isinstance(exc, sqlite3.Error):
+        return fallback
     raw = _clean_single_line(str(exc), max_bytes=240)
     if not raw or _SQL_INTERNAL_RE.search(raw):
         return fallback
@@ -125,7 +164,7 @@ def _coerce_nonneg_int(value: Any, default: int = 0) -> int:
         parsed = int(value)
     except (TypeError, ValueError):
         return default
-    return max(0, parsed)
+    return min(_MAX_COUNT, max(0, parsed))
 
 
 def _coerce_pos_int(value: Any, default: int = 1) -> int:
@@ -135,7 +174,15 @@ def _coerce_pos_int(value: Any, default: int = 1) -> int:
         parsed = int(value)
     except (TypeError, ValueError):
         return default
-    return max(1, parsed)
+    return min(_MAX_COUNT, max(1, parsed))
+
+
+def _validate_expected_version(value: Any) -> tuple[int | None, str | None]:
+    if value is None:
+        return None, None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > _MAX_COUNT:
+        return None, "expected_version must be a positive integer."
+    return value, None
 
 
 def _normalize_status(value: Any, *, default: str = "draft") -> str:
@@ -445,25 +492,31 @@ class WritingViewService:
         )
         unsupported_ops = {n.operation_id for n in notices}
         is_server = self._backend == "server"
-        supports_direct = (
-            "writing.scenes.direct_manuscript_level.server" not in unsupported_ops
-            if is_server
-            else True
+        supports_direct = self._capability_supported(
+            action="create",
+            entity_kind="scene",
+            parent_kind="manuscript",
+            default=(
+                "writing.scenes.direct_manuscript_level.server" not in unsupported_ops
+                if is_server
+                else True
+            ),
         )
         supports_versions = self._capability_supported(
-            "writing.versions.list.server" if is_server else "writing.versions.list.local",
-            default=not is_server or hasattr(self._scope.server_service, "list_versions"),
+            action="list",
+            entity_kind="version",
+            default=not is_server
+            or callable(getattr(self._scope.server_service, "list_versions", None)),
         )
         supports_trash = self._capability_supported(
-            "writing.trash.restore.server" if is_server else "writing.trash.restore.local",
-            default=not is_server or hasattr(self._scope.server_service, "restore_trash"),
+            action="restore",
+            entity_kind="trash",
+            default=not is_server
+            or callable(getattr(self._scope.server_service, "restore_trash", None)),
         )
-        supports_bible = (
-            not is_server
-            or (
-                self._scope.server_service is not None
-                and hasattr(self._scope.server_service, "list_characters")
-            )
+        supports_bible = not is_server or (
+            self._scope.server_service is not None
+            and callable(getattr(self._scope.server_service, "list_characters", None))
         )
         return WritingCapabilitiesView(
             backend=self._backend,
@@ -476,13 +529,25 @@ class WritingViewService:
             notices=notices,
         )
 
-    def _capability_supported(self, operation_id: str, *, default: bool) -> bool:
+    def _capability_supported(
+        self,
+        *,
+        action: str,
+        entity_kind: str,
+        parent_kind: str | None = None,
+        default: bool,
+    ) -> bool:
         try:
             cap = self._scope.get_capability(
-                operation_id, mode=self._current_mode_enum()
+                mode=self._current_mode_enum(),
+                action=action,
+                entity_kind=entity_kind,
+                parent_kind=parent_kind,
             )
         except Exception:  # noqa: BLE001
             return default
+        if hasattr(cap, "supported"):
+            return bool(cap.supported)
         if isinstance(cap, Mapping) and "supported" in cap:
             return bool(cap["supported"])
         return default
@@ -495,7 +560,9 @@ class WritingViewService:
             self._ensure_open()
             if not force_refresh and self._last_snapshot is not None:
                 return self._last_snapshot
-            snap = await self._refresh_locked(bump_revision=self._revision == 0)
+            snap = await self._refresh_locked(
+                bump_revision=force_refresh or self._revision == 0
+            )
             return snap
 
     async def _refresh_locked(
@@ -530,7 +597,12 @@ class WritingViewService:
                 word_count=_coerce_nonneg_int(p.get("word_count"), 0),
                 target_word_count=_coerce_nonneg_int(p.get("target_word_count"), 0),
                 version=_coerce_pos_int(p.get("version"), 1),
-                source=_clean_single_line(p.get("source"), 32) or self._backend,
+                source=(
+                    raw_src
+                    if (raw_src := _clean_single_line(p.get("source"), 32).lower())
+                    in WRITING_BACKENDS
+                    else self._backend
+                ),
             )
             for p in projects_raw[:_MAX_PROJECTS]
             if isinstance(p, Mapping) and str(p.get("id") or "").strip()
@@ -738,8 +810,17 @@ class WritingViewService:
             filtered_outline.append(row)
         filtered_outline = filtered_outline[:_MAX_OUTLINE_ROWS]
 
-        # Reconcile selected scene & outline row
-        if self._selected_scene_id not in set(scene_ids_in_order):
+        # Reconcile selected scene & outline row in lockstep with visible filtered rows
+        filtered_scene_ids = [
+            r.entity_id for r in filtered_outline if r.kind == "scene"
+        ]
+        filter_active = bool(query_lower or self._status_filter != "all")
+        if filter_active:
+            if self._selected_scene_id not in set(filtered_scene_ids):
+                self._selected_scene_id = (
+                    filtered_scene_ids[0] if filtered_scene_ids else ""
+                )
+        elif self._selected_scene_id not in set(scene_ids_in_order):
             self._selected_scene_id = (
                 scene_ids_in_order[0] if scene_ids_in_order else ""
             )
@@ -753,6 +834,8 @@ class WritingViewService:
                 self._selected_outline_row_id = preferred_scene_row
             elif filtered_outline:
                 self._selected_outline_row_id = filtered_outline[0].row_id
+                if filtered_outline[0].kind == "scene":
+                    self._selected_scene_id = filtered_outline[0].entity_id
             else:
                 self._selected_outline_row_id = ""
 
@@ -787,12 +870,10 @@ class WritingViewService:
                 )
                 raw_scene = None
             if isinstance(raw_scene, Mapping):
-                body = _truncate_utf8(
-                    str(
-                        raw_scene.get("content_markdown")
-                        or raw_scene.get("body_markdown")
-                        or ""
-                    ),
+                body = _clean_multiline(
+                    raw_scene.get("content_markdown")
+                    or raw_scene.get("body_markdown")
+                    or "",
                     _MAX_BODY_BYTES,
                 )
                 active_scene = WritingSceneDetailView(
@@ -839,15 +920,32 @@ class WritingViewService:
                     _sanitize_error(exc, fallback="Failed to load version history.")
                 )
                 raw_versions = []
-            for v in raw_versions[:_MAX_VERSIONS]:
+            for v in raw_versions:
                 if not isinstance(v, Mapping):
                     continue
                 vnum = _coerce_pos_int(v.get("version_number"), 1)
                 v_label = _clean_single_line(v.get("label"), 160)
-                if query_lower and query_lower not in v_label.lower() and query_lower not in f"v{vnum}":
+                if (
+                    query_lower
+                    and query_lower not in v_label.lower()
+                    and query_lower not in f"v{vnum}"
+                ):
                     continue
+                v_payload_raw = v.get("payload")
+                v_payload: Mapping[str, Any] = (
+                    v_payload_raw if isinstance(v_payload_raw, Mapping) else {}
+                )
                 body_snap = str(
-                    v.get("content_markdown") or v.get("body_markdown") or ""
+                    v.get("content_markdown")
+                    or v.get("body_markdown")
+                    or v_payload.get("content_markdown")
+                    or v_payload.get("body_markdown")
+                    or ""
+                )
+                raw_wc = (
+                    v.get("word_count")
+                    if v.get("word_count") is not None
+                    else v_payload.get("word_count")
                 )
                 versions_list.append(
                     WritingVersionRowView(
@@ -858,11 +956,13 @@ class WritingViewService:
                         version_number=vnum,
                         label=v_label,
                         word_count=_coerce_nonneg_int(
-                            v.get("word_count"), _count_words(body_snap)
+                            raw_wc, _count_words(body_snap)
                         ),
                         created_at=_clean_single_line(v.get("created_at"), 64),
                     )
                 )
+                if len(versions_list) >= _MAX_VERSIONS:
+                    break
         versions_tuple = tuple(versions_list)
         valid_vnums = {v.version_number for v in versions_tuple}
         if self._selected_version_number not in valid_vnums:
@@ -880,7 +980,7 @@ class WritingViewService:
                     _sanitize_error(exc, fallback="Failed to load trash entries.")
                 )
                 raw_trash = []
-            for t in raw_trash[:_MAX_TRASH]:
+            for t in raw_trash:
                 if not isinstance(t, Mapping):
                     continue
                 ent_id = _clean_single_line(t.get("id"), 160)
@@ -905,6 +1005,8 @@ class WritingViewService:
                         ),
                     )
                 )
+                if len(trash_list) >= _MAX_TRASH:
+                    break
         trash_tuple = tuple(trash_list)
         valid_trash_ids = {t.trash_id for t in trash_tuple}
         if self._selected_trash_id not in valid_trash_ids:
@@ -924,7 +1026,7 @@ class WritingViewService:
                     _sanitize_error(exc, fallback="Failed to load Story Bible entries.")
                 )
                 raw_bible = []
-            for b in raw_bible[:_MAX_BIBLE_ENTRIES]:
+            for b in raw_bible:
                 if not isinstance(b, Mapping):
                     continue
                 entry_id = _clean_single_line(b.get("id"), 160)
@@ -962,6 +1064,8 @@ class WritingViewService:
                         version=_coerce_pos_int(b.get("version"), 1),
                     )
                 )
+                if len(bible_list) >= _MAX_BIBLE_ENTRIES:
+                    break
         bible_tuple = tuple(bible_list)
         valid_bible_ids = {b.entry_id for b in bible_tuple}
         if self._selected_bible_id not in valid_bible_ids:
@@ -969,6 +1073,7 @@ class WritingViewService:
                 bible_tuple[0].entry_id if bible_tuple else ""
             )
 
+        total_words = min(_MAX_COUNT, total_words)
         target_words = selected_project.target_word_count if selected_project else 0
         overview = WritingOverviewView(
             project_count=len(projects),
@@ -1114,7 +1219,9 @@ class WritingViewService:
             backend = str(kwargs.get("backend") or "").strip().lower()
             if backend not in WRITING_BACKENDS:
                 return f"Unknown writing backend: {backend!r}"
-            if backend == "server" and not self._can_switch_backend():
+            if backend == "server" and not (
+                self._server_configured and self._scope.server_service is not None
+            ):
                 return "Server writing backend is not configured."
             if backend == "local" and self._scope.local_service is None:
                 return "Local writing backend is unavailable."
@@ -1220,14 +1327,28 @@ class WritingViewService:
             return None
 
         if action == "apply_nav_context":
+            backend_changed = False
             raw_backend = kwargs.get("backend")
             if raw_backend is not None:
                 norm_b = str(raw_backend).strip().lower()
-                if norm_b in WRITING_BACKENDS:
+                if norm_b in WRITING_BACKENDS and norm_b != self._backend:
                     if norm_b == "local" and self._scope.local_service is not None:
                         self._backend = "local"
-                    elif norm_b == "server" and self._can_switch_backend():
+                        backend_changed = True
+                    elif (
+                        norm_b == "server"
+                        and self._server_configured
+                        and self._scope.server_service is not None
+                    ):
                         self._backend = "server"
+                        backend_changed = True
+            if backend_changed:
+                self._selected_project_id = ""
+                self._selected_scene_id = ""
+                self._selected_outline_row_id = ""
+                self._selected_version_number = None
+                self._selected_trash_id = ""
+                self._selected_bible_id = ""
             raw_mode = kwargs.get("mode")
             if raw_mode is not None:
                 norm_m = str(raw_mode).strip().lower()
@@ -1239,12 +1360,17 @@ class WritingViewService:
                 if norm_s in WRITING_SECTIONS:
                     self._section = norm_s
             project_id = str(kwargs.get("project_id") or "").strip()
-            if project_id:
+            if project_id and project_id != self._selected_project_id:
                 self._selected_project_id = project_id
+                self._selected_scene_id = ""
+                self._selected_outline_row_id = ""
+                self._selected_version_number = None
+                self._selected_bible_id = ""
             scene_id = str(kwargs.get("scene_id") or "").strip()
             if scene_id:
                 self._selected_scene_id = scene_id
                 self._selected_outline_row_id = f"scene:{scene_id}"
+                self._selected_version_number = None
             return None
 
         if action == "create_project":
@@ -1258,7 +1384,7 @@ class WritingViewService:
                     extra[key] = val
             target_wc = kwargs.get("target_word_count")
             if target_wc is not None and not isinstance(target_wc, bool):
-                extra["target_word_count"] = max(0, int(target_wc))
+                extra["target_word_count"] = _coerce_nonneg_int(target_wc, 0)
             created = await self._scope.create_project(
                 mode=mode_enum, title=title, **extra
             )
@@ -1323,7 +1449,9 @@ class WritingViewService:
                 caps = self._build_capabilities()
                 if not caps.supports_direct_manuscript_scenes:
                     return "Direct manuscript scenes are unsupported in server mode; select a chapter."
-            body = str(kwargs.get("body_markdown") or "")
+            body = _strip_controls(
+                str(kwargs.get("body_markdown") or ""), preserve_newlines=True
+            )
             if len(body.encode("utf-8")) > _MAX_BODY_BYTES:
                 return f"Scene body exceeds {_MAX_BODY_BYTES} UTF-8 bytes."
             created = await self._scope.create_scene(
@@ -1344,7 +1472,11 @@ class WritingViewService:
             entity_kind = str(kwargs.get("entity_kind") or "").strip().lower()
             entity_id = str(kwargs.get("entity_id") or "").strip()
             title = _clean_single_line(kwargs.get("title"), 256)
-            expected_version = kwargs.get("expected_version")
+            expected_version, ev_err = _validate_expected_version(
+                kwargs.get("expected_version")
+            )
+            if ev_err is not None:
+                return ev_err
             if entity_kind not in WRITING_ENTITY_KINDS:
                 return f"Unsupported entity_kind: {entity_kind!r}"
             if not entity_id:
@@ -1384,7 +1516,11 @@ class WritingViewService:
         if action == "delete_entity":
             entity_kind = str(kwargs.get("entity_kind") or "").strip().lower()
             entity_id = str(kwargs.get("entity_id") or "").strip()
-            expected_version = kwargs.get("expected_version")
+            expected_version, ev_err = _validate_expected_version(
+                kwargs.get("expected_version")
+            )
+            if ev_err is not None:
+                return ev_err
             if entity_kind not in WRITING_ENTITY_KINDS:
                 return f"Unsupported entity_kind: {entity_kind!r}"
             if not entity_id:
@@ -1430,9 +1566,16 @@ class WritingViewService:
             )
             if not scene_id:
                 return "No scene selected to save."
+            expected_version, ev_err = _validate_expected_version(
+                kwargs.get("expected_version")
+            )
+            if ev_err is not None:
+                return ev_err
             update_fields: dict[str, Any] = {}
             if kwargs.get("body_markdown") is not None:
-                body = str(kwargs["body_markdown"])
+                body = _strip_controls(
+                    str(kwargs["body_markdown"]), preserve_newlines=True
+                )
                 if len(body.encode("utf-8")) > _MAX_BODY_BYTES:
                     return f"Scene body exceeds {_MAX_BODY_BYTES} UTF-8 bytes."
                 update_fields["content_markdown"] = body
@@ -1455,7 +1598,7 @@ class WritingViewService:
             await self._scope.update_scene(
                 mode=mode_enum,
                 scene_id=scene_id,
-                expected_version=kwargs.get("expected_version"),
+                expected_version=expected_version,
                 **update_fields,
             )
             return None
@@ -1469,15 +1612,22 @@ class WritingViewService:
                 return "No scene selected."
             if status not in WRITING_MUTABLE_STATUSES:
                 return f"Invalid scene status: {status!r}"
+            expected_version, ev_err = _validate_expected_version(
+                kwargs.get("expected_version")
+            )
+            if ev_err is not None:
+                return ev_err
             await self._scope.update_scene(
                 mode=mode_enum,
                 scene_id=scene_id,
-                expected_version=kwargs.get("expected_version"),
+                expected_version=expected_version,
                 status=status,
             )
             return None
 
         if action == "create_version":
+            if not self._build_capabilities().supports_versions:
+                return "Version history is unavailable in the current backend."
             scene_id = (
                 str(kwargs.get("scene_id") or "").strip() or self._selected_scene_id
             )
@@ -1495,6 +1645,8 @@ class WritingViewService:
             return None
 
         if action == "restore_version":
+            if not self._build_capabilities().supports_versions:
+                return "Version history is unavailable in the current backend."
             scene_id = (
                 str(kwargs.get("scene_id") or "").strip() or self._selected_scene_id
             )
@@ -1505,19 +1657,39 @@ class WritingViewService:
                 return "No scene selected for version restore."
             if isinstance(vnum, bool) or not isinstance(vnum, int) or vnum < 1:
                 return "version_number is required."
+            expected_version, ev_err = _validate_expected_version(
+                kwargs.get("expected_version")
+            )
+            if ev_err is not None:
+                return ev_err
             await self._scope.restore_version(
                 mode=mode_enum,
                 entity_type="scene",
                 entity_id=scene_id,
                 version_number=vnum,
-                expected_version=kwargs.get("expected_version"),
+                expected_version=expected_version,
             )
             return None
 
         if action == "restore_trash":
+            if not self._build_capabilities().supports_trash_restore:
+                return "Trash restore is unavailable in the current backend."
+            expected_version, ev_err = _validate_expected_version(
+                kwargs.get("expected_version")
+            )
+            if ev_err is not None:
+                return ev_err
             entity_kind = str(kwargs.get("entity_kind") or "").strip().lower()
             entity_id = str(kwargs.get("entity_id") or "").strip()
-            if (not entity_kind or not entity_id) and self._selected_trash_id:
+            explicit_trash_id = kwargs.get("trash_id")
+            if explicit_trash_id is not None:
+                raw_tid = str(explicit_trash_id).strip()
+                parts = raw_tid.split(":", 1)
+                if len(parts) != 2 or parts[0].lower() not in WRITING_ENTITY_KINDS or not parts[1].strip():
+                    return "Invalid trash_id format; expected '<entity_kind>:<entity_id>'."
+                entity_kind = parts[0].lower()
+                entity_id = parts[1].strip()
+            elif (not entity_kind or not entity_id) and self._selected_trash_id:
                 parts = self._selected_trash_id.split(":", 1)
                 if len(parts) == 2:
                     entity_kind = entity_kind or parts[0]
@@ -1528,11 +1700,13 @@ class WritingViewService:
                 mode=mode_enum,
                 entity_type=entity_kind,
                 entity_id=entity_id,
-                expected_version=kwargs.get("expected_version"),
+                expected_version=expected_version,
             )
             return None
 
         if action == "create_bible_entry":
+            if not self._build_capabilities().supports_story_bible:
+                return "Story Bible is unavailable in the current backend."
             if not self._selected_project_id:
                 return "Select a project before adding a Story Bible entry."
             kind = (
@@ -1545,7 +1719,6 @@ class WritingViewService:
             if not name:
                 return "Story Bible entry name is required."
             summary = _clean_single_line(kwargs.get("summary"), 512)
-            self._selected_bible_kind = kind
             if kind == "character":
                 created = await self._scope.create_character(
                     mode=mode_enum,
@@ -1575,12 +1748,15 @@ class WritingViewService:
                     title=name,
                     description=summary or None,
                 )
+            self._selected_bible_kind = kind
             new_id = _clean_single_line(created.get("id"), 160)
             if new_id:
                 self._selected_bible_id = new_id
             return None
 
         if action == "delete_bible_entry":
+            if not self._build_capabilities().supports_story_bible:
+                return "Story Bible is unavailable in the current backend."
             kind = (
                 str(kwargs.get("bible_kind") or "").strip().lower()
                 or self._selected_bible_kind
@@ -1588,7 +1764,11 @@ class WritingViewService:
             entry_id = (
                 str(kwargs.get("entry_id") or "").strip() or self._selected_bible_id
             )
-            expected_version = kwargs.get("expected_version")
+            expected_version, ev_err = _validate_expected_version(
+                kwargs.get("expected_version")
+            )
+            if ev_err is not None:
+                return ev_err
             if kind not in WRITING_BIBLE_KINDS:
                 return f"Unknown Story Bible kind: {kind!r}"
             if not entry_id:

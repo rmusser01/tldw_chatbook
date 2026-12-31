@@ -28,7 +28,7 @@ Implement **ADR-385 Rule 5 Steps 1 & 2** for the **Writing (`F10`, route `writin
    - Register `writing.snapshot.request/response`, `writing.command.request/response`, and `writing.changed` on the existing v3 `Canvas/control_protocol.py` + `shell-rs/src/protocol.rs` framing (ADR-385 Rule 4).
    - Implement mirrored Python (`tldw_chatbook/Writing_Interop/protocol.py`) and Rust (`shell-rs/src/writing_protocol.rs`) strict decoders/validators with exact field sets, `bool`-is-not-`int` checks, finite/range bounds, and UTF-8 byte caps (including 64 KiB prose body budget).
    - Add 6 shared golden fixtures under `Tests/fixtures/protocol/writing/` (5 positive + comprehensive negative cases) pinned by both Python (`Tests/Writing/test_writing_view_service_and_protocol.py`) and Rust (`shell-rs/tests/writing_protocol_fixtures.rs`).
-   - Add latest-wins highest-revision `writing.changed` coalescing and RPC helpers (`request_writing_snapshot`, `send_writing_command`, `wait_writing_changed`, `drain_pending_writing_changed`) in `shell-rs/src/transport.rs` with loopback test coverage in `shell-rs/tests/transport_loopback.rs`.
+   - Add latest-wins highest-revision `writing.changed` coalescing and RPC helpers (`request_writing_snapshot`, `send_writing_command`, `wait_writing_changed`, `take_writing_changed`) in `shell-rs/src/transport.rs` with loopback test coverage in `shell-rs/tests/transport_loopback.rs`.
 
 ADR required: no
 ADR path: N/A

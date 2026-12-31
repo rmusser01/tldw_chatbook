@@ -224,6 +224,7 @@ async def test_writing_view_service_full_lifecycle_crud_versions_trash_and_story
         res_v = await svc.execute_command("create_version", label="Harbor bells beat")
         assert res_v.accepted and res_v.snapshot is not None
         assert len(res_v.snapshot.versions) == 1
+        assert res_v.snapshot.versions[0].word_count == 11
         vnum = res_v.snapshot.versions[0].version_number
 
         res_edit2 = await svc.execute_command(
@@ -490,3 +491,199 @@ def test_writing_protocol_golden_fixtures_roundtrip_and_negative_cases() -> None
     with pytest.raises(ValueError, match="schema_version"):
         WritingSnapshotResponse.from_payload(bad_schema)
     assert CONTROL_PROTOCOL_VERSION == 3
+
+
+@pytest.mark.asyncio
+async def test_writing_r1_regressions_truncation_capabilities_sanitization_reconcile_and_lifecycle() -> None:
+    """Covers Neon R1 C1-C2, I1-I7, M1-M5, and handler error mapping."""
+    import sqlite3
+
+    from tldw_chatbook.Writing_Interop.writing_view_service import (
+        _sanitize_error,
+        _truncate_utf8,
+    )
+
+    # C1: UTF-8 truncation with multi-byte ellipsis never exceeds max_bytes
+    for limit in (0, 1, 2, 3, 4, 64, MAX_WRITING_QUERY_BYTES, MAX_WRITING_BODY_BYTES):
+        out = _truncate_utf8("é" * (limit + 20), limit)
+        assert len(out.encode("utf-8")) <= limit
+
+    # I5: SQLite errors & secrets are sanitized; benign English 'select ... from ...' survives
+    assert (
+        _sanitize_error(
+            sqlite3.OperationalError("no such table: writing_scenes"), fallback="safe"
+        )
+        == "safe"
+    )
+    assert (
+        _sanitize_error(
+            sqlite3.IntegrityError("UNIQUE constraint failed: writing_projects.id"),
+            fallback="safe",
+        )
+        == "safe"
+    )
+    assert (
+        _sanitize_error(
+            RuntimeError("Authorization: Bearer secret-token-123"), fallback="safe"
+        )
+        == "safe"
+    )
+    assert (
+        _sanitize_error(
+            RuntimeError("File missing at /opt/app/private.db"), fallback="safe"
+        )
+        == "safe"
+    )
+    benign = _sanitize_error(
+        ValueError("Please select a chapter from the outline."), fallback="safe"
+    )
+    assert benign == "Please select a chapter from the outline."
+
+    # C2 & M2: Server without version/trash/bible callables exposes false capability flags & gates mutations
+    class _MinimalServer:
+        async def list_projects(self, **_kwargs: Any) -> list[dict[str, Any]]:
+            return [{"id": "sp1", "title": "Srv", "status": "draft", "version": 1}]
+
+        async def get_structure(self, project_id: str) -> dict[str, Any]:
+            return {"project_id": project_id, "manuscripts": [], "unassigned_chapters": []}
+
+    minimal_svc = _make_service(server_service=_MinimalServer(), server_configured=True)
+    try:
+        sw = await minimal_svc.execute_command("switch_backend", backend="server")
+        assert sw.accepted and sw.snapshot is not None
+        caps = sw.snapshot.capabilities
+        assert caps.supports_direct_manuscript_scenes is False
+        assert caps.supports_versions is False
+        assert caps.supports_trash_restore is False
+        assert caps.supports_story_bible is False
+        assert not (await minimal_svc.execute_command("create_version")).accepted
+        assert not (await minimal_svc.execute_command("restore_trash", trash_id="scene:s1")).accepted
+        assert not (await minimal_svc.execute_command("create_bible_entry", name="Hero")).accepted
+    finally:
+        await minimal_svc.aclose()
+
+    # Local service: oversized prose truncation roundtrips through strict protocol,
+    # filtered outline keeps selected_scene_id in sync, restore_trash uses explicit trash_id,
+    # force_refresh bumps revision, bool expected_version is rejected, owns_service=False keeps DB open.
+    local = LocalWritingService(":memory:")
+    scope = WritingScopeService(local_service=local, server_service=None)
+    svc = WritingViewService(scope, owns_service=False)
+    handler = WritingProtocolHostHandler(svc)
+    try:
+        await svc.execute_command("create_project", title="Proj A")
+        await svc.execute_command("create_manuscript", title="Part 1")
+        # Direct manuscript scene in local mode + unassigned chapter
+        r_direct = await svc.execute_command(
+            "create_scene", title="Direct Scene \x1b[31mRed\x1b[0m", body_markdown="Direct\x00 prose"
+        )
+        assert r_direct.accepted and r_direct.snapshot is not None
+        direct_id = r_direct.snapshot.selected_scene_id
+        # Control chars stripped so protocol round-trip passes cleanly
+        proto_snap = WritingSnapshotResponse.from_snapshot(r_direct.snapshot)
+        assert WritingSnapshotResponse.from_payload(proto_snap.to_payload()) == proto_snap
+
+        # Oversized body (> 65536 bytes) in local DB truncates cleanly <= 65536 UTF-8 bytes
+        local.update_scene(direct_id, content_markdown="é" * 40_000)
+        snap_big = await svc.get_snapshot(force_refresh=True)
+        assert snap_big.revision > r_direct.revision
+        assert snap_big.active_scene is not None
+        assert len(snap_big.active_scene.body_markdown.encode("utf-8")) <= MAX_WRITING_BODY_BYTES
+        WritingSnapshotResponse.from_payload(
+            WritingSnapshotResponse.from_snapshot(snap_big).to_payload()
+        )
+
+        # Unassigned chapter + second scene + filter reconciliation + selection actions
+        r_ch = await svc.execute_command("create_chapter", title="Ch 2", manuscript_id="")
+        assert r_ch.accepted and r_ch.snapshot is not None
+        ch_id = next(r.entity_id for r in r_ch.snapshot.outline if r.kind == "chapter")
+        r_sc2 = await svc.execute_command("create_scene", title="Harbor Epilogue", chapter_id=ch_id)
+        assert r_sc2.accepted and r_sc2.snapshot is not None
+        sc2_id = r_sc2.snapshot.selected_scene_id
+
+        # bool expected_version rejected cleanly (M3)
+        r_bool_ev = await svc.execute_command(
+            "set_scene_status", scene_id=sc2_id, status="complete", expected_version=True
+        )
+        assert not r_bool_ev.accepted
+        assert r_bool_ev.reason is not None and "expected_version" in r_bool_ev.reason
+
+        r_status = await svc.execute_command(
+            "set_scene_status", scene_id=sc2_id, status="complete", expected_version=1
+        )
+        assert r_status.accepted and r_status.snapshot is not None
+        assert r_status.snapshot.active_scene is not None
+        assert r_status.snapshot.active_scene.status == "complete"
+
+        # Filter hides sc2 -> active_scene reconciles to remaining visible scene (direct_id)
+        r_filt = await svc.execute_command("set_filter", query="Direct", status_filter="draft")
+        assert r_filt.accepted and r_filt.snapshot is not None
+        assert r_filt.snapshot.selected_scene_id == direct_id
+        assert r_filt.snapshot.active_scene is not None
+        assert r_filt.snapshot.active_scene.scene_id == direct_id
+
+        r_clr = await svc.execute_command("clear_filters")
+        assert r_clr.accepted and r_clr.snapshot is not None
+        assert r_clr.snapshot.filter_query == "" and r_clr.snapshot.status_filter == "all"
+
+        # move_selection & select_outline_row
+        r_mv = await svc.execute_command("move_selection", delta=1)
+        assert r_mv.accepted
+        r_sel = await svc.execute_command("select_outline_row", row_id=f"scene:{sc2_id}")
+        assert r_sel.accepted and r_sel.snapshot is not None
+        assert r_sel.snapshot.selected_scene_id == sc2_id
+
+        # Delete both scenes -> restore_trash with explicit trash_id restores ONLY the requested one (I4)
+        await svc.execute_command("delete_entity", entity_kind="scene", entity_id=direct_id)
+        await svc.execute_command("delete_entity", entity_kind="scene", entity_id=sc2_id)
+        r_bad_tid = await svc.execute_command("restore_trash", trash_id="bogus")
+        assert not r_bad_tid.accepted
+        r_sel_t = await svc.execute_command("select_trash", trash_id=f"scene:{sc2_id}")
+        assert r_sel_t.accepted
+        r_rest = await svc.execute_command("restore_trash", trash_id=f"scene:{direct_id}")
+        assert r_rest.accepted and r_rest.snapshot is not None
+        outline_scene_ids = {r.entity_id for r in r_rest.snapshot.outline if r.kind == "scene"}
+        assert direct_id in outline_scene_ids and sc2_id not in outline_scene_ids
+
+        # apply_nav_context clears stale selection when switching projects (I7)
+        r_p2 = await svc.execute_command("create_project", title="Proj B")
+        assert r_p2.accepted and r_p2.snapshot is not None
+        proj_b_id = r_p2.snapshot.selected_project_id
+        proj_a_id = next(p.project_id for p in r_p2.snapshot.projects if p.title == "Proj A")
+        r_nav = await svc.execute_command(
+            "apply_nav_context", project_id=proj_a_id, section="versions", mode="quiet"
+        )
+        assert r_nav.accepted and r_nav.snapshot is not None
+        assert r_nav.snapshot.selected_project_id == proj_a_id
+        assert r_nav.snapshot.mode == "quiet" and r_nav.snapshot.section == "versions"
+        assert (await svc.execute_command("select_project", project_id=proj_b_id)).accepted
+
+        # Handler error mapping: unsupported_version, unknown_message_type, invalid_payload
+        with pytest.raises(ControlProtocolError) as e_ver:
+            await handler.handle_message_async(
+                ControlMessage(2, "writing.snapshot.request", "r1", None, {})
+            )
+        assert e_ver.value.code == "unsupported_version"
+
+        with pytest.raises(ControlProtocolError) as e_unk:
+            await handler.handle_message_async(
+                ControlMessage(CONTROL_PROTOCOL_VERSION, "health.request", "r2", None, {})
+            )
+        assert e_unk.value.code == "unknown_message_type"
+
+        with pytest.raises(ControlProtocolError) as e_bad:
+            await handler.handle_message_async(
+                ControlMessage(
+                    CONTROL_PROTOCOL_VERSION,
+                    "writing.command.request",
+                    "r3",
+                    None,
+                    {"action": "set_section"},
+                )
+            )
+        assert e_bad.value.code == "invalid_payload"
+    finally:
+        # Idempotent double aclose() with owns_service=False leaves local DB usable
+        await svc.aclose()
+        await svc.aclose()
+        assert len(local.list_projects()) == 2
+        local.close()
