@@ -28,6 +28,7 @@ pub const MAX_CALENDAR_SYNC_BINDINGS: usize = 100;
 pub const MAX_CALENDAR_SYNC_EVENTS: usize = 100;
 pub const MAX_CALENDAR_DISCOVERED: usize = 100;
 pub const MAX_CALENDAR_NAV_CONTEXT_ENTRIES: usize = 16;
+pub const MAX_CALENDAR_DAY_MINUTES: u64 = 1560;
 pub const MAX_CALENDAR_COUNT: u64 = 1_000_000;
 pub const MAX_CALENDAR_ID_CHARS: usize = 160;
 pub const MAX_CALENDAR_QUERY_CHARS: usize = 256;
@@ -272,7 +273,14 @@ fn is_leap_year(year: u32) -> bool {
 
 fn validate_iso_date_str(value: &str, err_code: &'static str) -> Result<(), ProtocolError> {
     let bytes = value.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' || has_control_chars(value) {
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+        || has_control_chars(value)
+    {
         return Err(ProtocolError::new(err_code, "expected YYYY-MM-DD date"));
     }
     let year: u32 = value[0..4]
@@ -1433,8 +1441,8 @@ fn parse_day_buckets(
             is_today: require_bool(b, "is_today")?,
             is_anchor: require_bool(b, "is_anchor")?,
             item_ids,
-            busy_minutes: require_u64(b, "busy_minutes", 0, 1440)? as u32,
-            free_minutes: require_u64(b, "free_minutes", 0, 1440)? as u32,
+            busy_minutes: require_u64(b, "busy_minutes", 0, MAX_CALENDAR_DAY_MINUTES)? as u32,
+            free_minutes: require_u64(b, "free_minutes", 0, MAX_CALENDAR_DAY_MINUTES)? as u32,
             all_day_count: require_u64(b, "all_day_count", 0, MAX_CALENDAR_ITEMS as u64)? as u32,
             free_slots: validate_string_array(
                 &b["free_slots"],

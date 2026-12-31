@@ -492,5 +492,35 @@
         "truncated": false
       }
     }
+  },
+  {
+    "case": "plus_prefixed_iso_date_rejected",
+    "expected_code": "invalid_calendar_date",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-027",
+      "deadline_ms": 5000,
+      "payload": { "action": "drill_into_day", "day": "+202-01-01" }
+    }
+  },
+  {
+    "case": "command_response_non_object_snapshot",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.response",
+      "request_id": "bad-028",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": 2,
+        "status": "ok",
+        "message": "Refreshed",
+        "severity": "information",
+        "snapshot": 123
+      }
+    }
   }
 ]

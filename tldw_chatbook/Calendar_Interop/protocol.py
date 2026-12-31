@@ -59,6 +59,7 @@ MAX_CALENDAR_SYNC_BINDINGS = 100
 MAX_CALENDAR_SYNC_EVENTS = 100
 MAX_CALENDAR_DISCOVERED = 100
 MAX_CALENDAR_NAV_CONTEXT_ENTRIES = 16
+MAX_CALENDAR_DAY_MINUTES = 1560
 MAX_CALENDAR_COUNT = 1_000_000
 MAX_CALENDAR_ID_CHARS = 160
 MAX_CALENDAR_QUERY_CHARS = 256
@@ -184,6 +185,26 @@ def _validate_envelope(
     return message.payload
 
 
+def _clamp_int(value: int, lo: int, hi: int) -> int:
+    if value < lo:
+        return lo
+    if value > hi:
+        return hi
+    return value
+
+
+def _sanitize_iso_date(value: str, *, fallback: str = "1970-01-01") -> str:
+    cleaned = _sanitize_single_line(value, max_bytes=16).strip()
+    if len(cleaned) == 10:
+        try:
+            parsed = date.fromisoformat(cleaned)
+            if parsed.isoformat() == cleaned:
+                return cleaned
+        except ValueError:
+            pass
+    return fallback
+
+
 def _require_exact_keys(
     payload: Any,
     required: frozenset[str],
@@ -194,10 +215,10 @@ def _require_exact_keys(
     if not isinstance(payload, Mapping):
         raise ControlProtocolError(non_object_code)
     keys = frozenset(payload.keys())
-    if not required.issubset(keys):
-        raise ControlProtocolError("missing_payload_field")
     if keys - (required | optional):
         raise ControlProtocolError("unknown_payload_field")
+    if not required.issubset(keys):
+        raise ControlProtocolError("missing_payload_field")
     return payload
 
 
@@ -450,7 +471,7 @@ class CalendarSnapshotResponse:
     ) -> CalendarSnapshotResponse:
         capped_calendars = tuple(
             CalendarSummaryRowView(
-                calendar_id=max(1, int(cal.calendar_id)),
+                calendar_id=_clamp_int(int(cal.calendar_id), 1, _I64_MAX),
                 name=_sanitize_single_line(cal.name, max_bytes=256)
                 or f"Calendar #{cal.calendar_id}",
                 description=_sanitize_single_line(cal.description, max_bytes=512),
@@ -458,7 +479,7 @@ class CalendarSnapshotResponse:
                 timezone=_sanitize_single_line(cal.timezone, max_bytes=128) or "UTC",
                 visibility=_sanitize_single_line(cal.visibility, max_bytes=64)
                 or "private",
-                item_count=max(0, min(MAX_CALENDAR_COUNT, int(cal.item_count))),
+                item_count=_clamp_int(int(cal.item_count), 0, MAX_CALENDAR_COUNT),
             )
             for cal in snapshot.calendars[:MAX_CALENDAR_CALENDARS]
         )
@@ -474,12 +495,12 @@ class CalendarSnapshotResponse:
                 CalendarItemRowView(
                     item_id=iid,
                     calendar_id=(
-                        int(row.calendar_id)
+                        _clamp_int(int(row.calendar_id), 1, _I64_MAX)
                         if row.calendar_id is not None and row.calendar_id > 0
                         else None
                     ),
                     calendar_item_id=(
-                        int(row.calendar_item_id)
+                        _clamp_int(int(row.calendar_item_id), 1, _I64_MAX)
                         if row.calendar_item_id is not None and row.calendar_item_id > 0
                         else None
                     ),
@@ -516,14 +537,14 @@ class CalendarSnapshotResponse:
                     is_editable=bool(row.is_editable),
                     is_recurring=bool(row.is_recurring),
                     occurrence_index=(
-                        int(row.occurrence_index)
+                        _clamp_int(int(row.occurrence_index), 0, _U32_MAX)
                         if row.occurrence_index is not None and row.occurrence_index >= 0
                         else None
                     ),
                     read_only_reason=_sanitize_single_line(
                         row.read_only_reason, max_bytes=128
                     ),
-                    link_count=max(0, min(MAX_CALENDAR_LINKS, int(row.link_count))),
+                    link_count=_clamp_int(int(row.link_count), 0, MAX_CALENDAR_LINKS),
                     has_internal_link=bool(row.has_internal_link),
                 )
             )
@@ -537,15 +558,39 @@ class CalendarSnapshotResponse:
             det = snapshot.selected_item
             det_id = _sanitize_id(det.item_id)
             if det_id == selected_item_id:
+                clean_links: list[CalendarLinkRowView] = []
+                for lnk in det.links[:MAX_CALENDAR_LINKS]:
+                    clean_type = _sanitize_single_line(lnk.target_type, max_bytes=100)
+                    clean_tid = _sanitize_single_line(lnk.target_id, max_bytes=300)
+                    if not clean_type or not clean_tid:
+                        continue
+                    clean_links.append(
+                        CalendarLinkRowView(
+                            link_id=_clamp_int(int(lnk.link_id), 0, _I64_MAX),
+                            target_type=clean_type,
+                            target_id=clean_tid,
+                            label=_sanitize_single_line(lnk.label, max_bytes=256),
+                            safe_internal=bool(lnk.safe_internal),
+                        )
+                    )
+                clean_route = (
+                    det.open_link_target_route
+                    if (
+                        det.can_open_link
+                        and det.open_link_target_route in CALENDAR_NAV_TARGET_ROUTES
+                    )
+                    else ""
+                )
+                clean_can_open = bool(clean_route)
                 selected_detail = CalendarItemDetailView(
                     item_id=det_id,
                     calendar_id=(
-                        int(det.calendar_id)
+                        _clamp_int(int(det.calendar_id), 1, _I64_MAX)
                         if det.calendar_id is not None and det.calendar_id > 0
                         else None
                     ),
                     calendar_item_id=(
-                        int(det.calendar_item_id)
+                        _clamp_int(int(det.calendar_item_id), 1, _I64_MAX)
                         if det.calendar_item_id is not None and det.calendar_item_id > 0
                         else None
                     ),
@@ -585,7 +630,7 @@ class CalendarSnapshotResponse:
                     is_editable=bool(det.is_editable),
                     is_recurring=bool(det.is_recurring),
                     occurrence_index=(
-                        int(det.occurrence_index)
+                        _clamp_int(int(det.occurrence_index), 0, _U32_MAX)
                         if det.occurrence_index is not None and det.occurrence_index >= 0
                         else None
                     ),
@@ -594,7 +639,9 @@ class CalendarSnapshotResponse:
                     ),
                     annotations=tuple(
                         CalendarAnnotationRowView(
-                            annotation_id=max(1, int(ann.annotation_id)),
+                            annotation_id=_clamp_int(
+                                int(ann.annotation_id), 1, _I64_MAX
+                            ),
                             body=_sanitize_multiline(
                                 ann.body, max_bytes=MAX_CALENDAR_BODY_BYTES
                             ),
@@ -615,20 +662,7 @@ class CalendarSnapshotResponse:
                         )
                         for ann in det.annotations[:MAX_CALENDAR_ANNOTATIONS]
                     ),
-                    links=tuple(
-                        CalendarLinkRowView(
-                            link_id=max(0, int(lnk.link_id)),
-                            target_type=_sanitize_single_line(
-                                lnk.target_type, max_bytes=100
-                            ),
-                            target_id=_sanitize_single_line(
-                                lnk.target_id, max_bytes=300
-                            ),
-                            label=_sanitize_single_line(lnk.label, max_bytes=256),
-                            safe_internal=bool(lnk.safe_internal),
-                        )
-                        for lnk in det.links[:MAX_CALENDAR_LINKS]
-                    ),
+                    links=tuple(clean_links),
                     can_edit=bool(det.can_edit),
                     can_delete=bool(det.can_delete),
                     can_copy_local=bool(det.can_copy_local),
@@ -636,20 +670,19 @@ class CalendarSnapshotResponse:
                     can_edit_tags=bool(det.can_edit_tags),
                     can_manage_links=bool(det.can_manage_links),
                     can_create_reminder=bool(det.can_create_reminder),
-                    can_open_link=bool(det.can_open_link),
-                    open_link_target_route=(
-                        det.open_link_target_route
-                        if det.open_link_target_route in CALENDAR_NAV_TARGET_ROUTES
+                    can_open_link=clean_can_open,
+                    open_link_target_route=clean_route,
+                    open_link_label=(
+                        _sanitize_single_line(det.open_link_label, max_bytes=256)
+                        if clean_can_open
                         else ""
-                    ),
-                    open_link_label=_sanitize_single_line(
-                        det.open_link_label, max_bytes=256
                     ),
                 )
 
+        clean_anchor_date = _sanitize_iso_date(snapshot.anchor_date)
         capped_buckets = tuple(
             CalendarDayBucketView(
-                day=_sanitize_single_line(b.day, max_bytes=16),
+                day=_sanitize_iso_date(b.day, fallback=clean_anchor_date),
                 in_month=bool(b.in_month),
                 is_today=bool(b.is_today),
                 is_anchor=bool(b.is_anchor),
@@ -660,9 +693,9 @@ class CalendarSnapshotResponse:
                     )
                     if iid in valid_item_ids
                 ),
-                busy_minutes=max(0, min(1440, int(b.busy_minutes))),
-                free_minutes=max(0, min(1440, int(b.free_minutes))),
-                all_day_count=max(0, min(MAX_CALENDAR_ITEMS, int(b.all_day_count))),
+                busy_minutes=_clamp_int(int(b.busy_minutes), 0, MAX_CALENDAR_DAY_MINUTES),
+                free_minutes=_clamp_int(int(b.free_minutes), 0, MAX_CALENDAR_DAY_MINUTES),
+                all_day_count=_clamp_int(int(b.all_day_count), 0, MAX_CALENDAR_ITEMS),
                 free_slots=tuple(
                     s
                     for s in (
@@ -677,7 +710,7 @@ class CalendarSnapshotResponse:
 
         capped_accounts = tuple(
             CalendarExternalAccountRowView(
-                account_id=max(1, int(a.account_id)),
+                account_id=_clamp_int(int(a.account_id), 1, _I64_MAX),
                 provider=_sanitize_single_line(a.provider, max_bytes=64) or "caldav",
                 display_name=_sanitize_single_line(a.display_name, max_bytes=256)
                 or f"Account #{a.account_id}",
@@ -692,9 +725,9 @@ class CalendarSnapshotResponse:
         valid_acct_ids = {a.account_id for a in capped_accounts}
         capped_bindings = tuple(
             CalendarExternalBindingRowView(
-                binding_id=max(1, int(b.binding_id)),
-                account_id=max(1, int(b.account_id)),
-                calendar_id=max(1, int(b.calendar_id)),
+                binding_id=_clamp_int(int(b.binding_id), 1, _I64_MAX),
+                account_id=_clamp_int(int(b.account_id), 1, _I64_MAX),
+                calendar_id=_clamp_int(int(b.calendar_id), 1, _I64_MAX),
                 remote_calendar_id=_sanitize_single_line(
                     b.remote_calendar_id, max_bytes=512
                 )
@@ -704,7 +737,7 @@ class CalendarSnapshotResponse:
                 ),
                 sync_enabled=bool(b.sync_enabled),
                 sync_interval_minutes=(
-                    max(1, int(b.sync_interval_minutes))
+                    _clamp_int(int(b.sync_interval_minutes), 1, _U32_MAX)
                     if b.sync_interval_minutes is not None
                     else None
                 ),
@@ -716,24 +749,24 @@ class CalendarSnapshotResponse:
         valid_bind_ids = {b.binding_id for b in capped_bindings}
         capped_events = tuple(
             CalendarSyncEventRowView(
-                event_id=max(1, int(ev.event_id)),
+                event_id=_clamp_int(int(ev.event_id), 1, _I64_MAX),
                 binding_id=(
-                    int(ev.binding_id)
+                    _clamp_int(int(ev.binding_id), 1, _I64_MAX)
                     if ev.binding_id is not None and ev.binding_id > 0
                     else None
                 ),
                 account_id=(
-                    int(ev.account_id)
+                    _clamp_int(int(ev.account_id), 1, _I64_MAX)
                     if ev.account_id is not None and ev.account_id > 0
                     else None
                 ),
                 event_type=_sanitize_single_line(ev.event_type, max_bytes=64)
                 or "sync",
                 status=_sanitize_single_line(ev.status, max_bytes=64) or "ok",
-                items_seen=max(0, min(MAX_CALENDAR_COUNT, int(ev.items_seen))),
-                items_upserted=max(0, min(MAX_CALENDAR_COUNT, int(ev.items_upserted))),
-                items_tombstoned=max(
-                    0, min(MAX_CALENDAR_COUNT, int(ev.items_tombstoned))
+                items_seen=_clamp_int(int(ev.items_seen), 0, MAX_CALENDAR_COUNT),
+                items_upserted=_clamp_int(int(ev.items_upserted), 0, MAX_CALENDAR_COUNT),
+                items_tombstoned=_clamp_int(
+                    int(ev.items_tombstoned), 0, MAX_CALENDAR_COUNT
                 ),
                 error_message=_sanitize_single_line(ev.error_message, max_bytes=512),
                 timestamp=_sanitize_single_line(ev.timestamp, max_bytes=128),
@@ -742,7 +775,7 @@ class CalendarSnapshotResponse:
         )
         capped_discovered = tuple(
             CalendarExternalDiscoveryRowView(
-                account_id=max(1, int(d.account_id)),
+                account_id=_clamp_int(int(d.account_id), 1, _I64_MAX),
                 remote_calendar_id=_sanitize_single_line(
                     d.remote_calendar_id, max_bytes=512
                 )
@@ -801,7 +834,7 @@ class CalendarSnapshotResponse:
 
         filters = CalendarFilterStateView(
             calendar_ids=tuple(
-                int(cid)
+                _clamp_int(int(cid), 1, _I64_MAX)
                 for cid in snapshot.filters.calendar_ids[:MAX_CALENDAR_CALENDARS]
                 if int(cid) > 0
             ),
@@ -814,13 +847,12 @@ class CalendarSnapshotResponse:
         )
 
         visible_count = len(capped_items)
-        total_in_window = max(
-            visible_count,
-            min(MAX_CALENDAR_COUNT, int(snapshot.total_items_in_window)),
+        total_in_window = _clamp_int(
+            int(snapshot.total_items_in_window), visible_count, MAX_CALENDAR_COUNT
         )
         return cls(
             schema_version=CALENDAR_PROTOCOL_SCHEMA_VERSION,
-            revision=max(0, int(snapshot.revision)),
+            revision=_clamp_int(int(snapshot.revision), 0, _U64_MAX),
             source_mode=(
                 snapshot.source_mode
                 if snapshot.source_mode in CALENDAR_SOURCE_MODES
@@ -831,7 +863,7 @@ class CalendarSnapshotResponse:
                 if snapshot.view_mode in CALENDAR_VIEW_MODES
                 else "agenda"
             ),
-            anchor_date=snapshot.anchor_date,
+            anchor_date=clean_anchor_date,
             window_start=_sanitize_single_line(snapshot.window_start, max_bytes=64),
             window_end=_sanitize_single_line(snapshot.window_end, max_bytes=64),
             timezone=_sanitize_single_line(snapshot.timezone, max_bytes=128) or "UTC",
@@ -858,7 +890,7 @@ class CalendarSnapshotResponse:
             sync=sync_view,
             total_items_in_window=total_in_window,
             visible_item_count=visible_count,
-            truncated=bool(snapshot.truncated),
+            truncated=bool(snapshot.truncated) or len(snapshot.items) > MAX_CALENDAR_ITEMS,
         )
 
     def to_payload(self) -> dict[str, Any]:
@@ -1665,8 +1697,12 @@ def _parse_day_buckets(
                 is_today=_validate_bool(b["is_today"]),
                 is_anchor=_validate_bool(b["is_anchor"]),
                 item_ids=tuple(ids),
-                busy_minutes=_validate_int(b["busy_minutes"], min_value=0, max_value=1440),
-                free_minutes=_validate_int(b["free_minutes"], min_value=0, max_value=1440),
+                busy_minutes=_validate_int(
+                    b["busy_minutes"], min_value=0, max_value=MAX_CALENDAR_DAY_MINUTES
+                ),
+                free_minutes=_validate_int(
+                    b["free_minutes"], min_value=0, max_value=MAX_CALENDAR_DAY_MINUTES
+                ),
                 all_day_count=_validate_int(
                     b["all_day_count"], min_value=0, max_value=MAX_CALENDAR_ITEMS
                 ),
@@ -2452,31 +2488,36 @@ class CalendarCommandResponse:
             result.navigation is not None
             and result.navigation.target_route in CALENDAR_NAV_TARGET_ROUTES
         ):
-            clean_ctx = {
-                _sanitize_single_line(str(k), max_bytes=64): _sanitize_single_line(
-                    str(v), max_bytes=300
-                )
-                for k, v in list(result.navigation.screen_context.items())[
-                    :MAX_CALENDAR_NAV_CONTEXT_ENTRIES
-                ]
-                if str(k).strip() and str(v).strip()
-            }
+            clean_ctx: dict[str, str] = {}
+            for k, v in list(result.navigation.screen_context.items())[
+                :MAX_CALENDAR_NAV_CONTEXT_ENTRIES
+            ]:
+                clean_k = _sanitize_single_line(str(k), max_bytes=64).strip()
+                clean_v = _sanitize_single_line(str(v), max_bytes=300).strip()
+                if clean_k and clean_v:
+                    clean_ctx[clean_k] = clean_v
             nav = CalendarNavigationTargetView(
                 target_route=result.navigation.target_route,
                 screen_context=clean_ctx,
             )
+        accepted = bool(result.accepted)
+        status = (
+            "ok"
+            if accepted
+            else (result.status if result.status in {"declined", "error"} else "error")
+        )
         return cls(
             action=result.action,
-            accepted=bool(result.accepted),
+            accepted=accepted,
             revision=snap.revision,
-            status=result.status if result.status in CALENDAR_STATUSES else "error",
+            status=status,
             message=msg,
             severity=(
                 result.severity if result.severity in CALENDAR_SEVERITIES else "error"
             ),
             snapshot=snap,
             navigation=nav,
-            reason=None if result.accepted else (msg or "declined"),
+            reason=None if accepted else (msg or "declined"),
         )
 
     def to_payload(self) -> dict[str, Any]:
@@ -2529,11 +2570,11 @@ class CalendarCommandResponse:
             raise ControlProtocolError("invalid_payload_field")
         if not accepted and status == "ok":
             raise ControlProtocolError("invalid_payload_field")
-        snapshot = (
-            CalendarSnapshotResponse.from_payload(d["snapshot"])
-            if "snapshot" in d
-            else None
-        )
+        snapshot: CalendarSnapshotResponse | None = None
+        if "snapshot" in d:
+            if not isinstance(d["snapshot"], Mapping):
+                raise ControlProtocolError("invalid_payload_field")
+            snapshot = CalendarSnapshotResponse.from_payload(d["snapshot"])
         if snapshot is not None and snapshot.revision != revision:
             raise ControlProtocolError("invalid_payload_field")
         navigation = (

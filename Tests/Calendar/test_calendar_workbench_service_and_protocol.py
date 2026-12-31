@@ -663,3 +663,416 @@ def test_calendar_golden_fixtures_positive_and_negative() -> None:
             {"action": "set_filter", "query": "\ud800"}
         )
     assert exc_info.value.code == "invalid_calendar_query"
+
+    # Error-code precedence parity with Rust: unknown_payload_field before missing_payload_field
+    with pytest.raises(ControlProtocolError) as exc_info:
+        CalendarCommandRequest.from_payload({"action": "set_view", "bogus": 1})
+    assert exc_info.value.code == "unknown_payload_field"
+
+
+def test_r1_error_sanitization_and_wire_invariant_hardening() -> None:
+    from dataclasses import replace
+
+    from tldw_chatbook.Calendar_Interop.calendar_workbench_service import (
+        CalendarCapabilitiesView,
+        CalendarCommandResult,
+        CalendarDayBucketView,
+        CalendarFilterStateView,
+        CalendarItemDetailView,
+        CalendarItemRowView,
+        CalendarLinkRowView,
+        CalendarNavigationTargetView,
+        CalendarSyncOverviewView,
+        CalendarViewSnapshot,
+        _sanitize_error_message,
+        resolve_internal_link_target,
+    )
+    from tldw_chatbook.tldw_api.calendar_schemas import (
+        CalendarLinkResponse,
+        CalendarViewItemResponse,
+        CalendarViewLinkResponse,
+    )
+
+    # C1: _sanitize_error_message preserves normal words and redacts paths, URL userinfo, and tokens
+    sanitized = _sanitize_error_message(
+        "Failed reading /Users/alice/secret.db and ~/private.db from "
+        "https://alice:s3cr3t@caldav.example/cal with Bearer tok_abc123 "
+        "and Authorization: Basic xyz789",
+        "fallback",
+    )
+    assert "Failed reading <path> and <path>" in sanitized
+    assert "/Users/alice" not in sanitized
+    assert "~/private.db" not in sanitized
+    assert "alice:s3cr3t" not in sanitized
+    assert "://caldav.example" not in sanitized
+    assert "://<redacted>@caldav.example" in sanitized
+    assert "tok_abc123" not in sanitized
+    assert "xyz789" not in sanitized
+
+    # I6 & I7: resolve_internal_link_target checks item.link then item.links and rejects C1/DEL/external
+    now = "2026-12-30T10:00:00+00:00"
+    item_with_both = CalendarViewItemResponse(
+        id="calendar_item:1",
+        title="Mixed Links",
+        kind="event",
+        source_owner="tldw",
+        link=CalendarViewLinkResponse(
+            target_type="scheduled_task", target_id="task-9", label="Run 9"
+        ),
+        links=[
+            CalendarLinkResponse(
+                id=1,
+                calendar_item_id=1,
+                target_type="note",
+                target_id="https://evil.example",
+                label="Bad",
+                created_at=now,
+                updated_at=now,
+            ),
+            CalendarLinkResponse(
+                id=2,
+                calendar_item_id=1,
+                target_type="note",
+                target_id="note-safe",
+                label="Safe",
+                created_at=now,
+                updated_at=now,
+            ),
+        ],
+    )
+    resolved_both = resolve_internal_link_target(item_with_both)
+    assert resolved_both is not None
+    assert resolved_both[0] == "schedules"
+    assert resolved_both[1] == {"task_id": "task-9"}
+
+    item_unsafe_first = item_with_both.model_copy(update={"link": None})
+    resolved_fallback = resolve_internal_link_target(item_unsafe_first)
+    assert resolved_fallback is not None
+    assert resolved_fallback[0] == "library"
+    assert resolved_fallback[1] == {"mode": "notes", "note_id": "note-safe"}
+
+    for bad_tid in ("note\x9b31m", "note\x7f1", "//evil/path", "javascript:alert(1)"):
+        bad_item = CalendarViewItemResponse(
+            id="calendar_item:2",
+            title="Bad",
+            kind="event",
+            source_owner="tldw",
+            link=CalendarViewLinkResponse(target_type="note", target_id=bad_tid),
+        )
+        assert resolve_internal_link_target(bad_item) is None
+
+    # C3 & M10: Adversarial snapshot & command result always produce valid wire payloads
+    empty_sync = CalendarSyncOverviewView((), (), (), (), None, None)
+    adversarial_detail = CalendarItemDetailView(
+        item_id="calendar_item:1",
+        calendar_id=1,
+        calendar_item_id=1,
+        calendar_name="Cal",
+        title="Item",
+        kind="event",
+        source_owner="tldw",
+        ownership_label="Local",
+        description="desc",
+        location="",
+        start_at="2026-11-01T00:00:00-04:00",
+        end_at="2026-11-02T00:00:00-05:00",
+        due_at="",
+        time_label="00:00-00:00",
+        timezone="America/New_York",
+        all_day=False,
+        status="confirmed",
+        local_tags=(),
+        is_editable=True,
+        is_recurring=False,
+        occurrence_index=10**12,  # exceeds u32 -> must clamp
+        read_only_reason="",
+        annotations=(),
+        links=(
+            CalendarLinkRowView(0, "\x07", "\x1b", "bad", False),  # empty after sanitize
+            CalendarLinkRowView(1, "note", "n-1", "Good", True),
+        ),
+        can_edit=True,
+        can_delete=True,
+        can_copy_local=True,
+        can_annotate=True,
+        can_edit_tags=True,
+        can_manage_links=True,
+        can_create_reminder=True,
+        can_open_link=True,
+        open_link_target_route="settings",  # disallowed -> must normalize to False + ""
+        open_link_label="Should Clear",
+    )
+    adversarial_item = CalendarItemRowView(
+        item_id="calendar_item:1",
+        calendar_id=1,
+        calendar_item_id=1,
+        title="Item",
+        kind="event",
+        source_owner="tldw",
+        ownership_label="Local",
+        start_at="",
+        end_at="",
+        due_at="",
+        day_key="2026-11-01",
+        time_label="",
+        all_day=False,
+        status="confirmed",
+        location="",
+        local_tags=(),
+        is_editable=True,
+        is_recurring=False,
+        occurrence_index=10**12,
+        read_only_reason="",
+        link_count=1,
+        has_internal_link=False,
+    )
+    adversarial_snap = CalendarViewSnapshot(
+        revision=10**25,  # exceeds u64 -> must clamp
+        source_mode="local",
+        view_mode="day",
+        anchor_date="not-a-date",  # invalid -> must sanitize to valid ISO date
+        window_start="2026-11-01",
+        window_end="2026-11-01",
+        timezone="America/New_York",
+        header_line="Header",
+        status_line="Status",
+        route_disabled=False,
+        partial=False,
+        error_message="",
+        warnings=(),
+        filters=CalendarFilterStateView((), True, True, True, True, True, ""),
+        capabilities=CalendarCapabilitiesView(
+            True, False, False, True, "", False, False, ()
+        ),
+        calendars=(),
+        items=(adversarial_item,),
+        selected_item_id="calendar_item:1",
+        selected_item=adversarial_detail,
+        day_buckets=(
+            CalendarDayBucketView(
+                day="2026-11-01",
+                in_month=True,
+                is_today=False,
+                is_anchor=True,
+                item_ids=("calendar_item:1",),
+                busy_minutes=1500,  # 25h DST fall-back day
+                free_minutes=0,
+                all_day_count=0,
+                free_slots=(),
+            ),
+        ),
+        sync=empty_sync,
+        total_items_in_window=1,
+        visible_item_count=1,
+        truncated=False,
+    )
+    wire_snap = CalendarSnapshotResponse.from_view_snapshot(adversarial_snap)
+    reparsed = CalendarSnapshotResponse.from_payload(wire_snap.to_payload())
+    assert reparsed.anchor_date == "1970-01-01"
+    assert reparsed.day_buckets[0].busy_minutes == 1500
+    assert reparsed.selected_item is not None
+    assert len(reparsed.selected_item.links) == 1
+    assert reparsed.selected_item.can_open_link is False
+    assert reparsed.selected_item.open_link_target_route == ""
+
+    # Command result with control-char-only nav context & mismatched accepted/status
+    bad_result = CalendarCommandResult(
+        action="open_linked",
+        status="error",  # inconsistent with accepted=True
+        accepted=True,
+        revision=1,
+        message="ok",
+        severity="information",
+        snapshot=replace(adversarial_snap, revision=5),
+        navigation=CalendarNavigationTargetView(
+            target_route="library",
+            screen_context={"\x07": "\x1b", "note_id": "n-1"},
+        ),
+    )
+    wire_cmd = CalendarCommandResponse.from_result(bad_result)
+    reparsed_cmd = CalendarCommandResponse.from_payload(wire_cmd.to_payload())
+    assert reparsed_cmd.accepted is True
+    assert reparsed_cmd.status == "ok"
+    assert reparsed_cmd.navigation is not None
+    assert reparsed_cmd.navigation.screen_context == {"note_id": "n-1"}
+
+
+@pytest.mark.asyncio
+async def test_r1_workbench_atomicity_notifications_lazy_db_aclose_and_dst(
+    tmp_path: Path,
+) -> None:
+    # ADR-097: file-backed DB must NOT be created on CalendarWorkbenchService construction
+    db_file = tmp_path / "lazy_cal.db"
+    lazy_local = LocalCalendarService(db_path=db_file)
+    lazy_scope = CalendarScopeService(local_service=lazy_local)
+    lazy_wb = CalendarWorkbenchService(
+        lazy_scope,
+        initial_date=date(2026, 11, 1),
+        timezone_name="America/New_York",
+        source_mode="local",
+        today_provider=lambda: date(2026, 11, 1),
+        owns_service=True,
+    )
+    assert not db_file.exists()
+
+    # DST fall-back 25-hour day in America/New_York (2026-11-01)
+    res_ev = await lazy_wb.apply_command(
+        "create_item",
+        {
+            "kind": "event",
+            "title": "Overnight Maintenance",
+            "start_at": "2026-11-01T00:00:00-04:00",
+            "end_at": "2026-11-02T00:00:00-05:00",
+            "timezone": "America/New_York",
+        },
+    )
+    assert res_ev.accepted
+    res_day = await lazy_wb.apply_command("set_view", {"view_mode": "day"})
+    assert res_day.snapshot.day_buckets[0].busy_minutes == 1500
+    assert res_day.snapshot.day_buckets[0].free_minutes == 0
+
+    # I8: set_filter is atomic on partial validation failure
+    bad_filt = await lazy_wb.apply_command(
+        "set_filter", {"query": "ShouldNotStick", "show_todos": "not-a-bool"}
+    )
+    assert bad_filt.accepted is False
+    snap_after_bad = await lazy_wb.get_snapshot()
+    assert snap_after_bad.filters.query == ""
+
+    # I7: create_link rejects unsafe external URL / C1 control chars
+    item_id = res_ev.snapshot.items[0].calendar_item_id
+    assert item_id is not None
+    bad_link = await lazy_wb.apply_command(
+        "create_link",
+        {
+            "calendar_item_id": item_id,
+            "target_type": "note",
+            "target_id": "https://evil.example",
+        },
+    )
+    assert bad_link.accepted is False
+
+    # I6: open_linked with explicit item_id declines without mutating selection/revision
+    rev_before = (await lazy_wb.get_snapshot()).revision
+    bad_open = await lazy_wb.apply_command(
+        "open_linked", {"item_id": res_ev.snapshot.items[0].item_id}
+    )
+    assert bad_open.accepted is False
+    assert bad_open.revision == rev_before
+
+    # M12: apply_nav_context with view_mode="sync" + calendar_item_id falls back to agenda
+    nav_res = await lazy_wb.apply_command(
+        "apply_nav_context",
+        {"view_mode": "sync", "calendar_item_id": item_id},
+    )
+    assert nav_res.accepted
+    assert nav_res.snapshot.view_mode == "agenda"
+    assert nav_res.snapshot.selected_item is not None
+    assert nav_res.snapshot.selected_item.calendar_item_id == item_id
+
+    # I9: aclose() enforces closed state on subscribe, get_snapshot, apply_command
+    await lazy_wb.aclose()
+    post_close_notes: list[int] = []
+    unsub = lazy_wb.subscribe(lambda n: post_close_notes.append(n.revision))
+    unsub()
+    closed_cmd = await lazy_wb.apply_command("refresh")
+    assert closed_cmd.accepted is False
+    assert "closed" in closed_cmd.message.lower()
+    closed_snap = await lazy_wb.get_snapshot(refresh=True)
+    assert closed_snap.revision == nav_res.revision
+    assert post_close_notes == []
+
+
+@pytest.mark.asyncio
+async def test_r1_mutation_exception_notifies_and_occurrence_reselection_and_sync_bounds() -> None:
+    # C2: mutation raising CalendarRouteDisabledError refreshes AND notifies subscribers
+    class _FailingMutationScope:
+        local_service = object()
+        server_service = SimpleNamespace(client=object())
+
+        def get_capabilities(self, mode: str = "local") -> list[dict[str, Any]]:
+            return []
+
+        def supports_occurrence_exceptions(self, mode: str = "local") -> bool:
+            return False
+
+        def occurrence_exception_capability(self, mode: str = "local") -> dict[str, Any]:
+            return {"user_message": "Server lacks exceptions"}
+
+        async def list_calendars(self, mode: str = "server") -> Any:
+            return SimpleNamespace(items=[])
+
+        async def get_agenda(self, *args: Any, **kwargs: Any) -> Any:
+            return SimpleNamespace(items=[], partial=False, warnings=[])
+
+        async def create_calendar(self, *args: Any, **kwargs: Any) -> Any:
+            raise CalendarRouteDisabledError("404 /api/v1/calendar")
+
+    wb = CalendarWorkbenchService(
+        _FailingMutationScope(),
+        initial_date=date(2026, 12, 30),
+        timezone_name="UTC",
+        source_mode="server",
+        server_configured=True,
+    )
+    await wb.get_snapshot()
+    notified: list[int] = []
+    wb.subscribe(lambda note: notified.append(note.revision))
+    err_res = await wb.apply_command("create_calendar", {"name": "Remote"})
+    assert err_res.accepted is False
+    assert len(notified) == 1
+    assert notified[0] == err_res.revision
+
+    # M11 + I6 + M14: recurring occurrence reselection, following edit, open_linked notify, sync selection bounds
+    wb_local, _ = _build_local_workbench(initial_date=date(2026, 12, 28))
+    try:
+        res_rec = await wb_local.apply_command(
+            "create_item",
+            {
+                "kind": "event",
+                "title": "Standup",
+                "start_at": "2026-12-28T09:00:00+00:00",
+                "end_at": "2026-12-28T09:30:00+00:00",
+                "rrule": "FREQ=DAILY;COUNT=4",
+            },
+        )
+        assert res_rec.accepted
+        occ2 = res_rec.snapshot.items[2]
+        await wb_local.apply_command("select_item", {"item_id": occ2.item_id})
+        assert occ2.calendar_item_id is not None
+
+        # Adding annotation while inspecting occurrence #2 keeps occurrence #2 selected
+        res_ann = await wb_local.apply_command(
+            "add_annotation",
+            {"calendar_item_id": occ2.calendar_item_id, "body": "Notes for day 3"},
+        )
+        assert res_ann.accepted
+        assert res_ann.snapshot.selected_item_id == occ2.item_id
+
+        # Following edit on Dec 30 splits series cleanly
+        res_foll = await wb_local.apply_command(
+            "update_item",
+            {
+                "calendar_item_id": occ2.calendar_item_id,
+                "scope": "following",
+                "occurrence_start": "2026-12-30T09:00:00+00:00",
+                "title": "Standup v2",
+            },
+        )
+        assert res_foll.accepted
+        titles = [row.title for row in res_foll.snapshot.items]
+        assert titles.count("Standup") == 2
+        assert titles.count("Standup v2") == 2
+
+        # select_account / select_binding decline unknown IDs
+        await wb_local.apply_command("set_view", {"view_mode": "sync"})
+        bad_acct = await wb_local.apply_command(
+            "sync_action", {"sync_op": "select_account", "account_id": 999}
+        )
+        assert bad_acct.accepted is False
+        bad_bind = await wb_local.apply_command(
+            "sync_action", {"sync_op": "select_binding", "binding_id": 999}
+        )
+        assert bad_bind.accepted is False
+    finally:
+        await wb_local.aclose()

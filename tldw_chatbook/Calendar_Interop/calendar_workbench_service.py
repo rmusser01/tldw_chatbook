@@ -131,7 +131,11 @@ _ROUTE_DISABLED_RECOVERY_MESSAGE = (
     "Enable `calendar` in `[API-Routes] enable` or switch to Local mode."
 )
 _PATH_TOKEN_RE = re.compile(
-    r"(?:(?:/(?:Users|home|var|tmp|private|etc|opt|mnt|Volumes)/[^\s\"']+)|(?:[A-Za-z]:\\[^\s\"']+))"
+    r"(?:(?:/(?:Users|home|var|tmp|private|etc|opt|mnt|Volumes|root|srv)/[^\s\"']+)|(?:~/[^\s\"']+)|(?:[A-Za-z]:\\[^\s\"']+))"
+)
+_URL_USERINFO_RE = re.compile(r"://[^/\s@]+@")
+_AUTH_TOKEN_RE = re.compile(
+    r"(?i)\b(?:(?:bearer|basic)\s+[^\s,;\"']+|authorization\s*:\s*(?:(?:bearer|basic|token|digest)\s+)?[^\s,;\"']+)"
 )
 
 
@@ -143,11 +147,13 @@ def _safe_str(value: Any, default: str = "") -> str:
 
 def _sanitize_error_message(exc: BaseException | str, fallback: str) -> str:
     raw = str(exc) if isinstance(exc, BaseException) else exc
-    text = " ".join(
+    text = "".join(
         ch if ord(ch) >= 0x20 and not (0x7F <= ord(ch) <= 0x9F) else " "
         for ch in (raw or "")
     )
     text = " ".join(text.split())
+    text = _URL_USERINFO_RE.sub("://<redacted>@", text)
+    text = _AUTH_TOKEN_RE.sub("<redacted>", text)
     text = _PATH_TOKEN_RE.sub("<path>", text)
     if not text:
         return fallback
@@ -434,45 +440,50 @@ def _merge_utc_intervals(
     return merged
 
 
-def resolve_internal_link_target(
-    item: CalendarViewItemResponse,
-) -> tuple[str, dict[str, Any], str] | None:
-    """Resolve an item's allowlisted internal link to ``(route, context, label)``."""
-    candidate: Any = None
-    if item.link is not None:
-        candidate = item.link
-    elif item.links:
-        candidate = item.links[0]
-    if candidate is None:
-        return None
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value)
 
-    target_type = getattr(candidate, "target_type", None)
+
+def _is_safe_link_target(
+    target_type: Any,
+    target_id: Any,
+    *,
+    raw_url: Any = None,
+) -> tuple[str, str] | None:
     if not isinstance(target_type, str) or target_type not in _SAFE_LINK_TARGETS:
         return None
-
-    raw_url = getattr(candidate, "url", None)
     if raw_url is not None:
         url_text = str(raw_url).strip()
         if url_text:
-            if any(ord(ch) < 32 for ch in url_text):
+            if _has_control_chars(url_text):
                 return None
             parsed_url = urlsplit(url_text)
             if parsed_url.scheme or parsed_url.netloc or url_text.startswith("//"):
                 return None
-
-    raw_target_id = getattr(candidate, "target_id", None)
-    target_id = str(raw_target_id).strip() if raw_target_id is not None else ""
-    if not target_id or any(ord(ch) < 32 for ch in target_id):
+    tid = str(target_id).strip() if target_id is not None else ""
+    if not tid or _has_control_chars(tid) or tid.startswith("//"):
         return None
-
-    parsed_id = urlsplit(target_id)
+    parsed_id = urlsplit(tid)
     if (
         parsed_id.netloc
-        or "://" in target_id
+        or "://" in tid
         or parsed_id.scheme.lower() in _UNSAFE_LINK_SCHEMES
     ):
         return None
+    return target_type, tid
 
+
+def _resolve_single_link_candidate(
+    candidate: Any,
+) -> tuple[str, dict[str, Any], str] | None:
+    validated = _is_safe_link_target(
+        getattr(candidate, "target_type", None),
+        getattr(candidate, "target_id", None),
+        raw_url=getattr(candidate, "url", None),
+    )
+    if validated is None:
+        return None
+    target_type, target_id = validated
     label = _safe_str(getattr(candidate, "label", None)).strip()
     if target_type == "scheduled_task":
         return (
@@ -504,6 +515,21 @@ def resolve_internal_link_target(
             {LIBRARY_NAV_CONTEXT_CONVERSATION_ID: target_id},
             label or f"Conversation {target_id}",
         )
+    return None
+
+
+def resolve_internal_link_target(
+    item: CalendarViewItemResponse,
+) -> tuple[str, dict[str, Any], str] | None:
+    """Resolve an item's first allowlisted internal link to ``(route, context, label)``."""
+    candidates: list[Any] = []
+    if item.link is not None:
+        candidates.append(item.link)
+    candidates.extend(item.links)
+    for candidate in candidates:
+        resolved = _resolve_single_link_candidate(candidate)
+        if resolved is not None:
+            return resolved
     return None
 
 
@@ -899,6 +925,8 @@ class CalendarWorkbenchService:
         self, listener: Callable[[CalendarChangeNotification], None]
     ) -> Callable[[], None]:
         """Register an exception-isolated change listener and return an unsubscribe thunk."""
+        if self._closed:
+            return lambda: None
         self._listeners.append(listener)
 
         def _unsubscribe() -> None:
@@ -1589,6 +1617,13 @@ class CalendarWorkbenchService:
                     self._selected_item_id = item.id
                     return item.id
         if pending_cal_id is not None:
+            if self._selected_item_id:
+                for item in visible_items:
+                    if (
+                        item.id == self._selected_item_id
+                        and item.calendar_item_id == pending_cal_id
+                    ):
+                        return item.id
             for item in visible_items:
                 if item.calendar_item_id == pending_cal_id:
                     self._selected_item_id = item.id
@@ -1631,37 +1666,35 @@ class CalendarWorkbenchService:
                 annotations = []
 
         links: list[CalendarLinkRowView] = []
-        for lnk in item.links[:_MAX_LINKS]:
-            safe = (
-                resolve_internal_link_target(
-                    CalendarViewItemResponse(
-                        id=item.id,
-                        title=item.title,
-                        kind=item.kind,
-                        source_owner=item.source_owner,
-                        links=[lnk],
-                    )
-                )
-                is not None
-            )
-            links.append(
-                CalendarLinkRowView(
-                    link_id=int(lnk.id),
-                    target_type=_safe_str(lnk.target_type),
-                    target_id=_safe_str(lnk.target_id),
-                    label=_safe_str(lnk.label),
-                    safe_internal=safe,
-                )
-            )
-        if not links and item.link is not None:
-            safe = resolve_internal_link_target(item) is not None
+        seen_link_keys: set[tuple[str, str]] = set()
+        if item.link is not None:
+            t_type = _safe_str(item.link.target_type)
+            t_id = _safe_str(item.link.target_id)
+            seen_link_keys.add((t_type, t_id))
             links.append(
                 CalendarLinkRowView(
                     link_id=0,
-                    target_type=_safe_str(item.link.target_type),
-                    target_id=_safe_str(item.link.target_id),
+                    target_type=t_type,
+                    target_id=t_id,
                     label=_safe_str(item.link.label),
-                    safe_internal=safe,
+                    safe_internal=_resolve_single_link_candidate(item.link) is not None,
+                )
+            )
+        for lnk in item.links:
+            if len(links) >= _MAX_LINKS:
+                break
+            t_type = _safe_str(lnk.target_type)
+            t_id = _safe_str(lnk.target_id)
+            if (t_type, t_id) in seen_link_keys:
+                continue
+            seen_link_keys.add((t_type, t_id))
+            links.append(
+                CalendarLinkRowView(
+                    link_id=int(lnk.id),
+                    target_type=t_type,
+                    target_id=t_id,
+                    label=_safe_str(lnk.label),
+                    safe_internal=_resolve_single_link_candidate(lnk) is not None,
                 )
             )
 
@@ -1859,12 +1892,73 @@ class CalendarWorkbenchService:
             selected_binding_id=self._selected_binding_id,
         )
 
+    def _closed_snapshot(self) -> CalendarViewSnapshot:
+        if self._last_snapshot is not None:
+            return self._last_snapshot
+        _, _, win_start_label, win_end_label = self._window_for_view(
+            self._view_mode, self._timezone
+        )
+        empty_sync = CalendarSyncOverviewView(
+            accounts=(),
+            bindings=(),
+            sync_events=(),
+            discovered_calendars=(),
+            selected_account_id=None,
+            selected_binding_id=None,
+        )
+        return CalendarViewSnapshot(
+            revision=self._revision,
+            source_mode=self._source_mode,
+            view_mode=self._view_mode,
+            anchor_date=self._anchor_date.isoformat(),
+            window_start=win_start_label,
+            window_end=win_end_label,
+            timezone=self._timezone,
+            header_line=self._build_header_line(
+                mode=self._source_mode,
+                view_mode=self._view_mode,
+                win_start_label=win_start_label,
+                win_end_label=win_end_label,
+                visible_count=0,
+                sync_overview=empty_sync,
+            ),
+            status_line="Calendar service is closed.",
+            route_disabled=False,
+            partial=False,
+            error_message="Calendar service is closed.",
+            warnings=(),
+            filters=self._current_filters(),
+            capabilities=CalendarCapabilitiesView(
+                local_available=False,
+                server_available=False,
+                server_configured=False,
+                supports_occurrence_exceptions=False,
+                occurrence_exception_notice="",
+                can_switch_source=False,
+                auto_sync_on_open=False,
+                notices=(),
+            ),
+            calendars=(),
+            items=(),
+            selected_item_id="",
+            selected_item=None,
+            day_buckets=(),
+            sync=empty_sync,
+            total_items_in_window=0,
+            visible_item_count=0,
+            truncated=False,
+        )
+
     async def get_snapshot(self, *, refresh: bool = False) -> CalendarViewSnapshot:
         """Return the current or refreshed ``CalendarViewSnapshot``."""
         async with self._mutation_lock:
+            if self._closed:
+                return self._closed_snapshot()
             if not refresh and self._last_snapshot is not None:
                 return self._last_snapshot
-            snapshot = await self._load_snapshot_locked(bump_revision=refresh or self._revision == 0)
+            snapshot = await self._load_snapshot_locked(
+                bump_revision=refresh or self._revision == 0
+            )
         if refresh:
             self._notify_listeners(snapshot)
         return snapshot
@@ -1956,6 +2050,9 @@ class CalendarWorkbenchService:
         args = dict(payload or {})
         should_notify = False
         async with self._mutation_lock:
+            if self._closed:
+                snap = self._closed_snapshot()
+                return self._declined(action, "Calendar service is closed.", snap)
             if self._last_snapshot is None:
                 await self._load_snapshot_locked(bump_revision=False)
 
@@ -2214,14 +2311,27 @@ class CalendarWorkbenchService:
             )
 
         if action == "set_filter":
+            next_query = self._query
+            next_cal_ids = self._selected_calendar_ids
+            next_bools: dict[str, bool] = {}
+
             if "query" in args and args["query"] is not None:
-                self._query = str(args["query"])[:_MAX_FILTER_QUERY_CHARS]
+                if type(args["query"]) is not str:
+                    return (
+                        self._declined(
+                            action, "query must be a string.", self._last_snapshot
+                        ),
+                        False,
+                    )
+                next_query = args["query"][:_MAX_FILTER_QUERY_CHARS]
             if "calendar_ids" in args and args["calendar_ids"] is not None:
                 raw_ids = args["calendar_ids"]
                 if not isinstance(raw_ids, Sequence) or isinstance(raw_ids, (str, bytes)):
                     return (
                         self._declined(
-                            action, "calendar_ids must be a list of integers.", self._last_snapshot
+                            action,
+                            "calendar_ids must be a list of integers.",
+                            self._last_snapshot,
                         ),
                         False,
                     )
@@ -2238,7 +2348,7 @@ class CalendarWorkbenchService:
                         )
                     if entry not in cleaned_ids:
                         cleaned_ids.append(entry)
-                self._selected_calendar_ids = tuple(cleaned_ids)
+                next_cal_ids = tuple(cleaned_ids)
             for attr in (
                 "show_local",
                 "show_provider",
@@ -2254,7 +2364,12 @@ class CalendarWorkbenchService:
                             ),
                             False,
                         )
-                    setattr(self, f"_{attr}", args[attr])
+                    next_bools[attr] = args[attr]
+
+            self._query = next_query
+            self._selected_calendar_ids = next_cal_ids
+            for attr, val in next_bools.items():
+                setattr(self, f"_{attr}", val)
             snap = await self._load_snapshot_locked(bump_revision=True)
             return (
                 CalendarCommandResult(
@@ -2355,7 +2470,9 @@ class CalendarWorkbenchService:
 
             raw_view = args.get(CALENDAR_NAV_CONTEXT_VIEW_MODE)
             norm_view = raw_view.strip().lower() if isinstance(raw_view, str) else ""
-            if norm_view in CALENDAR_VIEW_MODES:
+            if norm_view in CALENDAR_VIEW_MODES and not (
+                targeting_item and norm_view == "sync"
+            ):
                 self._view_mode = norm_view  # type: ignore[assignment]
             elif targeting_item:
                 self._view_mode = "agenda"
@@ -2395,17 +2512,27 @@ class CalendarWorkbenchService:
             target_id = str(
                 args.get("item_id") or self._selected_item_id or ""
             ).strip()
-            if (
-                target_id
-                and target_id != self._selected_item_id
-                and any(row.item_id == target_id for row in self._last_snapshot.items)
-            ):
+            target_row = next(
+                (row for row in self._last_snapshot.items if row.item_id == target_id),
+                None,
+            )
+            if target_row is None or not target_row.has_internal_link:
+                return (
+                    self._declined(
+                        action,
+                        "Selected item has no safe internal link to open.",
+                        self._last_snapshot,
+                    ),
+                    False,
+                )
+            selection_changed = False
+            if target_id != self._selected_item_id:
                 self._selected_item_id = target_id
                 await self._load_snapshot_locked(bump_revision=True)
+                selection_changed = True
             detail = self._last_snapshot.selected_item
             if (
-                not target_id
-                or detail is None
+                detail is None
                 or detail.item_id != target_id
                 or not detail.can_open_link
             ):
@@ -2415,7 +2542,7 @@ class CalendarWorkbenchService:
                         "Selected item has no safe internal link to open.",
                         self._last_snapshot,
                     ),
-                    False,
+                    selection_changed,
                 )
             # Reconstruct safe navigation payload from selected detail links
             nav_target: CalendarNavigationTargetView | None = None
@@ -2461,7 +2588,7 @@ class CalendarWorkbenchService:
                         "Selected item has no safe internal link to open.",
                         self._last_snapshot,
                     ),
-                    False,
+                    selection_changed,
                 )
             return (
                 CalendarCommandResult(
@@ -2474,7 +2601,7 @@ class CalendarWorkbenchService:
                     snapshot=self._last_snapshot,
                     navigation=nav_target,
                 ),
-                False,
+                selection_changed,
             )
 
         if self._scope is None or not self._has_active_backend(mode):
@@ -2490,17 +2617,18 @@ class CalendarWorkbenchService:
         try:
             return await self._dispatch_mutation_locked(action, args, mode)
         except Exception as exc:  # noqa: BLE001
+            should_refresh = isinstance(
+                exc,
+                (CalendarRouteDisabledError, CalendarNotFound, CalendarItemNotFound),
+            )
             snap = (
                 await self._load_snapshot_locked(bump_revision=True)
-                if isinstance(
-                    exc,
-                    (CalendarRouteDisabledError, CalendarNotFound, CalendarItemNotFound),
-                )
+                if should_refresh
                 else self._last_snapshot
             )
             return (
                 self._error_result(action, exc, snap),
-                snap is not self._last_snapshot,
+                should_refresh,
             )
 
     async def _dispatch_mutation_locked(
@@ -2861,13 +2989,12 @@ class CalendarWorkbenchService:
             if (
                 type(item_id) is not int
                 or item_id <= 0
-                or target_type not in _SAFE_LINK_TARGETS
-                or not target_id
+                or _is_safe_link_target(target_type, target_id) is None
             ):
                 return (
                     self._declined(
                         action,
-                        "create_link requires positive calendar_item_id, allowlisted target_type, and target_id.",
+                        "create_link requires positive calendar_item_id, allowlisted target_type, and safe internal target_id.",
                         self._last_snapshot,
                     ),
                     False,
@@ -3046,6 +3173,18 @@ class CalendarWorkbenchService:
                     False,
                 )
             if op == "select_account":
+                if not any(
+                    a.account_id == account_id
+                    for a in self._last_snapshot.sync.accounts
+                ):
+                    return (
+                        self._declined(
+                            "sync_action",
+                            f"Account #{account_id} is not in the active sync view.",
+                            self._last_snapshot,
+                        ),
+                        False,
+                    )
                 self._selected_account_id = account_id
                 snap = await self._load_snapshot_locked(bump_revision=True)
                 return (
@@ -3141,6 +3280,8 @@ class CalendarWorkbenchService:
                 self._scope.delete_external_calendar_account(account_id, mode=mode)
             )
             self._discovered_by_account.pop(account_id, None)
+            if self._selected_account_id == account_id:
+                self._selected_account_id = None
             snap = await self._load_snapshot_locked(bump_revision=True)
             return (
                 CalendarCommandResult(
@@ -3209,6 +3350,17 @@ class CalendarWorkbenchService:
                 False,
             )
         if op == "select_binding":
+            if not any(
+                b.binding_id == binding_id for b in self._last_snapshot.sync.bindings
+            ):
+                return (
+                    self._declined(
+                        "sync_action",
+                        f"Binding #{binding_id} is not in the active sync view.",
+                        self._last_snapshot,
+                    ),
+                    False,
+                )
             self._selected_binding_id = binding_id
             snap = await self._load_snapshot_locked(bump_revision=True)
             return (
@@ -3243,6 +3395,8 @@ class CalendarWorkbenchService:
             await _maybe_await(
                 self._scope.delete_external_calendar_binding(binding_id, mode=mode)
             )
+            if self._selected_binding_id == binding_id:
+                self._selected_binding_id = None
             msg = f"Deleted binding #{binding_id}."
 
         snap = await self._load_snapshot_locked(bump_revision=True)
