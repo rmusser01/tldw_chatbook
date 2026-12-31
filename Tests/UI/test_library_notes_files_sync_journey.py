@@ -372,7 +372,10 @@ async def test_real_runtime_resume_after_pause_returns_the_root_to_service(
 
         resumed = controller.snapshot.roots[0]
         assert resumed.status != "failed", controller.snapshot.status_line
-        assert "needs attention" not in controller.snapshot.status_line.casefold()
+        # TASK-34000.72: Resume ends on the row's own words, whatever they are.
+        assert controller.snapshot.status_line == (
+            f"{resumed.status_label} · Next: {resumed.next_action_label}."
+        )
         store = NotesDeviceStateStore(state_path)
         store.initialize()
         assert store.get_root("root-1").state is NotesSyncRootState.ACTIVE
