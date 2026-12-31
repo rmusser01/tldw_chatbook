@@ -109,6 +109,7 @@ import sqlite3
 import uuid
 
 from loguru import logger
+from tldw_chatbook.app_keep_alive import _raise_site
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.widgets import Button
 
@@ -1726,6 +1727,8 @@ class ConsoleMessageController:
                 )
                 return True
             from ...Canvas.compiler import CanvasCompileError
+            from ...Canvas.limits import CanvasLimitError
+            from ...Canvas.service import CanvasServiceError
 
             try:
                 opened = self._open_canvas_block_fn(reference, block.html)
@@ -1746,6 +1749,23 @@ class ConsoleMessageController:
                 if inspect.isawaitable(applied):
                     await applied
                 result = replace(result, target_content=None)
+            except (CanvasServiceError, CanvasLimitError, RuntimeError) as exc:
+                # TASK-74633: an error that leaves this handler ends the app. Only
+                # the service's own messages are written to be shown.
+                logger.warning(
+                    "Canvas block open failed: {} at {}",
+                    type(exc).__name__,
+                    _raise_site(exc),
+                )
+                self.app_instance.notify(
+                    str(exc)
+                    if isinstance(exc, CanvasServiceError)
+                    else "Canvas could not open that block. "
+                    "Check the chat and try again.",
+                    severity="warning",
+                    markup=False,
+                )
+                return True
             self._last_console_action = result
             return True
         self._last_console_action = result

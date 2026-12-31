@@ -984,9 +984,26 @@ class ConsoleCanvasController:
     def prepare_import(
         self, source: str, *, temporary: bool, parent_profile: str | None = None
     ) -> PreparedCanvasDocument:
-        """Compile pure input on the caller's admitted worker, preserving service errors."""
+        """Compile pure input on the caller's admitted worker.
+
+        A refused document raises ``CanvasCompileError`` with its issues for
+        temporary and saved chats alike. Other service errors pass unchanged,
+        as does a refusal without issues, which nothing can repair.
+        """
         if not temporary:
-            return self._service_call("_prepare", source, parent_profile=parent_profile)
+            from tldw_chatbook.Canvas.compiler import CanvasCompileError
+            from tldw_chatbook.Canvas.service import CanvasServiceError
+
+            try:
+                return self._service_call(
+                    "_prepare", source, parent_profile=parent_profile
+                )
+            except CanvasServiceError as exc:
+                if exc.code != "document_incompatible" or not exc.issues:
+                    raise
+                issues = exc.issues
+            # Raise outside the handler: no context, as in ``CanvasService._prepare``.
+            raise CanvasCompileError(issues)
         plan = compile_canvas_document(
             source, snapshot=self.profile_snapshot, parent_profile=parent_profile
         )

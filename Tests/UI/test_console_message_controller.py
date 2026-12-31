@@ -38,12 +38,15 @@ from Tests.UI.test_console_native_chat_flow import (
     _wait_for_selector,
     _wait_for_text,
 )
+from Tests.UI.app_factory import attach_chachanotes_db
 from Tests.UI.test_destination_shells import _build_test_app
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
+from tldw_chatbook.Canvas import service as canvas_service
 from tldw_chatbook.Canvas.compiler import CanvasCompileError
 from tldw_chatbook.Canvas.gateway import CanvasGatewayScope
+from tldw_chatbook.Canvas.limits import CanvasLimitError
 from tldw_chatbook.Canvas.models import CanvasCompatibilityIssue
 from tldw_chatbook.Canvas.native_authority import CanvasBridgeTarget
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
@@ -577,17 +580,67 @@ async def test_production_message_controller_prefills_canvas_repair_without_sour
     assert screen._message._last_console_action.target_content is None
 
 
+def _canvas_import_chat(tmp_path, *, ephemeral, html="<p>captured</p>"):
+    """A Console chat whose reply holds one HTML block, on real Canvas storage."""
+
+    app = _build_test_app()
+    app.notify = Mock()
+    if not ephemeral:
+        attach_chachanotes_db(app, db_path=tmp_path / "canvas-import.sqlite")
+    screen = ChatScreen(app)
+    screen._is_mounted = True
+    store = screen._ensure_console_chat_store()
+    session = store.create_session(title="Canvas import", ephemeral=ephemeral)
+    if not ephemeral:
+        assert store.persist_session_if_needed(session.id)
+    message = store.append_message(
+        session.id,
+        role=ConsoleMessageRole.ASSISTANT,
+        content=f"```html\n{html}\n```",
+        persist=not ephemeral,
+    )
+    composer = Mock()
+    screen._console_composer_or_none = Mock(return_value=composer)
+    runtime = screen._console_runtime()
+    runtime._canvas_enabled_reader = lambda: True
+    runtime._canvas_disabled_latched = False
+    if ephemeral:
+        runtime.canvas_controller.activate_session(session.id)
+    return app, screen, store, message, composer
+
+
+def _canvas_open(message):
+    return SimpleNamespace(
+        button=SimpleNamespace(
+            id="canvas-open",
+            console_action_id="canvas-open-0",
+            console_message_id=message.id,
+        ),
+        stop=Mock(),
+    )
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("invalidate", ["disable", "session-owner", "source"])
+@pytest.mark.parametrize(
+    ("ephemeral", "invalidate"),
+    [
+        (True, "disable"),
+        (True, "session-owner"),
+        (True, "source"),
+        (False, "disable"),
+        (False, "session-switch"),
+        (False, "source"),
+    ],
+)
 async def test_late_canvas_compile_refusal_cannot_replace_stale_draft(
-    monkeypatch, invalidate
+    monkeypatch, tmp_path, ephemeral, invalidate
 ):
     """A refused import may repair only the exact authority/source it captured."""
 
     started = threading.Event()
     release = threading.Event()
 
-    def paused_refusal(_source, *, snapshot, parent_profile):
+    def paused_refusal(_source, **_kwargs):
         started.set()
         if not release.wait(2):
             raise AssertionError("paused compiler was not released")
@@ -600,37 +653,21 @@ async def test_late_canvas_compile_refusal_cannot_replace_stale_draft(
             )
         )
 
-    app = _build_test_app()
-    screen = ChatScreen(app)
-    screen._is_mounted = True
-    store = screen._ensure_console_chat_store()
-    session = store.ensure_session(title="Canvas stale repair")
-    message = store.append_message(
-        session.id,
-        role=ConsoleMessageRole.ASSISTANT,
-        content="```html\n<p>captured</p>\n```",
+    app, screen, store, message, composer = _canvas_import_chat(
+        tmp_path, ephemeral=ephemeral
     )
-    store.set_session_draft(session.id, "unchanged draft")
-    composer = Mock()
-    screen._console_composer_or_none = Mock(return_value=composer)
+    session_id = store.active_session_id
+    store.set_session_draft(session_id, "unchanged draft")
     runtime = screen._console_runtime()
-    runtime._canvas_enabled_reader = lambda: True
-    runtime._canvas_disabled_latched = False
-    runtime.canvas_controller.activate_session(session.id)
     monkeypatch.setattr(
-        "tldw_chatbook.Chat.console_canvas_controller.compile_canvas_document",
+        "tldw_chatbook.Chat.console_canvas_controller.compile_canvas_document"
+        if ephemeral
+        else "tldw_chatbook.Canvas.service.prepare_canvas_document",
         paused_refusal,
     )
-    event = SimpleNamespace(
-        button=SimpleNamespace(
-            id="canvas-stale-repair",
-            console_action_id="canvas-open-0",
-            console_message_id=message.id,
-        ),
-        stop=Mock(),
+    action = asyncio.create_task(
+        screen.handle_console_message_action(_canvas_open(message))
     )
-
-    action = asyncio.create_task(screen.handle_console_message_action(event))
     try:
         assert await asyncio.to_thread(started.wait, 1)
         if invalidate == "disable":
@@ -639,15 +676,82 @@ async def test_late_canvas_compile_refusal_cannot_replace_stale_draft(
             runtime._canvas_enabled_reader = lambda: True
             assert runtime.canvas_enabled() is False
         elif invalidate == "session-owner":
-            runtime.canvas_controller.activate_session(session.id)
+            runtime.canvas_controller.activate_session(session_id)
+        elif invalidate == "session-switch":
+            store.create_session(title="Another chat")
         else:
             store.update_message_content(message.id, "```html\n<p>replacement</p>\n```")
     finally:
         release.set()
     result = (await asyncio.gather(action, return_exceptions=True))[0]
 
-    assert isinstance(result, RuntimeError)
-    assert store.session_draft(session.id) == "unchanged draft"
+    assert result is True
+    app.notify.assert_called_once()
+    assert store.session_draft(session_id) == "unchanged draft"
+    composer.load_draft.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ephemeral", [True, False], ids=["temporary", "saved"])
+async def test_refused_canvas_block_puts_a_repair_request_in_the_composer(
+    tmp_path, ephemeral
+):
+    """TASK-74633: in a saved chat this click used to end the app."""
+
+    app, screen, store, message, composer = _canvas_import_chat(
+        tmp_path,
+        ephemeral=ephemeral,
+        html="<script src='https://example.test/private.js'></script>",
+    )
+
+    assert await screen.handle_console_message_action(_canvas_open(message)) is True
+
+    repair = store.session_draft(store.active_session_id)
+    assert "self-contained Canvas V1" in repair
+    assert "script-source" in repair
+    assert "example.test" not in repair
+    composer.load_draft.assert_called_once_with(repair)
+    assert screen._message._last_console_action.status == "canvas_repair_requested"
+    app.notify.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "notice"),
+    [
+        ("repository", "Canvas operation could not be completed."),
+        (
+            "compiler",
+            "Canvas document is incompatible with the canvas-v1 runtime.",
+        ),
+        ("limit", "Canvas could not open that block. Check the chat and try again."),
+    ],
+)
+async def test_canvas_open_failure_without_repair_guidance_is_a_notice(
+    monkeypatch, tmp_path, failure, notice
+):
+    """No other failed open may escape the handler and end the app (TASK-74633)."""
+
+    app, screen, store, message, composer = _canvas_import_chat(
+        tmp_path, ephemeral=False
+    )
+    store.set_session_draft(store.active_session_id, "unchanged draft")
+    controller = screen._console_runtime().canvas_controller
+    if failure == "limit":
+        target, name = controller, "_admit_candidate"
+        error = CanvasLimitError("canvas_count_limit")
+    elif failure == "repository":
+        target, name = controller._durable_service._repository, "create_canvas"
+        error = ValueError("<p>captured</p>")
+    else:
+        target, name = canvas_service, "prepare_canvas_document"
+        error = ValueError("<p>captured</p>")
+    monkeypatch.setattr(target, name, Mock(side_effect=error))
+
+    assert await screen.handle_console_message_action(_canvas_open(message)) is True
+
+    app.notify.assert_called_once_with(notice, severity="warning", markup=False)
+    assert store.session_draft(store.active_session_id) == "unchanged draft"
     composer.load_draft.assert_not_called()
 
 
