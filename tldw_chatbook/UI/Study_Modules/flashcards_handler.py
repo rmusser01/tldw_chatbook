@@ -611,7 +611,7 @@ class StudyFlashcardsController:
         *,
         research_owner_id: str = "",
         research_current: Callable[[], bool] | None = None,
-    ) -> bool | None:
+    ) -> bool:
         service = self._scope_service()
         if service is None:
             self.reset_review_panel("Study flashcards backend is unavailable.")
@@ -637,8 +637,6 @@ class StudyFlashcardsController:
             research_owner_id and self._selected_deck_id() == research_owner_id
         )
         await self.refresh_cards()
-        if not self.window.query("#deck-select"):
-            return None  # the panel closed meanwhile
         return opened
 
     async def refresh_decks(

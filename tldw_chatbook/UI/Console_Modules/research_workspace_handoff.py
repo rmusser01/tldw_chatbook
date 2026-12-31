@@ -30,6 +30,15 @@ def queue_workspace_handoff(
     consume_workspace_handoff(screen)
 
 
+def drop_for_newer_choice(screen: ChatScreen) -> None:
+    """Forget the asked workspace, as a chat the user chose since then opens.
+
+    A link that an earlier visit left unopened is older than the request.
+    """
+    if not getattr(screen, "_resume_navigation_startup_in_progress", False):
+        screen._pending_research_console_workspace = None
+
+
 def consume_workspace_handoff(screen: ChatScreen) -> None:
     pending = screen._pending_research_console_workspace
     if (

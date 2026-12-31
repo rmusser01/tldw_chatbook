@@ -1414,7 +1414,7 @@ def _workspace_screen(store, registry, **seams):
             workspace_registry_service=registry, notify=lambda *args, **kwargs: None
         ),
         bound=[],
-        _screen=None,
+        _screen=SimpleNamespace(),
         _console_chat_store=store,
         _ensure_console_chat_store=lambda: store,
         _ensure_chat_controller_fn=lambda: SimpleNamespace(

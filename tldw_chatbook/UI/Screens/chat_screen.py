@@ -3484,6 +3484,7 @@ class ChatScreen(BaseAppScreen):
                 and len(conversation_id) <= _RESUME_LOCAL_CONVERSATION_ID_MAX_LENGTH
             ):
                 self._pending_resume_local_conversation_id = conversation_id
+                self._pending_research_console_workspace = None  # a newer choice
             return
 
         target = ConsoleSettingsReturnTarget.from_context(context)
@@ -11249,6 +11250,8 @@ class ChatScreen(BaseAppScreen):
         """Route the picker result to a swap or a new character session."""
         if choice is None:
             return
+        if choice.placement == "new":
+            self._pending_research_console_workspace = None  # a newer choice
         self._character_context.invalidate_scope()
         self.run_worker(
             self._character._apply_console_character_choice_async(choice),

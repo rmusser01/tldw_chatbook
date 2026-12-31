@@ -133,7 +133,7 @@ async def test_warm_open_scope_error_is_nonfatal_but_activation_failures_restore
         store.active_session_id = prior
 
     owner = SimpleNamespace(
-        _screen=None,
+        _screen=SimpleNamespace(),
         _begin_manual_read_visit=None,
         _complete_manual_read_visit=None,
         app_instance=SimpleNamespace(

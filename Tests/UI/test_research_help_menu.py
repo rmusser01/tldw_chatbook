@@ -312,3 +312,285 @@ async def test_a_dialog_opened_as_console_arrives_keeps_the_asked_workspace(
                 lambda: app.workspace_registry_service.get_workspace("study").active,
                 "The asked workspace once the dialog closed",
             )
+
+
+def _character_chat(conversation_id):
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        LocalCharacterConversationTarget,
+        ResolvedLocalCharacterKey,
+    )
+
+    return LocalCharacterConversationTarget(
+        ResolvedLocalCharacterKey("AUTH", 1), conversation_id
+    )
+
+
+@pytest.mark.parametrize("choice", [
+        "tab",
+        "saved chat",
+        "switcher",
+        "new chat",
+        "new tab",
+        "temporary tab",
+        "character chat",
+        "character picker",
+        "character in the rail",
+    ])
+async def test_a_chat_opened_in_another_workspace_wins_over_the_asked_one(
+    tmp_path, monkeypatch, choice
+):
+    from types import SimpleNamespace
+
+    from textual.screen import ModalScreen
+
+    from tldw_chatbook.Chat.console_switcher_state import (
+        ConsoleSwitcherEntry,
+        ConsoleSwitcherTarget,
+        SwitcherTargetKind,
+    )
+    from tldw_chatbook.Chat.console_workspace_actions import ACTION_NEW_CHAT
+    from tldw_chatbook.UI.Console_Modules.wiring import _start_character_context_chat
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
+        ConsoleCharacterChoice,
+    )
+    from tldw_chatbook.Widgets.Console.console_session_switcher_modal import (
+        ConsoleSwitcherChoice,
+    )
+    from tldw_chatbook.Widgets.Console.console_workspace_action_menu import (
+        WorkspaceActionChosen,
+    )
+
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    provider.cached_context_window = lambda settings: None
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="other", name="Other")
+    registry.create_workspace(workspace_id="third", name="Third")
+
+    def asked():
+        return console._pending_research_console_workspace
+
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(110, 32)) as pilot:
+            await open_chat(app, pilot)
+            app.post_message(NavigateToScreen("chat"))
+            await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console")
+            console = app.screen
+            await _until(pilot, lambda: console._console_attach_reconciled, "Console ready")
+            workspace, session = console._workspace, console._session
+            workspace._switch_console_workspace("other")
+            chat = console._ensure_console_chat_store().active_session_id
+            if choice not in {"new chat", "new tab", "temporary tab"}:
+                workspace._switch_console_workspace("third")
+            await pilot.pause()
+
+            console._pending_research_console_workspace = ("study", False)
+            await app.push_screen(ModalScreen())  # holds the request back
+            await pilot.pause()
+            assert asked() is not None
+            # The fixture has no provider, so the first-run card would refuse a new tab.
+            monkeypatch.setattr(console, "_console_setup_modal_blocking", lambda: False)
+            if choice == "tab":
+                await session._activate_native_console_session(chat)
+            elif choice == "saved chat":
+                await workspace.open_console_workspace_conversation(f"native:{chat}")
+            elif choice == "switcher":
+                profile, token = session._switcher_authority_accessor()
+                target = ConsoleSwitcherTarget(
+                    kind=SwitcherTargetKind.PERSISTED_CONVERSATION,
+                    profile_authority=profile,
+                    authority_token=token,
+                    session_id=None,
+                    conversation_id="saved",
+                    scope_type="workspace",
+                    workspace_id="other",
+                )
+
+                async def resume(_session, _conversation_id, **_kwargs):
+                    registry.set_active_workspace("other")
+                    return True
+
+                monkeypatch.setattr(
+                    type(session), "_resume_workspace_conversation", resume
+                )
+                entry = ConsoleSwitcherEntry(
+                    row_key="saved",
+                    title="Saved",
+                    subtitle="",
+                    native_session_id=None,
+                    conversation_id="saved",
+                    scope_type="workspace",
+                    workspace_id="other",
+                    is_active=False,
+                    target=target,
+                )
+                await session._apply_console_switcher_choice(
+                    ConsoleSwitcherChoice(kind="activate", entry=entry)
+                )
+            elif choice == "new tab":
+                console.action_new_console_tab()
+            elif choice == "temporary tab":
+                console.action_new_temporary_console_tab()
+            elif choice == "character chat":
+
+                async def valid(_target):
+                    return None
+
+                async def opened(_conversation_id, **_kwargs):
+                    registry.set_active_workspace("other")
+
+                monkeypatch.setattr(
+                    workspace, "_revalidate_character_conversation_target", valid
+                )
+                monkeypatch.setattr(
+                    workspace, "open_console_workspace_conversation", opened
+                )
+                await workspace.activate_character_conversation(
+                    _character_chat("saved")
+                )
+            elif choice.startswith("character"):
+
+                async def started(_choice, **_kwargs):
+                    registry.set_active_workspace("other")
+
+                monkeypatch.setattr(
+                    console._character, "_apply_console_character_choice_async", started
+                )
+                if choice == "character picker":
+                    console._apply_console_character_choice(
+                        ConsoleCharacterChoice(1, "Ada", "new")
+                    )
+                else:
+                    await _start_character_context_chat(
+                        console,
+                        SimpleNamespace(character_id=1),
+                        None,
+                        "Ada",
+                        lambda: True,
+                    )
+            else:
+                console.on_workspace_action_chosen(
+                    WorkspaceActionChosen(
+                        ACTION_NEW_CHAT, SimpleNamespace(workspace_id="other")
+                    )
+                )
+            await _until(pilot, lambda: asked() is None, "The request dropped")
+            await app.pop_screen()
+            await _until(
+                pilot,
+                lambda: app.screen is console and console._console_attach_reconciled,
+                "Console ready again",
+            )
+            await pilot.pause()
+            # The stand-in character chat does not finish opening: the one before stays.
+            kept = "third" if choice == "character chat" else "other"
+            assert registry.get_workspace(kept).active
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "tab",
+        "saved chat",
+        "older link",
+        "stale switcher row",
+        "stale character chat",
+        "missing workspace",
+    ],
+)
+async def test_what_is_not_a_newer_choice_keeps_the_asked_workspace(
+    tmp_path, monkeypatch, route
+):
+    """A guarded activation is not the user's; a stale row opens nothing."""
+    from types import SimpleNamespace
+
+    from textual.screen import ModalScreen
+
+    from tldw_chatbook.Chat.console_conversation_activation import (
+        ConsoleActivationResultKind,
+    )
+    from tldw_chatbook.Chat.console_switcher_state import (
+        ConsoleSwitcherEntry,
+        ConsoleSwitcherTarget,
+        SwitcherTargetKind,
+    )
+    from tldw_chatbook.Chat.console_workspace_actions import ACTION_NEW_CHAT
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.Console.console_session_switcher_modal import (
+        ConsoleSwitcherChoice,
+    )
+    from tldw_chatbook.Widgets.Console.console_workspace_action_menu import (
+        WorkspaceActionChosen,
+    )
+
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    provider.cached_context_window = lambda settings: None
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(110, 32)) as pilot:
+            await open_chat(app, pilot)
+            app.post_message(NavigateToScreen("chat"))
+            await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console")
+            console = app.screen
+            await _until(pilot, lambda: console._console_attach_reconciled, "Console ready")
+            chat = console._ensure_console_chat_store().active_session_id
+            console._pending_research_console_workspace = ("study", False)
+            await app.push_screen(ModalScreen())  # holds the request back
+            await pilot.pause()
+            if route == "tab":
+                await console._session._activate_native_console_session(
+                    chat, activate_if=lambda: True
+                )
+            elif route == "saved chat":
+                await console._workspace.open_console_workspace_conversation(
+                    f"native:{chat}", resume_if=lambda: True
+                )
+            elif route == "older link":  # kept from an earlier visit
+                console._resume_navigation_startup_in_progress = True
+                await console._workspace.open_console_workspace_conversation(
+                    f"native:{chat}"
+                )
+                console._resume_navigation_startup_in_progress = False
+            elif route == "stale character chat":
+
+                async def gone(_target):
+                    return ConsoleActivationResultKind.NOT_FOUND
+
+                monkeypatch.setattr(
+                    console._workspace, "_revalidate_character_conversation_target", gone
+                )
+                await console._workspace.activate_character_conversation(
+                    _character_chat("gone")
+                )
+            elif route == "missing workspace":
+                console.on_workspace_action_chosen(
+                    WorkspaceActionChosen(
+                        ACTION_NEW_CHAT, SimpleNamespace(workspace_id="gone")
+                    )
+                )
+                await pilot.pause()
+            else:
+                profile, token = console._session._switcher_authority_accessor()
+                target = ConsoleSwitcherTarget(
+                    kind=SwitcherTargetKind.NATIVE_SESSION,
+                    profile_authority=profile,
+                    authority_token=token,
+                    session_id="closed",
+                    conversation_id=None,
+                    scope_type="workspace",
+                    workspace_id="other",
+                )
+                entry = ConsoleSwitcherEntry(
+                    row_key="closed",
+                    title="Closed",
+                    subtitle="",
+                    native_session_id="closed",
+                    conversation_id=None,
+                    scope_type="workspace",
+                    workspace_id="other",
+                    is_active=False,
+                    target=target,
+                )
+                await console._session._apply_console_switcher_choice(
+                    ConsoleSwitcherChoice(kind="activate", entry=entry)
+                )
+            assert console._pending_research_console_workspace == ("study", False)

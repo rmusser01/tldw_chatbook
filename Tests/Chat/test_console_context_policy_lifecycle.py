@@ -371,6 +371,7 @@ def test_screen_state_round_trip_preserves_thinking_history_policy() -> None:
 @pytest.mark.asyncio
 async def test_new_conversation_uses_store_default_without_post_create_write() -> None:
     controller = ConsoleSessionController.__new__(ConsoleSessionController)
+    controller._screen = SimpleNamespace()
     current = "exclude"
     store = ConsoleChatStore(
         thinking_history_policy_default_provider=lambda: current,

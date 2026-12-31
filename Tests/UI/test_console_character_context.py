@@ -728,7 +728,7 @@ def test_character_picker_invalidates_context_before_current_mutation() -> None:
 
     chat_screen_module.ChatScreen._apply_console_character_choice(
         screen,
-        SimpleNamespace(),
+        SimpleNamespace(placement="swap"),
     )
 
     assert calls == ["invalidated", "scheduled"]

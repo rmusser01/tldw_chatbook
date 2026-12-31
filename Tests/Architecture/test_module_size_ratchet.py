@@ -2058,9 +2058,9 @@ _BUDGETS: dict[str, int] = {
     # names of a resumed chat moved to workspace_activation.py.
     # 2026-12-28, TASK-51217 +23 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): a character activation leaves the user on the chat they went to.
-    # 2026-12-30, PR #3771 +2 (owner rule 2026-10-04: a fix over a size ratchet
+    # 2026-12-30, PR #3771 +7 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): a workspace chosen in Console replaces the one Research asked for.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9227,
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9232,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -2242,7 +2242,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
     # lines): 7083 -> 7088, exact.
     # A Temporary Chat with a working agent says why it cannot be saved yet.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7088,
+    # 2026-12-30, PR #3771 +4 (same rule): a chat opened in Console replaces the
+    # workspace Research asked for.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7092,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,

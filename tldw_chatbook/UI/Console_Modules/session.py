@@ -3194,7 +3194,9 @@ class ConsoleSessionController:
                 (``capture_session_tab_click``), passed only with the press
                 that click produced; every other route passes nothing.
         """
-        if activate_if is not None and not activate_if():
+        if activate_if is None:
+            self._screen._pending_research_console_workspace = None  # a newer choice
+        elif not activate_if():
             return
         claim = self._claim_manual_read_visit(session_id)
         controller = self._ensure_console_chat_controller()
@@ -3652,6 +3654,7 @@ class ConsoleSessionController:
             ):
                 self._notify_stale_switcher_target()
                 return
+            self._screen._pending_research_console_workspace = None  # a newer choice
             self._hide_console_activity_notice()
             resumed = await self._resume_workspace_conversation(
                 target.conversation_id,
@@ -3966,6 +3969,7 @@ class ConsoleSessionController:
             ephemeral: Create the session temporary (never saved locally).
             workspace_id: Explicit workspace selected by an owner handoff or workspace action.
         """
+        self._screen._pending_research_console_workspace = None  # a newer choice
         # TASK-339: new_session activates the fresh session inline; snapshot
         # first so the deferred draft swap attributes settle-window typing
         # to the new tab instead of clobbering it.

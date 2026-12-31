@@ -133,6 +133,10 @@ class StudyScreen(BaseAppScreen):
         "guides": "study_guide",
         "learning_map": "learning_map",
     }
+    _RESEARCH_CHANNELS = {
+        "flashcards": HandoffChannel.RESEARCH_STUDY_DECK_TARGET,
+        "quizzes": HandoffChannel.RESEARCH_QUIZ_TARGET,
+    }
     _SECTION_TOOLTIPS = {
         "dashboard": "Review due cards, recent decks, quizzes, and resume study sessions.",
         "paths": "Build or follow structured learning paths.",
@@ -171,6 +175,7 @@ class StudyScreen(BaseAppScreen):
         self._recent_deck_titles: list[str] = []
         self._recent_quiz_titles: list[str] = []
         self._latest_source_study_pack: dict[str, Any] | None = None
+        self._research_claims: dict[str, Any] = {}  # by section, while it loads
 
     @property
     def current_scope(self) -> StudyScopeState:
@@ -556,11 +561,52 @@ class StudyScreen(BaseAppScreen):
             quiz_session.display = self.current_section == "quizzes"
         if study_window is not None and study_window.is_mounted:
             show_window = self.current_section != "dashboard"
+            returning = show_window and not study_window.display
             study_window.display = show_window
             target_view = self._SECTION_TO_VIEW.get(self.current_section)
             if show_window and target_view and study_window.current_view != target_view:
-                study_window.current_view = target_view
+                study_window.current_view = target_view  # loads the new panel
+            elif returning and self._research_item_waits():
+                self._refresh_current_section()
         self._update_section_button_states()
+
+    def _research_item_waits(self) -> bool:
+        """Return whether a Research item can open here now.
+
+        Not over a running quiz attempt, which a reload would end.
+        """
+        channel = self._RESEARCH_CHANNELS.get(self.current_section)
+        return (
+            channel is not None
+            and self.app_instance.pending_handoffs.has_pending(channel)
+            and not (
+                self.current_section == "quizzes"
+                and self.study_window_widget.quizzes_controller.current_attempt_id
+            )
+        )
+
+    def drop_research_item_for_a_pick(self, section: str, picked: str) -> None:
+        """Forget the item Research asked for once the user picks another one."""
+        store = self.app_instance.pending_handoffs
+        channel = self._RESEARCH_CHANNELS[section]
+        claim = self._research_claims.get(section)
+        if claim is None or not store.is_current_claim(claim):
+            claim = store.claim(channel)
+            if claim is None:
+                return
+            if claim.value.owner_id == picked:
+                store.release(claim)
+                return
+        if claim.value.owner_id != picked:
+            store.acknowledge_current(claim)
+
+    def _refresh_current_section(self) -> None:
+        study_window = self.query_one(StudyWindow)
+        study_window.call_after_refresh(
+            study_window._schedule_flashcards_refresh
+            if self.current_section == "flashcards"
+            else study_window._schedule_quizzes_refresh
+        )
 
     def _update_section_button_states(self) -> None:
         button_map = {
@@ -1357,13 +1403,7 @@ class StudyScreen(BaseAppScreen):
                 "flashcards",
                 "quizzes",
             }:
-                study_window = self.query_one(StudyWindow)
-                callback = (
-                    study_window._schedule_flashcards_refresh
-                    if self.current_section == "flashcards"
-                    else study_window._schedule_quizzes_refresh
-                )
-                study_window.call_after_refresh(callback)
+                self._refresh_current_section()
 
     async def initialize_research_output(self, section, initialize) -> bool:
         """Consume a Research handoff only after the exact canonical item opens."""
@@ -1372,15 +1412,12 @@ class StudyScreen(BaseAppScreen):
 
         if self.current_section != section:
             return False
-        channel = (
-            HandoffChannel.RESEARCH_STUDY_DECK_TARGET
-            if section == "flashcards"
-            else HandoffChannel.RESEARCH_QUIZ_TARGET
-        )
+        channel = self._RESEARCH_CHANNELS[section]
         store = self.app_instance.pending_handoffs
         claim = store.claim(channel)
         if claim is None:
             return False
+        self._research_claims[section] = claim
         try:
             target = claim.value
             scope = self._scope_key(self.scope_state)
@@ -1408,11 +1445,15 @@ class StudyScreen(BaseAppScreen):
                     severity="warning",
                 )
                 return False
+            window = self.study_window_widget
+            swaps = window.view_swaps
             opened = await initialize(
                 research_owner_id=target.owner_id, research_current=current
             )
-            if opened is None:
-                return True  # the panel closed first; the next visit opens the item
+            # The panel closed first: the next visit opens the item. Ask the
+            # window, as `_quiet_when_swapped_out` does, not the DOM.
+            if opened is None or window.view_swaps != swaps or not window.display:
+                return True
             if not opened:
                 if current():
                     store.acknowledge_current(claim)
@@ -1445,6 +1486,8 @@ class StudyScreen(BaseAppScreen):
         finally:
             # Release also covers cancellation while a newer view is being mounted.
             store.release(claim)
+            if self._research_claims.get(section) is claim:
+                del self._research_claims[section]
 
     def on_mount(self) -> None:
         """Mount now, load the scoped data after (TASK-1320).

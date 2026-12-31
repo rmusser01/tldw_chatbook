@@ -285,6 +285,7 @@ async def _start_character_context_chat(
         ConsoleCharacterChoice,
     )
 
+    screen._pending_research_console_workspace = None  # a newer choice
     await screen._character._apply_console_character_choice_async(
         ConsoleCharacterChoice(key.character_id, name, "new"),
         expected_key=key,

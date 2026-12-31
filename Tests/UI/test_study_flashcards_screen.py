@@ -874,7 +874,7 @@ async def test_lifecycle_actions_reconcile_live_deck_after_deck_change_before_re
         assert controller.selected_card_record["backing_id"] == "card-local-1"
 
         deck_select.value = "deck-local-2"
-        window.handle_deck_select_changed(SimpleNamespace())
+        window.handle_deck_select_changed(SimpleNamespace(value=None))
 
         await controller.delete_selected_card()
         await controller.move_selected_card()

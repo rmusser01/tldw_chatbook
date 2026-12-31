@@ -34,6 +34,7 @@ from tldw_chatbook.UI.Navigation.pending_handoff_store import (
     ResearchStudyOutputTarget,
 )
 from tldw_chatbook.UI.Study_Modules.flashcards_handler import _quiet_when_swapped_out
+from tldw_chatbook.tldw_api.exceptions import APIConnectionError
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -69,7 +70,7 @@ def _hold(scope, method: str) -> SimpleNamespace:
 
     async def wait_for_release(**kwargs):
         result = await real(**kwargs)
-        if kwargs["limit"] == 3:
+        if kwargs.get("limit") == 3:
             return result
         held.reached.set()
         await held.release.wait()
@@ -333,7 +334,8 @@ async def test_a_missing_research_item_is_reported_once(section, channel):
 
 
 @pytest.mark.asyncio
-async def test_leaving_study_while_a_research_decks_cards_load_keeps_the_request():
+@pytest.mark.parametrize("left", ["panel gone", "leaf gone", "new panel shown"])
+async def test_leaving_study_while_a_research_decks_cards_load_keeps_the_request(left):
     app, _ = _app_with_two_quizzes()
     scope = app.study_scope_service = FakeStudyScopeService()
     async with app.run_test(size=(160, 45)) as pilot:
@@ -345,13 +347,62 @@ async def test_leaving_study_while_a_research_decks_cards_load_keeps_the_request
         held = _hold(scope, "list_flashcards")
         app.screen.query_one("#view-flashcards-btn", Button).press()
         await _reached(held.reached)
-        # A tab switch hides the window and takes its panel first; the window's
-        # workers end only with the window itself.
         window = app.screen.query_one("StudyWindow")
-        window.display = False
-        window.query_one("#study-view-container").remove_children()
+        if left == "new panel shown":  # left and came back; this load is the old one's
+            window.view_swaps += 1
+        else:
+            # A tab switch hides the window and takes its panel first, leaves
+            # before parents; the window's workers end only with the window.
+            window.display = False
+            gone = "AnkiFlashcardsWidget" if left == "panel gone" else "#review-status"
+            window.query(gone).remove()
+            async with asyncio.timeout(15):
+                while window.query(gone):  # noqa: ASYNC110 - no event
+                    await asyncio.sleep(0.01)
+        held.release.set()
+        await _wait_until(
+            pilot,
+            lambda: used_up() or app.pending_handoffs.has_pending(channel),
+            what="the request let go",
+        )
+        assert app.pending_handoffs.has_pending(channel)
+        assert notices == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("away", ["dashboard", "structured"])
+@pytest.mark.parametrize(
+    ("section", "load"),
+    [
+        ("flashcards", "list_decks"),
+        ("flashcards", "list_flashcards"),
+        ("quizzes", "list_quizzes"),
+        ("quizzes", "list_questions"),
+    ],
+)
+async def test_coming_back_opens_the_research_item_left_while_it_loaded(
+    section, load, away
+):
+    app, quizzes = _app_with_two_quizzes()
+    decks = app.study_scope_service = FakeStudyScopeService()
+    if section == "flashcards":
+        channel, item, scope, picker = (
+            HandoffChannel.RESEARCH_STUDY_DECK_TARGET, "deck-local-2", decks, "deck",
+        )
+    else:
+        channel, item, scope, picker = (
+            HandoffChannel.RESEARCH_QUIZ_TARGET, "quiz-local-2", quizzes, "quiz",
+        )
+    button = f"#view-{section}-btn"
+    async with app.run_test(size=(160, 45)) as pilot:
+        await _wait_until(pilot, lambda: bool(app.screen.query(button)), what="Study")
+        notices, used_up = _asked_from_research(app, channel, item)
+        held = _hold(scope, load)
+        app.screen.query_one(button, Button).press()
+        await _reached(held.reached)
+        app.screen.query_one(f"#view-{away}-btn", Button).press()
         async with asyncio.timeout(15):
-            while app.screen.query("#deck-select"):  # noqa: ASYNC110 - no event
+            while app.screen.current_section == section:  # noqa: ASYNC110 - no event
                 await asyncio.sleep(0.01)
         held.release.set()
         await _wait_until(
@@ -360,4 +411,92 @@ async def test_leaving_study_while_a_research_decks_cards_load_keeps_the_request
             what="the request let go",
         )
         assert app.pending_handoffs.has_pending(channel)
+        app.screen.query_one(button, Button).press()
+        await _wait_until(pilot, used_up, what="the item on the next visit")
+        await pilot.pause()
+        assert app.screen.query_one(f"#{picker}-select", Select).value == item
+        assert notices == []
+
+
+async def _to_the_dashboard_and_back(app, pilot, section: str) -> None:
+    for button in ("dashboard", section):
+        app.screen.query_one(f"#view-{button}-btn", Button).press()
+        await _wait_until(
+            pilot, lambda b=button: app.screen.current_section == b, what=button
+        )
+    await pilot.pause(0.3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quiz", ["quiz-local-1", "quiz-local-2"])
+async def test_coming_back_keeps_an_attempt_started_after_a_research_load_failed(quiz):
+    """The request waits after a lost connection; the attempt is newer."""
+    app, scope = _app_with_two_quizzes()
+    real, failures = scope.list_attempts, iter([APIConnectionError("offline")])
+
+    async def fails_once(**kwargs):
+        for failure in failures:
+            raise failure
+        return await real(**kwargs)
+
+    scope.list_attempts = fails_once
+    async with app.run_test(size=(160, 45)) as pilot:
+        await _wait_until(
+            pilot, lambda: bool(app.screen.query("#view-quizzes-btn")), what="Study"
+        )
+        notices, used_up = _asked_from_research(
+            app, HandoffChannel.RESEARCH_QUIZ_TARGET, "quiz-local-2"
+        )
+        await _open_quizzes(app, pilot)
+        await _wait_until(pilot, lambda: bool(notices), what="the failed load")
+        picker = app.screen.query_one("#quiz-select", Select)
+        assert picker.value == "quiz-local-2"
+        assert not used_up()
+        if quiz != picker.value:
+            picker.value = quiz
+            await _wait_until(pilot, used_up, what="the pick to replace the request")
+        await _wait_until(pilot, lambda: _ready(app), what="the quiz")
+        app.screen.query_one("#start-quiz-attempt-button", Button).press()
+        await _wait_until(pilot, lambda: picker.disabled, what="the attempt")
+        await _to_the_dashboard_and_back(app, pilot, "quizzes")
+        assert picker.value == quiz
+        assert picker.disabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("section", "channel", "load", "item"),
+    [
+        (
+            "flashcards",
+            HandoffChannel.RESEARCH_STUDY_DECK_TARGET,
+            "list_flashcards",
+            "deck-local",
+        ),
+        ("quizzes", HandoffChannel.RESEARCH_QUIZ_TARGET, "list_questions", "quiz-local"),
+    ],
+)
+async def test_coming_back_keeps_what_was_picked_while_the_research_item_loaded(
+    section, channel, load, item
+):
+    app, quizzes = _app_with_two_quizzes()
+    decks = app.study_scope_service = FakeStudyScopeService()
+    async with app.run_test(size=(160, 45)) as pilot:
+        button = f"#view-{section}-btn"
+        await _wait_until(pilot, lambda: bool(app.screen.query(button)), what="Study")
+        notices, used_up = _asked_from_research(app, channel, f"{item}-2")
+        held = _hold(decks if section == "flashcards" else quizzes, load)
+        app.screen.query_one(button, Button).press()
+        await _reached(held.reached)
+        picker = app.screen.query_one(f"#{item.split('-')[0]}-select", Select)
+        picker.value = f"{item}-1"
+        await asyncio.sleep(0.2)  # the pick's own refresh waits its turn
+        app.screen.query_one("#view-dashboard-btn", Button).press()
+        async with asyncio.timeout(15):
+            while app.screen.current_section == section:  # noqa: ASYNC110 - no event
+                await asyncio.sleep(0.01)
+        held.release.set()
+        await _wait_until(pilot, used_up, what="the pick to replace the request")
+        await _to_the_dashboard_and_back(app, pilot, section)
+        assert picker.value == f"{item}-1"
         assert notices == []

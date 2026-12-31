@@ -64,6 +64,33 @@ def test_factory_cleanup_keeps_replacement_database_caller_owned():
     assert app_factory.drain_created_dirs() == 0
 
 
+@pytest.mark.parametrize("disposed", [False, True])
+def test_factory_cleanup_releases_a_console_that_was_never_opened(tmp_path, disposed):
+    """Building Console claims the profile; the next test must get it.
+
+    A disposed runtime that still holds its claim could not stop its work.
+    """
+    from Tests.UI import app_factory
+    from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    app = app_factory._build_test_app()
+    app_factory.attach_chachanotes_db(app, db_path=tmp_path / "chat.db")
+    ChatScreen(app)
+    runtime = ensure_console_runtime(app)
+    owner = runtime._execution_owner
+    assert owner is not None and owner in type(owner)._live
+    runtime._disposed = disposed
+
+    app_factory.drain_active_service_patches()
+    app_factory.drain_created_dirs()
+
+    try:
+        assert (owner in type(owner)._live) is disposed
+    finally:
+        owner.close()
+
+
 def test_factory_cleanup_propagates_database_close_failure():
     from unittest.mock import patch
 

@@ -1089,6 +1089,12 @@ class StudyWindow(Container):
             return
         await initialize()
 
+    def _note_picked_item(self, section: str, value: object) -> None:
+        """Tell the screen which item its picker shows now, if any."""
+        picked = getattr(self.screen, "drop_research_item_for_a_pick", None)
+        if callable(picked) and isinstance(value, str):  # not Select's blank
+            picked(section, value)
+
     def _configure_quizzes_lifecycle_controls(self) -> None:
         try:
             quiz_select = self.query_one("#quiz-select", Select)
@@ -1326,6 +1332,7 @@ class StudyWindow(Container):
 
     @on(Select.Changed, "#deck-select")
     def handle_deck_select_changed(self, event: Select.Changed) -> None:
+        self._note_picked_item("flashcards", event.value)
         # TASK-19559 review: `handle_deck_changed` ends the review session and
         # then rebuilds `#card-list` -- the same list `handle_refresh_cards`
         # rebuilds. Both writers must share one exclusive group so the newer
@@ -1430,4 +1437,5 @@ class StudyWindow(Container):
 
     @on(Select.Changed, "#quiz-select")
     async def handle_quiz_select_changed(self, event: Select.Changed) -> None:
+        self._note_picked_item("quizzes", event.value)
         await self.quizzes_controller.handle_quiz_changed()

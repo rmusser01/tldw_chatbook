@@ -5650,13 +5650,17 @@ class ConsoleWorkspaceController:
             session_id = self._console_session_id_for_workspace_conversation(
                 conversation_id
             )
+        if session_id is None and not row_conversation_id:
+            self.app_instance.notify(
+                "This conversation row is no longer available.",
+                severity="warning",
+            )
+            return False
+        if resume_if is None:
+            from .research_workspace_handoff import drop_for_newer_choice
+
+            drop_for_newer_choice(self._screen)
         if session_id is None:
-            if not row_conversation_id:
-                self.app_instance.notify(
-                    "This conversation row is no longer available.",
-                    severity="warning",
-                )
-                return False
             self._set_conversation_row_loading_fn(row_conversation_id, True)
             try:
                 resumed = await self._resume_console_workspace_conversation(
@@ -6477,6 +6481,7 @@ class ConsoleWorkspaceController:
                             data_revision=link.data_revision,
                         )
                     )
+                    screen._pending_research_console_workspace = None  # a newer choice
             except (TypeError, ValueError):
                 logger.warning(
                     "Rejected invalid character-conversation navigation payload"
