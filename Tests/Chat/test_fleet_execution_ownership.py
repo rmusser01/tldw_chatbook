@@ -78,6 +78,8 @@ def test_duplicate_model_start_does_not_replace_the_live_operation():
     assert capacity.snapshot().executions == ()
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.usefixtures("owned_workspace_registry")
 def test_inline_child_keeps_its_delayed_model_cleanup_without_fleet_counters(
     tmp_path, monkeypatch
 ):
@@ -127,6 +129,8 @@ def test_inline_child_keeps_its_delayed_model_cleanup_without_fleet_counters(
     assert bridge.runtime_capacity.snapshot().executions == ()
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.usefixtures("owned_workspace_registry")
 @pytest.mark.parametrize("origin", [WorkOrigin.MANUAL, WorkOrigin.AUTOMATIC])
 def test_survivor_inherits_origin_and_stays_owned_across_bridge_replacement(
     tmp_path, monkeypatch, origin
