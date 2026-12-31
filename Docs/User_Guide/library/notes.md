@@ -818,8 +818,25 @@ fixed.
 
 The review also names files larger than 10 MB, links, and entries such as pipes
 or devices. Check skips these entries and continues with the other notes. If a
-subfolder cannot be listed, restore access and check again. **Check changes**
-refuses a folder that fails its own rules and names
+subfolder cannot be listed, restore access and check again.
+
+A file or subfolder with a name sync cannot use is skipped too, and a skipped
+subfolder is skipped with everything in it. Sync cannot use a name with a hidden
+character or a backslash, one with a space at the start or end, or one at the top
+of the folder with a colon as its second character (Finder shows that colon as a
+slash, as in "9/30 standup.md"). A subfolder's name cannot have a full-width slash
+either. The row shows each such character as its code, so you can see where it is:
+`Icon<U+000D> · Its name has a character sync can't use, or a space at the start or
+end — rename it if it should sync`. `Icon<U+000D>` is the invisible file that Finder
+makes for a folder with a custom icon; you can leave it as it is.
+
+If a note already syncs and you give its file, or its subfolder, such a name,
+Chatbook does not treat the file as deleted: the note stays as it is, changes are
+not carried in either direction, and it syncs again once you change the name back.
+**Manage sync folders** does not point it out: the folder's row still reads "✓ Up to
+date", and the skipped rows show only when the check finds something to review.
+
+**Check changes** refuses a folder that fails its own rules and names
 which rule it was, in the setup pane's status line, with the next action — for
 example "That folder is inside Chatbook's own data directory. Pick a folder
 outside it, then Check again", "Another Chatbook window is using that folder", or
@@ -837,13 +854,10 @@ these limits, and the message gives the number:
 | 256 MB in total | The same files as in the first row. It follows `recovery_capacity_bytes` under `[notes]` in `config.toml`, up to 512 MB |
 
 What is inside a `.git` folder does not count, and neither does a file over
-10 MB, a link or a device in the first and last rows. Obsidian's own
+10 MB, a link, a device or an entry skipped for its name in the first and last
+rows. Obsidian's own
 `.obsidian`, `.trash` and `Templates` folders do count, although sync makes no
 notes from them. For a larger collection, sync one of its subfolders instead.
-
-A file or subfolder whose name sync cannot use also stops the whole folder: a
-name with a hidden character or a backslash, or with a space at the start or end.
-The invisible file that Finder makes for a custom folder icon is one of these.
 
 If files or notes change after checking, activation is refused as stale and the
 nearest valid action is **Check again**. Conflicts and deletion choices are not

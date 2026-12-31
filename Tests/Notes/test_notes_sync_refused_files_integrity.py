@@ -23,7 +23,9 @@ in the runtime module and are imported from it, so nothing is duplicated:
 - a migrated root with a refused candidate refuses activation BEFORE any
   mutation (fix round 1, I-2);
 - a non-gate filesystem error on one file still refuses the whole root
-  (fix round 1, I-5).
+  (fix round 1, I-5);
+- a bound file, or a subfolder with bound files, that gets a name sync cannot
+  use is a skip, never a deletion review (TASK-66389).
 """
 
 from __future__ import annotations
@@ -400,3 +402,222 @@ async def test_a_non_gate_filesystem_error_on_one_file_still_refuses_the_whole_r
     assert str(raised.value) == "root_discovery_incomplete"
     assert raised.value.reason_code == "root_identity_changed"
 
+
+#: Names the walk leaves out: a hidden character, and a space at the end.
+_UNUSABLE = pytest.mark.parametrize(
+    "name", ["ideas\u200d.md", "old.md ", "Icon\r", "9:30.md"]
+)
+_POSIX_NAMES = pytest.mark.skipif(os.name == "nt", reason="POSIX file names")
+
+
+@_POSIX_NAMES
+@_UNUSABLE
+async def test_a_bound_file_renamed_to_an_unusable_name_is_a_skip_until_it_is_renamed_back(
+    tmp_path: Path, name: str
+) -> None:
+    """TASK-66389: the file is there, so nothing may call it deleted."""
+
+    root, owner, _, notes, root_id = await _activate_two_file_vault(tmp_path)
+    try:
+        (root / "old.md").rename(root / name)
+        (root / "ok.md").write_text("healthy change\n")
+        checked = await owner.check_root(root_id)
+        assert [
+            (s.relative_path, s.reason_code, s.bound) for s in checked.item_skips
+        ] == [(name, "nested_unsafe_name", True)]
+        assert checked.attention == () and checked.deletion_groups == ()
+        assert [a.kind for a in checked.safe_actions] == [
+            NotesSyncActionKind.UPDATE_NOTE
+        ]
+
+        (root / name).rename(root / "old.md")
+        back = await owner.check_root(root_id)
+        assert back.item_skips == () and back.attention == ()
+    finally:
+        await owner.shutdown()
+    assert len(notes.notes) == 2
+
+
+async def _activate_vault_with_a_subfolder(tmp_path: Path):
+    """Activate ok.md plus two notes below ``Projects``, one of them deeper."""
+
+    from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRootSetup
+
+    root = tmp_path / "vault"
+    (root / "Projects" / "deep").mkdir(parents=True)
+    for path in ("ok.md", "Projects/a.md", "Projects/deep/b.md"):
+        (root / path).write_text(f"{path}\n", encoding="utf-8")
+    _store(tmp_path)
+    owner, _, notes = _vault_owner(tmp_path)
+    await owner.start()
+    review = await owner.review_setup(
+        NotesSyncRootSetup(
+            display_name="Vault",
+            canonical_path=str(root),
+            note_scope_id="local_note",
+            direction=NotesSyncDirection.BIDIRECTIONAL,
+        )
+    )
+    result = await owner.activate_root(review.root_id, review.observation_token)
+    assert result.accepted and result.applied_count == 3
+    return root, owner, notes, review.root_id
+
+
+@_POSIX_NAMES
+@pytest.mark.parametrize("name", ["Projects\u200d", "Projects ", "A\uff0fB", "A:B"])
+async def test_a_subfolder_with_bound_files_renamed_to_an_unusable_name_is_one_skip(
+    tmp_path: Path, name: str
+) -> None:
+    """TASK-66389: both notes stay as they are; the row names the subfolder.
+
+    The full-width slash is printable, but Notes reads it as a plain one, so the
+    walk refuses it for a folder too.
+    """
+
+    root, owner, notes, root_id = await _activate_vault_with_a_subfolder(tmp_path)
+    try:
+        (root / "Projects").rename(root / name)
+        checked = await owner.check_root(root_id)
+        assert [
+            (s.relative_path, s.reason_code, s.bound) for s in checked.item_skips
+        ] == [(name, "nested_unsafe_name", True)]
+        assert checked.attention == () and checked.deletion_groups == ()
+
+        (root / name).rename(root / "Projects")
+        back = await owner.check_root(root_id)
+        assert back.item_skips == () and back.attention == ()
+    finally:
+        await owner.shutdown()
+    assert len(notes.notes) == 3
+
+
+@_POSIX_NAMES
+async def test_a_deleted_file_is_still_reviewed_beside_an_unusable_subfolder(
+    tmp_path: Path,
+) -> None:
+    """TASK-66389: a skipped subfolder does not hide what really is gone."""
+
+    root, owner, _, root_id = await _activate_vault_with_a_subfolder(tmp_path)
+    try:
+        (root / "Team ").mkdir()
+        (root / "Team " / "other.md").write_text("other\n", encoding="utf-8")
+        (root / "Projects" / "a.md").rename(root / "Team " / "moved.md")
+        (root / "Projects" / "deep" / "b.md").unlink()
+        checked = await owner.check_root(root_id)
+    finally:
+        await owner.shutdown()
+    assert [(s.relative_path, s.bound) for s in checked.item_skips] == [("Team ", True)]
+    assert [item.reason_code for item in checked.attention] == ["file_missing"]
+
+
+@_POSIX_NAMES
+@pytest.mark.parametrize("inner", ["", "deep"])
+async def test_an_unusable_subfolder_that_cannot_be_listed_still_refuses_the_folder(
+    tmp_path: Path, inner: str
+) -> None:
+    """TASK-66389: what is in it is unknown, so a missing file may be there."""
+
+    from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRootRefused
+
+    root, owner, _, _, root_id = await _activate_two_file_vault(tmp_path)
+    locked = root / "Team " / inner
+    locked.mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("Permission bit is bypassed by the test account")
+        with pytest.raises(NotesSyncRootRefused) as refused:
+            await owner.check_root(root_id)
+    finally:
+        locked.chmod(0o700)
+        await owner.shutdown()
+    assert refused.value.reason_code == "nested_unavailable"
+
+
+@_POSIX_NAMES
+def test_the_look_below_an_unusable_subfolder_leaves_git_and_links_alone(
+    tmp_path: Path,
+) -> None:
+    """TASK-66389: ``.git`` does not count here either, and no link is followed."""
+
+    from tldw_chatbook.Notes.note_import_discovery import discover_import_sources
+    from tldw_chatbook.Notes.note_import_plan_models import ImportBounds
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "other.md").write_text("other\n", encoding="utf-8")
+    below = tmp_path / "vault" / "Team "
+    (below / ".git").mkdir(parents=True)
+    (below / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+    (below / "folder link").symlink_to(outside)
+    (below / "file link.md").symlink_to(outside / "other.md")
+    bounds = ImportBounds(
+        max_files=10,
+        max_file_bytes=1_000,
+        max_total_bytes=10_000,
+        max_depth=2,
+        max_entries=10,
+    )
+    found = discover_import_sources((tmp_path / "vault",), bounds, for_sync=True)
+    assert [(f.reason_code, f.identities) for f in found.failures] == [
+        ("nested_unsafe_name", ())
+    ]
+    assert found.entry_count == 4
+
+
+@_POSIX_NAMES
+async def test_a_migrated_note_whose_file_name_is_unusable_holds_activation(
+    tmp_path: Path,
+) -> None:
+    """TASK-66389: the older sync accepted such names, so a candidate can have one."""
+
+    _store_, root, root_id, folders, owner = _migration_root_with_one_refused_candidate(
+        tmp_path, a_name="a\u200d.md"
+    )
+    (root / "b.md").write_bytes(b"a\nb\nc\n")
+    await owner.start()
+    try:
+        review = await owner.check_root(root_id)
+        assert [(s.reason_code, s.bound) for s in review.item_skips] == [
+            ("nested_unsafe_name", True)
+        ]
+        result = await owner.activate_root(root_id, review.observation_token)
+    finally:
+        await owner.shutdown()
+    assert (result.accepted, folders.created) == (False, [])
+
+
+@_POSIX_NAMES
+@pytest.mark.parametrize("target", ["a ", "Team /a.md"])
+async def test_a_migrated_note_renamed_before_its_first_change_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """TASK-66389: the older sync's own file fingerprint stays until then."""
+
+    from tldw_chatbook.Notes.notes_sync_executor import NotesSyncExecutor
+    from tldw_chatbook.Notes.notes_sync_legacy import legacy_identity_digest
+
+    with monkeypatch.context() as older:
+        older.setattr(
+            NotesSyncExecutor,
+            "identity_digest",
+            staticmethod(legacy_identity_digest),
+        )
+        _store_, root, root_id, _, owner = _migration_root_with_one_refused_candidate(
+            tmp_path
+        )
+    (root / "b.md").write_bytes(b"a\nb\nc\n")
+    await owner.start()
+    try:
+        review = await owner.check_root(root_id)
+        result = await owner.activate_root(root_id, review.observation_token)
+        assert result.accepted
+        (root / target).parent.mkdir(exist_ok=True)
+        (root / "a.md").rename(root / target)
+        checked = await owner.check_root(root_id)
+    finally:
+        await owner.shutdown()
+    assert [(s.reason_code, s.bound) for s in checked.item_skips] == [
+        ("nested_unsafe_name", True)
+    ]
+    assert checked.attention == () and checked.deletion_groups == ()

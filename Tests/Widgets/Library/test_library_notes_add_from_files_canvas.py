@@ -1946,4 +1946,4 @@ async def test_the_held_activate_tooltip_paints_a_bracketed_file_name_literally(
         assert tooltip.display is True
         painted = str(tooltip.render())
         assert file_name in painted, painted
-        assert "Activate is unavailable while 1 file there can't be read" in painted
+        assert "Activate is unavailable while 1 item there can't sync" in painted

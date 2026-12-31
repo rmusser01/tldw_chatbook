@@ -306,12 +306,51 @@ def test_windows_sync_skips_large_members_and_one_time_import_keeps_its_limit(
     with pytest.raises(ImportSelectionError) as strict:
         discover_import_sources([root], bounds)
     assert strict.value.reason_code == "max_file_bytes_exceeded"
-    discovery = discover_import_sources([root], bounds, skip_oversized_files=True)
+    discovery = discover_import_sources([root], bounds, for_sync=True)
     assert [c.source.source_path.name for c in discovery.candidates] == ["ok.md"]
     assert [(f.source_path.name, f.reason_code) for f in discovery.failures] == [
         ("large.bin", "max_file_bytes_exceeded")
     ]
-    assert discovery.failures[0].identity is not None
+    assert len(discovery.failures[0].identities) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the host must accept these names")
+def test_windows_sync_knows_the_files_behind_a_name_it_cannot_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-66389: sync tells a renamed note from a deleted one by its identity."""
+
+    root = tmp_path / "Vault"
+    deep = root / "Team\u200d" / "deep"
+    deep.mkdir(parents=True)
+    (root / "ok.md").write_bytes(b"ok")
+    files = [root / "idea\u200d.md", deep.parent / "a.md", deep / "b.md"]
+    for path in files:
+        path.write_bytes(b"body")
+    filesystem = FakeWindowsFilesystem()
+    _force_windows_adapter(monkeypatch, filesystem)
+
+    discovery = discover_import_sources([root], _bounds(), for_sync=True)
+    assert [c.source.source_path.name for c in discovery.candidates] == ["ok.md"]
+    assert {(f.source_path.name, f.reason_code) for f in discovery.failures} == {
+        ("idea\u200d.md", "nested_unsafe_name"),
+        ("Team\u200d", "nested_unsafe_name"),
+    }
+    known = {
+        identity.inode
+        for failure in discovery.failures
+        for identity in failure.identities
+    }
+    assert {path.stat().st_ino for path in files} <= known
+
+    # Import once copies files a single time: it lists the name and looks no further.
+    once = discover_import_sources([root], _bounds())
+    assert all(f.identities == () for f in once.failures)
+    assert once.entry_count == 3
+
+    filesystem.lstat_error_paths.add(filesystem._key(deep / "b.md"))
+    blocked = discover_import_sources([root], _bounds(), for_sync=True)
+    assert "nested_unavailable" in {f.reason_code for f in blocked.failures}
 
 
 def test_windows_adapter_recursively_discovers_and_reads_folder(

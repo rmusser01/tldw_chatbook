@@ -225,6 +225,10 @@ async def test_migrated_candidate_without_a_folder_reads_an_honest_fallback(
         await owner.shutdown()
 
 
+# The first controller built in a process imports the Library widgets, and those
+# read settings through the guarded config loader. The per-test sandbox refuses
+# that with ``raw_source_selection_changed`` when this file runs alone.
+@pytest.mark.bootstrap_profile
 async def test_no_path_reaches_the_snapshot_or_the_row(
     tmp_path: Path, database: CharactersRAGDB
 ) -> None:

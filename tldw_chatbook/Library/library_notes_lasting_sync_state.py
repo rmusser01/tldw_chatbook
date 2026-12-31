@@ -8,7 +8,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from math import ceil
+from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Literal
+from unicodedata import normalize
 
 from loguru import logger
 
@@ -33,6 +35,7 @@ from tldw_chatbook.Notes.notes_sync_models import (
 from tldw_chatbook.Notes.notes_sync_reconciler import (
     ManagedPlacementEffectKind,
     ReconciliationAttentionKind,
+    ReconciliationItemSkip,
     ReconciliationPlan,
     ReconciliationSkipKind,
 )
@@ -49,6 +52,43 @@ def _row_effect(message: str) -> str:
     """
 
     return message.split(". ")[0].rstrip(".")
+
+
+def visible_sync_path(skip: ReconciliationItemSkip) -> str:
+    """Return a skipped entry's path, safe to put on a review row.
+
+    A name sync cannot use is kept as it is on disk, where a carriage return or a
+    zero-width joiner would break the row or stay unseen. Each character that
+    makes the name unusable is shown as its code point: ``Icon<U+000D>``.
+
+    Args:
+        skip: One entry the plan leaves alone.
+
+    Returns:
+        The path as printable text that a review row accepts.
+    """
+
+    if skip.reason_code != "nested_unsafe_name":
+        return skip.relative_path
+
+    def shown(name: str) -> str:
+        first = len(name) - len(name.lstrip())
+        last = len(name.rstrip())
+        text = "".join(
+            character
+            if first <= index < last
+            and character.isprintable()
+            # Notes also reads a full-width slash as a slash.
+            and not {"/", "\\"} & set(normalize("NFKC", character))
+            else f"<U+{ord(character):04X}>"
+            for index, character in enumerate(name)
+        )
+        # The row takes 255 characters per name; the end is what tells files apart.
+        return text if len(text) <= 255 else f"{text[:120]}…{text[-120:]}"
+
+    path = "/".join(shown(name) for name in skip.relative_path.split("/"))
+    # "A:B.md" at the top of the folder reads as a Windows drive.
+    return path.replace(":", "<U+003A>", 1) if PureWindowsPath(path).drive else path
 
 
 #: task-32535: DERIVED from Import once's own copy, not re-typed beside it —
@@ -75,6 +115,10 @@ _FILE_GATE_SKIP_EFFECTS: dict[str, str] = {
     "target_changed_during_read": "Changed while it was being read — Check again",
     "operation_failed": (
         "Couldn't be read — check that you can open it, then Check again"
+    ),
+    "nested_unsafe_name": (
+        "Its name has a character sync can't use, or a space at the start or end "
+        "— rename it if it should sync"
     ),
 }
 _ITEM_SKIP_EFFECTS = (
@@ -1029,7 +1073,7 @@ def build_reconciliation_review(
                 item_id=f"item-skip-{index}",
                 category="skipped",
                 effect=effect,
-                relative_path=item_skip.relative_path,
+                relative_path=visible_sync_path(item_skip),
                 reason=item_skip.reason_code,
             )
         )
@@ -1101,7 +1145,7 @@ def build_reconciliation_review(
         source=source,
         activation_blockers=(
             tuple(
-                f"{skip.relative_path} · {_FILE_GATE_SKIP_EFFECTS[skip.reason_code]}"
+                f"{visible_sync_path(skip)} · {_FILE_GATE_SKIP_EFFECTS[skip.reason_code]}"
                 for skip in plan.item_skips
                 # Fix round 2 (R2-2): only a migrated note's OWN file holds
                 # Activate; an unrelated refused file is a plain skip row.
@@ -1119,18 +1163,22 @@ _MIGRATION_BLOCKED_LINE_NAMES = 3
 def migration_activation_blocked_line(blockers: tuple[str, ...]) -> str:
     """The migration review's status line while Activate is held (I-2).
 
-    Names up to three files with what to do about each; the rest are counted.
+    Names up to three files with what to do about each, or as many as fit in the
+    512 characters of a status line; the rest are counted.
     """
 
     count = len(blockers)
-    named = ", ".join(blockers[:_MIGRATION_BLOCKED_LINE_NAMES])
-    more = count - _MIGRATION_BLOCKED_LINE_NAMES
-    tail = f" and {more} more" if more > 0 else ""
-    return (
+    line = (
         f"Activate is unavailable while {count} "
-        f"{'file' if count == 1 else 'files'} there can't be read — fix or remove "
-        f"{'it' if count == 1 else 'them'}, then Check again: {named}{tail}."
+        f"{'item' if count == 1 else 'items'} there can't sync — fix or remove "
+        f"{'it' if count == 1 else 'them'}, then Check again"
     )
+    for shown in range(min(count, _MIGRATION_BLOCKED_LINE_NAMES), 0, -1):
+        tail = f" and {count - shown} more" if count > shown else ""
+        named = f"{line}: {', '.join(blockers[:shown])}{tail}."
+        if len(named) <= 512:
+            return named
+    return f"{line}."
 
 
 def _apply_blocker(
@@ -1362,11 +1410,6 @@ _CHECK_REFUSAL_COPY: dict[str, str] = {
         "Two subfolders there have names that Notes reads as the same, such as "
         '"Ideas" and "ideas". Rename the newer one, then Check again.'
     ),
-    "nested_unsafe_name": (
-        "A file or subfolder there has a name sync can't use: one with a hidden "
-        "character or a backslash, or with a space at the start or end. "
-        "Rename it or move it out, then Check again."
-    ),
     "unsafe_display_path": (
         "That folder's name has a character sync can't use, or a space at the "
         "start or end. Rename the folder, then Check again."
@@ -1472,11 +1515,6 @@ _CHECK_FAILURE_ROW: dict[str, tuple[str, str]] = {
     ),
     "ambiguous_folder_path": (
         "two subfolders there have the same name for Notes; rename the newer one",
-        "sync_now",
-    ),
-    "nested_unsafe_name": (
-        "a file or subfolder there has a name sync can't use, such as one with a "
-        "hidden character; rename it or move it out",
         "sync_now",
     ),
     "unsafe_display_path": ("folder's name can't be used for sync", "sync_now"),

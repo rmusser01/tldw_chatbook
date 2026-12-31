@@ -57,6 +57,7 @@ FILE_GATE_REASON_CODES: frozenset[str] = frozenset(
         "link_or_reparse",
         "target_changed_during_read",
         "operation_failed",
+        "nested_unsafe_name",
     }
 )
 

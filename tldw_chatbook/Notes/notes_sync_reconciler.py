@@ -248,7 +248,9 @@ class ReconciliationItemSkip:
 
     Unlike :class:`ReconciliationSkip` this is per file, never blocks the
     rest of the plan, and carries the root-relative path so the review can
-    name it.
+    name it. A ``nested_unsafe_name`` skip keeps the path exactly as it is on
+    disk, control characters included: only that tells two such names apart, and
+    a synced note's file from another. ``visible_sync_path`` makes it showable.
     """
 
     relative_path: str
@@ -262,11 +264,14 @@ class ReconciliationItemSkip:
     row before and after activation."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "relative_path",
-            normalize_notes_sync_relative_path(self.relative_path),
-        )
+        if self.reason_code != "nested_unsafe_name":
+            object.__setattr__(
+                self,
+                "relative_path",
+                normalize_notes_sync_relative_path(self.relative_path),
+            )
+        elif type(self.relative_path) is not str or not self.relative_path:
+            raise ValueError("relative_path is required.")
         if self.reason_code is None:
             raise ValueError("reason_code is required.")
         validate_notes_sync_reason_code(self.reason_code)
@@ -422,7 +427,7 @@ def _observation_token(request: ReconciliationInput) -> str:
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
-    ).encode("utf-8")
+    ).encode("utf-8", "surrogatepass")  # A name on disk need not be valid UTF-8.
     return hashlib.sha256(encoded).hexdigest()
 
 
