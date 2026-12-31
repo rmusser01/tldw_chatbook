@@ -17,6 +17,9 @@ from Tests.UI.test_console_provider_apply_defaults_flow import (
     _ConsoleFlowHarness,
 )
 from Tests.UI.test_console_session_settings import ModalHarness
+from Tests.UI.test_console_workspace_context_rail import (
+    _wait_for_console_startup_settled,
+)
 from Tests.UI.test_destination_shells import _wait_for_selector
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
@@ -84,7 +87,9 @@ def credential_reads(monkeypatch, tmp_path):
     """
     path = tmp_path / "credential.json"
     cache = subscription._SubscriptionReadinessCache()
-    state = SimpleNamespace(files=[], spawns=[], unexpected=[], monotonic=0.0)
+    state = SimpleNamespace(
+        files=[], spawns=[], unexpected=[], monotonic=0.0, cache=cache
+    )
     monkeypatch.setattr(subscription, "_SUBSCRIPTION_READINESS_CACHE", cache)
     monkeypatch.setattr(subscription, "_KEYCHAIN_CACHE", None)
     monkeypatch.setattr(subscription, "DEFAULT_CREDENTIALS_PATH", path)
@@ -130,13 +135,23 @@ def credential_reads(monkeypatch, tmp_path):
 
 
 async def wait_for_reads(credential_reads, count):
-    """Wait until ``count`` credential reads have read the file and asked the Keychain."""
+    """Wait until ``count`` credential reads have finished.
+
+    A finished read has also published its snapshot: one still running would
+    stamp it after a ``lapse()``, and nothing would then be stale.
+    """
     try:
         async with asyncio.timeout(3):
-            while min(credential_reads.reads()) < count:
+            while (
+                min(credential_reads.reads()) < count
+                or credential_reads.cache._refreshing
+            ):
                 await asyncio.sleep(0.01)
     except TimeoutError:
-        pytest.fail(f"expected {count} credential reads, saw {credential_reads.reads()}")
+        pytest.fail(
+            f"expected {count} finished credential reads, saw {credential_reads.reads()}, "
+            f"refreshing={credential_reads.cache._refreshing}"
+        )
 
 
 async def assert_poll_reads_nothing(credential_reads, polled, reads=(0, 0)):
@@ -158,6 +173,27 @@ async def _wait_for_status(widget, text):
                 await asyncio.sleep(0.01)
     except TimeoutError:
         pytest.fail(f"Expected {text!r}; rendered {str(widget.renderable)!r}")
+
+
+async def _wait_for_send_ready(console, send):
+    """Wait until the Console has published this credential as ready and enabled Send.
+
+    An enabled Send alone proves nothing: a sync that finds another one running
+    is only queued, so Send can still show the previous provider's state.
+    """
+    try:
+        async with asyncio.timeout(10):
+            while (
+                send.disabled
+                or (console._console_credential_snapshot or (0, None))[1] != "ready"
+            ):
+                await asyncio.sleep(0.01)
+    except TimeoutError:
+        reason = console.query_one("#console-send-disabled-reason", Static).renderable
+        pytest.fail(
+            f"Send not ready: disabled={send.disabled}, reason={str(reason)!r}, "
+            f"snapshot={console._console_credential_snapshot}"
+        )
 
 
 async def _held_reread_keeps(credential, widget, text):
@@ -241,10 +277,9 @@ async def test_console_send_refreshes_expiry_and_renews_stale_snapshot_without_e
         composer = console.query_one("#console-native-composer")
         composer.load_draft("hello")
         send = console.query_one("#console-send-message", Button)
-        async with asyncio.timeout(3):
-            while send.disabled:
-                await asyncio.sleep(0.01)
-        await pilot.pause(0.3)
+        await _wait_for_send_ready(console, send)
+        # No sync may be left to render the expiry below in the poll's place.
+        await _wait_for_console_startup_settled(console, pilot)
         revision = expiring_credential.cache.revision
         status = console.query_one("#console-send-disabled-reason", Static)
         snapshot = console._console_credential_snapshot
@@ -277,9 +312,7 @@ async def test_console_send_refreshes_expiry_and_renews_stale_snapshot_without_e
         assert console._console_credential_snapshot == snapshot
         assert send.disabled
         console._console_sync_maintenance_resume()
-        async with asyncio.timeout(3):
-            while send.disabled:
-                await asyncio.sleep(0.01)
+        await _wait_for_send_ready(console, send)
         assert "private-token" not in str(status.renderable)
 
         from textual.screen import Screen
@@ -351,7 +384,7 @@ async def test_streaming_control_responds_and_readiness_refreshes_after_slow_rea
         async with app.run_test(size=(160, 48)) as pilot:
             await app.push_screen(modal)
             await pilot.pause()
-            assert entered.is_set()
+            assert await asyncio.to_thread(entered.wait, 5)
             assert readers == [readers[0]]
             assert readers[0] != threading.get_ident()
             initial = modal._build_draft().streaming
@@ -424,7 +457,7 @@ async def test_console_send_unblocks_when_background_credential_read_finishes(
             await _wait_for_status(
                 console.query_one("#console-send-disabled-reason"), "Checking Claude"
             )
-            assert entered.is_set()
+            assert await asyncio.to_thread(entered.wait, 5)
             send = console.query_one("#console-send-message", Button)
             assert send.disabled
             assert "Checking Claude" in str(
@@ -466,6 +499,8 @@ async def test_console_reads_the_credential_only_while_its_chat_uses_the_subscri
                 ConsoleSessionSettings(provider=provider, model=model),
             )
             await console._sync_native_console_chat_ui()
+            # That sync is only queued when another one is running.
+            await _wait_for_console_startup_settled(console, pilot)
 
         if start == "api-key":
             await chat_on("anthropic", "claude-sonnet-4-5", "api_key")
