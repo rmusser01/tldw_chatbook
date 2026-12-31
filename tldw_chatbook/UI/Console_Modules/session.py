@@ -1874,9 +1874,8 @@ class ConsoleSessionController:
                 "The first chat target no longer matches provider setup. It was left unchanged.",
             )
 
-        # The handoff just applied the saved defaults for this config, so the
-        # pristine-chat refresh the syncs below run must not re-derive them:
-        # that would move the target under the rollback fences (TASK-33001.5).
+        # The handoff just applied the saved defaults, so the syncs below must not
+        # re-derive them: that moves the target under the fences (TASK-33001.5).
         self._pristine_defaults_checked = (
             intent.session_id,
             self._provider_readiness_app_config(),
@@ -1920,6 +1919,7 @@ class ConsoleSessionController:
                 "The first chat could not be acknowledged yet. It will retry.",
             )
         self._first_chat_handoff_notified_revision = None
+        self._set_active_workspace_for_session(intent.session_id)  # task-15120 rule.
         if created_target is not None:
             self._retire_untouched_first_mount_chat(
                 prior_active_id, intent.session_id, sync=not defer_presentation

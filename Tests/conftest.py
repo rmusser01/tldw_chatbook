@@ -1543,29 +1543,19 @@ def _restore_bootstrap_profile_config(
             config_module._invalidate_config_caches()
 
 
-def _clear_bootstrap_console_receipts() -> None:
-    """Delete the Console receipts a bootstrap-profile test left unseen.
+def _change_bootstrap_databases(leaf: str, sql: str, parameters: tuple = ()) -> None:
+    """Run one statement on every shared-profile database file named ``leaf``.
 
-    TASK-42018. The same tests also share one ChaChaNotes database. A mounted
-    send that closed before its reply rendered left its receipt unseen there,
-    and the next test's app announced it ("A Console turn completed while
-    hidden."). Only the rows ``acknowledge_console_unseen`` deletes go (the
-    unseen marks and their outcome companions); chats stay. The database is
-    found from HOME, not through config, so nothing is read or created.
+    The files are found from HOME, not through config, so nothing is read or
+    created. Any file this cannot change is skipped, quietly: a teardown error
+    here would repeat on every later bootstrap-profile test. That covers a file
+    that is not SQLite, empty or not (test_library_shell's db-size test writes
+    zeros here), unreadable, read-only, malformed, or without the table yet.
+    mode=rw: a file deleted meanwhile is never created.
     """
     from tldw_chatbook.Backup_Recovery import profile_paths
 
-    leaf = profile_paths.database_leaf("chachanotes_db_path")
     for path in profile_paths.selected_default_base_data_dir().glob(f"*/{leaf}"):
-        from tldw_chatbook.Chat.conversation_local_marks_service import (
-            ConversationLocalMarksService as marks,
-        )
-
-        # Skip any file this cannot clear, quietly: a teardown error here would
-        # repeat on every later bootstrap-profile test. That covers a file
-        # that is not SQLite, empty or not (test_library_shell's db-size test
-        # writes zeros here), unreadable, read-only, malformed, or without the
-        # table yet. mode=rw: a file deleted meanwhile is never created.
         try:
             with path.open("rb") as handle:
                 if handle.read(16) != b"SQLite format 3\x00":
@@ -1577,18 +1567,53 @@ def _clear_bootstrap_console_receipts() -> None:
             continue
         try:
             with connection:
-                connection.execute(
-                    "DELETE FROM conversation_local_marks"
-                    " WHERE mark_type LIKE ? OR mark_type LIKE ?",
-                    (
-                        marks.CONSOLE_UNSEEN_PREFIX + "%",
-                        marks.CONSOLE_TERMINAL_OUTCOME_PREFIX + "%",
-                    ),
-                )
+                connection.execute(sql, parameters)
         except sqlite3.DatabaseError:
             pass
         finally:
             connection.close()
+
+
+def _clear_bootstrap_console_receipts() -> None:
+    """Delete the Console receipts a bootstrap-profile test left unseen.
+
+    TASK-42018. The same tests also share one ChaChaNotes database. A mounted
+    send that closed before its reply rendered left its receipt unseen there,
+    and the next test's app announced it ("A Console turn completed while
+    hidden."). Only the rows ``acknowledge_console_unseen`` deletes go (the
+    unseen marks and their outcome companions); chats stay.
+    """
+    from tldw_chatbook.Backup_Recovery import profile_paths
+    from tldw_chatbook.Chat.conversation_local_marks_service import (
+        ConversationLocalMarksService as marks,
+    )
+
+    _change_bootstrap_databases(
+        profile_paths.database_leaf("chachanotes_db_path"),
+        "DELETE FROM conversation_local_marks"
+        " WHERE mark_type LIKE ? OR mark_type LIKE ?",
+        (
+            marks.CONSOLE_UNSEEN_PREFIX + "%",
+            marks.CONSOLE_TERMINAL_OUTCOME_PREFIX + "%",
+        ),
+    )
+
+
+def _clear_bootstrap_active_workspace() -> None:
+    """Deselect the workspace a bootstrap-profile test left active.
+
+    TASK-57038. The next test's Console opened in that workspace. A fresh
+    registry has no active workspace either; the workspaces themselves stay.
+    """
+    from tldw_chatbook.Backup_Recovery import profile_paths
+
+    for leaf in (
+        profile_paths.database_leaf("workspaces_db_path"),
+        "workspaces.sqlite",  # Tests/UI/app_factory.py's name for it.
+    ):
+        _change_bootstrap_databases(
+            leaf, "UPDATE workspace_records SET active = 0 WHERE active = 1"
+        )
 
 
 def _shutdown_prompts_interop_if_loaded():
@@ -2613,6 +2638,7 @@ def isolate_test_environment(monkeypatch, tmp_path, request):
                 )
             finally:
                 _clear_bootstrap_console_receipts()
+                _clear_bootstrap_active_workspace()
         if not keep_bootstrap_profile:
             _release_profile_startups(test_data_dir)
 

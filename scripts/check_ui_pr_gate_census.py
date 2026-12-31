@@ -1754,6 +1754,10 @@ MINIMUM_FILES = 3503
 # TASK-48668 (2026-12-24): late Workflows panel updates during removal (nine
 # cases, about 1 s each); 3503 + 1.
 MINIMUM_FILES = 3504
+# TASK-57038: append three Console files, two sync coalescers and headless wakes; 3504 + 3.
+MINIMUM_FILES = 3507
+# TASK-48180 (PR #4325): append Tests/UI/test_workbench_widgets.py; 3507 + 1.
+MINIMUM_FILES = 3508
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

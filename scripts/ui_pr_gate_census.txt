@@ -1468,6 +1468,9 @@ Tests/UI/test_internal_prompts_editor_modal.py
 Tests/UI/test_roleplay_item_list.py
 Tests/UI/test_chat_search_enhanced.py
 Tests/UI/test_workbench_fitted_text.py
+# TASK-48180: the whole file (19 tests, about 12 s here), for the shared
+# Workbench strips' quit-time mount pin; nothing else in it was laned.
+Tests/UI/test_workbench_widgets.py
 Tests/UI/test_server_chatbook_service_lease.py
 Tests/UI/test_screen_footer_hints.py::test_settings_registration_updates_the_screens_own_footer
 # TASK-33007.6: Advanced's one-row disclosures -- order, titles that say their
@@ -5016,3 +5019,7 @@ Tests/UI/test_console_edge_rail_geometry.py::test_only_a_width_change_announces_
 # TASK-48668 (2026-12-24): late Workflows panel updates while a panel, its
 # screen or the app goes away.
 Tests/UI/test_workflows_updates_during_removal.py
+# TASK-57038: three Console files that failed on dev with no PR check to say so.
+Tests/UI/test_console_control_bar_coalescing.py
+Tests/UI/test_console_agent_fleet_sync_coalescing.py
+Tests/UI/test_console_headless_wake_fires.py

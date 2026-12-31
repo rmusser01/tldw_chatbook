@@ -69,6 +69,7 @@ from tldw_chatbook.Chat.conversation_local_marks_service import (
 )
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
+pytestmark = pytest.mark.bootstrap_profile
 
 WAKE_REPLY = "HEADLESS-WAKE-REPLY"
 CONFIGURED_VLLM_URL = "http://127.0.0.1:9098/v1"
