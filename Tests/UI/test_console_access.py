@@ -184,6 +184,55 @@ async def test_new_stop_reveals_clear_after_paging_and_access_refresh():
 
 
 @pytest.mark.asyncio
+async def test_an_access_refresh_never_moves_clear_away_from_the_pointer(monkeypatch):
+    """TASK-54461: the first read used to push Clear 37 columns right."""
+    release = threading.Event()
+    read = console_access.read_access
+
+    def held_read(*args, **kwargs):
+        release.wait(5)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(console_access, "read_access", held_read)
+
+    class ClearApp(AccessApp):
+        clears = 0
+
+        def on_console_emergency_stop_chip_clear_requested(self) -> None:
+            self.clears += 1
+
+    app = ClearApp()
+    async with app.run_test(size=(160, 24)) as pilot:
+        try:
+            strip = app.query_one(ConsoleStatusChips)
+            line = strip.query_one("#console-status-text")
+            strip.sync_state(_state(emergency_stop_held=True))
+            # Aim once the hold's line is laid out, not one pause later.
+            await wait_for(
+                pilot, lambda: line.region.width == line.segment_spans[-1][2]
+            )
+            clear = next(s for n, s, _ in line.segment_spans if n == "estop-clear")
+            aim = (line.region.x + clear + 1, line.region.y)
+            assert str(app.access.label) == "Access · unavailable"
+        finally:
+            release.set()
+        await wait_for(pilot, lambda: "Research" in str(app.access.label))
+        # The new label's layout lands on a later refresh.
+        await wait_for(
+            pilot,
+            lambda: app.access.content_region.width >= len(str(app.access.label)),
+        )
+        await pilot.click(offset=aim)
+        assert app.clears == 1
+        viewport = strip.query_one("#console-status-chip-scroll")
+        assert not viewport.region.overlaps(app.access.region)
+        assert app.access.region.right <= strip.region.right
+        # Off again: Access is back in front of the line.
+        strip.sync_state(_state())
+        await wait_for(pilot, lambda: app.access.region.x < line.region.x)
+
+
+@pytest.mark.asyncio
 async def test_switch_chat_and_live_warnings():
     app = AccessApp()
     async with app.run_test(size=(80, 24)) as pilot:

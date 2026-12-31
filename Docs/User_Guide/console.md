@@ -1722,7 +1722,8 @@ again once Chatbook is ready. While it is active the Console shows it until it i
 cleared, not just in the five-second toast: the header badge reads
 **Held · emergency stop** (just **Held** in a narrow window) instead of
 Ready, the status strip starts with **Emergency stop: runs and schedules
-held · Clear**, the Send button reads **Held** and is disabled at every
+held · Clear** (the **Access** button moves to the right end meanwhile), the
+Send button reads **Held** and is disabled at every
 window width (where there is room beside it, the reason "Send held —
 emergency stop is on" shows too; its tooltip says to clear it in the status
 strip or with `/emergency-stop clear`), and an empty chat says the stop is

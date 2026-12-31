@@ -267,13 +267,7 @@ async def test_the_strip_clear_lifts_the_stop_and_the_next_send_gets_a_reply(
     async with app.run_test(size=(160, 45), notifications=True) as pilot:
         chat = await _reach_console(app, pilot, "explore_home")
         assert await _until(pilot, lambda: "Held" in _header_status(chat))
-        line = chat.query_one("#console-status-text", ConsoleStatusText)
-        start, _end = next(
-            (start, end)
-            for name, start, end in line.segment_spans
-            if name == "estop-clear"
-        )
-        await pilot.click("#console-status-text", offset=(start + 1, 0))
+        await _click_strip_clear(chat, pilot)
         assert await _until(
             pilot, lambda: "Held" not in _header_status(chat)
         ), "the header kept the hold after Clear"
@@ -333,12 +327,23 @@ async def test_the_command_holds_and_clears_the_console_visibly(tmp_path) -> Non
         path.unlink(missing_ok=True)
 
 
-def _click_strip_clear(chat, pilot):
+async def _click_strip_clear(chat, pilot) -> None:
+    """Click Clear once the hold's layout has landed.
+
+    ``pilot.click`` takes its aim before it settles. The line reaches the
+    strip's left edge when the Access button moves behind it; from then on an
+    Access read cannot move Clear (TASK-54461).
+    """
+    strip = chat.query_one("#console-status-chips", ConsoleStatusChips)
     line = chat.query_one("#console-status-text", ConsoleStatusText)
-    start, _end = next(
-        (start, end) for name, start, end in line.segment_spans if name == "estop-clear"
-    )
-    return pilot.click("#console-status-text", offset=(start + 1, 0))
+    assert await _until(
+        pilot,
+        lambda: (
+            line.region.x == strip.content_region.x and not chat._layout_required
+        ),
+    ), (line.region, strip.region)
+    start = next(s for name, s, _ in line.segment_spans if name == "estop-clear")
+    assert await pilot.click("#console-status-text", offset=(start + 1, 0))
 
 
 @pytest.mark.asyncio
