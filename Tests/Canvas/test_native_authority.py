@@ -507,7 +507,8 @@ def test_document_title_survives_markup_only_the_compiler_accepts():
         compile_canvas_document(source)
 
     assert _document_title(after_title) == "Notes"
-    assert _document_title(in_title) == "Canvas"
+    # Newer Python patch releases read a title as plain text and do not raise.
+    assert _document_title(in_title) in {"Canvas", "<![foo"}
 
 
 def test_parsed_block_identity_is_idempotent_branch_bound_and_preserves_origin():

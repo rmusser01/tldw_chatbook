@@ -689,6 +689,7 @@ def test_scope_shape_is_exact_immutable_and_list_resolution_ignores_clocks(db) -
         "selected_canvas_id",
         "selected_revision_id",
         "run_id",
+        "ephemeral",
     ]
     conversation_id = _conversation(db)
     root_message_id = _message(db, conversation_id, "root")

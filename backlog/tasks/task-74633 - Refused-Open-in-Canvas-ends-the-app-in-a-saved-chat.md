@@ -54,5 +54,7 @@ Tests: `Tests/UI/test_console_message_controller.py`, `Tests/Canvas/test_service
 
 Local review on Opus: one important finding (a closed list of caught errors missed the title failure above) and six minor ones, all fixed.
 
-Red on dev before this change: `test_scope_shape_is_exact_immutable_and_list_resolution_ignores_clocks`.
+Red on dev before this change: `test_scope_shape_is_exact_immutable_and_list_resolution_ignores_clocks`. Its field list missed `CanvasScope.ephemeral` (added by 40dc6c053a); corrected here because it blocks this PR's checks.
+
+Only older Python patch releases raise on `<![foo` (3.12.11 does, 3.12.13 and later do not, and read it as the title), so the title test accepts both results.
 <!-- SECTION:NOTES:END -->
