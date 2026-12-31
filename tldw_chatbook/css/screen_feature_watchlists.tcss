@@ -2050,11 +2050,6 @@ App.-wide-viewport #watchlists-schedule-dialog {
 .wl-single #watchlists-items-pane {
     padding: $ds-space-0;
 }
-/* At 80x24 every spare row here is an article title the list cannot show. */
-.wl-single #watchlists-header-bar {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
 .wl-single .watchlists-hint-line {
     padding: $ds-space-0;
 }
