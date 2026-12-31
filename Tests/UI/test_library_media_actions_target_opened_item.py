@@ -37,6 +37,7 @@ from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
     _active_library_screen,
     _build_test_app,
+    _media_canvas_repainted,
     _seed_conversations,
     _two_conversations,
     _wait_for_condition,
@@ -163,6 +164,23 @@ def _edit_save_has_published(screen, canonical: str, title: str) -> bool:
             str(row.media_id) == canonical and row._library_media_title == title
             for row in rows
         )
+    )
+
+
+def _edit_save_has_settled(screen) -> bool:
+    """The save's last rebuild and focus landing have run (TASK-73519).
+
+    The saved title and rows show before that: a later list rebuild replaces
+    the rows again, and the landing puts focus on "Edit metadata"."""
+    browse = screen._library_media_browse_controller
+    viewer = screen.query_one("#library-media-viewer")
+    return (
+        screen._media_state.form_focus_target is None
+        and not browse.loading
+        and not browse.facet_loading
+        and not viewer.has_pending_recompose_callback
+        and not viewer._recompose_required
+        and _media_canvas_repainted(screen)
     )
 
 
@@ -740,6 +758,11 @@ async def test_preserved_row_focus_on_browse_resync_keeps_opened_item_selected()
                 screen, canonical, f"{TITLES['3']} (edited)"
             ),
             message="edit save did not publish",
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: _edit_save_has_settled(screen),
+            message=lambda: f"edit save never settled: {screen.focused!r}",
         )
         # Programmatically focus row 0 (same state as fallback after edit form closes)
         # and run a subsequent browse resync that passively preserves focus_identity.

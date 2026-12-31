@@ -82,13 +82,14 @@ def _restore_library_media_focus(
         controller._library_media_find_focus_pending
     ):
         return
+    from .library_media_focus_preservation import parked_media_selector
+
     focused = controller.focused
-    if focused is not None and not focused.has_class(
-        dependencies["LIBRARY_ADAPTIVE_READER_GRIP_CLASS"]
-    ) and controller._media_state.parked_focus_identity(focused) is None:
-        return
+    parked = parked_media_selector(controller, dependencies["_media_row_by_id"])
+    if parked is None and controller._library_focus_is_held():
+        return  # a grip the user clicked included (TASK-73519)
     try:
-        target = controller.query_one(previous, dependencies["Widget"])
+        target = controller.query_one(parked or previous, dependencies["Widget"])
     except (dependencies["NoMatches"], dependencies["QueryError"]):
         # The widget itself is gone (a row the write removed, the Find
         # bar a mode switch closed): the list entry is the honest

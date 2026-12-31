@@ -5210,6 +5210,21 @@ class LibraryMediaController:
             except Exception as exc:  # noqa: BLE001 - nothing to tell after quit
                 logger.debug("Library original reveal notice: {}", type(exc).__name__)
 
+    def _library_media_focus_place(self) -> str:
+        """Selector of the focused control, or of the one it was parked off."""
+        focused = self.focused
+        return (
+            self._media_state.parked_focus_identity(focused)
+            or f"#{getattr(focused, 'id', None)}"
+        )
+
+    def _library_media_focus_moved(self, asked_from: str) -> bool:
+        """Whether a control has taken focus since ``asked_from`` held it."""
+        return (
+            self._library_media_focus_place() != asked_from
+            and self._library_focus_is_held()
+        )
+
     def _capture_library_media_focus_identity(self) -> str | None:
         """Record what holds focus just before a media-path recompose.
 
@@ -5226,7 +5241,7 @@ class LibraryMediaController:
         identity = (
             None
             if not widget_id or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
-            else self._media_state.parked_focus_identity(focused) or f"#{widget_id}"
+            else self._library_media_focus_place()
         )
         named = self._library_media_form_focus_selector(identity)
         return named if named is not None else identity
@@ -5281,12 +5296,23 @@ class LibraryMediaController:
         pending = self._media_state.form_focus_target
         if (
             pending is not None
+            and pending.owner is not None
+            and pending.owner.is_attached
+            and pending.owner.has_pending_recompose_callback
+            and not self._library_media_focus_moved(pending.asked_from)
+        ):
+            # TASK-73519: a list restore; the Reader's own, queued, lands it.
+            return None
+        if (
+            pending is not None
             and pending.captured
             and previous == pending.selector
         ):
             self._media_state.form_focus_target = None
             self._land_library_media_form_focus(
-                pending.selector, fallback=pending.fallback
+                pending.selector,
+                fallback=pending.fallback,
+                asked_from=pending.asked_from,
             )
             return None
         from .canvas_sync import _restore_library_media_focus
@@ -5308,7 +5334,8 @@ class LibraryMediaController:
     def _library_media_form_focus_selector(self, fallback: str | None) -> str | None:
         """The pending form target a capture should return, marked captured.
 
-        A target for another item (the Reader moved on) is dropped. So is one
+        A target for another item (the Reader moved on) is dropped, and so is
+        any once the user moved focus (TASK-73519). So is one
         an earlier capture took for a viewer that is no longer mounted (review
         M1, fix round 1): that viewer was torn down before its rebuild, so the
         restore it queued never ran, and an unrelated later rebuild must not
@@ -5325,7 +5352,7 @@ class LibraryMediaController:
         viewer = self._mounted_library_media_viewer()
         if pending.item_id != (self._media_state.reader_session.loaded_id or "") or (
             pending.captured and pending.owner is not None and pending.owner is not viewer
-        ):
+        ) or self._library_media_focus_moved(pending.asked_from):
             self._media_state.form_focus_target = None
             return None
         self._media_state.form_focus_target = dataclasses.replace(
@@ -5349,6 +5376,7 @@ class LibraryMediaController:
         self._media_state.form_focus_target = LibraryMediaFormFocusTarget(
             item_id=self._media_state.reader_session.loaded_id or "",
             selector=selector,
+            asked_from=self._library_media_focus_place(),
         )
         try:
             self._sync_library_media_viewer_or_recompose()
@@ -5417,24 +5445,27 @@ class LibraryMediaController:
         self._sync_library_media_viewer_focusing(self._library_media_form_opener(kind))
 
     def _land_library_media_form_focus(
-        self, selector: str, *, fallback: str | None
+        self, selector: str, *, fallback: str | None, asked_from: str
     ) -> None:
         """Focus a form's named target after the Reader rebuild (L-07).
 
-        The press (or Save) that asked for it is the user's last input, so
-        the target wins over wherever Textual parked focus when the rebuild
-        removed the control. The two one-shot channels (an armed list
-        entry, the Find token) still win. A target the rebuild did not
+        The target wins over wherever Textual parked focus when the rebuild
+        removed the control. It loses to a control that took focus while the
+        rebuild ran (TASK-73519: a click on the search box right after Save
+        lost focus to "Edit metadata"), and to the two one-shot channels (an
+        armed list entry, the Find token). A target the rebuild did not
         compose falls back to the generic restore of what the capture
         would otherwise have returned.
 
         Args:
             selector: The control to focus.
             fallback: The identity the generic restore lands instead.
+            asked_from: Selector of what held focus when it was asked for.
         """
         if (
             self._library_pending_list_entry_focus
             or self._library_media_find_focus_pending
+            or self._library_media_focus_moved(asked_from)
         ):
             return
         try:

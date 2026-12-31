@@ -61,6 +61,21 @@ def note_media_reset_landing(
     media_state.pending_row_focus_reset_target = landing
 
 
+def parked_media_selector(owner: Any, row_finder: Any) -> str | None:
+    """Selector of the control Textual's reset parked focus off, if it did.
+
+    TASK-73519: that control is newer than the one a restore captured when its
+    rebuild was asked for; a row chosen since lost focus to "Edit metadata". A
+    row is found by its record, as its position may name another one now.
+    """
+    parked = owner._media_state.parked_focus_identity(owner.focused)
+    if parked is None:
+        return None
+    media_id = owner._media_state.pending_row_focus[0]
+    row = media_id and row_finder(owner.query(".library-media-row"), media_id)
+    return f"#{row.id}" if row else parked
+
+
 def build_emptied_page_focus_callback(
     owner: Any,
     browse_controller: Any,
