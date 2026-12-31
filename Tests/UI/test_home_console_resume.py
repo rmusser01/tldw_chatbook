@@ -584,6 +584,125 @@ async def test_roleplay_open_rolled_back_by_console_can_be_retried(
 
 @pytest.mark.asyncio
 @pytest.mark.ui
+@private_profile_test
+async def test_roleplay_selection_survives_resume_chat(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+):
+    """Resume chat leaves Roleplay like any other tab change (TASK-50613)."""
+    from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+    from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        LocalCharacterConversationTarget,
+        ResolvedLocalCharacterKey,
+    )
+    from tldw_chatbook.Chat.console_conversation_activation import (
+        CharacterConversationActivationRequest,
+        ConsoleActivationResultKind,
+    )
+    from tldw_chatbook.config import save_settings_to_cli_config
+    from tldw_chatbook.Constants import TAB_PERSONAS
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    assert save_settings_to_cli_config(
+        {
+            "first_run": {"setup_completed": True},
+            "splash_screen": {"enabled": False},
+            "general": {"default_tab": "home"},
+            "model_catalog": {"auto_refresh_enabled": False},
+        }
+    )
+    app = TldwCli()
+    _configure_native_ready_console(app)
+    async with app.run_test(size=(170, 48)) as pilot:
+        await _boot_settled(app, pilot)
+        await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
+        console = app.screen
+        db = app.chachanotes_db
+        db.add_character_card({"name": "AAA first row"})
+        chosen_id = db.add_character_card({"name": "ZZZ chosen character"})
+        authority = db.get_local_authority_id()
+        assert db.add_conversation(
+            {
+                "id": "chosen-character-chat",
+                "title": "Chosen character chat",
+                "character_id": chosen_id,
+                "assistant_kind": "character",
+                "assistant_id": str(chosen_id),
+                "assistant_authority_id": authority,
+            }
+        )
+
+        async def open_roleplay():
+            app.post_message(NavigateToScreen(TAB_PERSONAS))
+            await _until(lambda: type(app.screen).__name__ == "PersonasScreen")
+            screen = app.screen
+            await _until(
+                lambda: (
+                    app.current_tab == TAB_PERSONAS
+                    and screen._pending_restore is None
+                    and screen.state.selected_entity_id is not None
+                ),
+                timeout=20,
+            )
+            return screen
+
+        async def resume_chat():
+            return await app.activate_character_conversation_from_roleplay(
+                CharacterConversationActivationRequest(
+                    LocalCharacterConversationTarget(
+                        ResolvedLocalCharacterKey(authority, chosen_id),
+                        "chosen-character-chat",
+                    ),
+                    authority,
+                    db.get_character_conversation_search_revision(),
+                ),
+                asyncio.Event(),
+                lambda _phase: None,
+            )
+
+        roleplay = await open_roleplay()
+        # Leaving Console by normal navigation still counts as a departure.
+        departed = app._console_manual_read_departure
+        assert departed is not None
+        assert departed is app.conversation_local_marks_service
+        assert roleplay.state.selected_entity_id != str(chosen_id)
+        await roleplay._select_character(str(chosen_id), "ZZZ chosen character")
+
+        # A rolled-back open returns to the same live screen.
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                console._workspace,
+                "_character_conversation_target_visible",
+                lambda _request: False,
+            )
+            failed = await resume_chat()
+        assert failed.kind is ConsoleActivationResultKind.FAILED
+        assert app.screen is roleplay
+        assert roleplay.is_running
+        assert roleplay.state.selected_entity_id == str(chosen_id)
+
+        # An edit begun while the chat was opening is not kept, so its flag must
+        # not come back either.
+        roleplay.state.has_unsaved_changes = True
+        opened = await resume_chat()
+        assert opened.kind is ConsoleActivationResultKind.OPENED
+        assert app.screen is console
+
+        returned = await open_roleplay()
+        assert returned is not roleplay
+        assert returned.state.selected_entity_name == "ZZZ chosen character"
+        assert returned.state.selected_entity_id == str(chosen_id)
+        assert not returned.state.has_unsaved_changes
+        await _until(
+            lambda: (
+                returned.character_handler.current_character_data.get("name")
+                == "ZZZ chosen character"
+            )
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.ui
 @pytest.mark.parametrize("successor", ["ordinary_return", "character_commit"])
 @private_profile_test
 async def test_cancelled_resume_rollback_survives_later_navigation(
