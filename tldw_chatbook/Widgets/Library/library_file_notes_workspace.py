@@ -18,7 +18,7 @@ from loguru import logger
 from rich.cells import cell_len
 from rich.text import Text
 from textual import on
-from textual.app import ComposeResult
+from textual.app import ComposeResult, RenderResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
@@ -356,12 +356,6 @@ FILE_TREE_BATCH_SIZE = 100
 FILE_NOTES_SEARCH_DEBOUNCE_SECONDS = 0.2
 
 
-#: How many deferred re-fits one geometry change may queue before the path
-#: lines keep whatever they last fitted (task-32614, review F6). Settling took
-#: two passes in every size x mode combination measured; four is slack, and a
-#: pair of widths that alternated would otherwise re-arm each other forever.
-_PATH_FIT_ATTEMPT_LIMIT = 4
-
 #: TASK-38757: the narrowest work pane the narrow navigator keeps: what it
 #: leaves at 60 columns, where the save and recovery status is pinned to paint
 #: whole (the 60x20 authority tests). Below it (2 cells at 44, none at 42) the
@@ -431,6 +425,23 @@ class _FolderRowStatus(Static):
         which ``on_resize`` would otherwise skip as already fitted.
         """
         self._seen_width = -1
+
+
+class _ElidedPath(Static):
+    """A path on one row, middle-elided to the width it is painted at.
+
+    The middle, because the file name is what a reader knows a path by.
+    TASK-53471: ``content`` stays the whole path and ``render`` elides it, so
+    there is no refit to miss. A deferred refit can run before the layout that
+    changes the width, and Textual posts no ``Resize`` when a ``region`` read
+    has already rebuilt its map; it always renders again at a new size.
+    """
+
+    def render(self) -> RenderResult:
+        """Return the path fitted to the current width."""
+        width = self.size.width
+        path = str(self.content)
+        return elide_path_middle(path, budget=width) if width else path
 
 
 class FileNotesEditorTextArea(TextArea):
@@ -1393,7 +1404,7 @@ class LibraryFileNotesWorkspace(Vertical):
        terminal gave this pane, the breadcrumb broke at "2026"/"-09-14" and
        the absolute path painted over SIX rows, broken at
        "…m80n2j152t"/"9gw3w8qwk…" -- no separator, no ellipsis, nothing
-       saying it was cut. One row each, and ``_fit_path_surfaces``
+       saying it was cut. One row each, and ``_ElidedPath``
        middle-elides to it so the basename survives. */
     #file-notes-breadcrumb {
         width: 1fr;
@@ -1772,15 +1783,6 @@ class LibraryFileNotesWorkspace(Vertical):
         self._navigator_mode_before_git: Literal["files", "search"] = "files"
         self._editor_action_layout_sync_scheduled = False
         self._editor_action_focus_target: str | None = None
-        # task-32614: one deferred re-fit is armed at a time, and it stops
-        # as soon as two consecutive fits agree on the widths they used.
-        # The attempt count is the cycle guard the flag alone is not (review
-        # F6): the flag stops RE-ENTRY, but two widths that alternate would
-        # re-arm each other forever. Converged in every size x mode measured;
-        # this bounds the pathological case instead of trusting that.
-        self._path_fit_scheduled = False
-        self._path_fit_widths: tuple[int, ...] = ()
-        self._path_fit_attempts = 0
         self._maintenance_expanded = False
         self._work_mode: FileNotesWorkMode = "edit"
         self._path_task: FileNotesPathTask = "none"
@@ -1985,7 +1987,7 @@ class LibraryFileNotesWorkspace(Vertical):
         editor_pane = Vertical(
             back,
             Horizontal(
-                Static(
+                _ElidedPath(
                     "No file selected",
                     id="file-notes-breadcrumb",
                     markup=False,
@@ -2082,7 +2084,9 @@ class LibraryFileNotesWorkspace(Vertical):
                 Static(
                     "File details & path", classes="destination-section", markup=False
                 ),
-                Static("No file selected", id="file-notes-exact-path", markup=False),
+                _ElidedPath(
+                    "No file selected", id="file-notes-exact-path", markup=False
+                ),
                 Static("", id="file-notes-save-detail", markup=False),
                 Static("File actions", classes="destination-section", markup=False),
                 Horizontal(
@@ -2517,7 +2521,7 @@ class LibraryFileNotesWorkspace(Vertical):
             # semantic class while preventing a selected chip from growing
             # to two rows and clipping its label.
             button.add_class("border-none")
-        self._fit_path_surfaces()
+        self._sync_path_surfaces()
         self._sync_editor_action_visibility()
         self._sync_navigator_mode()
 
@@ -3009,7 +3013,7 @@ class LibraryFileNotesWorkspace(Vertical):
             return
         self._active = True
         self._apply_responsive_layout(self.size.width)
-        self._fit_path_surfaces()
+        self._sync_path_surfaces()
         self._set_save_state(self._save_state, self._save_detail)
         self._sync_large_file_preview()
         self._set_action_status(self._action_detail)
@@ -3157,7 +3161,6 @@ class LibraryFileNotesWorkspace(Vertical):
 
     def on_resize(self, event: Resize) -> None:
         """Choose wide or narrow panes from the mounted workspace width."""
-        self._reset_path_fit_budget()
         self._apply_responsive_layout(event.size.width)
         self.call_after_refresh(self._fit_root_status)
 
@@ -3910,75 +3913,16 @@ class LibraryFileNotesWorkspace(Vertical):
             return f"Recently deleted: {self._selected_deleted_path}"
         return "No file selected"
 
-    def _fit_path_surfaces(self, width: int = 0) -> None:
-        """Keep both identity lines on one row instead of folding them.
-
-        task-32614: a path is one long token, and Textual folds a token that
-        does not fit at whatever column it runs out of -- at the 34 cells a
-        100x30 terminal gave this pane, the breadcrumb broke at
-        "2026"/"-09-14" and the absolute path took six rows broken at
-        "…m80n2j152t"/"9gw3w8qwk…". ``elide_path_middle`` rather than a
-        plain truncate for the reason it was written: the basename is the
-        fragment the reader recognizes the file by, and a tail-cut spends
-        the row on ``/private/var/folders/...`` and hides it.
-
-        Args:
-            width: Settled work-pane width to fall back on when a widget has
-                not been laid out yet (``0`` to use its own region).
-
-        Returns:
-            None.
-        """
+    def _sync_path_surfaces(self) -> None:
+        """Give both identity lines their whole path; each elides itself."""
         if not self._active or not self.is_mounted:
             return
-        budgets: list[int] = []
         for selector, copy in (
             ("#file-notes-breadcrumb", self._breadcrumb_copy()),
             ("#file-notes-exact-path", self._exact_path_copy()),
         ):
-            try:
-                target = self.query_one(selector, Static)
-            except NoMatches:
-                continue
-            # Each line's OWN width, not the pane's: the breadcrumb shares
-            # its row with the Edit/Manage chips (31 of 49 cells at 60x24)
-            # until ``-stack-editor-actions`` gives it the row to itself
-            # (50), and a value fitted to the wrong one of those loses the
-            # basename it exists to show. The pane width is only the
-            # fallback for the paint that reveals a display-toggled region,
-            # where the widget still measures zero.
-            own_width = target.content_region.width
-            budget = (
-                own_width or width or max(self._reader_layout.reader_width - 1, 0)
-            )
-            budgets.append(budget)
-            self._update_static_content(
-                target,
-                elide_path_middle(copy, budget=budget) if budget > 0 else copy,
-            )
-        settled = tuple(budgets)
-        if (
-            settled != self._path_fit_widths
-            and not self._path_fit_scheduled
-            and self._path_fit_attempts < _PATH_FIT_ATTEMPT_LIMIT
-        ):
-            # The width this fit used is not the width the last one used, so
-            # the geometry is still moving (the stack class alone changes the
-            # breadcrumb's row twice). Come back once it has settled; when
-            # the same widths come round again this stops on its own.
-            self._path_fit_scheduled = True
-            self._path_fit_attempts += 1
-            self.call_after_refresh(self._refit_path_surfaces)
-        self._path_fit_widths = settled
-
-    def _refit_path_surfaces(self) -> None:
-        """Re-fit both identity lines against settled geometry."""
-        self._path_fit_scheduled = False
-        self._fit_path_surfaces()
-
-    def _reset_path_fit_budget(self) -> None:
-        """Give the settling loop its attempts back for a new geometry."""
-        self._path_fit_attempts = 0
+            for target in self.query(selector).results(Static):
+                self._update_static_content(target, copy)
 
     def _fit_root_status(self) -> None:
         """Fit the friendly root summary while retaining exact detail."""
@@ -4222,10 +4166,7 @@ class LibraryFileNotesWorkspace(Vertical):
         self.query_one("#file-notes-delete-spacer", Static).display = (
             delete.display and not needs_stack
         )
-        # The settled work-pane width is what the path has to fit (task-32614);
-        # this is the one hook that runs for a resize, a pane re-split and a
-        # control change alike.
-        self._fit_path_surfaces(available_width)
+        self._sync_path_surfaces()
 
     def _rebuild_tree(self) -> None:
         if not self._active or not self.is_mounted:
@@ -7036,7 +6977,7 @@ class LibraryFileNotesWorkspace(Vertical):
         self._sync_editor_read_only()
         self._sync_large_file_preview()
         self.query_one("#file-notes-path", Input).value = opened.relative_path
-        self._fit_path_surfaces()
+        self._sync_path_surfaces()
         if opened.editable:
             self._set_save_state("saved")
         else:
@@ -7086,7 +7027,7 @@ class LibraryFileNotesWorkspace(Vertical):
         self._sync_large_file_preview()
         if not keep_restore_path:
             self.query_one("#file-notes-path", Input).value = ""
-            self._fit_path_surfaces()
+            self._sync_path_surfaces()
         self._set_delete_confirmation()
         self._set_save_state("idle")
         self._update_controls()
@@ -7106,7 +7047,7 @@ class LibraryFileNotesWorkspace(Vertical):
             self._restore_refusal_path = ""
         self._clear_open_document(keep_restore_path=True)
         self.query_one("#file-notes-path", Input).value = relative_path
-        self._fit_path_surfaces()
+        self._sync_path_surfaces()
         self._set_action_status("Ready to restore.")
         if self._narrow:
             self._set_narrow_view("editor")
@@ -9732,7 +9673,7 @@ class LibraryFileNotesWorkspace(Vertical):
             self._sync_work_mode()
             self._clear_open_document(keep_restore_path=True)
             self.query_one("#file-notes-path", Input).value = deleted_path
-            self._fit_path_surfaces()
+            self._sync_path_surfaces()
             if not await self._rescan_after_action():
                 return
             self._set_action_status("Deleted. Restore remains available.")

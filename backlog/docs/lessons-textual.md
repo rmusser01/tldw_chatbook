@@ -74,6 +74,7 @@
   - `call_after_refresh` is two message hops, not a guaranteed layout pass; measure a surviving container rather than a freshly recomposed child (TASK-34000.25, TASK-32554).
   - A widget that measures layout behind a "scheduled" flag lists `OwnScreenRefresh` (`console_bounded_section.py`) before its Textual base. Textual queues `call_after_refresh` on the screen on top; one closed before its next idle takes the callback along. With that order forced, both Console rails, their sections and the transcript's trimming stopped for good (TASK-54573).
   - While updates are held (`App.batch_update`) or a screen is covered, `call_after_refresh` runs at idle with no layout, so measure-and-retry loops spin forever — gate retries with `layout_follows_refresh(widget)` and wait on `screen.screen_layout_refresh_signal` (TASK-47241, TASK-55037).
+  - `on_resize` can miss a width change: a `region` read between a style change and its layout may rebuild the compositor map, and the layout then sees no change and posts no `Resize`. Text that depends on the width belongs in `render()`, which Textual always runs again at a new size (TASK-53471: a path stayed fitted to 50 cells in 31).
   - Reserve scrollbar gutters on panes whose content just fits so focus borders do not flip scrollbars.
 - **CSS cascade traps:**
   - `A:focus-within B` restyles `B` only if `A` carries its own `:focus-within` rule (TASK-33007.3).
