@@ -1347,7 +1347,7 @@ class PersonasCharacterEditorWidget(Container):
         "personas-char-editor-name": "Name",
         "personas-char-editor-avatar-status": "Avatar",
         "personas-char-editor-pack-status": "Portrait",
-        "personas-char-editor-greetings-table": "Greetings",
+        "personas-char-editor-greetings-table": "Alternate greetings",
     }
 
     def _validated_field_ids(self) -> set[str]:

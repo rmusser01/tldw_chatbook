@@ -14,7 +14,6 @@ from textual.widgets import (
     Button,
     DataTable,
     Input,
-    Label,
     OptionList,
     Select,
     Static,
@@ -37,8 +36,8 @@ STRATEGIES = (
 STRATEGY_LABELS: dict[str, str] = {
     "sorted_evenly": "Sorted evenly",
     "list_order": "Stored list order",
-    "character_lore_first": "Character lore first",
-    "global_lore_first": "Global lore first",
+    "character_lore_first": "Character entries first",
+    "global_lore_first": "Global entries first",
 }
 
 STRATEGY_OPTIONS = tuple((STRATEGY_LABELS[s], s) for s in STRATEGIES)

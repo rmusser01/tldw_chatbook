@@ -70,6 +70,7 @@ from textual.widgets import (
     Select,
     Static,
     TabbedContent,
+    TextArea,
 )
 from textual.widgets._select import SelectCurrent, SelectOverlay
 
@@ -1941,21 +1942,14 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
         widget = event.widget
         if widget.id and widget.id != "nav-home":
             self._last_focused_roleplay_widget_id = widget.id
-        if widget.id == "personas-library-rows":
-            self._refresh_footer_shortcuts_only()
+        self._sync_footer_shortcuts()
 
-    def on_descendant_blur(self, event: DescendantBlur) -> None:
-        if event.widget.id == "personas-library-rows":
-            self._refresh_footer_shortcuts_only()
+    def on_descendant_blur(self, _event: DescendantBlur) -> None:
+        self._sync_footer_shortcuts()
 
     def _refresh_footer_shortcuts_only(self) -> None:
-        try:
-            footer = self.query_one("AppFooterStatus")
-        except QueryError:
-            return
-        set_ctx = getattr(footer, "set_shortcut_context", None)
-        if callable(set_ctx):
-            set_ctx(self._shortcut_context())
+        self._last_shortcut_context = None
+        self._sync_footer_shortcuts()
 
     def on_resize(self, event: Any) -> None:
         """Refresh compact workbench classes after terminal size changes.
@@ -16986,12 +16980,6 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
 
     def _sync_footer_shortcuts(self) -> None:
         _ux_helpers().sync_footer_shortcuts(self)
-
-    def on_descendant_focus(self, _event: Any) -> None:
-        self._sync_footer_shortcuts()
-
-    def on_descendant_blur(self, _event: Any) -> None:
-        self._sync_footer_shortcuts()
 
     @on(TabbedContent.TabActivated)
     def _on_detail_tab_activated(self, _event: TabbedContent.TabActivated) -> None:

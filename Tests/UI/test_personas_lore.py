@@ -1772,6 +1772,10 @@ async def test_lore_tryit_scrollable_banners_tooltips_and_no_roadmap_stub(monkey
         tryit.set_unsaved_warning(True)
         assert tryit.query_one("#personas-lore-tryit-unsaved", Static).display is True
 
+        assert tryit.query_one("#personas-lore-tryit-body").display is False
         await pilot.click("#personas-lore-tryit-toggle")
+        await pilot.pause()
+        assert tryit.query_one("#personas-lore-tryit-body").display is True
+        tryit.query_one("#personas-lore-tryit-toggle", Button).press()
         await pilot.pause()
         assert tryit.query_one("#personas-lore-tryit-body").display is False

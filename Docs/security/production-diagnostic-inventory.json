@@ -3284,8 +3284,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 60,
-      "diagnostic_digest": "f629768568bc1480e352",
+      "call_count": 61,
+      "diagnostic_digest": "71f4191f09970066c783",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/CCP_Modules/ccp_character_handler.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3970,8 +3970,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 7,
-      "diagnostic_digest": "e17dc07adc03b3a0a586",
+      "call_count": 8,
+      "diagnostic_digest": "e82466dd70fc489607f6",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Persona_Modules/personas_preview_controller.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4159,8 +4159,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 183,
-      "diagnostic_digest": "7b8b7ad6e272593eb1d8",
+      "call_count": 185,
+      "diagnostic_digest": "3fbad680745a28e677d8",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/personas_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"

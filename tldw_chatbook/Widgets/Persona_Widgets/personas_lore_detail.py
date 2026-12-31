@@ -13,7 +13,6 @@ from textual.widgets import (
     Button,
     DataTable,
     Input,
-    Label,
     Select,
     Static,
     Switch,

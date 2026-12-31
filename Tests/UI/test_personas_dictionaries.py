@@ -3009,7 +3009,11 @@ class TestDictionaryFormErgonomicsAndTryItPolish:
                 is True
             )
 
-            # Collapsible toggle hides body
+            # Collapsible toggle starts collapsed (WF9-01), expands on toggle, and collapses again
+            assert tryit.query_one("#personas-dict-tryit-body").display is False
             await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
+            assert tryit.query_one("#personas-dict-tryit-body").display is True
+            tryit.query_one("#personas-dict-tryit-toggle", Button).press()
             await pilot.pause()
             assert tryit.query_one("#personas-dict-tryit-body").display is False

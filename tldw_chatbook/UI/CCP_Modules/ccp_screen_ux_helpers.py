@@ -172,29 +172,37 @@ def build_shortcut_context(
     editing = screen._edit_mode in ("create", "edit")
     can_save = screen._can_save_current_view()
     in_text_input = screen._focus_in_text_input()
+    list_focused = screen._focus_is_library_list()
     try:
         transcript_open = bool(screen.query_one(conversation_view_id).display)
     except QueryError:
         transcript_open = False
+    new_action = ShortcutAction(
+        "ctrl+n",
+        "new",
+        available=(
+            screen.state.active_mode != "characters"
+            or screen._local_character_actions_allowed()
+        ),
+    )
+    search_action = ShortcutAction("ctrl+f", "search")
+    save_action = ShortcutAction("ctrl+s", "save", available=can_save)
+    back_action = ShortcutAction("esc", "back", available=editing or transcript_open)
+    leading = (
+        (save_action, back_action, new_action, search_action)
+        if editing
+        else (new_action, search_action, save_action, back_action)
+    )
     return ShortcutContext(
         source="personas",
         actions=(
-            ShortcutAction(
-                "ctrl+n",
-                "new",
-                available=(
-                    screen.state.active_mode != "characters"
-                    or screen._local_character_actions_allowed()
-                ),
-            ),
-            ShortcutAction("ctrl+f", "search"),
-            ShortcutAction("ctrl+s", "save", available=can_save),
-            ShortcutAction("esc", "back", available=editing or transcript_open),
+            *leading,
             ShortcutAction(
                 "ctrl+enter",
-                "Send to Console draft",
+                "to Console",
                 available=screen._console_action_allowed(),
             ),
+            ShortcutAction("m", "mark", available=list_focused),
             ShortcutAction("f6", "pane"),
             ShortcutAction("c/p/d/l", "mode"),
             ShortcutAction("[ ]", "mode"),
@@ -202,8 +210,14 @@ def build_shortcut_context(
                 "s",
                 "sort",
                 available=(
-                    screen.state.active_mode in ("characters", "personas")
-                    and not in_text_input
+                    (
+                        screen.state.active_mode in ("characters", "personas")
+                        and not in_text_input
+                    )
+                    or (
+                        screen.state.active_mode in ("dictionaries", "lore")
+                        and list_focused
+                    )
                 ),
             ),
             ShortcutAction(
@@ -211,7 +225,7 @@ def build_shortcut_context(
                 "toggle",
                 available=(
                     screen.state.active_mode in ("dictionaries", "lore")
-                    and screen._focus_is_library_list()
+                    and list_focused
                 ),
             ),
         ),
