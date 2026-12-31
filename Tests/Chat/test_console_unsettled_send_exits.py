@@ -44,7 +44,11 @@ from tldw_chatbook.Chat.console_library_policy import (
 from tldw_chatbook.Chat.console_message_actions import is_refused_echo
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
-from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
+from tldw_chatbook.Chat.console_turn_preparation import (
+    QUESTION_NOT_SHOWN_COPY,
+    ConsolePreparationPauseKind,
+    ConsoleTurnPreparationState,
+)
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -107,6 +111,19 @@ async def _assert_settled(console, broken, draft):
     assert not problems, problems
 
 
+async def _assert_back_on_its_card(console, broken, held):
+    """The chat is idle, and one more Retry sends the question, once."""
+    current = console.store.preparation_for_session(console.session_id)
+    assert current is not None and current.preparation_id == held.preparation_id
+    assert current.state is ConsoleTurnPreparationState.PAUSED
+    state = console.controller.run_state_for(console.session_id)
+    assert state.status not in FEEDBACK_ACTIVE_RUN_STATUSES, state.visible_copy
+    broken.undo()
+    sent = await console.controller.retry_library_preparation(held.preparation_id)
+    assert sent.accepted, sent.visible_copy
+    assert str(console.gateway.seen[-1]).count(held.executed_draft) == 1
+
+
 async def _held(console, broken, draft="stuck question"):
     """A send whose save failed: it waits on its card, for Retry or Cancel."""
 
@@ -151,7 +168,7 @@ async def test_a_send_that_ends_in_the_second_compaction_check(
 async def test_a_preparation_cancelled_before_provider_dispatch(
     tmp_path, databases, broken  # noqa: F811
 ):
-    """"Prepared turn changed before provider dispatch." """
+    """Its question is gone, so the send ends as "not in the chat shown"."""
     console = _chat(tmp_path, databases)
 
     async def cancel():
@@ -160,7 +177,7 @@ async def test_a_preparation_cancelled_before_provider_dispatch(
 
     _during_second_check(broken, console, cancel)
     result = await console.controller.submit_draft("stuck question")
-    assert result.visible_copy == "Prepared turn changed before provider dispatch."
+    assert result.visible_copy == QUESTION_NOT_SHOWN_COPY
 
     await _assert_settled(console, broken, "stuck question")
 
@@ -202,6 +219,9 @@ async def test_a_reply_from_outside_the_composer_leaves_the_draft_alone(
     async def fails(*_args):
         raise RuntimeError("token count failed")
 
+    async def stopped():
+        return "Emergency stop is active."
+
     def refuse(*_args, **_kwargs):
         raise RuntimeError("database is locked")
 
@@ -214,7 +234,9 @@ async def test_a_reply_from_outside_the_composer_leaves_the_draft_alone(
             patch.setattr(store, "commit_durable_turn", refuse)
             assert not (await reply()).accepted
         held = store.preparation_for_session(chat)
-        broken.setattr(controller, "_submission_hook_input", fails)
+        broken.setattr(
+            console_automatic_submission, "emergency_stop_turn_refusal", stopped
+        )
         assert not (
             await controller.retry_library_preparation(held.preparation_id)
         ).accepted
@@ -246,8 +268,10 @@ async def test_a_resumed_send_whose_provider_check_fails(
     )
     result = await console.controller.retry_library_preparation(held.preparation_id)
     assert len(calls) == 2 and not result.accepted
+    current = console.store.preparation_for_session(console.session_id)
+    assert current.pause_kind is ConsolePreparationPauseKind.DESTINATION_CHANGED
 
-    await _assert_settled(console, broken, "stuck question")
+    await _assert_back_on_its_card(console, broken, held)
 
 
 @pytest.mark.parametrize("site", ["stop", "hook fails", "cancelled"])
@@ -371,7 +395,7 @@ async def test_library_results_that_cannot_be_used_leave_the_send_on_its_card(
     assert retried.accepted, retried.visible_copy
 
 
-async def test_a_send_resumed_under_a_new_attempt_is_settled(
+async def test_a_send_resumed_under_a_new_attempt_goes_back_to_its_card(
     tmp_path, databases, broken  # noqa: F811
 ):
     """Settling asks for the send's own attempt, which a Library Retry renews."""
@@ -389,7 +413,7 @@ async def test_a_send_resumed_under_a_new_attempt_is_settled(
     assert not result.accepted
     assert attempts and held.attempt_id not in attempts
 
-    await _assert_settled(console, broken, "stuck question")
+    await _assert_back_on_its_card(console, broken, held)
 
 
 @pytest.mark.parametrize("draft", DRAFTS[1:])
@@ -473,6 +497,97 @@ async def test_a_second_press_on_the_card_leaves_the_first_send_alone(
     turns = [row.content for row in _path(console) if row.role is not SYSTEM]
     assert turns == ["stuck question", REPLY]
     assert len(console.gateway.seen) == 1
+
+
+@pytest.mark.parametrize("check", ["raises", "blocked"])
+async def test_a_second_press_whose_check_fails_leaves_the_first_send_alone(
+    tmp_path, databases, broken, check  # noqa: F811
+):
+    """The first press may be saving its turn by the time the check is back."""
+    console = _chat(tmp_path, databases)
+    controller = console.controller
+    held = await _held(console, broken)
+    real, calls = controller._resolve_for_send_bounded, []
+    both_pressed, sending, second_is_back = (asyncio.Event() for _ in range(3))
+
+    async def resolve(selection):
+        calls.append(selection)
+        if len(calls) == 1:
+            await both_pressed.wait()
+            return await real(selection)
+        both_pressed.set()
+        await sending.wait()
+        if check == "raises":
+            raise RuntimeError("provider is gone")
+        return SimpleNamespace(ready=False, visible_copy="Provider is blocked.")
+
+    async def first_goes_on(*_args, **_kwargs):
+        sending.set()
+        await second_is_back.wait()
+        return []
+
+    broken.setattr(controller, "_resolve_for_send_bounded", resolve)
+    broken.setattr(controller, "_submission_hook_input", first_goes_on)
+    first = asyncio.create_task(controller.retry_library_preparation(held.preparation_id))
+    second = asyncio.create_task(controller.retry_library_preparation(held.preparation_id))
+    refused = await asyncio.wait_for(second, 30)
+    assert not refused.accepted and len(calls) == 2
+    current = console.store.preparation_for_session(console.session_id)
+    assert current.state is ConsoleTurnPreparationState.COMMITTING
+
+    second_is_back.set()
+    result = await asyncio.wait_for(first, 30)
+    assert result.accepted, result.visible_copy
+    assert console.store.preparation_for_session(console.session_id) is None
+
+
+async def test_a_second_press_leaves_a_send_that_is_saved_by_now_alone(
+    tmp_path, databases, broken  # noqa: F811
+):
+    """The first press saved its turn, then stopped at a card of its own."""
+    console = _chat(tmp_path, databases)
+    controller = console.controller
+    held = await _held(console, broken)
+    real = controller._resolve_for_send_bounded
+
+    async def saved_meanwhile(selection):
+        controller._durable_postcommit_continuations[held.preparation_id] = object()
+        return await real(selection)
+
+    sent_again = []
+
+    async def submit(*args, **_kwargs):
+        sent_again.append(args)
+        raise RuntimeError("a saved send was sent again")
+
+    with broken.context() as patch:
+        patch.setattr(controller, "_resolve_for_send_bounded", saved_meanwhile)
+        patch.setattr(controller, "submit_draft", submit)
+        result = await controller.retry_library_preparation(held.preparation_id)
+    del controller._durable_postcommit_continuations[held.preparation_id]
+    assert not result.accepted and not sent_again
+    assert console.store.preparation_for_session(console.session_id) == held
+
+
+async def test_a_question_deleted_while_its_send_is_checked_frees_the_chat(
+    tmp_path, databases, broken  # noqa: F811
+):
+    console = _chat(tmp_path, databases, ephemeral=True)
+
+    async def deleted(*_args):
+        [question] = [row for row in _path(console) if row.role is USER]
+        console.store.delete_message(question.id)
+
+    broken.setattr(console.controller, "_record_prompt_history", deleted)
+    [result] = await asyncio.gather(
+        console.controller.submit_draft("stuck question"), return_exceptions=True
+    )
+    assert isinstance(result, BaseException) or not result.accepted
+
+    assert console.store.preparation_for_session(console.session_id) is None
+    broken.undo()
+    following = await console.controller.submit_draft("next")
+    assert following.accepted, following.visible_copy
 
 
 def test_a_question_accepted_as_the_chat_becomes_a_saved_one_is_saved(

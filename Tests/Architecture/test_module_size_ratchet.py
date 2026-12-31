@@ -648,9 +648,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
     # lines): 29116 -> 29194, exact.
     # A queued prompt keeps the agent picked for it.
-    # 2026-12-29, TASK-58147 (owner rule: raise by the change's own lines): +19,
-    # every exit of a send settles its question: 29,213, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29213,
+    # 2026-12-29, TASK-58147 (owner rule: raise by the change's own lines): +37,
+    # every exit of a send settles its question: 29,231, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29231,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
