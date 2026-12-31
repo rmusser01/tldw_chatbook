@@ -514,6 +514,7 @@ async def test_coming_back_keeps_what_was_picked_while_the_research_item_loaded(
     "newer",
     [
         "start a review",
+        "create a deck",
         "delete the deck",
         "attempt still starting",
         "attempt during the reload",
@@ -525,7 +526,7 @@ async def test_coming_back_keeps_what_was_done_after_a_research_load_failed(newe
     """The waiting request is older than what the user did in its section."""
     app, quizzes = _app_with_two_quizzes()
     decks = app.study_scope_service = FakeStudyScopeService()
-    if newer in {"start a review", "delete the deck"}:
+    if newer in {"start a review", "create a deck", "delete the deck"}:
         section, item, scope, load, channel = (
             "flashcards", "deck", decks, "list_flashcards",
             HandoffChannel.RESEARCH_STUDY_DECK_TARGET,
@@ -555,6 +556,12 @@ async def test_coming_back_keeps_what_was_done_after_a_research_load_failed(newe
             assert window.flashcards_controller.current_review_card
             await _to_the_dashboard_and_back(app, pilot, section)
             assert window.flashcards_controller.current_review_card
+        elif newer == "create a deck":
+            app.screen.query_one("#new-deck-name-input", Input).value = "Mine"
+            await window.flashcards_controller.create_deck()
+            kept = picker.value
+            assert kept != "deck-local-2"
+            await _to_the_dashboard_and_back(app, pilot, section)
         elif newer == "delete the deck":
             await window.flashcards_controller.delete_selected_deck()
             await _to_the_dashboard_and_back(app, pilot, section)

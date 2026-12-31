@@ -315,13 +315,24 @@ async def test_a_dialog_opened_as_console_arrives_keeps_the_asked_workspace(
 
 @pytest.mark.parametrize("action", ["console", "agent-task"])
 @pytest.mark.parametrize(
-    "older", ["saved-chat link", "character link", "Library resume", "finished agent"]
+    "older",
+    [
+        "saved-chat link",
+        "character link",
+        "Library resume",
+        "finished agent",
+        "provider setup",
+    ],
 )
 async def test_the_asked_workspace_wins_over_an_older_link(
     tmp_path, monkeypatch, older, action
 ):
     """The user left Console before the older link's chat had opened."""
     from tldw_chatbook.Chat.console_chat_models import ConsoleFleetCompletionTarget
+    from tldw_chatbook.UI.Navigation.conversation_settings_navigation import (
+        ConsoleProviderReturnIntent,
+        ConversationSettingsReturnOutcome,
+    )
     from tldw_chatbook.UI.Navigation.pending_handoff_store import (
         ConsoleConversationResumeIntent,
         HandoffChannel,
@@ -379,10 +390,18 @@ async def test_the_asked_workspace_wins_over_an_older_link(
                         chacha.add_conversation({"title": "Old", "character_id": None})
                     ),
                 )
-            else:
+            elif older == "finished agent":
                 app.pending_handoffs.stage(
                     HandoffChannel.CONSOLE_FLEET_COMPLETION,
                     ConsoleFleetCompletionTarget(old_chat, session_id=old_chat),
+                )
+            else:  # Back from Settings, which Console had opened for that chat.
+                intent = ConsoleProviderReturnIntent(old_chat)
+                revision = app.pending_handoffs.stage(
+                    HandoffChannel.CONVERSATION_SETTINGS_RETURN, intent
+                )
+                console._pending_console_provider_return = intent.return_target(
+                    revision, ConversationSettingsReturnOutcome.WITHOUT_SAVING
                 )
             before = {session.id for session in store.sessions()}
             screen.query_one("#research-workspace-help", Button).press()
@@ -394,6 +413,9 @@ async def test_the_asked_workspace_wins_over_an_older_link(
                 pilot, lambda: console._console_attach_reconciled, "Console ready again"
             )
             await pilot.pause(1)  # Past the time at which older links open.
+            assert not app.pending_handoffs.has_pending(
+                HandoffChannel.CONVERSATION_SETTINGS_RETURN
+            )
             assert opened == []
             assert registry.get_workspace("study").active
             [front] = [s for s in store.sessions() if s.id == store.active_session_id]

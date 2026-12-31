@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...app_services import read_workspace_registry
+from ..Navigation.conversation_settings_navigation import ConsoleProviderReturnTarget
 from ..Navigation.pending_handoff_store import HandoffChannel
 
 if TYPE_CHECKING:
@@ -33,10 +34,15 @@ async def queue_workspace_handoff(
     ):
         return
     await screen._retire_resume_navigation_startup()
-    for channel in (
+    older = [
         HandoffChannel.CONSOLE_CONVERSATION_RESUME,
         HandoffChannel.CONSOLE_FLEET_COMPLETION,
-    ):
+    ]
+    # Settings' way back to the chat that opened provider setup.
+    if isinstance(screen._pending_console_provider_return, ConsoleProviderReturnTarget):
+        screen._pending_console_provider_return = None
+        older.append(HandoffChannel.CONVERSATION_SETTINGS_RETURN)
+    for channel in older:
         screen.app_instance.pending_handoffs.clear_pending(channel)
     screen._pending_research_console_workspace = (ref.workspace_id, create_chat)
 
