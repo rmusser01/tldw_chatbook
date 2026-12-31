@@ -10,6 +10,7 @@ from textual.css.query import QueryError
 from textual.widgets import Button, Input, Static
 
 from ...app_services import read_workspace_registry
+from ...state.settings_config_models import SettingsCategoryId
 from ...Workspaces.registry_service import WorkspaceRegistryServiceError
 from .workspace_details import clear_added_ssh_fields
 
@@ -210,17 +211,6 @@ def handle_workspace_ssh_add_finished(
     screen._set_workspace_ssh_result(
         f"SSH folder added ({access_word}). Probing host…"
     )
-    def _clear_and_refresh() -> None:
-        if not screen.is_attached:
-            return
-        clear_added_ssh_fields(screen, added or ())
-        screen._refresh_settings_workspaces_pane()
-
-    if screen._category_pane_swap_pending:
-        screen._after_category_panes(_clear_and_refresh)
-    else:
-        _clear_and_refresh()
-
     def _finish_add_reenable(buttons: list[Any]) -> None:
         if not screen.is_attached:
             return
@@ -229,7 +219,23 @@ def handle_workspace_ssh_add_finished(
         for button in screen.query("#settings-workspace-ssh-add"):
             button.disabled = False
 
-    screen._after_category_panes(_finish_add_reenable, old_add_buttons)
+    def _clear_and_refresh() -> None:
+        if not screen.is_attached:
+            return
+        if (
+            screen._active_category_id() is not SettingsCategoryId.WORKSPACES
+            or screen._settings_selected_workspace_id != workspace_id
+        ):
+            _finish_add_reenable(old_add_buttons)
+            return
+        clear_added_ssh_fields(screen, added or ())
+        screen._refresh_settings_workspaces_pane()
+        screen._after_category_panes(_finish_add_reenable, old_add_buttons)
+
+    if screen._category_pane_swap_pending:
+        screen._after_category_panes(_clear_and_refresh)
+    else:
+        _clear_and_refresh()
     screen._probe_settings_workspace_ssh_binding(
         workspace_id,
         str(binding.binding_id),

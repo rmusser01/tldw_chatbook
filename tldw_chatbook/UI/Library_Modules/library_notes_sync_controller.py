@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import datetime
 from typing import TYPE_CHECKING, Never, Protocol
 
 from loguru import logger
@@ -13,7 +12,6 @@ from loguru import logger
 from tldw_chatbook.Notes.note_import_discovery import folder_is_obsidian_vault
 
 from tldw_chatbook.Library.library_notes_lasting_sync_state import (
-    ITEM_LABEL_MAX_CHARS,
     LASTING_SYNC_HISTORY_PAGE_SIZE,
     LastingSyncApplyBlocker,
     LastingSyncHistory,
@@ -32,6 +30,7 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     check_failure_row,
     recovery_finished_line,
     initial_lasting_sync_snapshot,
+    project_write_receipt,
     set_setup_value,
     stopped_sync_row,  # noqa: F401 -- live root-projection owner dependency
     validate_lasting_sync_history_page,
@@ -56,7 +55,6 @@ from tldw_chatbook.Notes.notes_sync_models import (
     NotesSyncRootRuntimeSnapshot,
     NotesSyncRuntimeSnapshot,
 )
-from tldw_chatbook.Utils.Utils import elide_path_middle
 
 if TYPE_CHECKING:
     from tldw_chatbook.Notes.notes_sync_executor import NotesSyncExecutionResult
@@ -289,16 +287,6 @@ _ACTION_LABELS = {
     "finish_upgrade": "Finish upgrade",
     "close_other_process_and_restart": "Close other process and restart",
 }
-#: task-32534 AC#3: what one completed journal row did, in the user's terms.
-#: The journal names a direction ("update_file" = Notes -> disk); the row
-#: has to say which side ended up carrying the text.
-_RECEIPT_EFFECTS = {
-    "create_file": "Created file from note",
-    "update_file": "Wrote note to file",
-    "move_file": "Moved file",
-    "create_note": "Created note from file",
-    "update_note": "Updated note from file",
-}
 _ROOT_PAGE_SIZE = 20
 #: The phases of a running step: the page names it and offers nothing else.
 _BUSY_PHASES = frozenset({"checking", "activating"})
@@ -320,26 +308,6 @@ _CHOICES_BY_LABEL = {
     "Keep both": NotesSyncConflictChoice.KEEP_BOTH,
     "Skip for now": NotesSyncConflictChoice.SKIP,
 }
-
-
-def _project_write_receipt(receipt: RuntimeWriteReceipt) -> LastingSyncWriteReceipt:
-    """One runtime write as a Receipts row, its labels shortened to fit.
-
-    TASK-34000.30 fix round 1 (Critical 1): a synced file's relative path may
-    run to 4096 characters, a row label to ``ITEM_LABEL_MAX_CHARS``. The path
-    keeps its start and its file name around a middle ellipsis; the title
-    (already bounded by the runtime) keeps its start.
-    """
-
-    title = receipt.note_title
-    if len(title) > ITEM_LABEL_MAX_CHARS:
-        title = f"{title[: ITEM_LABEL_MAX_CHARS - 1]}…"
-    return LastingSyncWriteReceipt(
-        datetime.fromtimestamp(receipt.completed_at / 1e9).strftime("%Y-%m-%d %H:%M"),
-        _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
-        elide_path_middle(receipt.relative_path, ITEM_LABEL_MAX_CHARS),
-        title,
-    )
 
 
 class LibraryNotesSyncController:
@@ -1032,7 +1000,7 @@ class LibraryNotesSyncController:
                 # leaving the list on "Reading sync history…" (or exiting the
                 # app from a worker); now its folder counts as unreadable.
                 projected = [
-                    (receipt.completed_at, _project_write_receipt(receipt))
+                    (receipt.completed_at, project_write_receipt(receipt))
                     for receipt in receipts
                 ]
             except Exception as error:  # noqa: BLE001 - bounded, metadata only

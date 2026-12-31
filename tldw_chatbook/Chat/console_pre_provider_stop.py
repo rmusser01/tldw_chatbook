@@ -583,6 +583,8 @@ def stop_reply(controller: Any, reply_id: str, *, must_save: bool = False) -> An
     from .console_chat_store import ConsoleDispatchSettlementError
 
     store = controller.store
+    notify_unsaved = False
+    notify_session_id: str | None = None
     with store._generation_owner_scope(reply_id):
         message = store._message_or_raise(reply_id)
         # First, because the store refuses a quarantined reply before it looks.
@@ -609,12 +611,26 @@ def stop_reply(controller: Any, reply_id: str, *, must_save: bool = False) -> An
                 persist_failure("console", "stop_not_saved", exc)
                 controller._unsaved_stopped_replies.add(reply_id)
                 end_unsaved_reply(store, reply_id, "stopped")
-                store.append_message(
-                    session_id,
-                    role=ConsoleMessageRole.SYSTEM,
-                    content=STOP_NOT_SAVED_COPY,
-                )
+                notify_unsaved = True
+                notify_session_id = session_id
+    if notify_unsaved and notify_session_id is not None:
+        store.append_message(
+            notify_session_id,
+            role=ConsoleMessageRole.SYSTEM,
+            content=STOP_NOT_SAVED_COPY,
+        )
     return store.get_message(reply_id)
+
+
+def discard_stopped_replies(controller: Any, session_id: str | None) -> None:
+    """Drop unsaved stopped reply ids for a session whose close fence is irreversible."""
+    unsaved_stopped = getattr(controller, "_unsaved_stopped_replies", None)
+    if not isinstance(unsaved_stopped, set):
+        return
+    msg_sessions = getattr(controller.store, "_message_session_index", {})
+    for reply_id in tuple(unsaved_stopped):
+        if msg_sessions.get(reply_id) == session_id:
+            unsaved_stopped.discard(reply_id)
 
 
 async def save_stopped_replies(
@@ -650,11 +666,7 @@ async def save_stopped_replies(
 
     try:
         if closing:
-            try:
-                await controller._run_durable_db_call(save)
-            finally:
-                for reply_id in reply_ids:
-                    controller._unsaved_stopped_replies.discard(reply_id)
+            await controller._run_durable_db_call(save)
             return  # a new row would change the chat that is being closed
         if not controller._durable_db_call_offloadable():
             changed = await controller._run_durable_db_call(save)

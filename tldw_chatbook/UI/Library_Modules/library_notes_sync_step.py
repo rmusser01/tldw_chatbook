@@ -70,9 +70,13 @@ def run_lasting_sync_step(
     activation = step == host._library_notes_sync_controller.activate_root
 
     async def run() -> None:
+        task = asyncio.create_task(step(*args, **kwargs))
         try:
-            result = await asyncio.shield(step(*args, **kwargs))
+            result = await asyncio.shield(task)
         except asyncio.CancelledError:
+            task.add_done_callback(
+                lambda done: None if done.cancelled() else done.exception()
+            )
             return
         await _land(host, app, began_on, failed=activation and result is False)
 

@@ -5959,9 +5959,14 @@ class SpeechTTSSettingsPanel(Vertical):
                 severity="error",
             )
             return
-        self._syncing = True
+        if self.is_mounted:
+            self._syncing = True
         try:
             self._reset_to_saved()
+        except BaseException:
+            self._syncing = False
+            raise
+        try:
             get_current_worker()
         except NoActiveWorker:
             try:

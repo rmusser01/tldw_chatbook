@@ -6153,8 +6153,7 @@ class ConsoleRuntime:
             raise RuntimeError(
                 "Draft custody must be confirmed before closing this chat."
             )
-        from .console_pre_provider_stop import save_stopped_replies
-
+        from .console_pre_provider_stop import discard_stopped_replies, save_stopped_replies
         self._admission_fenced_sessions.add(session_id)
         try:
             await save_stopped_replies(controller, session_id, closing=True)
@@ -6178,6 +6177,7 @@ class ConsoleRuntime:
 
         # The exact close ticket makes this owner's fence irreversible. Keep
         # recoveries on a refused/provisional close, but not through its drain.
+        discard_stopped_replies(controller, session_id)
         for turn_id in tuple(self._recovery_turns_by_session.get(session_id, ())):
             self.discard_turn_recovery(turn_id, release=False)
 
