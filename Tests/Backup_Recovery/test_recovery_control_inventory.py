@@ -62,7 +62,8 @@ from Tests.Backup_Recovery.test_capture_service import _populate_required_depend
 from tldw_chatbook.Backup_Recovery.capture_service import preview_capture
 _populate_required_dependencies(preview_capture((Path(os.environ['TLDW_CONFIG_PATH']),),options={'allow_partial':True}))
 """
-    prepared = subprocess.run([sys.executable,'-c',producer],capture_output=True,text=True,timeout=30)
+    # No limit here: _run stops a hang, and 30 s failed healthy runs on a slow machine.
+    prepared = subprocess.run([sys.executable,'-c',producer],capture_output=True,text=True)
     assert prepared.returncode == 0, prepared.stderr[-3000:]
 preserved = {p:(p.read_bytes(),p.stat().st_mode,p.stat().st_mtime_ns) for p in (source, outside, external_config_neighbor/'unrelated.txt')}
 preview = preview_capture((source,), options=options)
@@ -91,7 +92,12 @@ if route == 'capture':
     ids = [item.logical_id for item in result.inventory.items]
     assert len(ids) == len(set(ids)), 'discovery and actual-session controls have duplicate IDs'
     rows = [item for item in result.inventory.items if item.owner == 'recovery.control']
-    assert len(rows) == 2 and all(item.path == root and item.status == 'intentionally_excluded' for item in rows)
+    assert all(item.status == 'intentionally_excluded' for item in rows)
+    assert sum(item.path == root for item in rows) == 2
+    # The rest are the agent run lock and the mobile claim files.
+    known = ('.agent_runs.db.execution.lock', '.mobile-consolidation-')
+    strange = [item.path.name for item in rows if item.path != root and not item.path.name.startswith(known)]
+    assert not strange, strange
     assert not any(row['owner_id'] == 'recovery.control' for row in manifest['files'])
 assert all((p.read_bytes(),p.stat().st_mode,p.stat().st_mtime_ns) == original for p,original in preserved.items())
 print('retired and reopened')
@@ -113,4 +119,4 @@ print('retired and reopened')
     ],
 )
 def test_public_inventory_recognizes_only_intact_fixed_control(tmp_path, route):
-    _run(tmp_path, route, "success", script=_SCRIPT)
+    _run(tmp_path, route, "success", script=_SCRIPT, timeout=90)
