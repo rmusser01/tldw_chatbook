@@ -191,7 +191,8 @@ custom endpoint — the request fails at speak time.
   route. pocket-tts serves `/tts`; use `http://127.0.0.1:<port>/tts`.
 - **Model or voice names only pass through for custom Base URLs.** Against
   the official OpenAI endpoint, a model outside `tts-1`/`tts-1-hd` falls
-  back to `tts-1`, and a voice outside OpenAI's six falls back to `alloy`.
+  back to `tts-1`, and a voice other than Alloy, Ash, Coral, Echo, Fable, Onyx,
+  Nova, Sage or Shimmer falls back to `alloy`.
 - **Wrong audio or errors after switching servers** — re-check **Model
   value** and **Voice value**; they must be names *your* server accepts,
   since tldw_chatbook no longer rewrites them for custom endpoints.

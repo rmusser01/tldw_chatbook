@@ -375,14 +375,7 @@ class AudioBookGenerationWidget(Widget):
                 with Horizontal(classes="form-row"):
                     yield Label("Narrator Voice:", classes="form-label")
                     yield Select(
-                        options=[
-                            ("Alloy", "alloy"),
-                            ("Echo", "echo"),
-                            ("Fable", "fable"),
-                            ("Onyx", "onyx"),
-                            ("Nova", "nova"),
-                            ("Shimmer", "shimmer"),
-                        ],
+                        options=legacy_voice_options("openai"),
                         id="narrator-voice-select",
                     )
 
@@ -1300,16 +1293,7 @@ class AudioBookGenerationWidget(Widget):
         previous = legacy_blend_selection(voice_select.value)
 
         if provider == "openai":
-            voice_select.set_options(
-                [
-                    ("Alloy", "alloy"),
-                    ("Echo", "echo"),
-                    ("Fable", "fable"),
-                    ("Onyx", "onyx"),
-                    ("Nova", "nova"),
-                    ("Shimmer", "shimmer"),
-                ]
-            )
+            voice_select.set_options(legacy_voice_options("openai"))
         elif provider == "elevenlabs":
             voice_select.set_options(
                 [

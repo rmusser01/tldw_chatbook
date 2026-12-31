@@ -14,6 +14,7 @@ from tldw_chatbook.TTS.base_backends import (
     APITTSBackend,
     TTSBackendConnectionError,
 )
+from tldw_chatbook.TTS.legacy_catalogs import OPENAI_VOICES
 from tldw_chatbook.TTS.openai_compatible_config import (
     OpenAIAuthenticationMode,
     normalize_openai_authentication_mode,
@@ -194,8 +195,7 @@ class OpenAITTSBackend(APITTSBackend):
             model = "tts-1"
 
         # Validate voice selection; custom endpoints define their own voices.
-        valid_voices = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]
-        if self.is_custom_endpoint or request.voice in valid_voices:
+        if self.is_custom_endpoint or request.voice in OPENAI_VOICES:
             voice = request.voice
         else:
             logger.warning(f"Invalid voice '{request.voice}', defaulting to 'alloy'")

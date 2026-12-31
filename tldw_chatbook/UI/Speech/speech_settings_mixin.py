@@ -475,21 +475,7 @@ class SpeechSettingsMixin:
             voice_select.set_options(options)
             voice_select.value = selected
         elif provider == "openai":
-            voice_select.set_options(
-                [
-                    ("Alloy", "alloy"),
-                    ("Ash", "ash"),
-                    ("Ballad", "ballad"),
-                    ("Coral", "coral"),
-                    ("Echo", "echo"),
-                    ("Fable", "fable"),
-                    ("Nova", "nova"),
-                    ("Onyx", "onyx"),
-                    ("Sage", "sage"),
-                    ("Shimmer", "shimmer"),
-                    ("Verse", "verse"),
-                ]
-            )
+            voice_select.set_options(LEGACY_VOICE_OPTIONS["openai"])
             # Set the saved default or fallback to alloy
             default_voice = self._cli_setting("app_tts", "default_voice", "alloy")
             if default_voice in [

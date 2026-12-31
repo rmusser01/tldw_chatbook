@@ -634,8 +634,9 @@ In Lab ▸ **Speech**, choose **AudioBook/Podcast** in the rail.
   change a voice, highlight the speaker and press Enter, choose a **Voice** and
   press **Save Assignment**. Detecting again makes a new list, and while that
   switch is on it also replaces the voices you saved.
-  With OpenAI, choose Alloy, Echo, Fable, Onyx, Nova or Shimmer; for now Alloy
-  reads for every other choice. **Preview Voice** and **Voice Settings** have no
-  effect on the audio yet.
+  The narrator reads for a speaker without a voice, and for one whose voice the
+  current **Provider** doesn't have; going back to the earlier provider brings that
+  voice back. **Preview Voice** and **Voice Settings** have no effect on the audio
+  yet.
 - **Generate.** **Generate AudioBook** and **Export AudioBook** stay at the top.
   Generating scrolls down to **Generation Progress**, where you can follow it.

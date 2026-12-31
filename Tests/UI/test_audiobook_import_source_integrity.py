@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
+import re
 import tempfile
 import threading
 import wave
 from collections.abc import Callable
 
+import httpx
 import pytest
 from loguru import logger
 from textual import on
@@ -32,8 +35,10 @@ from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
 from tldw_chatbook.TTS.audiobook_generator import ChapterDetector
+from tldw_chatbook.TTS.backends.openai import OpenAITTSBackend
 from tldw_chatbook.UI.STTS_Window import AudioBookGenerationWidget, FileOpen
 from tldw_chatbook.Widgets.TTS.chapter_editor_widget import ChapterEditorWidget
+from tldw_chatbook.Widgets.TTS.character_voice_widget import CharacterVoiceWidget
 
 
 class _Host(App[None]):
@@ -137,6 +142,91 @@ async def test_generate_uses_admitted_editor_order_and_current_single_source(
         assert all(voice == event.narrator_voice for _, voice in observed)
         assert widget.generated_audiobook_path.is_file()
         assert not widget.query_one("#generate-audiobook-btn", Button).disabled
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_each_speaker_is_read_in_the_voice_the_pane_shows(
+    request, monkeypatch, tmp_path
+):
+    """Detect and the generator looked for speakers in different ways, so some
+    listed speakers were read by the narrator and others were never listed."""
+    app = _Host()
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    async def speak(http_request: httpx.Request) -> httpx.Response:
+        payload = json.loads(http_request.content)
+        sent.append((payload["input"], payload["voice"]))
+        data = io.BytesIO()
+        with wave.open(data, "wb") as stream:
+            stream.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            stream.writeframes(b"\x10\x00" * 1000)
+        return httpx.Response(200, content=data.getvalue())
+
+    class Service:
+        """The real OpenAI backend, with nothing but the network replaced."""
+
+        async def generate_audio_stream(self, speech, model):
+            backend = OpenAITTSBackend({"OPENAI_API_KEY": "test-key"})
+            await backend.client.aclose()
+            backend.client = httpx.AsyncClient(transport=httpx.MockTransport(speak))
+            try:
+                async for chunk in backend.generate_speech_stream(speech):
+                    yield chunk
+            finally:
+                await backend.close()
+
+    lines = {
+        "Ann": '"One," said Ann.',
+        "Bea": '"Two," Bea said.',
+        "Cat": 'Cat said, "Three."',
+        "Dan": '"Four?" Dan replied.',
+        "Eve": '"Five," Eve asked.',
+        "Fay": 'Fay: "Six."',
+        "Gil": '"Seven," said Gil.',
+        "Hal": '"Eight," said Hal.',
+    }
+    source = "It was late.\n" + "\n".join(lines.values()) + '\n"Nine," said someone.'
+    async with app.run_test(size=(120, 48)) as pilot:
+        widget = app.query_one(AudioBookGenerationWidget)
+        widget.query_one("#content-preview", TextArea).load_text(source)
+        await _until(lambda: widget.content_text == source)
+        await _until(
+            lambda: widget.query_one("#audiobook-format-select", Select).value == "m4b"
+        )
+        await pilot.pause()
+        widget.query_one("#audiobook-format-select", Select).value = "wav"
+        widget.query_one("#multi-voice-switch", Switch).value = True
+        widget.query_one("#narrator-voice-select", Select).value = "onyx"
+        voices = widget.query_one(CharacterVoiceWidget)
+        table = voices.query_one("#character-table", DataTable)
+        voices.query_one("#detect-characters-btn", Button).press()
+        await _until(lambda: table.row_count > 0)
+        await pilot.pause()
+        # Gil is told to use the narrator, and Hal is left without a voice.
+        voices.voice_assignments["Gil"] = "narrator"
+        del voices.voice_assignments["Hal"]
+        voices._refresh_voices()
+        rows = [table.get_row_at(row) for row in range(table.row_count)]
+        shown = {name: label for name, _, label in rows}
+        event = await _generate(app, widget)
+        handler = STTSEventHandler(app)
+        handler._stts_service = Service()
+        await handler.handle_audiobook_generate(event)
+
+    assert list(shown) == list(lines)
+    assert len({shown[name] for name in list(lines)[:6]}) == 6
+    heard = {
+        name: voice for name in lines for text, voice in sent if re.search(name, text)
+    }
+    assert heard == {
+        name: "onyx" if "Narrator" in label else label.lower()
+        for name, label in shown.items()
+    }
+    assert {voice for text, voice in sent if "Nine" in text or "late" in text} == {
+        "onyx"
+    }
 
 
 @pytest.mark.asyncio

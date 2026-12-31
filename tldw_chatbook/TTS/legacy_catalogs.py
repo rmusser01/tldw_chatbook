@@ -60,10 +60,11 @@ LEGACY_MODEL_LABELS = {
     "alltalk": {"alltalk": "AllTalk TTS"},
     "omnivoice": {"omnivoice-int8hq": "OmniVoice int8hq (ONNX)"},
 }
+#: What both LEGACY_MODELS["openai"] accept; gpt-4o-mini-tts has more voices.
+#: https://developers.openai.com/api/docs/guides/text-to-speech (2026-12-28)
 OPENAI_VOICES = (
     "alloy",
     "ash",
-    "ballad",
     "coral",
     "echo",
     "fable",
@@ -71,7 +72,6 @@ OPENAI_VOICES = (
     "nova",
     "sage",
     "shimmer",
-    "verse",
 )
 ELEVENLABS_VOICES = (
     "21m00Tcm4TlvDq8ikWAM",
