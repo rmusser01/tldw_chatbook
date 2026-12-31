@@ -75,5 +75,7 @@ Upgrades from older versions failed in 0 of 1120 starts after the fix. Before it
 
 **Tests.** `Tests/DB/test_two_starts_build_one_store.py` lets a rival build the whole store at every moment the file is not locked. All 12 of these cases fail on the old code. Two more check that Media and Prompts refuse a file that a newer app version upgraded in the meantime; a local code review found that gap. Taking away one guard at a time is noticed in 28 of 34 cases; in the other six the step can run twice and leave the same schema.
 
+**Wider tests.** 681 test files that name these stores or use them ran on this branch (about 22,500 tests), and every failure was compared with `dev`. One came from this change: `Tests/DB/test_held_connections.py` expected a plain `BEGIN` from the ingest job store and now expects `BEGIN IMMEDIATE`. The others also fail on `dev`, pass when repeated, or fail only because of the local test folder.
+
 **Not covered.** Files that are already damaged are not repaired. Nothing was run on Windows.
 <!-- SECTION:NOTES:END -->
