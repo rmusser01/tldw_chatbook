@@ -175,6 +175,9 @@ class ProjectIndexBindingCard(Vertical):
             )
 
     def on_mount(self) -> None:
+        # Removed before compose: Textual still sends Mount, without children.
+        if not self.children:
+            return
         self._visit += 1
         self._paint()
         self.call_after_refresh(self.reload_status)
@@ -311,6 +314,9 @@ class ProjectIndexBindingCard(Vertical):
         return service.management_snapshot(key)
 
     def reload_status(self) -> None:
+        # on_mount's queued call can run after the card's fields are gone.
+        if self._pruning or self._closing:
+            return
         if self.is_mounted and self.available and self.supported and not self._pending:
             self._launch(None)
 
