@@ -66,5 +66,7 @@ Two more notes sync test files are red on dev and hide what they would catch: `t
 
 **After the rebase onto dev f56e9d40ee (2026-12-31):** PR 4457 lists the rows that need attention first (WF7-02), so the attention button in `test_lasting_review_activation_receipt_and_remount_recovery_journey` has number 0 instead of 1. The test follows it. In the same file, two places pressed "Check selection" one pause after typing the destination. On a busy machine the button was still disabled then and ignored the press, so they now wait for the button. PR 4669 has the same lines.
 
+`test_control_reader_keyword_mutation_keeps_fresh_missing_route` compared all keyword defaults of `_control_records`, and PR 3345 added two. It now checks only the one it changes. This is the line of PR 4606, taken over because the light check of this pull request picks the test.
+
 **Not fixed here:** two copies started together on a new profile can still collide after this point, in the first write of `config.toml` (`FileExistsError`), in the scheduled tasks migration (`duplicate column name`) and with `raw_entry_identity_changed`. In every case seen, the next start worked.
 <!-- SECTION:NOTES:END -->
