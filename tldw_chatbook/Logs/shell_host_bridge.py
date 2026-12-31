@@ -40,6 +40,7 @@ from tldw_chatbook.Kanban_Interop.protocol import KanbanChangedEvent
 from tldw_chatbook.Logs.protocol import LogsChangedEvent, LogsProtocolHandler
 from tldw_chatbook.Plugins.protocol import PluginsChangedEvent
 from tldw_chatbook.Scheduling.protocol import SchedulesChangedEvent
+from tldw_chatbook.Subscriptions.protocol import WatchlistsChangedEvent
 from tldw_chatbook.Utils.logs_service import LogsViewService
 from tldw_chatbook.Workflows.protocol import WorkflowsChangedEvent
 
@@ -71,6 +72,7 @@ class LogsShellHostBridge:
         schedules_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         workflows_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         calendar_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        watchlists_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
     ) -> None:
         self._service = logs_service
@@ -84,6 +86,7 @@ class LogsShellHostBridge:
         self._schedules_handler = schedules_handler
         self._workflows_handler = workflows_handler
         self._calendar_handler = calendar_handler
+        self._watchlists_handler = watchlists_handler
         self._on_handoff = on_handoff
         self._client = CanvasControlClient(
             environment,
@@ -117,6 +120,9 @@ class LogsShellHostBridge:
         self._pending_calendar_changed: CalendarChangedEvent | None = None
         self._last_sent_calendar_revision: int | None = None
         self._calendar_flush_task: asyncio.Task[None] | None = None
+        self._pending_watchlists_changed: WatchlistsChangedEvent | None = None
+        self._last_sent_watchlists_revision: int | None = None
+        self._watchlists_flush_task: asyncio.Task[None] | None = None
         self._bound_buffer_handler: Any | None = None
 
     @classmethod
@@ -136,6 +142,7 @@ class LogsShellHostBridge:
         schedules_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         workflows_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         calendar_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        watchlists_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
@@ -169,6 +176,7 @@ class LogsShellHostBridge:
             schedules_handler=schedules_handler,
             workflows_handler=workflows_handler,
             calendar_handler=calendar_handler,
+            watchlists_handler=watchlists_handler,
             on_handoff=on_handoff,
         )
 
@@ -251,6 +259,7 @@ class LogsShellHostBridge:
                 self._schedules_flush_task,
                 self._workflows_flush_task,
                 self._calendar_flush_task,
+                self._watchlists_flush_task,
             )
             if task is not None and not task.done()
         ]
@@ -283,6 +292,9 @@ class LogsShellHostBridge:
         self._calendar_flush_task = None
         self._pending_calendar_changed = None
         self._last_sent_calendar_revision = None
+        self._watchlists_flush_task = None
+        self._pending_watchlists_changed = None
+        self._last_sent_watchlists_revision = None
         await self._client.aclose()
 
     def publish_record(
@@ -798,6 +810,64 @@ class LogsShellHostBridge:
             except ControlProtocolError:
                 return
 
+    def publish_watchlists_changed(self, event: WatchlistsChangedEvent) -> None:
+        """Schedule a coalesced ``watchlists.changed`` push (latest-wins by revision).
+
+        Safe to call from any thread once :meth:`start` has captured the running loop.
+        """
+        if not isinstance(event, WatchlistsChangedEvent):
+            raise TypeError("event must be a WatchlistsChangedEvent")
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not loop:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(
+                    self._schedule_coalesced_watchlists_push, event
+                )
+            return
+        self._schedule_coalesced_watchlists_push(event)
+
+    def _schedule_coalesced_watchlists_push(
+        self, event: WatchlistsChangedEvent
+    ) -> None:
+        if self._loop is None or self._loop.is_closed():
+            return
+        if (
+            self._last_sent_watchlists_revision is not None
+            and event.revision < self._last_sent_watchlists_revision
+        ):
+            return
+        if (
+            self._pending_watchlists_changed is not None
+            and event.revision < self._pending_watchlists_changed.revision
+        ):
+            return
+        self._pending_watchlists_changed = event
+        if self._watchlists_flush_task is None or self._watchlists_flush_task.done():
+            self._watchlists_flush_task = asyncio.create_task(
+                self._flush_pending_watchlists_changed()
+            )
+
+    async def _flush_pending_watchlists_changed(self) -> None:
+        while self._pending_watchlists_changed is not None:
+            event = self._pending_watchlists_changed
+            self._pending_watchlists_changed = None
+            if (
+                self._last_sent_watchlists_revision is not None
+                and event.revision < self._last_sent_watchlists_revision
+            ):
+                continue
+            self._last_sent_watchlists_revision = event.revision
+            try:
+                await self._client.send_watchlists_changed_event(event.to_payload())
+            except ControlProtocolError:
+                return
+
     async def send_handoff_returned(
         self,
         handoff_id: str,
@@ -938,6 +1008,10 @@ class LogsShellHostBridge:
             if self._calendar_handler is None:
                 raise ControlProtocolError("authority_unavailable")
             return await self._calendar_handler(message)
+        if message.message_type.startswith("watchlists."):
+            if self._watchlists_handler is None:
+                raise ControlProtocolError("authority_unavailable")
+            return await self._watchlists_handler(message)
         return await self._handler.handle_message_async(message)
 
 

@@ -1802,3 +1802,210 @@ fn real_python_host_and_rust_shell_router_drive_live_calendar() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_watchlists() {
+    let python = match std::env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "e".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-watchlists-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("watchlists-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-watchlists-after-ms",
+            "250",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env(
+        "CHATBOOK_SHELL_FLIPPED_ROUTES",
+        "home,acp,plugins,kanban,schedules,workflows,calendar,watchlists_collections,chat,logs",
+    );
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn standalone console_shell_host"),
+        probe_dir,
+    );
+    let session = broker
+        .accept_authenticated(Duration::from_secs(20))
+        .expect("authenticate real Python host");
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+
+    // 1. Switch Console -> Watchlists via Ctrl+5 and hydrate live snapshot.
+    let ctrl5_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Watchlists);
+    assert_eq!(
+        ctrl5_intent,
+        ShellUiIntent::WatchlistsSnapshot { refresh: true }
+    );
+
+    let init_snap = session
+        .request_watchlists_snapshot(true, Duration::from_secs(10))
+        .expect("initial watchlists snapshot");
+    assert_eq!(init_snap.backend, "local");
+    assert_eq!(init_snap.section, "items");
+    assert!(init_snap.sources.iter().any(|s| s.name == "Systems Weekly"));
+    let init_rev = init_snap.revision;
+    app.apply_watchlists_snapshot_with_refresh(init_snap, true);
+
+    // 2. Receive live pushed watchlists.changed from --emit-watchlists-after-ms and reconcile.
+    let pushed = session
+        .wait_watchlists_changed(Duration::from_secs(10))
+        .expect("live watchlists.changed");
+    if pushed.revision > init_rev {
+        assert!(app.note_watchlists_changed(&pushed));
+        assert!(app.has_runnable_watchlists_work());
+        let live_snap = session
+            .request_watchlists_snapshot(false, Duration::from_secs(10))
+            .expect("reconcile watchlists snapshot");
+        app.apply_watchlists_snapshot(live_snap);
+    }
+    assert!(app.watchlists.snapshot.as_ref().is_some_and(|s| s
+        .sources
+        .iter()
+        .any(|src| src.name == "Live Pushed Watchlists Feed")));
+
+    // 3. Star the selected item ('s') and switch to Sources ('2'), then create a new source ('n').
+    let star_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WatchlistsCommand(star_cmd) = star_intent else {
+        panic!("expected WatchlistsCommand(toggle_item_star), got {star_intent:?}");
+    };
+    let star_resp = session
+        .send_watchlists_command(&star_cmd, Duration::from_secs(10))
+        .expect("toggle_item_star response");
+    assert!(star_resp.accepted);
+    app.apply_watchlists_command_response(star_resp);
+    assert!(app
+        .watchlists
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.items[0].is_flagged));
+
+    let src_sec_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WatchlistsCommand(src_sec_cmd) = src_sec_intent else {
+        panic!("expected WatchlistsCommand(set_section sources), got {src_sec_intent:?}");
+    };
+    let src_sec_resp = session
+        .send_watchlists_command(&src_sec_cmd, Duration::from_secs(10))
+        .expect("set_section sources response");
+    assert!(src_sec_resp.accepted);
+    app.apply_watchlists_command_response(src_sec_resp);
+    assert!(app
+        .watchlists
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.section == "sources"));
+
+    // 4. Create a new source via 'n' modal and verify it appears in rendered frame.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        &contract,
+    );
+    for ch in "Rust Shell Feed".chars() {
+        let _ = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let _ = app.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &contract);
+    for ch in "https://rust-shell.example.test/rss".chars() {
+        let _ = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let create_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
+    let ShellUiIntent::WatchlistsCommand(create_cmd) = create_intent else {
+        panic!("expected WatchlistsCommand(create_source), got {create_intent:?}");
+    };
+    let create_resp = session
+        .send_watchlists_command(&create_cmd, Duration::from_secs(10))
+        .expect("create_source response");
+    assert!(create_resp.accepted);
+    app.apply_watchlists_command_response(create_resp);
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render watchlists");
+    let rendered: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Rust Shell Feed"),
+        "expected created source in rendered buffer:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Live Pushed Watchlists Feed"),
+        "expected live pushed source in rendered buffer:\n{rendered}"
+    );
+
+    // 5. Switch Watchlists -> Console (Ctrl+2) cleanly and shut down.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}

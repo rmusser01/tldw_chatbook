@@ -56,6 +56,14 @@ from tldw_chatbook.Scheduling.schedules_view_service import (
     SchedulesViewService,
     SchedulesViewSnapshot,
 )
+from tldw_chatbook.Subscriptions.protocol import (
+    WatchlistsChangedEvent,
+    WatchlistsProtocolHostHandler,
+)
+from tldw_chatbook.Subscriptions.watchlists_view_service import (
+    WatchlistsChangeNotification,
+    WatchlistsViewService,
+)
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.Web_Server import served_console_app
 from tldw_chatbook.Web_Server.served_relay_publisher import ServedRelayPublisher
@@ -91,6 +99,7 @@ class AppConsoleShellBridge:
         schedules_protocol: SchedulesProtocolHostHandler | None = None,
         workflows_protocol: WorkflowsProtocolHostHandler | None = None,
         calendar_protocol: CalendarProtocolHostHandler | None = None,
+        watchlists_protocol: WatchlistsProtocolHostHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -109,6 +118,7 @@ class AppConsoleShellBridge:
         self._schedules_protocol = schedules_protocol
         self._workflows_protocol = workflows_protocol
         self._calendar_protocol = calendar_protocol
+        self._watchlists_protocol = watchlists_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -120,6 +130,7 @@ class AppConsoleShellBridge:
         self._schedules_unsubscribe: Callable[[], None] | None = None
         self._workflows_unsubscribe: Callable[[], None] | None = None
         self._calendar_unsubscribe: Callable[[], None] | None = None
+        self._watchlists_unsubscribe: Callable[[], None] | None = None
 
     @classmethod
     def from_environment(
@@ -136,6 +147,7 @@ class AppConsoleShellBridge:
         schedules_service: SchedulesViewService | None = None,
         workflows_service: WorkflowsViewService | None = None,
         calendar_service: CalendarWorkbenchService | None = None,
+        watchlists_service: WatchlistsViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -221,6 +233,17 @@ class AppConsoleShellBridge:
             calendar_protocol.handle_message if calendar_protocol is not None else None
         )
 
+        watchlists_protocol = (
+            WatchlistsProtocolHostHandler(watchlists_service)
+            if watchlists_service is not None
+            else None
+        )
+        watchlists_handler = (
+            watchlists_protocol.handle_message
+            if watchlists_protocol is not None
+            else None
+        )
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -235,6 +258,7 @@ class AppConsoleShellBridge:
             schedules_handler=schedules_handler,
             workflows_handler=workflows_handler,
             calendar_handler=calendar_handler,
+            watchlists_handler=watchlists_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -268,6 +292,11 @@ class AppConsoleShellBridge:
             # Never claim shell ownership of "calendar" unless a real CalendarWorkbenchService is wired
             # so Textual CalendarScreen stays authoritative and handoff to "calendar" succeeds.
             resolved_guard.rollback_route("calendar")
+        if watchlists_service is None:
+            # Never claim shell ownership of "watchlists_collections" unless a real
+            # WatchlistsViewService is wired so Textual WatchlistsCollectionsScreen stays
+            # authoritative and handoff to "watchlists_collections" succeeds.
+            resolved_guard.rollback_route("watchlists_collections")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -281,6 +310,7 @@ class AppConsoleShellBridge:
             schedules_protocol=schedules_protocol,
             workflows_protocol=workflows_protocol,
             calendar_protocol=calendar_protocol,
+            watchlists_protocol=watchlists_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -316,6 +346,10 @@ class AppConsoleShellBridge:
     @property
     def calendar_protocol(self) -> CalendarProtocolHostHandler | None:
         return self._calendar_protocol
+
+    @property
+    def watchlists_protocol(self) -> WatchlistsProtocolHostHandler | None:
+        return self._watchlists_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -444,6 +478,24 @@ class AppConsoleShellBridge:
                     _on_calendar_changed
                 )
 
+            if (
+                self._watchlists_protocol is not None
+                and self._watchlists_unsubscribe is None
+            ):
+                watchlists_proto = self._watchlists_protocol
+
+                def _on_watchlists_changed(
+                    note: WatchlistsChangeNotification,
+                ) -> None:
+                    with contextlib.suppress(Exception):
+                        self._bridge.publish_watchlists_changed(
+                            WatchlistsChangedEvent.from_notification(note)
+                        )
+
+                self._watchlists_unsubscribe = watchlists_proto.service.subscribe(
+                    _on_watchlists_changed
+                )
+
             def _projection_source() -> Any:
                 runtime = getattr(self._app, "console_runtime", None)
                 if runtime is None:
@@ -482,6 +534,11 @@ class AppConsoleShellBridge:
         if callable(unsub_calendar):
             with contextlib.suppress(Exception):
                 unsub_calendar()
+        unsub_watchlists = self._watchlists_unsubscribe
+        self._watchlists_unsubscribe = None
+        if callable(unsub_watchlists):
+            with contextlib.suppress(Exception):
+                unsub_watchlists()
         try:
             self._route_guard.release_all()
             if self._installed_route_guard:
@@ -615,6 +672,31 @@ def _resolve_app_calendar_service(app: Any) -> CalendarWorkbenchService | None:
         getattr(app, "calendar_view_service", None),
     ):
         if isinstance(candidate, CalendarWorkbenchService):
+            return candidate
+    return None
+
+
+def _resolve_app_watchlists_service(app: Any) -> WatchlistsViewService | None:
+    """Resolve an app-owned ``WatchlistsViewService`` without eagerly opening Watchlists SQLite."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "watchlists_view_service", None)
+        if services is not None
+        else None,
+        getattr(services, "watchlists_service", None)
+        if services is not None
+        else None,
+        getattr(platform, "watchlists_view_service", None)
+        if platform is not None
+        else None,
+        getattr(platform, "watchlists_service", None)
+        if platform is not None
+        else None,
+        getattr(app, "watchlists_view_service", None),
+        getattr(app, "watchlists_service", None),
+    ):
+        if isinstance(candidate, WatchlistsViewService):
             return candidate
     return None
 
@@ -915,6 +997,7 @@ def start_external_shell_host(
             schedules_service=_resolve_app_schedules_service(app),
             workflows_service=_resolve_app_workflows_service(app),
             calendar_service=_resolve_app_calendar_service(app),
+            watchlists_service=_resolve_app_watchlists_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,
