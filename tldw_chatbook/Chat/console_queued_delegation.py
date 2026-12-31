@@ -835,6 +835,7 @@ async def _session_resources(
         expected_progress_owner_id=controller.store.progress_owner_id(session_id),
         resolution=resolution,
         model=getattr(resolution, "model", None) or turn_context.effective_model or "",
+        thinking_policy=controller.store.session_thinking_history_policy(session_id),
     )
 
 

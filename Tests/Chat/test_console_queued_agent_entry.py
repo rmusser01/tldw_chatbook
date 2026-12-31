@@ -17,6 +17,7 @@ from Tests.Chat.test_console_local_review_hook import _FakeService
 from Tests.Chat.test_console_queued_delegation import _DelegationGateway
 from Tests.console_provider_doubles import persisted_console_store
 from tldw_chatbook.Agents.agent_models import AgentDefinition
+from tldw_chatbook.Agents.agent_service import AgentService
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import (
@@ -36,6 +37,7 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
 )
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
 
 pytestmark = [
     pytest.mark.bootstrap_profile,
@@ -51,6 +53,7 @@ class _Gateway(_DelegationGateway):
 
     ready = True
     on_resolve = None
+    reasoning_replay = None
 
     async def resolve_for_send(self, selection):
         if self.on_resolve is not None:
@@ -63,6 +66,7 @@ class _Gateway(_DelegationGateway):
                 endpoint_identity="http://127.0.0.1:9099",
                 egress_class=ConsoleEgressClass.ON_DEVICE,
             ),
+            reasoning_replay=self.reasoning_replay,
         )
 
 
@@ -274,6 +278,30 @@ async def test_child_gets_the_sessions_tools(rig):
     assert tools.bridge["review_tool_calls"] is not None
     assert "calculator" in str(rig.gateway.child_requests)
     assert "new_chat" in str(rig.gateway.child_requests)
+
+
+@pytest.mark.parametrize(
+    ("policy", "mode"), [("auto", "current"), ("include", "all"), ("exclude", "off")]
+)
+async def test_child_follows_the_chats_thinking_history(
+    rig, monkeypatch, policy, mode
+):
+    """As a helper of Main in the same chat does, on the chat's own model."""
+    modes, compose = [], AgentService._compose_native_child
+
+    def spy(*args, **kwargs):
+        composed = compose(*args, **kwargs)
+        modes.append(composed[0]["config"].reasoning_replay.mode)
+        return composed
+
+    monkeypatch.setattr(AgentService, "_compose_native_child", spy)
+    rig.gateway.reasoning_replay = ReasoningReplayPolicy("current", "default")
+    rig.store.set_session_thinking_history_policy(rig.session.id, policy)
+
+    result = await rig.controller.submit_queued_agent(**_claim(rig))
+    await _finish()
+
+    assert result.status == "accepted" and modes == [mode]
 
 
 async def test_child_gets_no_more_tools_than_a_limited_chat(rig):
