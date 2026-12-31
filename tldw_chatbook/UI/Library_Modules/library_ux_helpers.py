@@ -11,7 +11,6 @@ from ...Library.library_shell_state import (
     LIBRARY_ROW_INGEST_EXPORT,
     library_disabled_action_label,
 )
-from ...Widgets.Library.library_canvas_sync import repaints
 
 
 def sync_library_skill_editor_hints(screen: Any) -> None:
