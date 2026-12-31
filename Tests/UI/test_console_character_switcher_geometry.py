@@ -10,6 +10,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.widgets import Button, Input
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.test_console_character_switcher import opening_results
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     CharacterConversationPage,
     CharacterConversationRow,
@@ -52,6 +53,7 @@ class _GeometryApp(ConsolidatedCSSApp):
                 authority_token="runtime-a",
             )
         )
+        await opening_results(self)
 
 
 @pytest.mark.asyncio

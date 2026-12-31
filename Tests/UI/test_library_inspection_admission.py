@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.test_console_character_switcher import opening_results
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     UnresolvedConversationKey,
 )
@@ -497,6 +498,7 @@ async def test_switcher_waits_for_real_library_admission_and_cancellation(
             else None,
         )
         await app.push_screen(modal)
+        await opening_results(app)
         await pilot.pause()
         if cancel in ("teardown-false", "switch-false"):
             from tldw_chatbook.Library.library_shell_state import (
