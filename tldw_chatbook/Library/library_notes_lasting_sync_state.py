@@ -1684,11 +1684,11 @@ def check_failure_line(
         # a sentence and the control that retries (the stale review's
         # "Check again").
         return (
-            "Check failed for a reason Chatbook doesn't recognize. "
+            f"{verb} failed for a reason Chatbook doesn't recognize. "
             "Press Check again to retry."
         )
     return (
-        "Check failed for a reason Chatbook doesn't recognize. "
+        f"{verb} failed for a reason Chatbook doesn't recognize. "
         "Review the folder and settings, then press Check changes."
     )
 

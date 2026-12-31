@@ -180,8 +180,10 @@ async def test_path_lines_fit_the_pane_when_layout_comes_last(tmp_path: Path) ->
                 await pilot.pause()
             for line, path in paths.items():
                 painted = [row.rstrip() for row in painted_lines(line)]
-                assert painted == [elide_path_middle(path, budget=line.size.width)], (
-                    f"{line.id} at {line.size.width} cells "
+                assert painted == [
+                    elide_path_middle(path, budget=line.content_size.width)
+                ], (
+                    f"{line.id} at {line.content_size.width} cells "
                     f"(breadcrumb {before} -> {breadcrumb.size.width})"
                 )
     finally:

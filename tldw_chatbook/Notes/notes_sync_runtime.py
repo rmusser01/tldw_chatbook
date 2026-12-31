@@ -2461,7 +2461,7 @@ class NotesSyncRuntimeOwner:
         for root_id in tuple(self._dirty_hints):
             self.schedule_hint(root_id)
         self._reason_task = asyncio.create_task(self._name_stored_failure(roots))
-        self._reason_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        self._reason_task.add_done_callback(lambda t: None if t.cancelled() or (exc := t.exception()) is None else _log_bounded_failure("startup pass", exc))
 
     async def _name_stored_failure(self, roots: dict[str, NotesSyncRootRecord]) -> None:
         """Let the row of a folder stored as ``failed`` name its reason again.
