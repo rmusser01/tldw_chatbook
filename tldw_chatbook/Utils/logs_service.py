@@ -182,20 +182,39 @@ def format_header_health(error_count: int) -> tuple[str, str]:
     return ("ready", "Listening")
 
 
-def error_row_indices(rendered: Sequence[LogRecord]) -> list[int]:
-    """Return row indices of ERROR/CRITICAL records within the rendered slice."""
-    return [
-        index
-        for index, record in enumerate(rendered)
-        if record.level in ERROR_LEVELS
-    ]
+def rendered_line_count(record: LogRecord) -> int:
+    """Return the exact number of lines ``RichLog(wrap=False).write`` emits for ``record``."""
+    return display_message(record).count("\n") + 1
+
+
+def error_row_indices(
+    rendered: Sequence[LogRecord],
+    line_counts: Sequence[int] | None = None,
+) -> list[int]:
+    """Return exact rendered y-line offsets of ERROR/CRITICAL records (task-15476)."""
+    offsets: list[int] = []
+    y = 0
+    if line_counts is not None and len(line_counts) == len(rendered):
+        for record, count in zip(rendered, line_counts, strict=True):
+            if record.level in ERROR_LEVELS:
+                offsets.append(y)
+            y += count
+        return offsets
+    for record in rendered:
+        if record.level in ERROR_LEVELS:
+            offsets.append(y)
+        y += rendered_line_count(record)
+    return offsets
 
 
 def next_error_row_index(
-    rendered: Sequence[LogRecord], current_row: int, direction: int
+    rendered: Sequence[LogRecord],
+    current_row: int,
+    direction: int,
+    line_counts: Sequence[int] | None = None,
 ) -> int | None:
     """Return the next (``direction > 0``) or previous error row with wrap-around."""
-    indices = error_row_indices(rendered)
+    indices = error_row_indices(rendered, line_counts=line_counts)
     if not indices:
         return None
     if direction > 0:
@@ -329,6 +348,8 @@ class LogsViewService:
         self.rendered_count: int = 0
         self.visible_total: int = 0
         self.last_rendered: list[LogRecord] = []
+        self._last_rendered_line_counts: list[int] = []
+        self._rendered_line_total: int = 0
         self.seeded_through: int = 0
         self.filter_state_dirty: bool = False
         self.persisted_filter_state: dict[str, str] | None = None
@@ -425,6 +446,8 @@ class LogsViewService:
         self.rendered_count = 0
         self.visible_total = 0
         self.last_rendered = []
+        self._last_rendered_line_counts = []
+        self._rendered_line_total = 0
         self.seeded_through = 0
         self.filter_state_dirty = False
         self.persisted_filter_state = None
@@ -506,9 +529,13 @@ class LogsViewService:
         matched = self.passes(record, filter_text=effective)
         if matched:
             self.visible_total += 1
-            self.last_rendered.append(record)
-            if len(self.last_rendered) > self.max_records:
-                del self.last_rendered[0]
+            self._record_rendered_entry(record, rendered_line_count(record))
+            while len(self.last_rendered) > self.max_records:
+                self.last_rendered.pop(0)
+                if self._last_rendered_line_counts:
+                    self._rendered_line_total = max(
+                        0, self._rendered_line_total - self._last_rendered_line_counts.pop(0)
+                    )
             self.rendered_count = len(self.last_rendered)
         return LogsAppendOutcome(
             record=record,
@@ -517,6 +544,24 @@ class LogsViewService:
             paused=False,
             matched_filter=matched,
         )
+
+    def _record_rendered_entry(self, record: LogRecord, line_count: int) -> None:
+        """Track a rendered record and evict head lines in lockstep with RichLog(max_lines)."""
+        self.last_rendered.append(record)
+        self._last_rendered_line_counts.append(line_count)
+        self._rendered_line_total += line_count
+        overflow = self._rendered_line_total - self.max_rendered_lines
+        while overflow > 0 and self.last_rendered:
+            head_lines = self._last_rendered_line_counts[0]
+            if head_lines <= overflow:
+                self.last_rendered.pop(0)
+                self._last_rendered_line_counts.pop(0)
+                self._rendered_line_total -= head_lines
+                overflow -= head_lines
+            else:
+                self._last_rendered_line_counts[0] = head_lines - overflow
+                self._rendered_line_total -= overflow
+                overflow = 0
 
     # ------------------------------------------------------------------
     # Filter & pause mutations
@@ -613,6 +658,8 @@ class LogsViewService:
             self.rendered_count = 0
             self.visible_total = 0
             self.last_rendered = []
+            self._last_rendered_line_counts = []
+            self._rendered_line_total = 0
         else:
             visible = self.visible_records(filter_text=effective)
             capped = (
@@ -620,9 +667,13 @@ class LogsViewService:
                 if len(visible) > self.max_rendered_lines
                 else visible
             )
-            self.rendered_count = len(capped)
+            self.last_rendered = []
+            self._last_rendered_line_counts = []
+            self._rendered_line_total = 0
+            for record in capped:
+                self._record_rendered_entry(record, rendered_line_count(record))
+            self.rendered_count = len(self.last_rendered)
             self.visible_total = len(visible)
-            self.last_rendered = capped
         errors = self.error_count()
         header_status, header_label = format_header_health(errors)
         return LogsViewSnapshot(
@@ -643,12 +694,19 @@ class LogsViewService:
         )
 
     def error_row_indices(self) -> list[int]:
-        """Return ERROR/CRITICAL indices within ``last_rendered`` (n/N targets)."""
-        return error_row_indices(self.last_rendered)
+        """Return exact ERROR/CRITICAL y-line offsets within ``last_rendered`` (n/N targets)."""
+        return error_row_indices(
+            self.last_rendered, line_counts=self._last_rendered_line_counts
+        )
 
     def jump_to_error(self, current_row: int, direction: int) -> int | None:
-        """Return the target rendered row for next/previous error jump, or None."""
-        return next_error_row_index(self.last_rendered, current_row, direction)
+        """Return the target rendered y-line for next/previous error jump, or None."""
+        return next_error_row_index(
+            self.last_rendered,
+            current_row,
+            direction,
+            line_counts=self._last_rendered_line_counts,
+        )
 
     # ------------------------------------------------------------------
     # Copy payloads (TASK-19555)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections import deque
 from types import SimpleNamespace
 
 import pytest
@@ -359,3 +358,19 @@ def test_session_buffer_handler_wiring_holds_no_app_and_preserves_filter_on_rese
         assert owner is not holder
         if owner is not None and hasattr(owner, "__dict__"):
             assert holder not in vars(owner).values()
+
+
+def test_multiline_error_row_indices_and_max_rendered_lines_eviction() -> None:
+    """Multi-line records compute exact RichLog y-line offsets and evict head lines in lockstep."""
+    service = LogsViewService(max_records=50, max_rendered_lines=6)
+    service.append_record("INFO", "app", "line 1\nline 2\nline 3")
+    service.append_record("ERROR", "app", "err 1\nerr detail")
+    # 3 lines + 2 lines = 5 <= 6; ERROR starts at y=3.
+    assert service.error_row_indices() == [3]
+    assert service.jump_to_error(0, 1) == 3
+
+    # Appending 3 more lines overflows 6 by 2, trimming 2 lines from the first record (leaving 1).
+    service.append_record("INFO", "app", "tail 1\ntail 2\ntail 3")
+    assert service.error_row_indices() == [1]
+    assert service.jump_to_error(0, 1) == 1
+
