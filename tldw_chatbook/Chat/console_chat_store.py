@@ -219,8 +219,9 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleTurnLibraryAuthority,
 )
 from tldw_chatbook.Chat.console_ephemeral import (
+    change_ordered_with_save,
     message_change_outside_save,
-    refuse_edit_above_running_turn,
+    refuse_change_above_running_turn,
 )
 from tldw_chatbook.Chat.console_exchange_capture import CaptureDetail, capture_to_blob
 from tldw_chatbook.Chat.console_generation_settings_metadata import (
@@ -1613,6 +1614,8 @@ class ConsoleChatSession:
     #: conversation metadata, sync, import, export, and promotion never
     #: serialize it.
     ephemeral_endpoint_policy: ConsoleEphemeralEndpointPolicy | None = None
+    #: The first prompt this temporary chat was rewound to, for its save.
+    rewound_before_id: str | None = field(default=None, repr=False, compare=False)
     draft: str = ""
     draft_revision: int = 0
     _draft_authored_token: tuple[int, int] | None = field(default=None, repr=False)
@@ -12639,7 +12642,9 @@ class ConsoleChatStore(
         if message.status in {"pending", "streaming"}:
             raise ValueError("Wait for response to finish before editing this message.")
         session_id = self._message_session_index[message.id]
-        refuse_edit_above_running_turn(self, session_id, message.id)
+        refuse_change_above_running_turn(
+            self, session_id, message.id, changing="editing"
+        )
         previous_content = message.content
         if content != previous_content:
             self.invalidate_response_rule_source(session_id, "source_edited")
@@ -14273,6 +14278,7 @@ class ConsoleChatStore(
             raise ValueError("Before-first target must be a root user message.")
 
         previous_leaf = self._active_leaf_by_session.get(session_id)
+        session.rewound_before_id = message_id
         self._active_leaf_by_session[session_id] = None
         self._recompute_active_path(session_id)
         self._bump_payload_revision(session_id)
@@ -14357,9 +14363,10 @@ class ConsoleChatStore(
             raise KeyError(f"Unknown Console message: {message_id}")
         if message_id != self._active_leaf_by_session.get(session_id):
             self.invalidate_response_rule_source(session_id, "branch_changed")
-        if not self._persist_active_leaf(session_id, message_id):
-            raise RuntimeError("Conversation cursor change was refused.")
-        self._apply_active_leaf(session_id, message_id)
+        with change_ordered_with_save(self, session_id):
+            if not self._persist_active_leaf(session_id, message_id):
+                raise RuntimeError("Conversation cursor change was refused.")
+            self._apply_active_leaf(session_id, message_id)
 
     def _apply_active_leaf(self, session_id: str, message_id: str | None) -> None:
         """``set_active_leaf``'s in-memory half: the view and the branch-change
@@ -18893,6 +18900,7 @@ class ConsoleChatStore(
         canvas_contribution: CanvasPromotionContribution | None = None,
     ) -> str:
         """Stage the promotable transcript and publish after commit only."""
+        from .console_branch_cursor import store_position_in_view
         from .console_reasoning_store import staged_reasoning_prefill_metadata
         from .console_prompt_mixin_service import saved_attempt_contributions
 
@@ -19151,6 +19159,7 @@ class ConsoleChatStore(
             (None, None),
         )
         tool_overrides_to_promote = staged_promotion_tool_overrides(self, session)
+        staged_leaf = staged_id(self._active_leaf_by_session.get(session_id))
         committed_policy = self.persistence.promote_console_conversation_bundle(
             conversation_id=identity.conversation_id,
             policy_candidate=ConsoleLibraryPolicyCandidate(
@@ -19159,9 +19168,7 @@ class ConsoleChatStore(
             ),
             conversation_kwargs=conversation_kwargs,
             messages=prepared_messages,
-            active_leaf_message_id=staged_id(
-                self._active_leaf_by_session.get(session_id)
-            ),
+            active_leaf_message_id=staged_leaf,
             context_summary=summary,
             context_summary_boundary_message_id=staged_id(boundary_native_id),
             project_context_json=encode_project_context_json(
@@ -19207,6 +19214,7 @@ class ConsoleChatStore(
                     message.metadata = remapped_metadata
                 native_parent = self._native_parent_by_message.get(message.id)
                 message.parent_message_id = staged_id(native_parent)
+            store_position_in_view(self, session, staged_message_ids, staged_leaf)
 
             if (
                 canvas_contribution is not None

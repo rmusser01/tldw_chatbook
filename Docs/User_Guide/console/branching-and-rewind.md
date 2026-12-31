@@ -116,6 +116,8 @@ answer to the same prompt:
   not at the fork.
 - After a swipe the same message stays targeted, so repeated presses of
   **<** / **>** keep working without re-selecting the row.
+- You can swipe or rewind while a temporary chat is being saved. The saved chat
+  reopens where you left it.
 - ♻ only works on assistant replies ("Only assistant messages can be
   regenerated."), and all actions wait for streaming to finish
   ("Wait for response to finish before using message actions.").

@@ -46,6 +46,12 @@ from loguru import logger
 from ..DB.ChaChaNotes_DB import ConflictError
 from . import console_durable_writes as durable_writes
 from .console_chat_models import ConsoleChatMessage
+from .console_ephemeral import (
+    BEING_SAVED_COPY,
+    change_ordered_with_save,
+    message_change_outside_save,
+    refuse_change_above_running_turn,
+)
 
 
 class ConsoleDeleteUndoError(RuntimeError):
@@ -176,6 +182,7 @@ class ConsoleDeletedSubtree:
     tool_markers: tuple[tuple[str | None, ConsoleChatMessage], ...]
     tombstones: tuple[tuple[str, int], ...] = ()
     receipt_id: str | None = None
+    temporary: bool = False
 
     @property
     def count(self) -> int:
@@ -252,6 +259,7 @@ def capture_deleted_subtree(store: Any, message_id: str) -> ConsoleDeletedSubtre
             for node_id in ids
         },
         tool_markers=tuple(store._tool_markers_by_session.get(session_id, ())),
+        temporary=getattr(session, "ephemeral", False),
     )
 
 
@@ -327,14 +335,20 @@ def delete_subtree_for_undo(
         was held back.
 
     Raises:
+        ValueError: The temporary chat is being saved, or a reply is running below.
         Exception: Whatever ``store.delete_message`` raised.
     """
     from . import console_subtree_delete as subtree
 
-    with store._fork_source_transition(store.session_id_for_message(message_id)):
-        store.invalidate_response_rule_source(
-            store.session_id_for_message(message_id), "source_deleted"
+    session_id = store.session_id_for_message(message_id)
+    with (
+        message_change_outside_save(store, message_id),
+        store._fork_source_transition(session_id),
+    ):
+        refuse_change_above_running_turn(
+            store, session_id, message_id, changing="deleting"
         )
+        store.invalidate_response_rule_source(session_id, "source_deleted")
         store._bump_display_revision_for_message(message_id)
         plan = subtree.plan_subtree_delete(store, message_id)
         deleted = capture_deleted_subtree(store, message_id)
@@ -387,9 +401,11 @@ def restore_deleted_subtree(store: Any, deleted: ConsoleDeletedSubtree) -> None:
     Raises:
         ConsoleDeleteUndoError: The conversation changed so Undo is unsafe.
     """
-    _check_restorable(store, deleted)
     session_id = deleted.session_id
-    with store._fork_source_transition(session_id):
+    with ExitStack() as fences:
+        fences.enter_context(change_ordered_with_save(store, session_id))
+        _check_restorable(store, deleted)
+        fences.enter_context(store._fork_source_transition(session_id))
         if deleted.tombstones:
             restorer = _restorer(store)
             try:
@@ -411,6 +427,13 @@ def _check_restorable(store: Any, deleted: ConsoleDeletedSubtree) -> None:
     session_id = deleted.session_id
     if session_id not in store._sessions:
         raise ConsoleDeleteUndoError("This conversation is no longer open.")
+    if deleted.temporary:  # nothing would write the restored messages
+        if not store._sessions[session_id].ephemeral:
+            raise ConsoleDeleteUndoError(
+                "This chat was saved without these messages, so they can't be restored."
+            )
+        if session_id in store._ephemeral_promotion_reservations:
+            raise ConsoleDeleteUndoError(BEING_SAVED_COPY, retryable=True)
     live_nodes = store._nodes_by_session.get(session_id, {})
     if deleted.parent_id is not None and deleted.parent_id not in live_nodes:
         raise ConsoleDeleteUndoError(
@@ -602,6 +625,9 @@ async def delete_subtree_off_loop(
     from . import console_subtree_delete as subtree
 
     durable_writes.admit(store)
+    if store._sessions[store.session_id_for_message(message_id)].ephemeral:
+        # Nothing to write, and no await for a save of the chat to start in.
+        return delete_subtree_for_undo(store, message_id)
     fences = ExitStack()
     with ExitStack() as unwind:
         unwind.push(fences)
@@ -665,16 +691,13 @@ async def restore_subtree_off_loop(store: Any, deleted: ConsoleDeletedSubtree) -
         raise ConsoleDeleteUndoError(
             "Chatbook is closing, so Undo can't run. The messages stay deleted."
         ) from exc
+    if not deleted.tombstones:
+        restore_deleted_subtree(store, deleted)
+        return
     _check_restorable(store, deleted)
     session_id = deleted.session_id
     fences = ExitStack()
     fences.enter_context(store._fork_source_transition(session_id))
-    if not deleted.tombstones:
-        with fences:
-            _reinsert(store, deleted)
-            if deleted.on_active_path:
-                store._persist_active_leaf(session_id, deleted.previous_active_leaf)
-        return
     with ExitStack() as unwind:
         unwind.push(fences)
         restorer = _restorer(store)

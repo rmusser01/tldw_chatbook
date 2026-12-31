@@ -213,6 +213,29 @@ EPHEMERAL_UNAUDITED_TOOL_REASON = (
 )
 
 
+#: Why a change to a temporary chat is refused while a save writes it.
+BEING_SAVED_COPY = "This chat is being saved. Try again in a moment."
+
+
+@contextmanager
+def change_ordered_with_save(store, session_id: str | None):
+    """Let a save of a temporary chat start or end before or after a change, not within.
+
+    Args:
+        store: The Console chat store.
+        session_id: The session about to be changed.
+
+    Yields:
+        Nothing; make the change inside.
+    """
+    with store._ephemeral_promotion_lock:
+        session = store._sessions.get(session_id)
+        if session is not None and session.ephemeral:
+            yield
+            return
+    yield  # a saved chat's change writes to the database: not under this lock
+
+
 @contextmanager
 def message_change_outside_save(store, message_id: str):
     """Refuse a user's change to a message while its temporary chat is saved.
@@ -232,26 +255,26 @@ def message_change_outside_save(store, message_id: str):
         ValueError: If a save of the message's chat is running.
     """
     session_id = store._message_session_index.get(message_id)
-    with store._ephemeral_promotion_lock:
+    with change_ordered_with_save(store, session_id):
         if session_id in store._ephemeral_promotion_reservations:
-            raise ValueError("This chat is being saved. Try again in a moment.")
-        session = store._sessions.get(session_id)
-        if session is not None and session.ephemeral:
-            yield
-            return
-    yield  # a saved chat's change writes to the database: not under this lock
+            raise ValueError(BEING_SAVED_COPY)
+        yield
 
 
-def refuse_edit_above_running_turn(store, session_id: str, message_id: str) -> None:
-    """Refuse an edit in a temporary chat that would remove a turn still under way.
+def refuse_change_above_running_turn(
+    store, session_id: str, message_id: str, *, changing: str
+) -> None:
+    """Refuse a change in a temporary chat that would remove a turn still under way.
 
-    An edit removes the messages below it. A saved chat refuses this through the
-    turn's checkpoint row (``_dispatch_branch_mutation``); a temporary one has none.
+    An edit or a delete removes the messages below it. A saved chat refuses this
+    through the turn's checkpoint row (``_dispatch_branch_mutation``); a temporary
+    one has none.
 
     Args:
         store: The Console chat store.
         session_id: The message's session.
-        message_id: The message about to be edited.
+        message_id: The message about to be changed.
+        changing: The change in the refusal's words, such as "editing".
 
     Raises:
         ValueError: If a turn below is running, or waits for the user's choice.
@@ -263,9 +286,9 @@ def refuse_edit_above_running_turn(store, session_id: str, message_id: str) -> N
     nodes = store._nodes_by_session[session_id]
     below = [nodes[key] for key in store._subtree_ids(session_id, message_id)[1:]]
     if any(m.status in {"pending", "streaming"} or is_pending_echo(m) for m in below):
-        raise ValueError("Wait for response to finish before editing this message.")
+        raise ValueError(f"Wait for response to finish before {changing} this message.")
     if store.dispatch_recovery_for_session(session_id) is not None:
-        raise ValueError("Resolve pending dispatch before editing this message.")
+        raise ValueError(f"Resolve pending dispatch before {changing} this message.")
 
 
 def tool_blocked_reason(

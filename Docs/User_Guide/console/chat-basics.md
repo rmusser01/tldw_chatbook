@@ -1094,6 +1094,13 @@ itself, and offers Undo afterwards.
    receipt offers Undo again so you can retry; if something changed them
    after the delete, Undo is refused and the delete stands.
 
+Delete and Undo work in a temporary chat too. While that chat is being saved,
+they are refused, and so is a **Resend** that has to clear a message first
+("This chat is being saved. Try again in a moment."). Once it is saved, messages
+you deleted before the save can't be brought back. In a temporary chat, as in a
+saved one, Delete is also refused while a reply below the message is still being
+written.
+
 **Conversations saved before branching.** Older versions of Chatbook saved
 each message on its own, without a link to the message before it. Console
 reads such a conversation as one chain in saved order, so "later messages"

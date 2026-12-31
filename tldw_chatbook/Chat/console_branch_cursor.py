@@ -93,6 +93,37 @@ def _persist_active_leaf(
     )
 
 
+def store_position_in_view(self, session, staged_ids, staged_leaf) -> None:
+    """Point a temporary chat's new saved copy at the position now in view.
+
+    The save wrote the branch that was in view when it began (TASK-76327). It
+    could not write a rewind to the first prompt, which has no leaf.
+
+    Args:
+        self: The Console chat store.
+        session: The session just saved, with its saved ids published.
+        staged_ids: The saved id of each native message the save wrote.
+        staged_leaf: The saved id of the leaf the save wrote.
+    """
+    leaf = self._active_leaf_by_session.get(session.id)
+    if leaf is not None:
+        # A row added since the save began stores its own position once it is saved.
+        if staged_ids.get(leaf, staged_leaf) != staged_leaf:
+            self._persist_active_leaf(session.id, leaf)
+        return
+    before = staged_ids.get(session.rewound_before_id)
+    if before is None:
+        return
+    try:
+        self.persistence.db.set_conversation_active_cursor(
+            session.persisted_conversation_id,
+            active_leaf_message_id=None,
+            before_message_id=before,
+        )
+    except Exception as exc:  # noqa: BLE001 - the chat itself is saved by now
+        logger.warning("Rewound position not saved: {}", type(exc).__name__)
+
+
 def _persist_context_summary(
     self,
     session_id: str,

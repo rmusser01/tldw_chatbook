@@ -771,7 +771,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-30 (TASK-58463): the excluded-question argument is gone: 22,411, exact.
     # 2026-12-30, TASK-75683 (owner rule: raise by the change's own lines): +20, a
     # temporary chat's edits and ratings are kept, and wait for its save: 22,431, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22431,
+    # 2026-12-31, TASK-76327 (owner rule: raise by the change's own lines): +8, a
+    # branch switch or rewind during a temporary chat's save is saved: 22,439, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22439,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
