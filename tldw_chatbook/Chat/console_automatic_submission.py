@@ -811,7 +811,8 @@ def settle_unsent_question(controller, shown_question, queue_entry_id, outcome) 
     Args:
         controller: The Console chat controller.
         shown_question: The session id, message id and attempt id of the question
-            this send showed, or empty when it showed none.
+            this send showed, and whether a card's button resumed the send. Empty
+            when it showed none.
         queue_entry_id: The claimed queue entry, for a queued send.
         outcome: The result the send returned, or the exception that ended it.
     """
@@ -819,17 +820,16 @@ def settle_unsent_question(controller, shown_question, queue_entry_id, outcome) 
 
     if not shown_question:
         return
-    [(session_id, message_id, attempt_id)] = shown_question
     try:
         _settle_unsent_question(
-            controller, session_id, message_id, attempt_id, queue_entry_id, outcome
+            controller, *shown_question[0], queue_entry_id, outcome
         )
     except Exception as exc:  # never hide how the send itself ended
         logger.warning(f"Unsent question not settled: {type(exc).__name__}")
 
 
 def _settle_unsent_question(
-    controller, session_id, message_id, attempt_id, queue_entry_id, outcome
+    controller, session_id, message_id, attempt_id, resumed, queue_entry_id, outcome
 ) -> None:
     from .console_chat_models import (
         FEEDBACK_ACTIVE_RUN_STATUSES,
@@ -842,17 +842,22 @@ def _settle_unsent_question(
     store = controller.store
     try:
         question = store.get_message(message_id)
-    except KeyError:  # taken back, or its chat was closed
-        return
+    except KeyError:  # taken back, deleted, or its chat was closed
+        question = None
     preparation = store.preparation_for_session(session_id)
     owned = (
         preparation is not None and preparation.transient_user_message_id == message_id
     )
     # A stored question was answered by Continue while its own send was held: it
     # stays, but that send must still end. An accepted send cannot be cancelled.
-    if not is_pending_echo(question) and not (
-        owned and question.persisted_message_id is not None
-    ):
+    # A deleted question leaves its send behind.
+    if question is None:
+        unsettled = owned
+    else:
+        unsettled = is_pending_echo(question) or (
+            owned and question.persisted_message_id is not None
+        )
+    if not unsettled:
         return
     if owned:
         if (
@@ -861,18 +866,25 @@ def _settle_unsent_question(
         ):
             return
         before = store.conversation_context_epoch(session_id)
-        # Takes the question back, and returns its text to the composer.
-        controller._abandon_preparation(preparation.preparation_id)
-        if controller._preparation_by_id(preparation.preparation_id) is not None:
+        if resumed:  # TASK-59129: back to its card, or dropped
+            controller._settle_refused_continuation(
+                preparation.preparation_id, attempt_id
+            )
+        else:  # takes the question back, and returns its text to the composer
+            controller._abandon_preparation(preparation.preparation_id)
+        left = controller._preparation_by_id(preparation.preparation_id)
+        if left is None:
+            # Prompts queued behind a machine follow-up still run after it.
+            controller.prompt_queue_coordinator.acknowledge_machine_rollback(
+                session_id,
+                queue_entry_id,
+                before,
+                store.conversation_context_epoch(session_id),
+            )
+        elif left.state is not ConsoleTurnPreparationState.PAUSED:
             return  # declined: a durable commit owns it and its question
-        # Prompts queued behind a machine follow-up still run after it.
-        controller.prompt_queue_coordinator.acknowledge_machine_rollback(
-            session_id,
-            queue_entry_id,
-            before,
-            store.conversation_context_epoch(session_id),
-        )
-    controller._mark_transient_echo_blocked(message_id)
+    if not owned or left is None:
+        controller._mark_transient_echo_blocked(message_id)
     if controller.run_state_for(session_id).status not in FEEDBACK_ACTIVE_RUN_STATUSES:
         return
     if isinstance(outcome, asyncio.CancelledError):
@@ -880,7 +892,11 @@ def _settle_unsent_question(
             ConsoleRunStatus.STOPPED, "Send cancelled before acceptance."
         )
     elif isinstance(outcome, BaseException):
-        state = ConsoleRunState.blocked("The message was not sent. Try sending again.")
+        state = ConsoleRunState.blocked(
+            "The message was not sent. Retry or cancel it."
+            if owned and left is not None  # back on its card
+            else "The message was not sent. Try sending again."
+        )
     else:
         state = ConsoleRunState.blocked(outcome.visible_copy)
     controller._set_run_state(state, session_id=session_id)
