@@ -6,6 +6,8 @@ from pathlib import Path
 
 from textual import on
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
+from textual.widget import MountError
 from textual.widgets import Button, Input, Static, TextArea
 
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
@@ -22,6 +24,7 @@ from tldw_chatbook.UI.Workflows_Modules.library import (
     StepChooser,
     WorkflowLibrary,
     compact_button,
+    controls_live,
 )
 from tldw_chatbook.UI.Workflows_Modules.navigator import WorkflowNavigator
 from tldw_chatbook.UI.Workflows_Modules.reference_picker import ReferencePicker
@@ -276,19 +279,10 @@ class WorkflowsScreen(BaseAppScreen):
             await self._attach_session(session)
 
     def _controls_live(self):
-        # TASK-41501: `is_mounted` never turns False again. A screen being
-        # removed reads `_pruning` from the start, and every node reads
-        # detached once the app's exit fence is set (when `recompose` also
-        # returns without building the authoring panes). Its workers run
-        # until its own Unmount, after its children are gone, and its
-        # `call_after_refresh` callbacks run on whichever screen is current.
+        # TASK-41501: past the app's exit fence `recompose` also returns
+        # without building the authoring panes.
         # TASK-48908: the first visit has a controller before its panes.
-        return (
-            self.is_mounted
-            and self.is_attached
-            and not self._pruning
-            and not self._building_panes
-        )
+        return controls_live(self) and not self._building_panes
 
     async def _initialize_authoring(self):
         ensure = getattr(self.app_instance, "ensure_workflow_authoring", None)
@@ -527,7 +521,7 @@ class WorkflowsScreen(BaseAppScreen):
         values, setup = selection
         try:
             ticket = await session.prepare(revision, values, setup)
-            if not self.is_mounted:
+            if not self._controls_live():
                 return
             if await self.app.push_screen_wait(
                 WorkflowRunConfirmation(
@@ -744,19 +738,26 @@ class WorkflowsScreen(BaseAppScreen):
             self.query_one(WorkflowNavigator).show_document(
                 document, controller.section, controller.issues, rebuild=rebuild
             )
-            await self.query_one(WorkflowEditor).render_draft(
-                draft,
-                section=controller.section,
-                read_only=bool(controller.inspection),
-                rebuild=rebuild,
-                focus=focus,
-                field_edit=None
-                if controller.inspection
-                else controller.drafts.field_edit,
-                raw_repair_required=not controller.inspection
-                and controller.drafts.raw_repair_required,
-                raw_only_reason=self._raw_only_reason or None,
-            )
+            try:
+                await self.query_one(WorkflowEditor).render_draft(
+                    draft,
+                    section=controller.section,
+                    read_only=bool(controller.inspection),
+                    rebuild=rebuild,
+                    focus=focus,
+                    field_edit=None
+                    if controller.inspection
+                    else controller.drafts.field_edit,
+                    raw_repair_required=not controller.inspection
+                    and controller.drafts.raw_repair_required,
+                    raw_only_reason=self._raw_only_reason or None,
+                )
+            except (MountError, NoMatches):
+                # TASK-48668: the rebuild awaits its mounts, so the screen or
+                # the app can go away halfway through it.
+                if self._controls_live():
+                    raise
+                return
         elif rebuild:
             await self.query_one(WorkflowEditor).render_empty()
         self._show_status()
@@ -888,7 +889,7 @@ class WorkflowsScreen(BaseAppScreen):
         cursor = opener.cursor_position if isinstance(opener, Input) else None
 
         def restore(result):
-            if not self.is_mounted:
+            if not self._controls_live():
                 return
             target = (
                 opener

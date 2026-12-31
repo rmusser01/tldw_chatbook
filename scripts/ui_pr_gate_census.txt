@@ -5013,3 +5013,6 @@ Tests/UI/test_console_edge_rail_geometry.py::test_toggling_a_rail_by_hand_leaves
 Tests/UI/test_console_edge_rail_geometry.py::test_returning_to_a_character_keeps_its_focus_while_a_resize_waits
 Tests/UI/test_console_edge_rail_geometry.py::test_a_collapse_is_announced_only_on_a_console_in_view
 Tests/UI/test_console_edge_rail_geometry.py::test_only_a_width_change_announces_a_collapse
+# TASK-48668 (2026-12-24): late Workflows panel updates while a panel, its
+# screen or the app goes away.
+Tests/UI/test_workflows_updates_during_removal.py
