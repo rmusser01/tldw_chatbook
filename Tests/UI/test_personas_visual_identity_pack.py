@@ -18,6 +18,10 @@ from tldw_chatbook.Character_Chat.visual_identity import (
     SAMIRA_REACTION_LABELS,
 )
 
+_VARIABLES_CSS = (
+    Path(__file__).resolve().parents[2] / "tldw_chatbook/css/core/_variables.tcss"
+).read_text(encoding="utf-8")
+
 
 def _browser_module():
     """Import the wished-for browser API with a useful RED failure."""
@@ -80,18 +84,18 @@ def _text(widget: Static) -> str:
     return str(widget.renderable)
 
 
-def _browser_host(pack=None):
+def _browser_host(pack=None, *, actor_kind="character"):
     Browser = _browser_class()
 
     class BrowserHost(App):
-        CSS = Browser.BUNDLED_CSS
+        CSS = _VARIABLES_CSS + "\n" + Browser.BUNDLED_CSS
 
         def __init__(self):
             super().__init__()
             self.captured = []
 
         def compose(self) -> ComposeResult:
-            yield Browser(pack)
+            yield Browser(pack, actor_kind=actor_kind)
 
         def on_visual_identity_pack_preview_requested(self, message):
             self.captured.append(message)
@@ -395,3 +399,20 @@ async def test_browser_geometry_stays_in_bounds_and_hides_preview_first(size):
         assert browser.query_one("#personas-visual-identity-key").display
         image = browser.query_one("#personas-visual-identity-preview-image")
         assert image.display is (size != (80, 24))
+
+
+@pytest.mark.asyncio
+async def test_empty_filter_distinguishes_from_unavailable_and_persona_generate_has_tooltip():
+    app = _browser_host(_samira_pack(), actor_kind="persona")
+    async with app.run_test(size=(120, 40)) as pilot:
+        browser = app.query_one(_browser_class())
+        gen = browser.query_one("#personas-visual-identity-generate", Button)
+        gen_all = browser.query_one("#personas-visual-identity-generate-all", Button)
+        assert gen.disabled and gen_all.disabled
+        assert gen.tooltip == "Image generation is available for Characters only."
+        assert gen_all.tooltip == "Image generation is available for Characters only."
+
+        browser.apply_filter("definitely-no-match-xyz")
+        await pilot.pause()
+        holder = browser.query_one("#personas-visual-identity-preview-image", Container)
+        assert _text(holder.children[0]) == "No matching expressions"

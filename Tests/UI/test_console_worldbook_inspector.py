@@ -174,9 +174,14 @@ async def test_sync_native_console_chat_ui_refreshes_world_books_on_scope_change
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
         await _wait_for_selector(screen, pilot, "#console-native-composer")
+        await pilot.app.workers.wait_for_complete()
         _active_native_session(screen).persisted_conversation_id = "conv-wb"
 
-        await screen._sync_native_console_chat_ui()
+        for _ in range(60):
+            if await screen._sync_native_console_chat_ui():
+                break
+            await pilot.pause(0.05)
+        await pilot.app.workers.wait_for_complete()
 
         rows = screen._retrieval._console_world_book_inspector_rows()
         assert any("Alpha" in row.text for row in rows)
@@ -337,3 +342,61 @@ async def test_console_world_book_inspector_actions_gate_on_conversation_and_att
             a for a in actions if a.widget_id == "console-inspector-worldbooks-detach"
         )
         assert detach.enabled is True
+
+
+@pytest.mark.asyncio
+async def test_console_world_book_inspector_surfaces_character_books_and_disabled_config(
+    wb_db, monkeypatch
+):
+    """RP-04: character-attached world books and global enable_world_info=False
+    are both reflected honestly in the Console inspector."""
+    import tldw_chatbook.config as config_module
+
+    char_id = wb_db.add_character_card(
+        {
+            "name": "Noir",
+            "extensions": {
+                "character_world_books": [
+                    {
+                        "name": "CharLore",
+                        "enabled": True,
+                        "entries": [
+                            {"keys": ["alley"], "content": "Dark alley", "enabled": True}
+                        ],
+                    }
+                ]
+            },
+        }
+    )
+    conv_id = wb_db.add_conversation({"title": "Char chat", "character_id": char_id})
+    app = _build_test_app()
+    app.chachanotes_db = wb_db
+
+    real_get = config_module.get_cli_setting
+    monkeypatch.setattr(
+        config_module,
+        "get_cli_setting",
+        lambda sec, key, default=None: (
+            False
+            if sec == "character_chat" and key == "enable_world_info"
+            else real_get(sec, key, default)
+        ),
+    )
+
+    async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
+        screen = pilot.app.screen_stack[-1]
+        await _wait_for_selector(screen, pilot, "#console-native-composer")
+        session = _active_native_session(screen)
+        session.persisted_conversation_id = conv_id
+        session.runtime_backend = "local"
+        session.assistant_kind = "character"
+        session.character_id = char_id
+        session.assistant_id = str(char_id)
+
+        await screen._retrieval.refresh_active_world_books_summary()
+        rows = screen._retrieval._console_world_book_inspector_rows()
+        texts = [(row.text, row.value) for row in rows]
+        assert any("World info disabled in config" in label for label, _ in texts)
+        assert any(
+            "CharLore" in label and "from character" in val for label, val in texts
+        )

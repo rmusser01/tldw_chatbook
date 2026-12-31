@@ -377,6 +377,7 @@ async def test_navigation_signals_and_drains_pack_creation_before_continuing(
             await asyncio.sleep(0.01)
 
         screen.state.has_unsaved_changes = False
+        editor.discard_unsaved_attachment()
         continued: list[bool] = []
 
         async def continuation() -> None:

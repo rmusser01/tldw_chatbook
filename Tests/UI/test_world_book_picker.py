@@ -69,3 +69,50 @@ def test_cancel_returns_none():
 
     event.stop.assert_called_once_with()
     picker.dismiss_safe_once.assert_called_once_with(None)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.asyncio
+async def test_world_book_picker_mounted_enter_empty_state_and_dialog_buttons():
+    from textual.app import App
+    from textual.containers import Horizontal
+    from textual.widgets import Button, ListView, Static
+
+    class _Host(App):
+        def __init__(self, books):
+            super().__init__()
+            self._books = books
+            self.result = "unset"
+
+        def on_mount(self):
+            self.run_worker(self._drive)
+
+        async def _drive(self):
+            self.result = await self.push_screen_wait(WorldBookPicker(self._books))
+
+    empty_app = _Host([])
+    async with empty_app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        picker = empty_app.screen
+        assert isinstance(picker.query_one("#worldbook-pick-actions"), Horizontal)
+        assert picker.query_one("#worldbook-pick-actions").has_class("dialog-buttons")
+        confirm = picker.query_one("#worldbook-pick-confirm", Button)
+        assert confirm.has_class("console-action-primary")
+        assert confirm.disabled is True
+        assert picker.query_one("#worldbook-pick-empty", Static).display is True
+        await pilot.press("escape")
+        await pilot.pause()
+    assert empty_app.result is None
+
+    app = _Host([{"world_book_id": 42, "name": "Blackreach"}])
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        listing = app.screen.query_one("#worldbook-pick-list", ListView)
+        listing.index = 0
+        listing.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+    assert app.result == 42

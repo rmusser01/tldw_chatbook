@@ -166,6 +166,8 @@ def _disable_model_catalog_refresh(monkeypatch, isolate_test_environment, reques
         # from test_personas_persona_visual_authoring); missed when #2642
         # enrolled its siblings, and red since (5 nodes, raw_source_selection_changed).
         "test_petdex_import_review.py",
+        "test_persona_policy_rules_editor.py",
+        "test_buddy_character_review.py",
         # The line below is what first imports `tldw_chatbook.app`, and its
         # module body runs `load_settings()`. These two reach that import with
         # a per-test profile already selected but the `config` module still

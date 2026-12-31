@@ -80,6 +80,7 @@ class PersonasCharacterCardWidget(Container):
         ("Personality", "personality"),
         ("Scenario", "scenario"),
         ("First message", "first-message"),
+        ("Example dialogue", "example-dialogue"),
         ("System prompt", "system-prompt"),
         ("Post-history instructions", "post-history"),
         ("Creator", "creator"),
@@ -97,7 +98,7 @@ class PersonasCharacterCardWidget(Container):
             "No character loaded. Select one from the library.",
             id="personas-character-card-empty",
         )
-        with VerticalScroll(id="personas-character-card-body"):
+        with VerticalScroll(id="personas-character-card-body", can_focus=False):
             # markup=False: these Statics render character-card content, which
             # must display literally (an unmatched [/tag] would raise
             # MarkupError at render time with markup enabled).
@@ -191,6 +192,10 @@ class PersonasCharacterCardWidget(Container):
         _set(
             "first-message",
             record.get("first_mes", record.get("first_message", "")) or "",
+        )
+        _set(
+            "example-dialogue",
+            record.get("message_example", record.get("mes_example", "")) or "",
         )
         _set(
             "system-prompt",

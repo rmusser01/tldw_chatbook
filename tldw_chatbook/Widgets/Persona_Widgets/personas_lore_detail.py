@@ -24,11 +24,20 @@ from textual.widgets import (
 from tldw_chatbook.Character_Chat.world_info_regex import validate_regex_pattern
 
 POSITIONS = (
-    ("before_char", "Before character"),
-    ("after_char", "After character"),
-    ("at_start", "At start"),
-    ("at_end", "At end"),
+    ("before_char", "Before message (inner)"),
+    ("after_char", "After message (inner)"),
+    ("at_start", "Message top (outer)"),
+    ("at_end", "Message bottom (outer)"),
 )
+POSITION_LABELS: dict[str, str] = dict(POSITIONS)
+
+
+class LoreSettingsEdited(Message):
+    """The lore settings dirty state transitioned (either direction)."""
+
+    def __init__(self, is_dirty: bool) -> None:
+        super().__init__()
+        self.is_dirty = is_dirty
 
 
 class LoreBookEnableToggled(Message):
@@ -90,61 +99,14 @@ class LoreDetachRequested(Message):
 class PersonasLoreDetailWidget(Vertical):
     """Entries + Settings tabs for one lore/world book. Emits intents; owns no I/O."""
 
+    DEFAULT_CLASSES = "personas-lore-detail"
     BUNDLED_CSS = """
-    PersonasLoreDetailWidget {
-        height: 1fr;
-        min-height: 0;
-    }
-    PersonasLoreDetailWidget #personas-lore-entries-scroll,
-    PersonasLoreDetailWidget #personas-lore-settings-scroll {
-        height: 1fr;
-    }
-    PersonasLoreDetailWidget #personas-lore-entries-table {
-        min-height: 6;
-        max-height: 12;
-    }
-    PersonasLoreDetailWidget #personas-lore-entry-content,
-    PersonasLoreDetailWidget #personas-lore-description {
-        height: 4;
-    }
-    PersonasLoreDetailWidget #personas-lore-status {
-        height: 1;
-    }
-    PersonasLoreDetailWidget #personas-lore-attachments-table {
-        height: auto;
-        max-height: 8;
-    }
-    PersonasLoreDetailWidget .personas-work-form-row {
-        height: $ds-height-auto;
-        align-vertical: middle;
-    }
-    PersonasLoreDetailWidget .personas-work-form-label {
-        width: $ds-width-auto;
-        margin-right: $ds-space-1;
-    }
-    PersonasLoreDetailWidget .personas-work-form-control {
-        width: $ds-width-fill;
-        min-width: $ds-size-5;
-        margin-right: $ds-space-1;
-    }
-    PersonasLoreDetailWidget .personas-work-form-switch {
-        width: $ds-width-auto;
-        height: $ds-size-1;
-        border: none;
-        padding: $ds-space-0;
-        margin-right: $ds-space-1;
-    }
-    PersonasLoreDetailWidget .personas-work-form-btn {
-        width: $ds-width-auto;
-        min-width: $ds-size-0;
-        padding: $ds-space-0 $ds-space-1;
-        margin-right: $ds-space-1;
-    }
-    PersonasLoreDetailWidget .personas-work-field-label {
-        width: $ds-width-auto;
-        height: $ds-size-1;
-        color: $ds-text-muted;
-    }
+    PersonasLoreDetailWidget .personas-work-form-row { height: $ds-height-auto; align-vertical: middle; }
+    PersonasLoreDetailWidget .personas-work-form-label { width: $ds-width-auto; margin-right: $ds-space-1; }
+    PersonasLoreDetailWidget .personas-work-form-control { width: $ds-width-fill; min-width: $ds-size-5; margin-right: $ds-space-1; }
+    PersonasLoreDetailWidget .personas-work-form-switch { width: $ds-width-auto; height: $ds-size-1; border: none; padding: $ds-space-0; margin-right: $ds-space-1; }
+    PersonasLoreDetailWidget .personas-work-form-btn { width: $ds-width-auto; min-width: $ds-size-0; padding: $ds-space-0 $ds-space-1; margin-right: $ds-space-1; }
+    PersonasLoreDetailWidget .personas-work-field-label { width: $ds-width-auto; height: $ds-size-1; color: $ds-text-muted; }
     """
 
     def __init__(self, **kwargs: Any) -> None:
@@ -157,6 +119,9 @@ class PersonasLoreDetailWidget(Vertical):
         # settings_snapshot() as loaded or last saved; None while no book is
         # loaded (TASK-33910.48 interim, read only by the import landing).
         self._loaded_settings: tuple | None = None
+        self._last_dirty_sent: bool = False
+        self._loaded_entry_snapshot: dict | None = None
+        self._loaded_entry_id: str | None = None
 
     # ----- compose -----
 
@@ -167,6 +132,13 @@ class PersonasLoreDetailWidget(Vertical):
             ComposeResult: The child widgets that make up this container
             (the tabbed Entries/Settings layout plus the status line).
         """
+        banner = Static(
+            "World info is disabled in config ([character_chat] enable_world_info = false). Lore books will not inject in Console.",
+            id="personas-lore-world-info-disabled",
+            markup=False,
+        )
+        banner.display = False
+        yield banner
         with TabbedContent(id="personas-lore-tabs"):
             with TabPane("Entries", id="personas-lore-tab-entries"):
                 with VerticalScroll(id="personas-lore-entries-scroll"):
@@ -174,7 +146,8 @@ class PersonasLoreDetailWidget(Vertical):
                     with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
                         yield Static(
                             "Keys",
-                            classes="personas-work-form-label",
+                            id="personas-lore-entry-keys-label",
+                            classes="personas-lore-field-label personas-work-form-label",
                             markup=False,
                         )
                         yield Input(
@@ -183,6 +156,12 @@ class PersonasLoreDetailWidget(Vertical):
                             classes="personas-work-form-control",
                         )
                     with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Position",
+                            id="personas-lore-entry-position-label",
+                            classes="personas-work-form-label",
+                            markup=False,
+                        )
                         yield Select(
                             [(label, value) for value, label in POSITIONS],
                             id="personas-lore-entry-position",
@@ -192,11 +171,12 @@ class PersonasLoreDetailWidget(Vertical):
                         )
                         yield Static(
                             "Pri",
+                            id="personas-lore-entry-priority-label",
                             classes="personas-work-form-label",
                             markup=False,
                         )
                         yield Input(
-                            placeholder="Priority",
+                            placeholder="0–100",
                             id="personas-lore-entry-priority",
                             value="0",
                             classes="personas-work-form-control",
@@ -244,15 +224,27 @@ class PersonasLoreDetailWidget(Vertical):
                             id="personas-lore-entry-regex",
                             classes="personas-work-form-switch",
                         )
-                    yield Input(
-                        placeholder="Secondary keys (comma-separated)",
-                        id="personas-lore-entry-secondary-keys",
-                    )
-                    yield Static(
-                        "Content",
-                        classes="personas-lore-field-label personas-work-field-label",
-                        markup=False,
-                    )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Secondary keys",
+                            id="personas-lore-entry-secondary-keys-label",
+                            classes="personas-lore-field-label personas-work-form-label",
+                            markup=False,
+                        )
+                        yield Input(
+                            placeholder="Secondary keys (comma-separated)",
+                            id="personas-lore-entry-secondary-keys",
+                            classes="personas-work-form-control",
+                            tooltip="Enable Selective to require secondary keys.",
+                        )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Content",
+                            id="personas-lore-entry-content-label",
+                            classes="personas-lore-field-label personas-work-field-label",
+                            markup=False,
+                        )
+                        yield Static("", id="personas-lore-entry-error", markup=False)
                     yield TextArea(id="personas-lore-entry-content")
                     with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
                         yield Button(
@@ -264,38 +256,49 @@ class PersonasLoreDetailWidget(Vertical):
                             "Update",
                             id="personas-lore-entry-update",
                             classes="console-action-secondary personas-work-form-btn",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
                         yield Button(
                             "Delete",
                             id="personas-lore-entry-delete",
-                            classes="console-action-secondary personas-work-form-btn",
+                            classes="console-action-secondary personas-destructive personas-work-form-btn",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
                         yield Button(
                             "Move up",
                             id="personas-lore-entry-move-up",
                             classes="console-action-secondary personas-work-form-btn",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
                         yield Button(
                             "Move down",
                             id="personas-lore-entry-move-down",
                             classes="console-action-secondary personas-work-form-btn",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
             with TabPane("Settings", id="personas-lore-tab-settings"):
                 with VerticalScroll(id="personas-lore-settings-scroll"):
                     yield Static(
                         "Name",
+                        id="personas-lore-name-label",
                         classes="personas-lore-field-label personas-work-field-label",
                         markup=False,
                     )
                     yield Input(placeholder="Name", id="personas-lore-name")
                     yield Static(
                         "Description",
+                        id="personas-lore-description-label",
                         classes="personas-lore-field-label personas-work-field-label",
                         markup=False,
                     )
                     yield TextArea(id="personas-lore-description")
                     yield Static(
                         "Scan depth",
+                        id="personas-lore-scan-depth-label",
                         classes="personas-lore-field-label personas-work-field-label",
                         markup=False,
                     )
@@ -306,6 +309,7 @@ class PersonasLoreDetailWidget(Vertical):
                     )
                     yield Static(
                         "Token budget",
+                        id="personas-lore-token-budget-label",
                         classes="personas-lore-field-label personas-work-field-label",
                         markup=False,
                     )
@@ -336,11 +340,24 @@ class PersonasLoreDetailWidget(Vertical):
                             id="personas-lore-enabled",
                             classes="personas-work-form-switch",
                         )
+                        yield Static(
+                            "Saves immediately",
+                            id="personas-lore-enabled-note",
+                            markup=False,
+                            classes="destination-purpose personas-work-form-label",
+                        )
                     with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
                         yield Button(
                             "Save settings",
                             id="personas-lore-settings-save",
+                            classes="console-action-primary personas-work-form-btn",
+                        )
+                        yield Button(
+                            "Discard",
+                            id="personas-lore-settings-discard",
                             classes="console-action-secondary personas-work-form-btn",
+                            disabled=True,
+                            tooltip="No unsaved settings changes to discard.",
                         )
                         yield Button(
                             "Export",
@@ -364,6 +381,8 @@ class PersonasLoreDetailWidget(Vertical):
                         "Detach",
                         id="personas-lore-attach-detach",
                         classes="console-action-secondary personas-work-form-btn",
+                        disabled=True,
+                        tooltip="Select an attached conversation first.",
                     )
         yield Static("", id="personas-lore-status", markup=False)
 
@@ -376,11 +395,28 @@ class PersonasLoreDetailWidget(Vertical):
         if not self.is_attached:
             return
         table = self.query_one("#personas-lore-entries-table", DataTable)
-        table.add_columns("keys", "content", "position", "priority", "enabled")
+        table.add_columns("Keys", "Content", "Position", "Priority", "Enabled")
         self.query_one("#personas-lore-attachments-table", DataTable).add_columns(
-            "conversation", "id"
+            "Conversation", "ID"
         )
         self._sync_secondary_keys_disabled()
+        self._loaded_entry_snapshot = self._entry_form_snapshot()
+        self._sync_entry_action_buttons()
+        self._sync_attachment_action_buttons()
+        self._sync_discard_button()
+        self.refresh_world_info_config_banner()
+
+    def refresh_world_info_config_banner(self) -> None:
+        """Show a warning banner when world info is globally disabled in config."""
+        try:
+            from tldw_chatbook.config import get_cli_setting
+
+            enabled = bool(get_cli_setting("character_chat", "enable_world_info", True))
+        except Exception:
+            enabled = True
+        self.query_one("#personas-lore-world-info-disabled", Static).display = (
+            not enabled
+        )
 
     def _sync_secondary_keys_disabled(self) -> None:
         """Grey the secondary-keys input when Selective is off (pure visual hint;
@@ -392,9 +428,87 @@ class PersonasLoreDetailWidget(Vertical):
         switch's Changed handler.
         """
         selective = self.query_one("#personas-lore-entry-selective", Switch).value
-        self.query_one(
-            "#personas-lore-entry-secondary-keys", Input
-        ).disabled = not selective
+        sec = self.query_one("#personas-lore-entry-secondary-keys", Input)
+        sec.disabled = not selective
+        sec.tooltip = (
+            "Comma-separated secondary keys required when Selective is enabled."
+            if selective
+            else "Enable Selective to require secondary keys."
+        )
+
+    def _sync_entry_action_buttons(self) -> None:
+        has_selection = self.selected_entry_id is not None
+        for button_id, enabled_tip in (
+            ("#personas-lore-entry-update", "Update the selected entry."),
+            ("#personas-lore-entry-delete", "Delete the selected entry."),
+            ("#personas-lore-entry-move-up", "Move the selected entry up."),
+            ("#personas-lore-entry-move-down", "Move the selected entry down."),
+        ):
+            btn = self.query_one(button_id, Button)
+            btn.disabled = not has_selection
+            btn.tooltip = enabled_tip if has_selection else "Select an entry row first."
+
+    def _sync_attachment_action_buttons(self) -> None:
+        has_selection = self._selected_attachment_id() is not None
+        btn = self.query_one("#personas-lore-attach-detach", Button)
+        btn.disabled = not has_selection
+        btn.tooltip = (
+            "Detach from the selected conversation."
+            if has_selection
+            else "Select an attached conversation first."
+        )
+
+    def _sync_discard_button(self) -> None:
+        dirty = self.has_unsaved_settings
+        btn = self.query_one("#personas-lore-settings-discard", Button)
+        btn.disabled = not dirty
+        btn.tooltip = (
+            "Discard unsaved settings changes."
+            if dirty
+            else "No unsaved settings changes to discard."
+        )
+
+    def _entry_form_snapshot(self) -> dict:
+        """Capture raw entry-form controls for dirty tracking."""
+        return {
+            "keys": self.query_one("#personas-lore-entry-keys", Input).value,
+            "content": self.query_one("#personas-lore-entry-content", TextArea).text,
+            "position": str(self.query_one("#personas-lore-entry-position", Select).value),
+            "priority": self.query_one("#personas-lore-entry-priority", Input).value,
+            "enabled": bool(self.query_one("#personas-lore-entry-enabled", Switch).value),
+            "case_sensitive": bool(
+                self.query_one("#personas-lore-entry-case-sensitive", Switch).value
+            ),
+            "selective": bool(
+                self.query_one("#personas-lore-entry-selective", Switch).value
+            ),
+            "regex": bool(self.query_one("#personas-lore-entry-regex", Switch).value),
+            "secondary_keys": self.query_one(
+                "#personas-lore-entry-secondary-keys", Input
+            ).value,
+        }
+
+    def clear_entry_form(self) -> None:
+        """Reset all entry-form controls and clear entry dirty state."""
+        self.query_one("#personas-lore-entry-keys", Input).value = ""
+        self.query_one("#personas-lore-entry-content", TextArea).text = ""
+        self.query_one("#personas-lore-entry-position", Select).value = "before_char"
+        self.query_one("#personas-lore-entry-priority", Input).value = "0"
+        self.query_one("#personas-lore-entry-enabled", Switch).value = True
+        self.query_one("#personas-lore-entry-case-sensitive", Switch).value = False
+        self.query_one("#personas-lore-entry-selective", Switch).value = False
+        self.query_one("#personas-lore-entry-regex", Switch).value = False
+        self.query_one("#personas-lore-entry-secondary-keys", Input).value = ""
+        self.query_one("#personas-lore-entry-error", Static).update("")
+        self._sync_secondary_keys_disabled()
+        self._loaded_entry_id = None
+        self._loaded_entry_snapshot = self._entry_form_snapshot()
+
+    def has_unsaved_entry_edits(self) -> bool:
+        """Return whether the entry form has unsubmitted edits."""
+        if self._loaded_entry_snapshot is None:
+            return False
+        return self._entry_form_snapshot() != self._loaded_entry_snapshot
 
     # ----- public API -----
 
@@ -409,6 +523,7 @@ class PersonasLoreDetailWidget(Vertical):
         Returns:
             None.
         """
+        self.clear_entry_form()
         self.query_one("#personas-lore-name", Input).value = str(
             record.get("name") or ""
         )
@@ -418,8 +533,9 @@ class PersonasLoreDetailWidget(Vertical):
         self.query_one("#personas-lore-scan-depth", Input).value = str(
             record.get("scan_depth") or 3
         )
+        raw_budget = record.get("token_budget")
         self.query_one("#personas-lore-token-budget", Input).value = str(
-            record.get("token_budget") or 500
+            500 if raw_budget is None else raw_budget
         )
         self.query_one("#personas-lore-recursive", Switch).value = bool(
             record.get("recursive_scanning", False)
@@ -428,6 +544,9 @@ class PersonasLoreDetailWidget(Vertical):
         self.update_entries(list(record.get("entries") or []))
         self.query_one("#personas-lore-status", Static).update("")
         self._loaded_settings = self.settings_snapshot()
+        self._last_dirty_sent = False
+        self._sync_discard_button()
+        self.refresh_world_info_config_banner()
 
     def update_entries(self, entries: list[dict]) -> None:
         """Re-render the entries table from a fresh service response.
@@ -445,6 +564,8 @@ class PersonasLoreDetailWidget(Vertical):
             keys = ", ".join(str(k) for k in (entry.get("keys") or []))
             content = str(entry.get("content") or "")
             preview = content if len(content) <= 60 else content[:57] + "..."
+            raw_pos = str(entry.get("position") or "before_char")
+            pos_label = POSITION_LABELS.get(raw_pos, raw_pos)
             # Cells are rich.text.Text objects (NOT markup) — DataTable renders
             # them verbatim, so raw user text is already safe. Do NOT rich-escape
             # here: escaping ahead of a plain Text() injects literal backslashes
@@ -452,11 +573,17 @@ class PersonasLoreDetailWidget(Vertical):
             table.add_row(
                 Text(keys, style=style),
                 Text(preview, style=style),
-                Text(str(entry.get("position") or "before_char"), style=style),
+                Text(pos_label, style=style),
                 Text(str(entry.get("priority") or 0), style=style),
                 Text("yes" if enabled else "no", style=style),
                 key=str(entry.get("id")),
             )
+        if not self._entries:
+            self.clear_entry_form()
+        else:
+            self._loaded_entry_id = None
+            self.query_one("#personas-lore-entry-error", Static).update("")
+        self._sync_entry_action_buttons()
 
     def load_attachments(self, rows: list[dict]) -> None:
         """Render the conversations this world book is attached to (I/O-free).
@@ -476,6 +603,7 @@ class PersonasLoreDetailWidget(Vertical):
         empty = self.query_one("#personas-lore-attachments-empty", Static)
         empty.display = not self._attachment_rows
         table.display = bool(self._attachment_rows)
+        self._sync_attachment_action_buttons()
 
     def _selected_attachment_id(self) -> str | None:
         table = self.query_one("#personas-lore-attachments-table", DataTable)
@@ -500,6 +628,8 @@ class PersonasLoreDetailWidget(Vertical):
         """
         self._entries = []
         self._loaded_settings = None
+        self._last_dirty_sent = False
+        self.clear_entry_form()
         self.query_one("#personas-lore-entries-table", DataTable).clear()
         self.query_one("#personas-lore-name", Input).value = ""
         self.query_one("#personas-lore-description", TextArea).text = ""
@@ -509,6 +639,8 @@ class PersonasLoreDetailWidget(Vertical):
         self._set_enabled_switch(True)
         self.load_attachments([])
         self.query_one("#personas-lore-status", Static).update("")
+        self._sync_entry_action_buttons()
+        self._sync_discard_button()
 
     def _set_enabled_switch(self, value: bool) -> None:
         """Set the Settings-tab Enabled switch without echoing a Toggled message.
@@ -558,27 +690,37 @@ class PersonasLoreDetailWidget(Vertical):
         )
 
     def entry_form_payload(self) -> dict | None:
-        """API-named entry payload from the form; None if keys or content is empty.
+        """API-named entry payload from the form; None + inline error when invalid.
 
         Returns:
             dict | None: The entry payload keyed by API field names
             (``keys``, ``content``, ``position``, ``enabled``,
             ``insertion_order``, ``priority``, ``case_sensitive``, ``selective``,
-            ``secondary_keys``, ``regex``), or ``None`` if keys or content are empty.
+            ``secondary_keys``, ``regex``), or ``None`` if keys/content are empty
+            or priority is out of bounds.
         """
+        error = self.query_one("#personas-lore-entry-error", Static)
         raw_keys = self.query_one("#personas-lore-entry-keys", Input).value
         keys = [k.strip() for k in raw_keys.split(",") if k.strip()]
         content = self.query_one("#personas-lore-entry-content", TextArea).text
-        if not keys or not content.strip():
+        if not keys:
+            error.update("At least one key is required.")
+            return None
+        if not content.strip():
+            error.update("Entry content is required.")
             return None
         position = str(self.query_one("#personas-lore-entry-position", Select).value)
         raw_pri = (
             self.query_one("#personas-lore-entry-priority", Input).value.strip() or "0"
         )
         try:
-            priority = max(0, min(100, int(raw_pri)))
+            priority = int(raw_pri)
+            if not 0 <= priority <= 100:
+                raise ValueError
         except ValueError:
-            priority = 0
+            error.update("Priority must be a whole number 0–100.")
+            return None
+        error.update("")
         enabled = bool(self.query_one("#personas-lore-entry-enabled", Switch).value)
         case_sensitive = bool(
             self.query_one("#personas-lore-entry-case-sensitive", Switch).value
@@ -648,6 +790,28 @@ class PersonasLoreDetailWidget(Vertical):
             submitted_snapshot: ``settings_snapshot()`` when Save was pressed.
         """
         self._loaded_settings = tuple(submitted_snapshot)
+        self._last_dirty_sent = self.has_unsaved_settings
+        self._sync_discard_button()
+
+    def _validate_settings_form(self) -> str | None:
+        """Validate numeric settings fields before saving; None when valid."""
+        raw_scan = self.query_one("#personas-lore-scan-depth", Input).value.strip() or "3"
+        try:
+            scan_depth = int(raw_scan)
+            if scan_depth < 1:
+                raise ValueError
+        except ValueError:
+            return "Scan depth must be a whole number >= 1."
+        raw_budget = (
+            self.query_one("#personas-lore-token-budget", Input).value.strip() or "500"
+        )
+        try:
+            token_budget = int(raw_budget)
+            if token_budget < 0:
+                raise ValueError
+        except ValueError:
+            return "Token budget must be a whole number >= 0."
+        return None
 
     def settings_payload(self) -> dict:
         raw_scan_depth = (
@@ -699,6 +863,14 @@ class PersonasLoreDetailWidget(Vertical):
         entry = next((e for e in self._entries if str(e.get("id")) == entry_id), None)
         if entry is None:
             return
+        if (
+            self._loaded_entry_id is not None
+            and self._loaded_entry_id != entry_id
+            and self.has_unsaved_entry_edits()
+        ):
+            self.set_status(
+                "Unsaved entry edits were replaced — press Update to save before switching rows."
+            )
         self.query_one("#personas-lore-entry-keys", Input).value = ", ".join(
             str(k) for k in (entry.get("keys") or [])
         )
@@ -727,11 +899,14 @@ class PersonasLoreDetailWidget(Vertical):
             str(k) for k in (entry.get("secondary_keys") or [])
         )
         self._sync_secondary_keys_disabled()
+        self._loaded_entry_id = entry_id
+        self._loaded_entry_snapshot = self._entry_form_snapshot()
 
     @on(DataTable.RowSelected, "#personas-lore-entries-table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
         event.stop()
         self._fill_form_from_entry(str(event.row_key.value))
+        self._sync_entry_action_buttons()
 
     @on(DataTable.RowHighlighted, "#personas-lore-entries-table")
     def _row_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -743,6 +918,13 @@ class PersonasLoreDetailWidget(Vertical):
         event.stop()
         if event.row_key is not None and event.row_key.value is not None:
             self._fill_form_from_entry(str(event.row_key.value))
+        self._sync_entry_action_buttons()
+
+    @on(DataTable.RowSelected, "#personas-lore-attachments-table")
+    @on(DataTable.RowHighlighted, "#personas-lore-attachments-table")
+    def _attachment_row_changed(self, event: Message) -> None:
+        event.stop()
+        self._sync_attachment_action_buttons()
 
     @on(Button.Pressed, "#personas-lore-entry-add")
     def _add_pressed(self, event: Button.Pressed) -> None:
@@ -751,6 +933,7 @@ class PersonasLoreDetailWidget(Vertical):
         if payload is not None:
             err = self._regex_payload_error(payload)
             if err:
+                self.query_one("#personas-lore-entry-error", Static).update(err)
                 self.set_status(err)
                 return
             # A NEW entry always appends after the current maximum
@@ -769,6 +952,7 @@ class PersonasLoreDetailWidget(Vertical):
         if payload is not None:
             err = self._regex_payload_error(payload)
             if err:
+                self.query_one("#personas-lore-entry-error", Static).update(err)
                 self.set_status(err)
                 return
             self.post_message(LoreEntryUpdateRequested(entry_id, payload))
@@ -808,11 +992,37 @@ class PersonasLoreDetailWidget(Vertical):
     @on(Button.Pressed, "#personas-lore-settings-save")
     def _settings_save_pressed(self, event: Button.Pressed) -> None:
         event.stop()
+        err = self._validate_settings_form()
+        if err:
+            self.set_status(err)
+            return
         self.post_message(
             LoreBookSettingsSaveRequested(
                 self.settings_payload(), submitted_snapshot=self.settings_snapshot()
             )
         )
+
+    def discard_unsaved_settings(self) -> None:
+        """Restore the Settings tab controls from the last loaded snapshot."""
+        if self._loaded_settings is None:
+            return
+        name, description, scan_depth, token_budget, recursive, _enabled = (
+            self._loaded_settings
+        )
+        self.query_one("#personas-lore-name", Input).value = str(name)
+        self.query_one("#personas-lore-description", TextArea).text = str(description)
+        self.query_one("#personas-lore-scan-depth", Input).value = str(scan_depth)
+        self.query_one("#personas-lore-token-budget", Input).value = str(token_budget)
+        self.query_one("#personas-lore-recursive", Switch).value = bool(recursive)
+        self._sync_dirty_state()
+
+    @on(Button.Pressed, "#personas-lore-settings-discard")
+    def _settings_discard_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if self._loaded_settings is None:
+            return
+        self.discard_unsaved_settings()
+        self.set_status("Settings changes discarded.")
 
     @on(Button.Pressed, "#personas-lore-export")
     def _export_pressed(self, event: Button.Pressed) -> None:
@@ -848,6 +1058,24 @@ class PersonasLoreDetailWidget(Vertical):
         event.stop()
         self._sync_secondary_keys_disabled()
 
+    def _sync_dirty_state(self) -> None:
+        """Recompute settings dirty state and post ``LoreSettingsEdited`` on transitions."""
+        if self._loaded_settings is None:
+            return
+        is_dirty = self.has_unsaved_settings
+        self._sync_discard_button()
+        if is_dirty != self._last_dirty_sent:
+            self._last_dirty_sent = is_dirty
+            self.post_message(LoreSettingsEdited(is_dirty))
+
+    @on(Input.Changed, "#personas-lore-name")
+    @on(Input.Changed, "#personas-lore-scan-depth")
+    @on(Input.Changed, "#personas-lore-token-budget")
+    @on(TextArea.Changed, "#personas-lore-description")
+    @on(Switch.Changed, "#personas-lore-recursive")
+    def _settings_edited(self, event: Message) -> None:
+        self._sync_dirty_state()
+
 
 __all__ = [
     "LoreAttachRequested",
@@ -859,5 +1087,8 @@ __all__ = [
     "LoreEntryAddRequested",
     "LoreEntryDeleteRequested",
     "LoreEntryUpdateRequested",
+    "LoreSettingsEdited",
+    "POSITION_LABELS",
+    "POSITIONS",
     "PersonasLoreDetailWidget",
 ]

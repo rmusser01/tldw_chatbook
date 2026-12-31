@@ -95,6 +95,12 @@ class PersonasCharacterDictionariesWidget(Container):
         )
         with Vertical(id="personas-char-dicts-body"):
             yield Static(
+                "Snapshots copied into this character — editing the source dictionary will not update them.",
+                id="personas-char-dicts-note",
+                markup=False,
+                classes="destination-purpose",
+            )
+            yield Static(
                 "No dictionaries attached to this character yet.",
                 id="personas-char-dicts-empty",
                 markup=False,
@@ -110,14 +116,26 @@ class PersonasCharacterDictionariesWidget(Container):
                     "Detach",
                     id="personas-char-dicts-detach",
                     classes="console-action-secondary",
+                    disabled=True,
+                    tooltip="Select a dictionary row to detach.",
                 )
 
     def on_mount(self) -> None:
         self.query_one("#personas-char-dicts-body").display = False
         self.query_one("#personas-char-dicts-table", DataTable).add_columns(
-            "dictionary", "entries"
+            "Dictionary", "Entries"
         )
         self.load_character_dictionaries([])
+
+    def _sync_detach_button(self) -> None:
+        has_selection = self._selected_name() is not None
+        btn = self.query_one("#personas-char-dicts-detach", Button)
+        btn.disabled = not has_selection
+        btn.tooltip = (
+            "Detach the selected dictionary snapshot."
+            if has_selection
+            else "Select a dictionary row to detach."
+        )
 
     def _toggle_label(self) -> str:
         """Header line: disclosure arrow plus the live row count."""
@@ -170,6 +188,7 @@ class PersonasCharacterDictionariesWidget(Container):
         self.query_one(
             "#personas-char-dicts-toggle", Button
         ).label = self._toggle_label()
+        self._sync_detach_button()
 
     def _selected_name(self) -> str | None:
         table = self.query_one("#personas-char-dicts-table", DataTable)
@@ -181,6 +200,12 @@ class PersonasCharacterDictionariesWidget(Container):
             )
         except Exception:
             return None
+
+    @on(DataTable.RowHighlighted, "#personas-char-dicts-table")
+    @on(DataTable.RowSelected, "#personas-char-dicts-table")
+    def _row_changed(self, event: Message) -> None:
+        event.stop()
+        self._sync_detach_button()
 
     @on(Button.Pressed, "#personas-char-dicts-toggle")
     def _toggle_pressed(self, event: Button.Pressed) -> None:

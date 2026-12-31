@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from textual import on
@@ -16,6 +16,32 @@ if TYPE_CHECKING:
     from ...Character_Chat.portrait_performance_authoring import (
         PortraitPerformanceDraft,
     )
+
+FRAME_ROLE_LABELS: dict[str, str] = {
+    "rest": "Rest",
+    "small": "Small mouth",
+    "open": "Open mouth",
+    "blink_rest": "Blink rest",
+    "blink_small": "Blink small",
+    "blink_open": "Blink open",
+}
+
+DEFAULT_EXPRESSION_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("Idle (default portrait)", "idle"),
+    ("Thinking", "thinking"),
+    ("Speaking", "speaking"),
+    ("Error", "error"),
+)
+_CUSTOM_EXPRESSION_VALUE = "__custom__"
+
+
+def _expression_label(key: str) -> str:
+    for label, value in DEFAULT_EXPRESSION_OPTIONS:
+        if value == key:
+            return label
+    if ":" in key:
+        return key
+    return key.replace("_", " ").replace("-", " ").title()
 
 
 class CharacterPerformanceRequested(Message):
@@ -41,6 +67,7 @@ class PortraitPerformanceEditor(Vertical):
 
     BUNDLED_CSS = """
     PortraitPerformanceEditor { height: $ds-height-auto; width: $ds-width-fill; }
+    PortraitPerformanceEditor .portrait-review-step { height: $ds-height-auto; color: $ds-text-primary; text-style: $ds-text-strong; margin-top: $ds-space-stack; }
     PortraitPerformanceEditor .portrait-review-row { height: $ds-height-auto; width: $ds-width-fill; }
     PortraitPerformanceEditor Button.portrait-review-action { width: $ds-width-auto; margin-right: $ds-space-1; }
     PortraitPerformanceEditor .portrait-review-images { height: $ds-height-auto; width: $ds-width-fill; }
@@ -56,9 +83,26 @@ class PortraitPerformanceEditor(Vertical):
         self._draft: PortraitPerformanceDraft | None = None
         self._busy = False
         self._allowed = False
+        self._saved_expressions: tuple[str, ...] = ()
+        self._syncing_source = False
         self.applied = False
         self.sample_running = False
         self.compositing_available = False
+
+    def _source_options(self) -> list[tuple[str, str]]:
+        seen: set[str] = set()
+        options: list[tuple[str, str]] = []
+        for label, value in DEFAULT_EXPRESSION_OPTIONS:
+            seen.add(value)
+            options.append((label, value))
+        for raw_key in self._saved_expressions:
+            key = str(raw_key or "").strip()
+            if not key or key in seen or key == _CUSTOM_EXPRESSION_VALUE:
+                continue
+            seen.add(key)
+            options.append((_expression_label(key), key))
+        options.append(("Custom expression key…", _CUSTOM_EXPRESSION_VALUE))
+        return options
 
     def compose(self) -> ComposeResult:
         from ...Character_Chat.portrait_performance import FRAME_ROLES
@@ -66,36 +110,81 @@ class PortraitPerformanceEditor(Vertical):
         with Collapsible(title="Living portrait", collapsed=True):
             yield Static(
                 "Six matching stills: rest, small/open mouth and their blink variants. "
-                "Saved local artwork only. Save changed artwork or Apply reaction artwork first; text edits stay unsaved.",
+                "Saved local artwork only. Save changed portrait artwork or Save reaction artwork first; text edits stay unsaved.",
                 classes="portrait-review-copy",
                 markup=False,
             )
+            yield Static(
+                "1. Expression & regions",
+                classes="portrait-review-step",
+                markup=False,
+            )
+            yield Select(
+                self._source_options(),
+                value="idle",
+                allow_blank=False,
+                id="portrait-performance-source-select",
+            )
             yield Input(
                 value="idle",
-                placeholder="Saved expression: idle or expression key",
+                placeholder="Custom expression key (e.g. happy)",
                 id="portrait-performance-source",
             )
-            yield Button(
-                "Prepare saved artwork",
-                classes="portrait-review-action",
-                id="portrait-performance-prepare",
-                disabled=True,
-            )
+            with Horizontal(classes="portrait-review-row"):
+                yield Button(
+                    "Prepare saved artwork",
+                    classes="portrait-review-action",
+                    id="portrait-performance-prepare",
+                    disabled=True,
+                )
+                yield Button(
+                    "Edit regions…",
+                    classes="portrait-review-action",
+                    id="portrait-performance-regions",
+                    disabled=True,
+                )
             yield Static(
-                "Prepare artwork to import poses.",
+                "Prepare artwork to generate or import poses.",
                 id="portrait-performance-status",
                 markup=False,
             )
-            yield Button(
-                "Edit regions…",
-                classes="portrait-review-action",
-                id="portrait-performance-regions",
-                disabled=True,
+            yield Static(
+                "2. Generate or import poses",
+                classes="portrait-review-step",
+                markup=False,
             )
             yield Static("", id="portrait-performance-slots", markup=False)
             with Horizontal(classes="portrait-review-row"):
                 yield Select(
-                    [(role.replace("_", " "), role) for role in FRAME_ROLES],
+                    [
+                        ("Eyelids", "eyelids"),
+                        ("Small mouth", "small"),
+                        ("Open mouth", "open"),
+                    ],
+                    value="eyelids",
+                    allow_blank=False,
+                    id="portrait-performance-component",
+                )
+                yield Button(
+                    "Generate components (3)…",
+                    classes="portrait-review-action",
+                    id="portrait-performance-generate",
+                    disabled=True,
+                )
+                yield Button(
+                    "Retry component (1)…",
+                    classes="portrait-review-action",
+                    id="portrait-performance-regenerate",
+                    disabled=True,
+                )
+            yield Static(
+                "Generation sends the saved reference to your configured image-edit backend. Three requests per batch; one per selected component retry. Review destination before sending.",
+                classes="portrait-review-copy",
+                markup=False,
+            )
+            with Horizontal(classes="portrait-review-row"):
+                yield Select(
+                    [(FRAME_ROLE_LABELS.get(role, role), role) for role in FRAME_ROLES],
                     value="rest",
                     allow_blank=False,
                     id="portrait-performance-role",
@@ -112,6 +201,11 @@ class PortraitPerformanceEditor(Vertical):
                     id="portrait-performance-clear",
                     disabled=True,
                 )
+            yield Static(
+                "3. Preview & speech sample",
+                classes="portrait-review-step",
+                markup=False,
+            )
             with Horizontal(classes="portrait-review-images"):
                 with Vertical(classes="portrait-review-image"):
                     yield Static("Saved source", markup=False)
@@ -119,24 +213,36 @@ class PortraitPerformanceEditor(Vertical):
                 with Vertical(classes="portrait-review-image"):
                     yield Static("Prepared poses", markup=False)
                     yield Container(id="portrait-performance-preview")
-            yield Select(
-                [
-                    ("Cycle six poses", "cycle"),
-                    ("Idle + blink", "idle"),
-                    ("Speech sample", "speech"),
-                    *[(r.replace("_", " "), r) for r in FRAME_ROLES],
-                ],
-                value="cycle",
-                allow_blank=False,
-                id="portrait-performance-preview-mode",
-            )
-            yield Button(
-                "Review pairs…",
-                classes="portrait-review-action",
-                id="portrait-performance-review",
-                disabled=True,
+            with Horizontal(classes="portrait-review-row"):
+                yield Select(
+                    [
+                        ("Cycle six poses", "cycle"),
+                        ("Idle + blink", "idle"),
+                        ("Speech sample", "speech"),
+                        *[(FRAME_ROLE_LABELS.get(r, r), r) for r in FRAME_ROLES],
+                    ],
+                    value="cycle",
+                    allow_blank=False,
+                    id="portrait-performance-preview-mode",
+                )
+                yield Button(
+                    "Play speech sample…",
+                    classes="portrait-review-action",
+                    id="portrait-performance-sample",
+                    disabled=True,
+                )
+            yield Static(
+                "4. Review pairs & apply",
+                classes="portrait-review-step",
+                markup=False,
             )
             with Horizontal(classes="portrait-review-row"):
+                yield Button(
+                    "Review pairs…",
+                    classes="portrait-review-action",
+                    id="portrait-performance-review",
+                    disabled=True,
+                )
                 yield Button(
                     "Apply performance",
                     classes="portrait-review-action",
@@ -155,51 +261,24 @@ class PortraitPerformanceEditor(Vertical):
                     id="portrait-performance-cancel",
                     disabled=True,
                 )
-            yield Select(
-                [
-                    ("Eyelids", "eyelids"),
-                    ("Small mouth", "small"),
-                    ("Open mouth", "open"),
-                ],
-                value="eyelids",
-                allow_blank=False,
-                id="portrait-performance-component",
-            )
-            with Horizontal(classes="portrait-review-row"):
-                yield Button(
-                    "Generate components (3)…",
-                    classes="portrait-review-action",
-                    id="portrait-performance-generate",
-                    disabled=True,
-                )
-                yield Button(
-                    "Retry component (1)…",
-                    classes="portrait-review-action",
-                    id="portrait-performance-regenerate",
-                    disabled=True,
-                )
-                yield Button(
-                    "Play speech sample…",
-                    classes="portrait-review-action",
-                    id="portrait-performance-sample",
-                    disabled=True,
-                )
-            yield Static(
-                "Generation sends the saved reference to your configured image-edit backend. Three requests per batch; one per selected component retry. Review destination before sending.",
-                classes="portrait-review-copy",
-                markup=False,
-            )
             yield Static(
                 "Profile-local: full profile backups include performances. Character cards, Actor Packs, sync and server exports do not.",
                 classes="portrait-review-copy",
                 markup=False,
             )
 
+    def on_mount(self) -> None:
+        custom_input = self.query_one("#portrait-performance-source", Input)
+        custom_input.display = False
+        self._sync_expressions_from_siblings()
+        self.set_busy(self._busy)
+
     def on_resize(self) -> None:
         self.call_after_refresh(self._sync_layout)
 
     @on(Collapsible.Expanded)
     def _expanded(self) -> None:
+        self._sync_expressions_from_siblings()
         self.call_after_refresh(self._sync_layout)
 
     def _sync_layout(self) -> None:
@@ -208,6 +287,96 @@ class PortraitPerformanceEditor(Vertical):
                 child.outer_size.width for child in self.query(".portrait-review-image")
             )
             self.set_class(self.size.width < required, "portrait-review-compact")
+
+    def _sync_expressions_from_siblings(self) -> None:
+        """Pick up saved pack expression keys from any mounted sibling pack widget."""
+        if not self.is_mounted:
+            return
+        from .personas_visual_identity_pack_widget import (
+            PersonasVisualIdentityPackWidget,
+        )
+
+        ancestor = self.parent
+        while ancestor is not None:
+            browsers = list(ancestor.query(PersonasVisualIdentityPackWidget))
+            if browsers:
+                keys: list[str] = []
+                for browser in browsers:
+                    pack = getattr(browser, "pack", None)
+                    for asset in getattr(pack, "assets", ()) or ():
+                        expr_key = getattr(asset, "expression_key", None)
+                        if expr_key:
+                            keys.append(str(expr_key))
+                self.set_saved_expressions(keys)
+                return
+            ancestor = ancestor.parent
+
+    def set_saved_expressions(self, expression_keys: Iterable[str]) -> None:
+        """Update the saved-expression Select options while keeping current selection."""
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in expression_keys:
+            key = str(raw or "").strip()
+            if key and key not in seen and key != _CUSTOM_EXPRESSION_VALUE:
+                seen.add(key)
+                normalized.append(key)
+        next_saved = tuple(normalized)
+        if next_saved == self._saved_expressions and self.is_mounted:
+            return
+        self._saved_expressions = next_saved
+        if not self.is_mounted:
+            return
+        select = next(iter(self.query("#portrait-performance-source-select")), None)
+        custom_input = next(iter(self.query("#portrait-performance-source")), None)
+        if not isinstance(select, Select):
+            return
+        options = self._source_options()
+        valid_values = {value for _, value in options}
+        current_value = str(select.value) if select.value is not Select.NULL else "idle"
+        self._syncing_source = True
+        try:
+            with select.prevent(Select.Changed):
+                select.set_options(options)
+                if current_value in valid_values:
+                    select.value = current_value
+                else:
+                    select.value = "idle"
+                    if isinstance(custom_input, Input):
+                        custom_input.value = "idle"
+                        custom_input.display = False
+        finally:
+            self._syncing_source = False
+
+    def selected_source_expression(self) -> str:
+        """Return the active expression key from the selector or custom input."""
+        custom_input = next(iter(self.query("#portrait-performance-source")), None)
+        select = next(iter(self.query("#portrait-performance-source-select")), None)
+        input_value = (
+            custom_input.value.strip() if isinstance(custom_input, Input) else ""
+        )
+        if isinstance(select, Select) and select.value != _CUSTOM_EXPRESSION_VALUE:
+            if input_value:
+                return input_value
+            return str(select.value) if select.value is not Select.NULL else "idle"
+        return input_value or "idle"
+
+    @on(Select.Changed, "#portrait-performance-source-select")
+    def _source_select_changed(self, event: Select.Changed) -> None:
+        event.stop()
+        if self._syncing_source:
+            return
+        custom_input = next(iter(self.query("#portrait-performance-source")), None)
+        if not isinstance(custom_input, Input):
+            return
+        value = str(event.value)
+        if value == _CUSTOM_EXPRESSION_VALUE:
+            custom_input.display = True
+            if custom_input.value.strip() in {"idle", "thinking", "speaking", "error"}:
+                custom_input.value = ""
+            custom_input.focus()
+        else:
+            custom_input.display = False
+            custom_input.value = value
 
     def reset(self) -> None:
         """Invalidate pending preview work and release disposable artwork."""
@@ -218,6 +387,15 @@ class PortraitPerformanceEditor(Vertical):
         self.applied = False
         self.compositing_available = False
         if self.is_mounted:
+            self.set_saved_expressions(())
+            select = next(iter(self.query("#portrait-performance-source-select")), None)
+            custom_input = next(iter(self.query("#portrait-performance-source")), None)
+            if isinstance(select, Select):
+                with select.prevent(Select.Changed):
+                    select.value = "idle"
+            if isinstance(custom_input, Input):
+                custom_input.value = "idle"
+                custom_input.display = False
             for container in self.query(
                 "#portrait-performance-source-image, #portrait-performance-preview"
             ):
@@ -226,12 +404,78 @@ class PortraitPerformanceEditor(Vertical):
                 slots.update("")
             self.status("Draft discarded; current artwork kept.")
             self.set_busy(False)
+        else:
+            self._saved_expressions = ()
 
     def set_allowed(self, allowed: bool) -> None:
         """Expose the saved-character prerequisite; operation handlers revalidate."""
         self._allowed = allowed
         if self.is_mounted:
+            if allowed:
+                self._sync_expressions_from_siblings()
             self.set_busy(self._busy)
+
+    def _disabled_tooltip(
+        self, action: str, *, busy: bool, saving: bool, draft: PortraitPerformanceDraft | None
+    ) -> str | None:
+        if action == "cancel":
+            if saving:
+                return "Wait for Apply or Remove to finish before cancelling."
+            if draft is None and not busy:
+                return "No active Living Portrait draft to cancel."
+            return None
+        if action == "sample":
+            if self.sample_running:
+                return None
+            if busy:
+                return "Wait for the current portrait task to finish."
+            if not self._allowed:
+                return "Save this local character before playing a speech sample."
+            if draft is None:
+                return "Prepare saved artwork and stage all six poses to play a speech sample."
+            if not draft.can_apply:
+                return "Stage all six poses (generate or import) before playing a speech sample."
+            return None
+        if busy:
+            return "Wait for the current portrait task to finish."
+        if not self._allowed:
+            if action == "prepare":
+                return "Save this local character before preparing a Living Portrait."
+            return "Save this local character to edit its Living Portrait."
+        if action == "prepare":
+            return None
+        if draft is None:
+            if action == "regions":
+                return "Prepare saved artwork first to define eye and mouth regions."
+            if action == "generate":
+                return "Prepare saved artwork first before generating components."
+            if action == "regenerate":
+                return "Prepare saved artwork and generate a component batch first."
+            if action == "import":
+                return "Prepare saved artwork first to import pose stills."
+            if action == "clear":
+                return "Prepare saved artwork first to manage pose slots."
+            if action == "review":
+                return "Prepare saved artwork and generate a complete batch to review pairs."
+            if action == "apply":
+                return "Prepare saved artwork and stage all six poses before applying."
+            if action == "remove":
+                return "Prepare saved artwork first to inspect or remove an applied performance."
+            return "Prepare saved artwork first."
+        if action in {"regions", "generate"} and not self.compositing_available:
+            return "Saved portrait exceeds generation image limits; import ready-made frames instead."
+        if action == "regenerate" and draft.composition is None:
+            return "Generate a component batch first; manual imports have no component lineage."
+        if action == "review":
+            if draft.composition is None:
+                return "Generate a component batch to inspect paired native crops."
+            if not draft.can_apply:
+                return "Complete all three components before reviewing paired frames."
+        if action == "apply" and not draft.can_apply:
+            return "Stage all six poses (generate or import) before applying."
+        if action == "remove" and not self.applied:
+            return "No Living Portrait is currently applied to this expression."
+        return None
 
     def set_busy(self, busy: bool, *, saving: bool = False) -> None:
         """Guard duplicate work while allowing non-publishing work to be discarded."""
@@ -249,7 +493,7 @@ class PortraitPerformanceEditor(Vertical):
                     "Stop sample" if self.sample_running else "Play speech sample…"
                 )
                 button.disabled = not self.sample_running and (
-                    busy or draft is None or not draft.can_apply
+                    busy or not self._allowed or draft is None or not draft.can_apply
                 )
             if action in {"regions", "generate"}:
                 button.disabled |= not self.compositing_available
@@ -263,12 +507,20 @@ class PortraitPerformanceEditor(Vertical):
                 button.disabled |= not self.applied
             if action == "cancel":
                 button.disabled = saving or (draft is None and not busy)
+            button.tooltip = (
+                self._disabled_tooltip(action, busy=busy, saving=saving, draft=draft)
+                if button.disabled
+                else None
+            )
         for control in self.query(
-            "#portrait-performance-source, #portrait-performance-role, "
-            "#portrait-performance-component, #portrait-performance-preview-mode"
+            "#portrait-performance-source-select, #portrait-performance-source, "
+            "#portrait-performance-role, #portrait-performance-component, "
+            "#portrait-performance-preview-mode"
         ):
             control.disabled = busy or (
-                control.id == "portrait-performance-source" and draft is not None
+                control.id
+                in {"portrait-performance-source-select", "portrait-performance-source"}
+                and draft is not None
             )
 
     def status(self, text: str) -> None:
@@ -295,7 +547,7 @@ class PortraitPerformanceEditor(Vertical):
         epoch = self._epoch
         self.query_one("#portrait-performance-slots", Static).update(
             "  ·  ".join(
-                f"{role.replace('_', ' ')}: {'ready' if role in draft.staged_roles else 'missing'}"
+                f"{FRAME_ROLE_LABELS.get(role, role)}: {'ready' if role in draft.staged_roles else 'missing'}"
                 for role in FRAME_ROLES
             )
         )
@@ -377,9 +629,7 @@ class PortraitPerformanceEditor(Vertical):
         self.post_message(
             CharacterPerformanceRequested(
                 event.button.id.removeprefix("portrait-performance-"),
-                source=self.query_one(
-                    "#portrait-performance-source", Input
-                ).value.strip(),
+                source=self.selected_source_expression(),
                 role=str(self.query_one("#portrait-performance-role", Select).value),
                 component=str(
                     self.query_one("#portrait-performance-component", Select).value

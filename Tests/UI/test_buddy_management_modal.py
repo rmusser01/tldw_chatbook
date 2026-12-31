@@ -318,5 +318,53 @@ async def test_petdex_staging_is_discarded_on_cancel_and_character_uses_selected
         assert modal.staged_review is review
         assert "Before Apply" in str(modal.query_one("#buddy-staged").render())
         assert modal.query_one("#buddy-character", Button).disabled
+        assert modal.query_one("#buddy-character", Button).tooltip
+        modal.query_one("#buddy-artwork", Select).value = "owner"
+        await pilot.pause()
+        assert modal.staged_review is None
+        assert "cleared" in str(modal.query_one("#buddy-staged").render()).lower()
         await pilot.press("escape")
         assert modal.staged_review is None
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_management_browse_populates_import_and_progress_uses_info_class(
+    request, monkeypatch
+):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    m = modal_module()
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_apply(_choice):
+        started.set()
+        await finish.wait()
+
+    app = App()
+    async with app.run_test() as pilot:
+        modal = m.BuddyManagementModal(
+            buddies=(("Pixel Migu", "migu"),),
+            initial=m.BuddyManagementChoice(enabled=True, buddy_id="migu"),
+            apply=slow_apply,
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+        monkeypatch.setattr(
+            app,
+            "push_screen_wait",
+            AsyncMock(return_value="/tmp/demo.tldw-persona-vpack"),
+        )
+        modal.query_one("#buddy-import-browse", Button).press()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert (
+            modal.query_one("#buddy-import", Input).value
+            == "/tmp/demo.tldw-persona-vpack"
+        )
+        modal.query_one("#buddy-apply", Button).press()
+        await started.wait()
+        assert modal.query_one("#buddy-form-error").has_class("-info")
+        finish.set()
+        await pilot.pause()

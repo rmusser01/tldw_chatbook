@@ -86,13 +86,12 @@ async def test_buttons_carry_shared_flat_button_classes():
         assert pilot.app.query_one("#personas-preview-open-console", Button).has_class(
             "console-action-secondary"
         )
-        # task-2232: the preview's Console handoff stages a draft (suggested
-        # prompt, no auto-send), so it takes the pair's secondary label
-        # verbatim - identical to the inspector's secondary CTA.
-        assert (
-            str(pilot.app.query_one("#personas-preview-open-console", Button).label)
-            == "Send to Console draft"
-        )
+        # RP-07 / RP-25: compact button label avoids horizontal clipping while
+        # the tooltip accurately explains the 6,000-char draft handoff.
+        open_btn = pilot.app.query_one("#personas-preview-open-console", Button)
+        assert str(open_btn.label) == "To Console"
+        assert "6,000 chars" in str(open_btn.tooltip)
+        assert "without clearing Preview" in str(open_btn.tooltip)
         assert pilot.app.query_one("#personas-preview-toggle", Button).has_class(
             "console-action-subdued"
         )
@@ -113,24 +112,24 @@ async def test_seed_append_reset_roundtrip():
         pane = pilot.app.query_one(PersonasPreviewPane)
         await pane.seed_greeting("Greetings, detective.")
         await pilot.pause()
-        assert _line_texts(pilot.app) == ["character: Greetings, detective."]
+        assert _line_texts(pilot.app) == ["Character: Greetings, detective."]
         pane.append_user("Who are you?")
         pane.append_reply("Your humble narrator.")
         await pilot.pause()
         assert _line_texts(pilot.app) == [
-            "character: Greetings, detective.",
+            "Character: Greetings, detective.",
             "User: Who are you?",
-            "character: Your humble narrator.",
+            "Character: Your humble narrator.",
         ]
         assert pane.transcript_text() == (
-            "character: Greetings, detective.\n"
+            "Character: Greetings, detective.\n"
             "User: Who are you?\n"
-            "character: Your humble narrator."
+            "Character: Your humble narrator."
         )
         pane.set_status("Ready")
         await pane.reset()
         await pilot.pause()
-        assert _line_texts(pilot.app) == ["character: Greetings, detective."]
+        assert _line_texts(pilot.app) == ["Character: Greetings, detective."]
         assert (
             str(pilot.app.query_one("#personas-preview-status", Static).renderable)
             == ""
@@ -177,7 +176,7 @@ async def test_status_region_renders_below_transcript():
 
         # The transcript itself stays in chronological order.
         assert _line_texts(pilot.app) == [
-            "character: Greetings, detective.",
+            "Character: Greetings, detective.",
             "User: Who are you?",
         ]
         # The status lives in its own region, separate from the transcript.
@@ -193,7 +192,7 @@ async def test_double_seed_same_tick_does_not_crash():
         await pane.seed_greeting("First greeting.")
         await pane.seed_greeting("Second greeting.")
         await pilot.pause()
-        assert _line_texts(pilot.app) == ["character: Second greeting."]
+        assert _line_texts(pilot.app) == ["Character: Second greeting."]
 
 
 async def test_transcript_lines_carry_role_classes():
@@ -207,7 +206,7 @@ async def test_transcript_lines_carry_role_classes():
         character_lines = pilot.app.query(".personas-preview-line-character")
         assert [str(line.renderable) for line in user_lines] == ["User: Hi"]
         assert [str(line.renderable) for line in character_lines] == [
-            "character: Hello."
+            "Character: Hello."
         ]
 
 
@@ -307,23 +306,23 @@ async def test_streaming_reply_updates_one_line_progressively():
         pane.append_reply_chunk("Your humble ")
         await pilot.pause()
         assert _line_texts(pilot.app) == [
-            "character: Hello.",
-            "character: Your humble ",
+            "Character: Hello.",
+            "Character: Your humble ",
         ]
         pane.append_reply_chunk("narrator.")
         await pilot.pause()
         assert _line_texts(pilot.app) == [
-            "character: Hello.",
-            "character: Your humble narrator.",
+            "Character: Hello.",
+            "Character: Your humble narrator.",
         ]
         assert pane.transcript_text() == (
-            "character: Hello.\ncharacter: Your humble narrator."
+            "Character: Hello.\nCharacter: Your humble narrator."
         )
         pane.finalize_reply()
         # A finalized line is committed: a later discard must not remove it.
         await pane.discard_partial_reply()
         await pilot.pause()
-        assert "character: Your humble narrator." in pane.transcript_text()
+        assert "Character: Your humble narrator." in pane.transcript_text()
 
 
 async def test_discard_partial_reply_removes_in_progress_line():
@@ -337,13 +336,13 @@ async def test_discard_partial_reply_removes_in_progress_line():
         await pilot.pause()
         await pane.discard_partial_reply()
         await pilot.pause()
-        assert _line_texts(pilot.app) == ["character: Hello."]
-        assert pane.transcript_text() == "character: Hello."
+        assert _line_texts(pilot.app) == ["Character: Hello."]
+        assert pane.transcript_text() == "Character: Hello."
         # Discard with no partial in progress is a no-op.
         await pane.discard_partial_reply()
         pane.append_user("Still works")
         await pilot.pause()
-        assert pane.transcript_text() == "character: Hello.\nUser: Still works"
+        assert pane.transcript_text() == "Character: Hello.\nUser: Still works"
 
 
 async def test_seed_greeting_clears_partial_reply_state():
@@ -359,8 +358,8 @@ async def test_seed_greeting_clears_partial_reply_state():
         await pilot.pause()
         await pane.discard_partial_reply()
         await pilot.pause()
-        assert _line_texts(pilot.app) == ["character: Fresh greeting."]
-        assert pane.transcript_text() == "character: Fresh greeting."
+        assert _line_texts(pilot.app) == ["Character: Fresh greeting."]
+        assert pane.transcript_text() == "Character: Fresh greeting."
 
 
 async def test_test_reply_with_empty_input_is_a_noop():
@@ -389,7 +388,7 @@ async def test_reset_button_restores_greeting_and_posts_reset():
         pilot.app.query_one("#personas-preview-reset", Button).press()
         await pilot.pause()
         assert pilot.app.resets == 1
-        assert _line_texts(pilot.app) == ["character: Hello."]
+        assert _line_texts(pilot.app) == ["Character: Hello."]
         assert (
             str(pilot.app.query_one("#personas-preview-status", Static).renderable)
             == ""
@@ -418,9 +417,9 @@ async def test_markup_like_transcript_content_renders_without_raising():
         pane.append_reply("[bold]unclosed")
         await pilot.pause()  # would raise MarkupError at render with markup on
         assert _line_texts(pilot.app) == [
-            "character: [/oops]",
+            "Character: [/oops]",
             "User: [/bad user]",
-            "character: [bold]unclosed",
+            "Character: [bold]unclosed",
         ]
 
 
@@ -475,7 +474,7 @@ async def test_empty_preview_uses_neutral_user_label():
         pane.append_user("Hi")
         pane.append_reply("Hello.")
         await pilot.pause()
-        assert _line_texts(app) == ["User: Hi", "character: Hello."]
+        assert _line_texts(app) == ["User: Hi", "Character: Hello."]
 
 
 async def test_set_speakers_ignores_empty_name():
@@ -485,7 +484,7 @@ async def test_set_speakers_ignores_empty_name():
         pane.set_speakers(character="")
         pane.append_reply("Hi.")
         await pilot.pause()
-        assert _line_texts(app) == ["character: Hi."]
+        assert _line_texts(app) == ["Character: Hi."]
 
 
 async def test_styled_line_italicizes_action_and_escapes_markup():
@@ -541,7 +540,7 @@ async def test_reset_speakers_restores_defaults():
         pane.append_reply("Hello.")
         await pilot.pause()
         assert pane._user_label == "User"
-        assert _line_texts(app) == ["User: Hi", "character: Hello."]
+        assert _line_texts(app) == ["User: Hi", "Character: Hello."]
 
 
 # ===== TASK-438: alternate-greeting selector =====
@@ -708,7 +707,7 @@ async def test_runtime_modes_share_neutral_user_substitution(
         )
         await pilot.pause()
 
-        assert pane.transcript_text() == "character: Hello User, I am Elara."
+        assert pane.transcript_text() == "Character: Hello User, I am Elara."
         assert pane._user_label == "User"
         assert local_service.calls == 0
         assert server_service.calls == 0
@@ -840,3 +839,88 @@ def test_provider_readout_names_custom_endpoints_for_primary_and_fallback():
 
     assert text == "Provider: GPU box / m1 - Console default if unavailable: Lab rig"
     assert nav_provider == "custom-ep:gpu-box"
+
+
+async def test_action_span_preserves_markdown_bold():
+    """RP-25: **bold** Markdown is not mangled by *action* italic matching."""
+    app = PreviewApp()
+    async with app.run_test():
+        pane = app.query_one(PersonasPreviewPane)
+        styled = pane._styled_line("Character: **important** and *waves* loudly")
+        assert str(styled) == "Character: **important** and waves loudly"
+        italic_texts = [
+            str(styled)[span.start : span.end]
+            for span in styled.spans
+            if "italic" in str(span.style)
+        ]
+        assert italic_texts == ["waves"]
+
+
+async def test_preview_toggle_honors_ascii_glyph_mode():
+    """RP-32: ASCII glyph mode renders > / v on the preview toggle."""
+    from tldw_chatbook.Widgets.glyph_fallback import set_ascii_glyph_mode
+
+    set_ascii_glyph_mode(True)
+    try:
+        app = PreviewApp()
+        async with app.run_test() as pilot:
+            toggle = pilot.app.query_one("#personas-preview-toggle", Button)
+            assert str(toggle.label) == "> Try a test chat (nothing saved)"
+            toggle.press()
+            await pilot.pause()
+            assert str(toggle.label) == "v Try a test chat (nothing saved)"
+    finally:
+        set_ascii_glyph_mode(False)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 40)])
+async def test_preview_body_is_scrollable_and_buttons_fit_width(size):
+    """RP-07: preview body uses VerticalScroll and actions stay inside width."""
+    from textual.containers import VerticalScroll
+
+    app = PreviewApp()
+    async with app.run_test(size=size) as pilot:
+        pane = pilot.app.query_one(PersonasPreviewPane)
+        pane.expand()
+        pane.set_greetings(["Hello.", "Greetings."])
+        await pilot.pause()
+        body = pilot.app.query_one("#personas-preview-body")
+        assert isinstance(body, VerticalScroll)
+        for btn_id in (
+            "#personas-preview-test-reply",
+            "#personas-preview-reset",
+            "#personas-preview-open-console",
+            "#personas-preview-configure",
+        ):
+            btn = pilot.app.query_one(btn_id, Button)
+            assert btn.region.right <= pane.region.right, (size, btn_id, btn.region, pane.region)
+
+
+async def test_preview_controller_reads_live_persona_draft_and_user_display_name():
+    """RP-25: Personas mode reads unsaved PersonaProfileEditorWidget edits and honors user_display_name."""
+    from tldw_chatbook.UI.Persona_Modules.personas_preview_controller import (
+        PersonasPreviewController,
+    )
+    from tldw_chatbook.Widgets.Persona_Widgets.persona_profile_editor_widget import (
+        PersonaProfileEditorWidget,
+    )
+
+    class _FakePersonaEditor:
+        def collect(self):
+            return {
+                "name": "Archivist",
+                "system_prompt": "Live unsaved prompt for {{user}}.",
+            }
+
+    app_config = {"chat_defaults": {"user_display_name": "Dana"}}
+    screen = SimpleNamespace(
+        state=SimpleNamespace(active_mode="personas", selected_entity_id="p-1"),
+        _edit_mode="edit",
+        app_instance=SimpleNamespace(app_config=app_config),
+        _profile_record=lambda _id: {"name": "Archivist", "system_prompt": "Saved prompt."},
+        query_one=lambda cls: _FakePersonaEditor()
+        if cls is PersonaProfileEditorWidget
+        else None,
+    )
+    controller = PersonasPreviewController(screen)
+    assert controller.system_prompt() == "Live unsaved prompt for Dana."
