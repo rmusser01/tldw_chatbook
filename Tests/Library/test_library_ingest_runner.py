@@ -3154,6 +3154,89 @@ async def test_dictation_reservation_gates_only_heavy_library_work(
         assert reserved_audio.error == ""
 
 
+class _RecyclingExecutor(_FakeLocalSTTExecutor):
+    """An idle speech process that takes its time to stop."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stopping = threading.Event()
+        self.stopped = threading.Event()
+
+    def recycle_idle_managed_reference(self, _reference: object) -> bool:
+        self.stopping.set()
+        return self.stopped.wait(10.0)
+
+
+# Windows Proactor event-loop setup owns an internal loopback socket pair.
+@pytest.mark.allow_network
+@pytest.mark.asyncio
+@pytest.mark.parametrize("already_dispatching", [False, True])
+async def test_a_library_job_waits_while_the_speech_process_stops(
+    tmp_path: Path, already_dispatching: bool
+) -> None:
+    """TASK-45163: it was refused and dispatched again without a pause."""
+    executor = _RecyclingExecutor()
+    dispatches: list[str] = []
+    first_started, first_continues = threading.Event(), threading.Event()
+    if not already_dispatching:
+        first_continues.set()
+
+    def build_dispatch(job, options):
+        dispatches.append(job.job_id)
+        first_started.set()
+        assert first_continues.wait(10.0)
+        return _fake_local_stt_dispatch(job, options)
+
+    app = _IngestRunnerHarness(
+        _make_db(tmp_path),
+        pool_factory=lambda: _FakeIngestParsePool(auto_run=False),
+        worker_count=2,
+        local_stt_executor=executor,
+        local_stt_dispatch_factory=build_dispatch,
+    )
+    coordinator = app._ensure_local_stt_dispatch_coordinator()
+    recycle = threading.Thread(
+        target=coordinator.recycle_idle_managed_reference, args=(("a", "b", "c"),)
+    )
+    audio = tmp_path / "waiting.wav"
+    audio.write_bytes(b"fixture")
+
+    async with app.run_test() as pilot:
+        try:
+            if not already_dispatching:
+                recycle.start()
+                assert executor.stopping.wait(5.0)
+            job = app.submit_library_ingest_job(
+                source_path=str(audio),
+                ingest_options={
+                    "audio_video": {"transcription_provider": "parakeet-onnx"}
+                },
+            )
+            if already_dispatching:
+                assert first_started.wait(5.0)
+                recycle.start()
+                assert executor.stopping.wait(5.0)
+                first_continues.set()
+            await pilot.pause(0.5)
+
+            assert len(dispatches) == int(already_dispatching)
+            waiting = app.library_ingest_jobs.get_job(job.job_id)
+            assert waiting is not None
+            assert waiting.state is IngestJobState.QUEUED
+            assert executor.calls == []
+        finally:
+            executor.stopped.set()
+            if recycle.ident is not None:
+                recycle.join(5.0)
+
+        for _ in range(_POLL_ATTEMPTS):
+            if executor.calls:
+                break
+            await pilot.pause(_POLL_INTERVAL)
+        assert [call["job_id"] for call in executor.calls] == [job.job_id]
+        assert len(dispatches) == int(already_dispatching) + 1
+
+
 @pytest.mark.asyncio
 async def test_dictation_race_defers_claimed_library_job_without_failure(
     tmp_path: Path,

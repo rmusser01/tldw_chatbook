@@ -10,8 +10,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import shutil
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -35,7 +37,12 @@ from tldw_chatbook.Model_Artifacts.service import (
     _LIFECYCLE_LEASE_KEY,
     ModelArtifactService,
 )
-from tldw_chatbook.STT.parakeet_sources import managed_vad_ready, managed_vad_state
+from tldw_chatbook.STT.parakeet_sources import (
+    ParakeetSourceKey,
+    ParakeetSourceService,
+    managed_vad_ready,
+    managed_vad_state,
+)
 
 pytestmark = [
     pytest.mark.allow_network,
@@ -501,3 +508,195 @@ async def test_every_kind_of_damage_leaves_a_repair(store: Store, damage: str) -
     store.damage(damage)
 
     assert only_repairs(store.core, await store.plan(V2)) is True
+
+
+# -- ninth review of TASK-45163 ---------------------------------------------------
+
+
+def _only_repairs(store: Store, report) -> bool:
+    from tldw_chatbook.Model_Artifacts.dependency_repair import only_repairs
+
+    return only_repairs(store.core, report)
+
+
+async def _interrupt_v3(store: Store) -> None:
+    """V3 is stored, then its install stops: V2 has the damaged detector open."""
+    await store.install(V2)
+    store.damage("altered")
+    with store.core.acquire(artifact.parakeet_v2_reference()):
+        with pytest.raises(TransferError):
+            await store.install(V3)
+    assert store.usable()[V3] == (False, False)
+
+
+def _own_folder(store: Store, folder: Path, model: str) -> Path:
+    """The files of an installed model, as a folder of the user's own."""
+    shutil.copytree(
+        store.core.artifact_path(artifact.parakeet_reference(model, "int8")), folder
+    )
+    (folder / "manifest.json").unlink()
+    return folder
+
+
+def _sources(store: Store) -> ParakeetSourceService:
+    saved: dict = {}
+    return ParakeetSourceService(
+        read_setting=lambda section, key, default: saved.get(section, {}).get(
+            key, default
+        ),
+        write_settings=lambda values: saved.update(values) or True,
+        managed_service=store.core,
+    )
+
+
+async def test_repairing_a_managed_copy_is_a_repair(
+    store: Store, tmp_path: Path
+) -> None:
+    """The user dictates from their folder; the copy was never activated."""
+    await store.install(V2)
+    folder = _own_folder(store, tmp_path / "own", V2)
+    store.core.delete(artifact.parakeet_v2_reference())
+    sources = _sources(store)
+    own = sources.prepare_external(ParakeetSourceKey.V2_INT8, folder)
+    sources.commit_external(own)
+    plan = sources.plan_managed_copy(own.verified)
+    sources.copy_into_managed(own.verified, plan.grant())
+    assert store.usable() == {V2: (False, False)}
+
+    store.damage("altered")
+
+    assert _only_repairs(store, await store.plan(V2)) is True
+
+
+async def test_a_store_check_does_not_make_a_finished_model_a_new_choice(
+    store: Store,
+) -> None:
+    """Repair in the Installed list takes the ready mark of every model that
+    needs the damaged detector; the user had finished installing this one."""
+    await store.install(V2)
+    store.damage("altered")
+    store.core.reconcile()
+    assert store.usable() == {V2: (False, False)}
+
+    assert _only_repairs(store, await store.plan(V2)) is True
+
+
+async def test_an_interrupted_install_is_remembered_until_it_is_finished(
+    store: Store, tmp_path: Path
+) -> None:
+    await _interrupt_v3(store)
+    store.core.reconcile()
+    store.core = ModelArtifactService(tmp_path / "root", lease_timeout_seconds=0.2)
+
+    assert _only_repairs(store, await store.plan(V3)) is False
+
+    await store.install(V3)
+    store.damage("altered")
+    assert _only_repairs(store, await store.plan(V3)) is True
+
+
+async def test_an_install_cancelled_while_the_model_is_stored_is_remembered(
+    store: Store, monkeypatch
+) -> None:
+    """The store keeps a model that finished installing before the cancel landed."""
+    report = await store.plan(V2)
+    loop, real = asyncio.get_running_loop(), store.core._finalize_download_stage
+
+    def cancel_meanwhile(descriptor, stage, **options):
+        loop.call_soon_threadsafe(install.cancel)
+        return real(descriptor, stage, **options)
+
+    monkeypatch.setattr(store.core, "_finalize_download_stage", cancel_meanwhile)
+    install = asyncio.create_task(store.install(V2, report))
+    with pytest.raises((asyncio.CancelledError, AcquisitionCancelledError)):
+        await install
+    assert store.usable() == {V2: (False, False)}
+
+    assert _only_repairs(store, await store.plan(V2)) is False
+
+
+@pytest.mark.parametrize("choice", ["own folder", "another variant", "copy"])
+async def test_a_later_choice_outranks_an_interrupted_install(
+    store: Store, tmp_path: Path, choice: str
+) -> None:
+    """The user gave the install up and picked something else for that model."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    reference = artifact.parakeet_reference(V3, "int8")
+    await _interrupt_v3(store)
+    assert install_unfinished(store.core, reference)
+    await store.install(V2)  # a detector that works again
+    folder = _own_folder(store, tmp_path / "own", V3)
+    sources = _sources(store)
+    own = sources.prepare_external(ParakeetSourceKey.V3_INT8, folder)
+    if choice == "own folder":
+        sources.commit_external(own)
+    elif choice == "copy":
+        store.core.delete(reference)
+        plan = sources.plan_managed_copy(own.verified)
+        sources.copy_into_managed(own.verified, plan.grant())
+    else:
+        descriptor = artifact.ParakeetCatalog().descriptor(reference)
+        other = replace(
+            descriptor,
+            reference=replace(reference, variant="f32"),
+            precision="f32",
+        )
+        store.core.install(other, folder)
+        store.core.activate(other.reference)
+
+    store.damage("altered")
+
+    assert _only_repairs(store, await store.plan(V3)) is True
+
+
+async def test_choosing_an_own_folder_works_while_a_backup_has_the_store(
+    store: Store, tmp_path: Path, monkeypatch
+) -> None:
+    """The choice is saved; only the store's record stays behind."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.STT import parakeet_sources
+
+    await store.install(V2)
+    folder = _own_folder(store, tmp_path / "own", V2)
+    sources = _sources(store)
+    own = sources.prepare_external(ParakeetSourceKey.V2_INT8, folder)
+
+    def paused(*_args: object) -> None:
+        raise RecoveryRequired("storage_locally_paused")
+
+    monkeypatch.setattr(parakeet_sources, "forget_unfinished", paused)
+    sources.commit_external(own)
+
+    saved = sources.records()[ParakeetSourceKey.V2_INT8]
+    assert saved.directory == own.verified.directory
+
+
+async def test_repairing_the_version_in_use_keeps_the_record_of_another(
+    store: Store,
+) -> None:
+    """A repair activates the version that is active already: no new choice."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import (
+        install_unfinished,
+        remember_unfinished,
+    )
+
+    await store.install(V2)
+    other = replace(artifact.parakeet_v2_reference(), variant="f32")
+    remember_unfinished(store.core, other)  # its install stopped at the detector
+    store.damage("altered")
+
+    await store.install(V2)
+
+    assert store.usable() == {V2: (True, True)}
+    assert install_unfinished(store.core, other)
+
+
+async def test_a_record_that_cannot_be_written_does_not_stop_the_install(
+    store: Store,
+) -> None:
+    (store.core.locks_path.parent / "unfinished").write_text("in the way")
+
+    await store.install(V2)
+
+    assert store.usable() == {V2: (True, True)}

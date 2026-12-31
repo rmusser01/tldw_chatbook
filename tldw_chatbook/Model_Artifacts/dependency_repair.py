@@ -14,14 +14,20 @@ install stops with an error the user can retry.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Iterator
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
+
+from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
+
 from .descriptors import ArtifactRole
 from .leases import ArtifactLeaseError, ArtifactLeaseTimeoutError
+from .maintenance import model_call
 
 if TYPE_CHECKING:
     from .acquisition import PreflightReport
@@ -177,13 +183,15 @@ def roots_to_repair(
 
 
 def only_repairs(core: ModelArtifactService, report: PreflightReport) -> bool:
-    """Whether an install only replaces files a finished model shares with others.
+    """Whether an install only replaces files the stored model shares with others.
 
     Then it is a repair and not a choice of this model: a model folder of the
     user's own, or another active variant, stays the one in use. A model's own
     files are stored before the shared ones, so an install that stopped in
-    between also finds the model there; only one that was ready before was
-    ever finished. Ask before the install, which makes the model ready.
+    between also finds the model there. Its ready mark does not tell the two
+    apart: a managed copy never had one, and a check of the store takes it from
+    every model that needs a damaged file. The install leaves a record instead
+    (``remember_unfinished``). Ask before the install, which removes it.
 
     Args:
         core: The managed store.
@@ -195,12 +203,105 @@ def only_repairs(core: ModelArtifactService, report: PreflightReport) -> bool:
     planned = any(
         entry.ref == report.root and entry.already_installed for entry in report.entries
     )
-    return planned and any(
-        item.ready
-        and item.descriptor is not None
-        and item.descriptor.reference == report.root
-        for item in core.list_installed()
-    )
+    return planned and not install_unfinished(core, report.root)
+
+
+def _unfinished_path(core: ModelArtifactService, artifact_id: str) -> Path:
+    return core.locks_path.parent / "unfinished" / core.active_path(artifact_id).name
+
+
+def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
+    """Record that the user chose a model whose install is not finished yet.
+
+    Like the active selector there is one record per model, for the version and
+    precision chosen last. An install goes on without it: at worst a retry then
+    leaves the user's present choice alone.
+
+    Args:
+        core: The managed store, which calls this under its writer leases.
+        root: The model that was just stored.
+    """
+    from .service import ArtifactError
+
+    path = _unfinished_path(core, root.artifact_id)
+    try:
+        core._ensure_state_parent(path.parent.parent, path.parent)
+        atomic_write_json(path, {"schema_version": 1, "root": root.to_dict()})
+    except (ArtifactError, OSError) as error:
+        logger.warning(
+            "Unfinished model install was not recorded: {}", type(error).__name__
+        )
+
+
+def _drop_unfinished(core: ModelArtifactService, artifact_id: str) -> None:
+    from .service import ArtifactError
+
+    path = _unfinished_path(core, artifact_id)
+    try:
+        core._assert_managed_path(path.parent, allow_missing=True)
+        path.unlink(missing_ok=True)
+    except (ArtifactError, OSError) as error:
+        logger.warning(
+            "Unfinished model install record was not removed: {}",
+            type(error).__name__,
+        )
+
+
+@model_call
+def forget_unfinished(core: ModelArtifactService, artifact_id: str) -> None:
+    """Drop the record because the user has since chosen otherwise.
+
+    Args:
+        core: The managed store.
+        artifact_id: The model, whatever its version or precision.
+    """
+    _drop_unfinished(core, artifact_id)
+
+
+def settle_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
+    """Drop the record that activating a model answers.
+
+    Selecting a version finishes its own install and outranks an interrupted one
+    of another version. A repair activates the version that is selected already,
+    which is no new choice: then the other one's record stays.
+
+    Args:
+        core: The managed store, which calls this under its writer leases.
+        root: The model about to be selected; ask before the selector is written.
+    """
+    from .service import ArtifactError
+
+    try:
+        selected = core._read_active(root.artifact_id) == root
+    except ArtifactError:
+        selected = False
+    if not selected or _is_unfinished(core, root):
+        _drop_unfinished(core, root.artifact_id)
+
+
+def _is_unfinished(core: ModelArtifactService, root: ArtifactRef) -> bool:
+    try:
+        record = json.loads(
+            _unfinished_path(core, root.artifact_id).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("root") == root.to_dict()
+
+
+@model_call
+def install_unfinished(core: ModelArtifactService, root: ArtifactRef) -> bool:
+    """Whether an install of exactly this model stopped before it was activated.
+
+    Args:
+        core: The managed store.
+        root: The model, version and precision to look for.
+
+    Returns:
+        False also when the record cannot be read: a repair then keeps what the
+        user has in use.
+    """
+    return _is_unfinished(core, root)
 
 
 def another_variant_active(core: ModelArtifactService, root: ArtifactRef) -> bool:

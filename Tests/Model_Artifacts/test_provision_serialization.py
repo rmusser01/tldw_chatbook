@@ -131,7 +131,7 @@ async def test_provision_serializes_concurrent_calls_in_process(tmp_path, monkey
     ):
         pass
 
-    async def fake_install(descriptor, staging_dir):
+    async def fake_install(descriptor, staging_dir, *, chosen):
         pass
 
     monkeypatch.setattr(svc, "_fetch_artifact", fake_fetch)
@@ -279,7 +279,7 @@ async def test_provision_fully_installed_closure_skips_stubs(tmp_path, monkeypat
     ):
         calls["preverify"] += 1
 
-    async def counting_install(descriptor, staging_dir):
+    async def counting_install(descriptor, staging_dir, *, chosen):
         calls["install"] += 1
 
     monkeypatch.setattr(svc, "_fetch_artifact", counting_fetch)

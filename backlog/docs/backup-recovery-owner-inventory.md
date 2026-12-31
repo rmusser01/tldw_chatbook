@@ -3959,6 +3959,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Model_Artifacts/acquisition.py | ArtifactAcquisitionService._fetch_one_file | atomic_write_json | 2 | unsupported | models |
 | tldw_chatbook/Model_Artifacts/acquisition.py | ArtifactAcquisitionService._fetch_one_file.on_checkpoint | atomic_write_json | 1 | unsupported | models |
 | tldw_chatbook/Model_Artifacts/acquisition.py | ArtifactAcquisitionService._preverify_one_file | atomic_write_json | 1 | unsupported | models |
+| tldw_chatbook/Model_Artifacts/dependency_repair.py | remember_unfinished | atomic_write_json | 1 | unsupported | models |
 | tldw_chatbook/Model_Artifacts/machine_memory_probe.py | _read_bounded | open | 1 | unsupported | models |
 | tldw_chatbook/Model_Artifacts/service.py | ModelArtifactService._commit_verified_staging | atomic_write_json | 1 | unsupported | models |
 | tldw_chatbook/Model_Artifacts/service.py | ModelArtifactService._download_stage_for | atomic_write_json | 1 | unsupported | models |

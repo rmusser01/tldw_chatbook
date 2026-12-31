@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Generic, Literal, NoReturn, Self, TypeVar
 from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 from . import leases as _leases
-from .dependency_repair import is_damaged_dependency
+from .dependency_repair import is_damaged_dependency, remember_unfinished, settle_unfinished
 from .descriptors import (
     ArtifactDescriptor,
     ArtifactDescriptorError,
@@ -2231,6 +2231,7 @@ class ModelArtifactService:
                             allow_missing=True,
                             target_must_be_directory=False,
                         )
+                        settle_unfinished(self, root_reference)
                         atomic_write_json(
                             active_path,
                             {
@@ -2942,8 +2943,10 @@ class ModelArtifactService:
         self,
         descriptor: ArtifactDescriptor,
         stage: _ManagedDownloadStage,
+        *,
+        chosen: bool = False,
     ) -> ArtifactRef:
-        """Verify and promote a complete staged download without copying it."""
+        """Verify and promote a staged download; record a ``chosen`` model's install."""
 
         if type(descriptor) is not ArtifactDescriptor:
             raise TypeError("descriptor must be an ArtifactDescriptor")
@@ -3004,9 +3007,8 @@ class ModelArtifactService:
                     )
                     self._ensure_final_parent(destination.parent)
                     if installed:
-                        # One rename moves the damaged files aside, or nothing.
-                        # Readiness stays: the replacement has the contents the
-                        # models that need it were checked with.
+                        # One rename moves the damaged files aside, or nothing. Readiness
+                        # stays: the models were checked with what replaces them.
                         shutil.rmtree(
                             self._retire_download_stage_operation(destination),
                             ignore_errors=True,
@@ -3019,6 +3021,8 @@ class ModelArtifactService:
                     self._assert_managed_path(destination.parent)
                     self._promote(checked.payload, destination)
                     self._assert_managed_path(destination)
+                    if chosen:
+                        remember_unfinished(self, descriptor.reference)
                     self._remove_finalized_download_stage(checked)
             return descriptor.reference
         except ArtifactError:

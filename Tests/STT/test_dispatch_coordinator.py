@@ -1411,10 +1411,35 @@ def test_work_that_arrives_during_a_recycle_waits_for_it(
     executor.during_recycle = meanwhile
     assert coordinator.recycle_idle_managed_reference(_VAD) is True
 
-    assert idle  # the refused Library job is tried again
+    assert idle  # the waiting Library job is tried again
     assert [item["job_id"] for item in executor.submissions] == [None]
     executor.succeed()
     captures[0].wait()
+
+
+def test_library_work_is_told_to_wait_only_while_the_process_stops(
+    coordinator_module: Any,
+) -> None:
+    executor = RecyclableExecutor()
+    when_idle: list[bool] = []
+    coordinator = coordinator_module.LocalSTTDispatchCoordinator(
+        executor,
+        on_dictation_idle=lambda: when_idle.append(coordinator.library_must_wait),
+    )
+    during: list[tuple[bool, bool]] = []
+    executor.during_recycle = lambda: during.append(
+        (coordinator.library_must_wait, coordinator.dictation_reserved)
+    )
+    assert coordinator.library_must_wait is False
+
+    assert coordinator.recycle_idle_managed_reference(_VAD) is True
+
+    assert during == [(True, False)]
+    assert when_idle == [False]
+    capture = _begin(coordinator_module, coordinator)
+    assert coordinator.library_must_wait is True
+    capture.cancel()
+    assert coordinator.library_must_wait is False
 
 
 def test_a_recycle_that_fails_does_not_block_later_work(

@@ -504,23 +504,24 @@ async def test_ordinary_curated_provision_keeps_activation_default(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("root_installed", "root_ready", "active_variant", "activates"),
+    ("root_installed", "interrupted", "active_variant", "activates"),
     [
-        (True, True, "f32", False),
-        (True, True, "int8", True),
-        (True, True, None, True),
+        (True, False, "f32", False),
+        (True, False, "int8", True),
+        (True, False, None, True),
         (False, False, "f32", True),
         # An install that stopped before the shared files is finished, not
         # repaired: the user chose this model.
-        (True, False, "f32", True),
+        (True, True, "f32", True),
     ],
 )
 async def test_a_repair_of_shared_files_does_not_switch_the_active_variant(
-    monkeypatch, root_installed, root_ready, active_variant, activates
+    monkeypatch, tmp_path, root_installed, interrupted, active_variant, activates
 ):
     """TASK-45163: only installing a model picks it."""
     from tldw_chatbook.Model_Artifacts import acquisition as acquisition_module
-    from tldw_chatbook.Model_Artifacts.service import ArtifactRef
+    from tldw_chatbook.Model_Artifacts.dependency_repair import remember_unfinished
+    from tldw_chatbook.Model_Artifacts.service import ArtifactRef, ModelArtifactService
 
     reference = ArtifactRef("parakeet-v2", "a" * 40, "int8")
     calls = []
@@ -535,11 +536,13 @@ async def test_a_repair_of_shared_files_does_not_switch_the_active_variant(
 
     monkeypatch.setattr(acquisition_module, "ArtifactAcquisitionService", _Acquisition)
     screen = LLMScreen(MagicMock())
-    screen._model_install_service = MagicMock()
-    screen._model_install_service.list_installed.return_value = [
+    screen._model_install_service = store = ModelArtifactService(tmp_path / "store")
+    if interrupted:
+        remember_unfinished(store, reference)
+    store.list_installed = lambda: [
         SimpleNamespace(
             active=variant == active_variant,
-            ready=root_ready or variant != "int8",
+            ready=False,  # a check of the store takes it; that is no answer
             descriptor=SimpleNamespace(
                 reference=ArtifactRef("parakeet-v2", "a" * 40, variant)
             ),
@@ -560,19 +563,25 @@ async def test_a_repair_of_shared_files_does_not_switch_the_active_variant(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("root_installed", "root_ready"), [(True, True), (True, False), (False, False)]
+    ("root_installed", "interrupted"), [(True, False), (True, True), (False, False)]
 )
 async def test_a_repair_in_lab_keeps_the_users_own_model_folder(
-    root_installed, root_ready
+    tmp_path, root_installed, interrupted
 ):
     """TASK-45163: installing picks the managed copy; repairing shared files does not.
 
     Finishing an interrupted install is installing."""
     from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import parakeet_reference
     from tldw_chatbook.Local_Ingestion.stt_batch_routing import PARAKEET_V2_MODEL
+    from tldw_chatbook.Model_Artifacts.dependency_repair import (
+        forget_unfinished,
+        remember_unfinished,
+    )
+    from tldw_chatbook.Model_Artifacts.service import ModelArtifactService
 
     app = _app()
     app._parakeet_source_service = service = _FakeExternalSourceService()
+    repair = root_installed and not interrupted
     async with app.run_test(size=(120, 40)) as pilot:
         screen = await _models_screen(app)
         screen.notify = MagicMock()
@@ -580,11 +589,10 @@ async def test_a_repair_in_lab_keeps_the_users_own_model_folder(
         reference = parakeet_reference(PARAKEET_V2_MODEL, "int8")
         screen._model_install_kind = "curated"
         screen._model_install_reference = reference
-        item = SimpleNamespace(
-            ready=root_ready, descriptor=SimpleNamespace(reference=reference)
-        )
-        screen._model_install_service = MagicMock()
-        screen._model_install_service.list_installed.return_value = [item]
+        store = ModelArtifactService(tmp_path / "store")
+        if interrupted:
+            remember_unfinished(store, reference)
+        screen._model_install_service = store
         screen._model_install_registry = MagicMock()
         screen._model_install_sources = {}
         screen._model_install_pending_report = SimpleNamespace(
@@ -593,17 +601,18 @@ async def test_a_repair_in_lab_keeps_the_users_own_model_folder(
         )
 
         async def provision_succeeds(_report):
-            item.ready = True  # what the install leaves behind is no answer
+            # What the install leaves behind is no answer.
+            forget_unfinished(store, reference.artifact_id)
             return reference
 
         screen._provision_curated = provision_succeeds
         screen._model_install_worker = screen._run_curated_provision()
 
         assert await _wait_for(lambda: screen._model_install_kind is None, pilot)
-        assert bool(service.preferred) is not root_ready
+        assert bool(service.preferred) is not repair
         screen.notify.assert_called_once_with(
             "Missing or damaged shared files were replaced."
-            if root_ready
+            if repair
             else "Model installed and activated.",
             severity="information",
         )

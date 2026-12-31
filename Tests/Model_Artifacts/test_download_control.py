@@ -208,11 +208,11 @@ def test_cancel_is_not_honoured_once_install_has_started(tmp_path: Path) -> None
         control = _download_control("Speech model")
         install = service._install_artifact
 
-        async def cancel_during_install(descriptor, stage):
+        async def cancel_during_install(descriptor, stage, *, chosen):
             control.cancel()
             # Several watcher polls pass while the promotion is "running".
             await asyncio.sleep(0.5)
-            return await install(descriptor, stage)
+            return await install(descriptor, stage, chosen=chosen)
 
         service._install_artifact = cancel_during_install
         result = asyncio.run(service.provision(ref, consent, catalog, control=control))

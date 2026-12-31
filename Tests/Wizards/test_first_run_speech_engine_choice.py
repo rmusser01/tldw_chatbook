@@ -2033,14 +2033,19 @@ async def test_a_detector_repair_names_its_own_size_and_leaves_delete(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("model_installed", "model_ready"), [(True, True), (True, False), (False, False)]
+    ("model_installed", "interrupted"), [(True, False), (True, True), (False, False)]
 )
 async def test_a_detector_repair_keeps_the_users_own_folder(
-    monkeypatch, model_installed, model_ready
+    monkeypatch, tmp_path, model_installed, interrupted
 ) -> None:
     """Installing the model picks the managed copy; repairing its detector does not.
 
     Finishing an install that stopped before the detector is installing."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import (
+        forget_unfinished,
+        remember_unfinished,
+    )
+    from tldw_chatbook.Model_Artifacts.service import ModelArtifactService
     from tldw_chatbook.UI.Wizards import first_run_speech_step as module
 
     wizard, step = _outranked_step(monkeypatch, dictation="", folder=True)
@@ -2050,16 +2055,19 @@ async def test_a_detector_repair_keeps_the_users_own_folder(
     )
     item = SimpleNamespace(
         descriptor=SimpleNamespace(reference=step._reference),
-        active=model_ready,
-        ready=model_ready,
+        active=False,
+        ready=False,  # a check of the store takes it; that is no answer
         error=None,
     )
-    step._service_factory = lambda: SimpleNamespace(
-        list_installed=lambda: [item] if model_installed else []
-    )
+    store = ModelArtifactService(tmp_path / "store")
+    store.list_installed = lambda: [item] if model_installed else []
+    if interrupted:
+        remember_unfinished(store, step._reference)
+    step._service_factory = lambda: store
 
     async def provision(*_args, **_kwargs) -> None:
-        item.ready = True  # what the install leaves behind is no answer
+        # What the install leaves behind is no answer.
+        forget_unfinished(store, step._reference.artifact_id)
 
     monkeypatch.setattr(module, "run_parakeet_provision", provision)
     async with _Host(step).run_test(size=(120, 50)) as pilot:
@@ -2076,7 +2084,7 @@ async def test_a_detector_repair_keeps_the_users_own_folder(
             if step._acted_this_run:
                 break
         assert step._acted_this_run
-    assert bool(preferred) is not model_ready
+    assert bool(preferred) is not (model_installed and not interrupted)
 
 
 # -- seventh review of TASK-45163 ------------------------------------------------

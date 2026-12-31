@@ -1648,9 +1648,10 @@ class ArtifactAcquisitionService:
                 descriptor, stage.payload, progress_state, file_sources
             )
             scope.cancellable = False
-            await self._install_artifact(descriptor, stage)
-            # _install_artifact's signature is (descriptor, stage)
-            # -- no progress_state -- so the per-artifact
+            await self._install_artifact(
+                descriptor, stage, chosen=activate and descriptor.reference == root
+            )
+            # _install_artifact takes no progress_state -- so the per-artifact
             # "verify-install" event is emitted here, by the caller
             # that already has it, immediately after the phase it
             # describes actually completes.
@@ -2351,6 +2352,8 @@ class ArtifactAcquisitionService:
         self,
         descriptor: ArtifactDescriptor,
         stage: _ManagedDownloadStage,
+        *,
+        chosen: bool = False,
     ) -> None:
         """Finalize one pre-verified download stage into the immutable store.
 
@@ -2385,6 +2388,8 @@ class ArtifactAcquisitionService:
             stage: The service-owned download stage holding the verified
                 payload (obtained via ``core._download_stage_for`` earlier
                 in ``provision()``'s per-artifact loop).
+            chosen: Whether this is the model the user picked, to be activated
+                once everything it needs is installed.
 
         Raises:
             TransferError: ``core._finalize_download_stage`` raised
@@ -2395,11 +2400,15 @@ class ArtifactAcquisitionService:
                 completely in place for a resumed ``provision()`` attempt.
         """
 
-        await self._run_core_call(
-            "finalize",
-            descriptor.reference,
-            functools.partial(self._core._finalize_download_stage, descriptor, stage),
+        # The store records the choice inside its own call, which a cancel cannot
+        # split. The partial names that call: provision_continuation() lets
+        # nothing else use this session's admission while a backup waits.
+        finalize = functools.partial(
+            self._core._finalize_download_stage, descriptor, stage
         )
+        if chosen and descriptor.dependencies:
+            finalize = functools.partial(finalize, chosen=True)
+        await self._run_core_call("finalize", descriptor.reference, finalize)
 
     def _maintenance_lease(self):
         session = self._maintenance_session

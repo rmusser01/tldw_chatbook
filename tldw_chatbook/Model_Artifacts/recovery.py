@@ -360,7 +360,13 @@ class _Artifacts(_RawDeclaration):
                 # Download resume markers/retained candidates are owner state,
                 # never presumed disposable solely from their directory name.
                 status = "unsupported"
-            elif parts[0] not in {"artifacts", "active", "ready", "staging"}:
+            elif parts[0] not in {
+                "artifacts",
+                "active",
+                "ready",
+                "staging",
+                "unfinished",
+            }:
                 status = "unsupported"
             elif parts[0] == "artifacts" and item.status == "included":
                 if item.path.name == "manifest.json":

@@ -291,7 +291,7 @@ async def test_provision_preverify_total_ignores_fetch_phases_netted_staged_cred
     ):
         captured.append(progress_state)
 
-    async def fake_install(descriptor, staging_dir):
+    async def fake_install(descriptor, staging_dir, *, chosen):
         pass
 
     monkeypatch.setattr(svc, "_fetch_artifact", fake_fetch)

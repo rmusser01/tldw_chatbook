@@ -2269,6 +2269,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 2,
+      "diagnostic_digest": "a2fb6d50b2cc89db3379",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Model_Artifacts/dependency_repair.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 1,
       "diagnostic_digest": "31ad8f5bce66cf7e638b",
       "owner": "TASK-494",

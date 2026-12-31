@@ -294,6 +294,17 @@ class LocalSTTDispatchCoordinator:
         with self._lock:
             return self._reservation is not None
 
+    @property
+    def library_must_wait(self) -> bool:
+        """Return whether Library work would only be turned away for now.
+
+        True while dictation has the next slot and while the speech process is
+        being stopped. The idle callback follows when either ends.
+        """
+
+        with self._lock:
+            return self._reservation is not None or self._active_kind == "recycle"
+
     def hold_resident(self) -> ResidentHold:
         """Keep the speech process for a capture that reserves nothing.
 
@@ -342,7 +353,7 @@ class LocalSTTDispatchCoordinator:
             if next_request is not None:
                 submit_done, _notify = self._submit_dictation(next_request)
                 done = submit_done or done
-            self._post(done, True)  # a Library job may have been turned away
+            self._post(done, True)  # a Library job may be waiting for the slot
 
     @_settled_dispatch_call
     def submit_library(self, **executor_kwargs: Any) -> int:

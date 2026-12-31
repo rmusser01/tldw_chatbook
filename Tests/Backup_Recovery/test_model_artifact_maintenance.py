@@ -74,7 +74,7 @@ async def main():
                 else: raise AssertionError('model work admitted while paused')
             assert not (root/'new').exists()
         finally: pause.resume()
-    elif case in ('provision', 'cancel', 'hash_cancel', 'staged_read'):
+    elif case in ('provision', 'provision_shared', 'cancel', 'hash_cancel', 'staged_read'):
         from Tests.Model_Artifacts.test_provision_install import _descriptor
         from Tests.Model_Artifacts.test_acquisition_types import DictCatalog
         from Tests.Model_Artifacts.acquisition_test_helpers import grant_consent
@@ -83,6 +83,12 @@ async def main():
         ref = ArtifactRef('test', 'rev', 'fp32')
         descriptor = _descriptor(ref)
         catalog = DictCatalog({ref: descriptor})
+        if case == 'provision_shared':
+            # A chosen model that shares files: its install is recorded, too.
+            from tldw_chatbook.Model_Artifacts import ArtifactRole
+            shared = ArtifactRef('test-shared', 'rev', 'fp32')
+            descriptor = _descriptor(ref, dependencies=(shared,))
+            catalog = DictCatalog({ref: descriptor, shared: _descriptor(shared, role=ArtifactRole.DEPENDENCY)})
         acquisition = ArtifactAcquisitionService(service)
         consent = grant_consent(acquisition, ref, catalog)
         fetched, finish = asyncio.Event(), asyncio.Event()
@@ -171,6 +177,7 @@ asyncio.run(main())
         "intake",
         "read",
         "provision",
+        "provision_shared",
         "cancel",
         "hash_cancel",
         "staged_read",

@@ -29,8 +29,9 @@ An installed model whose shared files (such as the voice detection files the
 Parakeet models use) are missing or damaged says so under **Curated** and offers
 **Repair…**, which downloads only those files. Repairing does not change which
 model is used: another precision that is active, or a Parakeet folder of your
-own, stays in use. If the model's first install stopped before it finished, the
-same button completes that install and then uses the model.
+own, stays in use. If an install you started for the model stopped before it
+finished, the same button completes that install and then uses the model, unless
+you have since activated another precision or set up a folder of your own.
 
 **Curated** lists only models that run on this computer. On an Apple Silicon
 Mac it also offers the dictation models for the `parakeet-mlx` speech provider:

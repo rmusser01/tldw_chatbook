@@ -3055,7 +3055,7 @@ class LibraryIngestQueueMixin:
         job_id: str,
         attempt_id: str,
     ) -> None:
-        """Release a provisional Library claim blocked by dictation admission."""
+        """Release a provisional Library claim that dictation or a recycle blocked."""
 
         if self._ingest_shutdown or self._ingest_local_stt_jobs.get(job_id) != (
             0,
@@ -3417,11 +3417,11 @@ class LibraryIngestQueueMixin:
             # queued audio/video job into a spurious ExecutorBusyError.
             local_stt_busy = bool(self._ingest_local_stt_jobs)
             coordinator = getattr(self, "_local_stt_dispatch_coordinator", None)
-            dictation_reserved = bool(
-                coordinator is not None and coordinator.dictation_reserved
+            stt_must_wait = bool(
+                coordinator is not None and coordinator.library_must_wait
             )
             heavy_full = (
-                heavy_parsing_count >= heavy_cap or local_stt_busy or dictation_reserved
+                heavy_parsing_count >= heavy_cap or local_stt_busy or stt_must_wait
             )
             ebook_full = ebook_parsing_count >= 1
             skipped_types = (_INGEST_HEAVY_TYPES if heavy_full else frozenset()) | (

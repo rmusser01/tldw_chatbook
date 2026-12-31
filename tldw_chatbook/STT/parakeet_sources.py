@@ -10,6 +10,7 @@ import threading
 from types import MappingProxyType
 from typing import Literal
 
+from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
     active_managed_parakeet_dir,
     parakeet_descriptor,
@@ -27,6 +28,7 @@ from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
 )
 from tldw_chatbook.Model_Artifacts.dependency_repair import (
     DependencyState,
+    forget_unfinished,
     look_at_dependency,
 )
 from tldw_chatbook.Model_Artifacts.service import (
@@ -289,6 +291,15 @@ class ParakeetSourceService:
             raise ParakeetSourceError(ParakeetSourceErrorCode.CONFIG_MISMATCH)
         self._records = persisted
         self._sync_configured_owners()
+        self._forget_unfinished_install(commit.prepared.verified.reference)
+
+    def _forget_unfinished_install(self, reference: ArtifactRef) -> None:
+        """The user has since chosen their own files for this model."""
+
+        try:
+            forget_unfinished(self._managed_store_service(), reference.artifact_id)
+        except (ArtifactError, OSError, RecoveryRequired):
+            return  # the choice itself is saved; only a later repair reads this
 
     def commit_external(
         self,
@@ -398,7 +409,7 @@ class ParakeetSourceService:
             raise ParakeetSourceError(ParakeetSourceErrorCode.COPY_CONSENT_MISMATCH)
         _, descriptor = self._validated_external(verified)
         try:
-            return self._managed_store_service().install(
+            copied = self._managed_store_service().install(
                 descriptor,
                 verified.directory,
                 declared_files_only=True,
@@ -406,6 +417,8 @@ class ParakeetSourceService:
             )
         except (ArtifactError, OSError):
             raise ParakeetSourceError(ParakeetSourceErrorCode.COPY_FAILED) from None
+        self._forget_unfinished_install(copied)
+        return copied
 
     def stop_using_external(
         self,

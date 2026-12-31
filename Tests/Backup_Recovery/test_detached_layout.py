@@ -389,6 +389,25 @@ def test_missing_explicit_custom_store_is_never_replaced_with_an_empty_default(
         )
 
 
+def test_the_record_of_an_unfinished_model_install_is_captured(tmp_path):
+    """TASK-45163: like the active selector, it is state the store owns."""
+    source, root, _old = _base_profile(tmp_path)
+    record = root / "models" / "managed" / "unfinished" / "parakeet-v2.json"
+    record.parent.mkdir(parents=True)
+    record.write_text('{"schema_version": 1}', encoding="utf-8")
+    result = _layout().produce_detached_archive(
+        source.absolute(), (tmp_path / "work").absolute(), Event()
+    )
+    with zipfile.ZipFile(result.archive) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        captured = [
+            archive.read(row["payload"])
+            for row in manifest["files"]
+            if row["owner_id"] == "models.artifacts"
+        ]
+    assert captured == [record.read_bytes()]
+
+
 @pytest.mark.parametrize("populated", [False, True])
 def test_only_empty_installed_embedding_cache_scaffold_is_excluded(tmp_path, populated):
     source, root, _old = _base_profile(tmp_path)
