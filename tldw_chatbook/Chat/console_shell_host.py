@@ -1065,7 +1065,6 @@ async def _build_demo_calendar_service(
                     await service.apply_command(
                         "create_link",
                         {
-                            "calendar_id": cal_id,
                             "calendar_item_id": first_cal_item_id,
                             "target_type": "scheduled_task",
                             "target_id": "task-standup-1",

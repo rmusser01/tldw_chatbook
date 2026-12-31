@@ -587,7 +587,7 @@ fn shell_router_calendar_f11_fallback_home_deeplink_and_open_linked_routing() {
         revision: snap.revision + 1,
         status: "ok".into(),
         message: "Opening Schedules".into(),
-        severity: "info".into(),
+        severity: "information".into(),
         snapshot: Some(CalendarSnapshotResponse {
             revision: snap.revision + 1,
             ..snap.clone()
@@ -619,7 +619,7 @@ fn shell_router_calendar_f11_fallback_home_deeplink_and_open_linked_routing() {
         revision: snap.revision + 2,
         status: "ok".into(),
         message: "Opening Library".into(),
-        severity: "info".into(),
+        severity: "information".into(),
         snapshot: Some(CalendarSnapshotResponse {
             revision: snap.revision + 2,
             ..snap
@@ -645,5 +645,302 @@ fn shell_router_calendar_f11_fallback_home_deeplink_and_open_linked_routing() {
     assert!(
         rendered.contains("Architecture Review"),
         "expected fixture item in render_shell_app:\n{rendered}"
+    );
+}
+
+#[test]
+fn calendar_view_r1_regressions_all_modals_protocol_bounds_footer_sync_binding_and_safety() {
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let now = Instant::now();
+
+    // 1. Loading footer must not duplicate Ctrl+Q quit
+    let mut loading_state = CalendarViewState::new();
+    let mut term = Terminal::new(TestBackend::new(100, 24)).expect("term");
+    term.draw(|f| render_calendar_view(&mut loading_state, &contract, &palette, f))
+        .expect("draw loading");
+    let loading_text = buffer_text(&term);
+    assert_eq!(
+        loading_text.to_lowercase().matches("ctrl+q").count(),
+        1,
+        "expected single ctrl+q in loading footer:\n{loading_text}"
+    );
+
+    // 2. Oversized 510-byte title clips cleanly for EditItem (<=500) and CreateReminder (<=200)
+    let mut state = CalendarViewState::new();
+    let mut snap = load_fixture_snapshot();
+    let long_title = "é".repeat(255); // 510 UTF-8 bytes
+    snap.items[0].title = long_title.clone();
+    snap.items[0].is_recurring = true;
+    if let Some(ref mut det) = snap.selected_item {
+        det.title = long_title;
+        det.is_recurring = true;
+        det.annotations[0].body = "First line\nSecond line".into();
+    }
+    state.apply_snapshot(snap.clone());
+
+    // EditItem clips to <= 500 bytes, cycles series -> single -> following, passes validate()
+    state.handle_key_event(key(KeyCode::Char('e')), &contract, now);
+    state.handle_key_event(key(KeyCode::Tab), &contract, now);
+    state.handle_key_event(key(KeyCode::Tab), &contract, now);
+    let edit_intent = state.handle_key_event(key(KeyCode::Enter), &contract, now);
+    match edit_intent {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.action, "update_item");
+            assert_eq!(cmd.scope.as_deref(), Some("following"));
+            assert!(cmd.title.as_deref().unwrap().len() <= 500);
+            assert!(cmd.validate().is_ok());
+        }
+        other => panic!("expected EditItem update_item, got {other:?}"),
+    }
+
+    // CreateReminder clips to <= 200 bytes and passes validate(); footer must not show Tab
+    state.handle_key_event(key(KeyCode::Char('m')), &contract, now);
+    term.draw(|f| render_calendar_view(&mut state, &contract, &palette, f))
+        .expect("draw reminder modal");
+    let rem_footer = buffer_text(&term);
+    assert!(
+        !rem_footer.contains("Tab cycle"),
+        "CreateReminder footer must not advertise unimplemented Tab:\n{rem_footer}"
+    );
+    let rem_intent = state.handle_key_event(key(KeyCode::Enter), &contract, now);
+    match rem_intent {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.action, "create_reminder");
+            assert!(cmd.title.as_deref().unwrap().len() <= 200);
+            assert!(cmd.validate().is_ok());
+        }
+        other => panic!("expected CreateReminder command, got {other:?}"),
+    }
+
+    // 3. EditTags rejects >128-byte tag and keeps modal open, then accepts valid tags
+    state.handle_key_event(key(KeyCode::Char('t')), &contract, now);
+    if let CalendarInputMode::EditTags {
+        ref mut draft_tags, ..
+    } = state.mode
+    {
+        *draft_tags = "x".repeat(130);
+    }
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Enter), &contract, now),
+        CalendarUiIntent::None
+    );
+    assert!(matches!(state.mode, CalendarInputMode::EditTags { .. }));
+    if let CalendarInputMode::EditTags {
+        ref mut draft_tags, ..
+    } = state.mode
+    {
+        *draft_tags = "alpha, beta".into();
+    }
+    let tags_intent = state.handle_key_event(key(KeyCode::Enter), &contract, now);
+    match tags_intent {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.action, "update_tags");
+            assert_eq!(cmd.tags, Some(vec!["alpha".into(), "beta".into()]));
+            assert!(cmd.validate().is_ok());
+        }
+        other => panic!("expected update_tags, got {other:?}"),
+    }
+
+    // 4. NewCalendar ('c'), NewItem+Tab todo ('n'), AddAnnotation ('a'), AddLink+Tab ('u')
+    state.handle_key_event(key(KeyCode::Char('c')), &contract, now);
+    for ch in "Team".chars() {
+        state.handle_key_event(key(KeyCode::Char(ch)), &contract, now);
+    }
+    match state.handle_key_event(key(KeyCode::Enter), &contract, now) {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.action, "create_calendar");
+            assert_eq!(cmd.name.as_deref(), Some("Team"));
+            assert!(cmd.validate().is_ok());
+        }
+        other => panic!("expected create_calendar, got {other:?}"),
+    }
+
+    state.handle_key_event(key(KeyCode::Char('n')), &contract, now);
+    state.handle_key_event(key(KeyCode::Tab), &contract, now); // todo
+    for ch in "Write docs".chars() {
+        state.handle_key_event(key(KeyCode::Char(ch)), &contract, now);
+    }
+    match state.handle_key_event(key(KeyCode::Enter), &contract, now) {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.action, "create_item");
+            assert_eq!(cmd.kind.as_deref(), Some("todo"));
+            assert!(cmd.validate().is_ok());
+        }
+        other => panic!("expected create_item todo, got {other:?}"),
+    }
+
+    state.handle_key_event(key(KeyCode::Char('a')), &contract, now);
+    for ch in "Notes".chars() {
+        state.handle_key_event(key(KeyCode::Char(ch)), &contract, now);
+    }
+    match state.handle_key_event(key(KeyCode::Enter), &contract, now) {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.action, "add_annotation");
+            assert_eq!(cmd.body.as_deref(), Some("Notes"));
+            assert!(cmd.validate().is_ok());
+        }
+        other => panic!("expected add_annotation, got {other:?}"),
+    }
+
+    state.handle_key_event(key(KeyCode::Char('u')), &contract, now);
+    state.handle_key_event(key(KeyCode::Tab), &contract, now);
+    for ch in "media-7".chars() {
+        state.handle_key_event(key(KeyCode::Char(ch)), &contract, now);
+    }
+    match state.handle_key_event(key(KeyCode::Enter), &contract, now) {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.action, "create_link");
+            assert_eq!(cmd.target_type.as_deref(), Some("media"));
+            assert_eq!(cmd.target_id.as_deref(), Some("media-7"));
+            assert!(cmd.validate().is_ok());
+        }
+        other => panic!("expected create_link, got {other:?}"),
+    }
+
+    // 5. Ctrl+C cancels open modal instead of quitting; global destination shortcut cancels modal
+    state.handle_key_event(key(KeyCode::Char('c')), &contract, now);
+    assert!(state.is_modal_open());
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &contract,
+            now
+        ),
+        CalendarUiIntent::None
+    );
+    assert!(!state.is_modal_open());
+
+    state.handle_key_event(key(KeyCode::Char('d')), &contract, now);
+    assert!(state.is_modal_open());
+    assert_eq!(
+        state.handle_key_event(
+            KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+            &contract,
+            now
+        ),
+        CalendarUiIntent::SwitchDestination("console".into())
+    );
+    assert!(!state.is_modal_open());
+
+    // 6. Selected item with calendar_item_id: None gives feedback on 'e' and 'd'
+    let mut ro_snap = snap.clone();
+    ro_snap.revision += 1;
+    ro_snap.items[0].calendar_item_id = None;
+    if let Some(ref mut det) = ro_snap.selected_item {
+        det.calendar_item_id = None;
+        det.read_only_reason = "Scheduled task item is managed in Schedules.".into();
+    }
+    state.apply_snapshot(ro_snap);
+    state.handle_key_event(key(KeyCode::Char('e')), &contract, now);
+    assert!(state
+        .notice
+        .as_ref()
+        .is_some_and(|n| n.is_error && n.text.contains("Schedules")));
+    state.notice = None;
+    state.handle_key_event(key(KeyCode::Char('d')), &contract, now);
+    assert!(state
+        .notice
+        .as_ref()
+        .is_some_and(|n| n.is_error && n.text.contains("Schedules")));
+
+    // 7. supports_occurrence_exceptions=false forces series scope on EditItem
+    let mut no_exc = snap.clone();
+    no_exc.revision += 2;
+    no_exc.capabilities.supports_occurrence_exceptions = false;
+    state.apply_snapshot(no_exc);
+    state.handle_key_event(key(KeyCode::Char('e')), &contract, now);
+    state.handle_key_event(key(KeyCode::Tab), &contract, now);
+    match state.handle_key_event(key(KeyCode::Enter), &contract, now) {
+        CalendarUiIntent::SendCommand(cmd) => {
+            assert_eq!(cmd.scope.as_deref(), Some("series"));
+            assert!(cmd.occurrence_start.is_none());
+        }
+        other => panic!("expected series update_item, got {other:?}"),
+    }
+
+    // 8. Sync view: 'c' gated, 'b' cycles multiple bindings via select_binding,
+    //    ConfirmDeleteBinding cancels when binding disappears from snapshot, error_message renders
+    let mut sync_snap = snap.clone();
+    sync_snap.revision += 3;
+    sync_snap.view_mode = "sync".into();
+    sync_snap.error_message = "Sync partial failure".into();
+    sync_snap.sync.bindings = vec![
+        CalendarExternalBindingRowPayload {
+            binding_id: 20,
+            account_id: 10,
+            calendar_id: 1,
+            remote_calendar_id: "r1".into(),
+            remote_display_name: "Remote 1".into(),
+            sync_enabled: true,
+            sync_interval_minutes: Some(15),
+            last_sync_at: String::new(),
+            last_error: String::new(),
+        },
+        CalendarExternalBindingRowPayload {
+            binding_id: 21,
+            account_id: 10,
+            calendar_id: 1,
+            remote_calendar_id: "r2".into(),
+            remote_display_name: "Remote 2".into(),
+            sync_enabled: false,
+            sync_interval_minutes: None,
+            last_sync_at: String::new(),
+            last_error: String::new(),
+        },
+    ];
+    sync_snap.sync.selected_binding_id = Some(20);
+    state.apply_snapshot(sync_snap.clone());
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('c')), &contract, now),
+        CalendarUiIntent::None
+    );
+    assert_eq!(
+        state.handle_key_event(key(KeyCode::Char('b')), &contract, now),
+        CalendarUiIntent::SendCommand(Box::new(CalendarCommandRequest {
+            action: "sync_action".into(),
+            sync_op: Some("select_binding".into()),
+            binding_id: Some(21),
+            ..CalendarCommandRequest::default()
+        }))
+    );
+    term.draw(|f| render_calendar_view(&mut state, &contract, &palette, f))
+        .expect("draw sync error");
+    assert!(buffer_text(&term).contains("Sync partial failure"));
+
+    state.handle_key_event(key(KeyCode::Char('x')), &contract, now);
+    assert!(matches!(
+        state.mode,
+        CalendarInputMode::ConfirmDeleteBinding { binding_id: 20, .. }
+    ));
+    let mut sync_removed = sync_snap;
+    sync_removed.revision += 1;
+    sync_removed.sync.bindings.remove(0);
+    sync_removed.sync.selected_binding_id = Some(21);
+    state.apply_snapshot(sync_removed);
+    assert_eq!(state.mode, CalendarInputMode::Normal);
+
+    // 9. ShellRouter open_linked -> schedules when schedules_available == false hands off
+    let mut app = ShellAppState::new(NativeDestination::Calendar);
+    app.schedules_available = false;
+    let mut sched_ctx = BTreeMap::new();
+    sched_ctx.insert("task_id".into(), "task-99".into());
+    let resp = CalendarCommandResponse {
+        action: "open_linked".into(),
+        accepted: true,
+        revision: 100,
+        status: "ok".into(),
+        message: "Opening Schedules".into(),
+        severity: "information".into(),
+        snapshot: None,
+        navigation: Some(CalendarNavigationTargetPayload {
+            target_route: "schedules".into(),
+            screen_context: sched_ctx,
+        }),
+        reason: None,
+    };
+    assert_eq!(
+        app.apply_calendar_command_response(resp, &contract),
+        ShellUiIntent::UnmigratedDestination("schedules".into())
     );
 }

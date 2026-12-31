@@ -273,8 +273,10 @@ impl CalendarViewState {
         if let Some(snap) = response.snapshot {
             self.apply_snapshot(snap);
         }
-        if let Some(nav) = response.navigation {
-            self.pending_navigation = Some(nav);
+        if response.accepted {
+            if let Some(nav) = response.navigation {
+                self.pending_navigation = Some(nav);
+            }
         }
         if !response.message.is_empty() {
             let is_err = !response.accepted || response.severity == "error";
@@ -286,18 +288,47 @@ impl CalendarViewState {
 
     fn reconcile_mode_with_snapshot(&mut self, snap: &CalendarSnapshotResponse) {
         let is_sync = snap.view_mode == "sync";
-        let has_item = |iid: &str| snap.items.iter().any(|row| row.item_id == iid);
+        let has_item = |iid: &str, cal_item_id: i64| {
+            snap.items
+                .iter()
+                .any(|row| row.item_id == iid && row.calendar_item_id == Some(cal_item_id))
+        };
         let stale = match &self.mode {
-            CalendarInputMode::Normal
-            | CalendarInputMode::FilterEdit
-            | CalendarInputMode::NewCalendar { .. } => false,
-            CalendarInputMode::NewItem { .. } => is_sync,
-            CalendarInputMode::EditItem { item_id, .. }
-            | CalendarInputMode::ConfirmDeleteItem { item_id, .. }
-            | CalendarInputMode::AddAnnotation { item_id, .. }
-            | CalendarInputMode::EditTags { item_id, .. }
-            | CalendarInputMode::AddLink { item_id, .. }
-            | CalendarInputMode::CreateReminder { item_id, .. } => is_sync || !has_item(item_id),
+            CalendarInputMode::Normal => false,
+            CalendarInputMode::FilterEdit => is_sync,
+            CalendarInputMode::NewCalendar { .. } | CalendarInputMode::NewItem { .. } => {
+                is_sync || snap.route_disabled
+            }
+            CalendarInputMode::EditItem {
+                item_id,
+                calendar_item_id,
+                ..
+            }
+            | CalendarInputMode::ConfirmDeleteItem {
+                item_id,
+                calendar_item_id,
+                ..
+            }
+            | CalendarInputMode::AddAnnotation {
+                item_id,
+                calendar_item_id,
+                ..
+            }
+            | CalendarInputMode::EditTags {
+                item_id,
+                calendar_item_id,
+                ..
+            }
+            | CalendarInputMode::AddLink {
+                item_id,
+                calendar_item_id,
+                ..
+            }
+            | CalendarInputMode::CreateReminder {
+                item_id,
+                calendar_item_id,
+                ..
+            } => is_sync || !has_item(item_id, *calendar_item_id),
             CalendarInputMode::ConfirmDeleteBinding { binding_id, .. } => {
                 !is_sync
                     || !snap
@@ -339,6 +370,7 @@ impl CalendarViewState {
         }
         if let Some(dest) = resolve_destination_shortcut(key, contract) {
             if dest != "calendar" {
+                self.mode = CalendarInputMode::Normal;
                 return CalendarUiIntent::SwitchDestination(dest.to_string());
             }
             return CalendarUiIntent::None;
@@ -464,7 +496,11 @@ impl CalendarViewState {
                     ..CalendarCommandRequest::default()
                 }))
             }
-            KeyCode::Char('c') => {
+            KeyCode::Char('c') if !is_sync => {
+                if snap.route_disabled {
+                    self.set_notice("Server Calendar route is disabled.", true, now);
+                    return CalendarUiIntent::None;
+                }
                 self.mode = CalendarInputMode::NewCalendar {
                     draft: String::new(),
                 };
@@ -515,6 +551,38 @@ impl CalendarViewState {
                 CalendarUiIntent::None
             }
             // Sync-view strictly gated actions
+            KeyCode::Char('b') if is_sync => {
+                if snap.sync.bindings.is_empty() {
+                    self.set_notice("No calendar binding available.", true, now);
+                    return CalendarUiIntent::None;
+                }
+                if snap.sync.bindings.len() == 1 {
+                    let only = &snap.sync.bindings[0];
+                    if snap.sync.selected_binding_id == Some(only.binding_id) {
+                        self.set_notice("No other calendar binding to select.", false, now);
+                        return CalendarUiIntent::None;
+                    }
+                    return CalendarUiIntent::SendCommand(Box::new(CalendarCommandRequest {
+                        action: "sync_action".to_string(),
+                        sync_op: Some("select_binding".to_string()),
+                        binding_id: Some(only.binding_id),
+                        ..CalendarCommandRequest::default()
+                    }));
+                }
+                let cur_idx = snap
+                    .sync
+                    .selected_binding_id
+                    .and_then(|bid| snap.sync.bindings.iter().position(|b| b.binding_id == bid))
+                    .unwrap_or(0);
+                let next_idx = (cur_idx + 1) % snap.sync.bindings.len();
+                let next_bid = snap.sync.bindings[next_idx].binding_id;
+                CalendarUiIntent::SendCommand(Box::new(CalendarCommandRequest {
+                    action: "sync_action".to_string(),
+                    sync_op: Some("select_binding".to_string()),
+                    binding_id: Some(next_bid),
+                    ..CalendarCommandRequest::default()
+                }))
+            }
             KeyCode::Char('v') if is_sync => {
                 if let Some(aid) = snap.sync.selected_account_id {
                     CalendarUiIntent::SendCommand(Box::new(CalendarCommandRequest {
@@ -687,11 +755,23 @@ impl CalendarViewState {
                                     .supports_occurrence_exceptions,
                                 occurrence_start: occ_start,
                                 scope_index: 0,
-                                draft_title: det.title.clone(),
+                                draft_title: clip_utf8_bytes(&det.title, 500),
                             };
                         } else {
-                            self.set_notice("Selected item is read-only.", true, now);
+                            let msg = if det.read_only_reason.is_empty() {
+                                "Selected item is read-only."
+                            } else {
+                                det.read_only_reason.as_str()
+                            };
+                            self.set_notice(msg, true, now);
                         }
+                    } else {
+                        let msg = if det.read_only_reason.is_empty() {
+                            "Selected item is read-only."
+                        } else {
+                            det.read_only_reason.as_str()
+                        };
+                        self.set_notice(msg, true, now);
                     }
                 } else {
                     self.set_notice("No calendar item selected.", true, now);
@@ -719,8 +799,20 @@ impl CalendarViewState {
                                 scope_index: 0,
                             };
                         } else {
-                            self.set_notice("Selected item cannot be deleted.", true, now);
+                            let msg = if det.read_only_reason.is_empty() {
+                                "Selected item cannot be deleted."
+                            } else {
+                                det.read_only_reason.as_str()
+                            };
+                            self.set_notice(msg, true, now);
                         }
+                    } else {
+                        let msg = if det.read_only_reason.is_empty() {
+                            "Selected item cannot be deleted."
+                        } else {
+                            det.read_only_reason.as_str()
+                        };
+                        self.set_notice(msg, true, now);
                     }
                 } else {
                     self.set_notice("No calendar item selected.", true, now);
@@ -819,7 +911,7 @@ impl CalendarViewState {
                                 item_id: det.item_id.clone(),
                                 calendar_item_id: cal_item_id,
                                 default_run_at: default_run,
-                                draft_title: det.title.clone(),
+                                draft_title: clip_utf8_bytes(&det.title, 200),
                             };
                             return CalendarUiIntent::None;
                         }
@@ -1032,6 +1124,19 @@ impl CalendarViewState {
                         };
                         return CalendarUiIntent::None;
                     }
+                    if title.len() > 500 {
+                        self.set_notice("Title must be <= 500 UTF-8 bytes.", true, now);
+                        self.mode = CalendarInputMode::EditItem {
+                            item_id,
+                            calendar_item_id,
+                            is_recurring,
+                            supports_exceptions,
+                            occurrence_start,
+                            scope_index,
+                            draft_title,
+                        };
+                        return CalendarUiIntent::None;
+                    }
                     let scope = if is_recurring && supports_exceptions {
                         match scope_index {
                             1 => "single",
@@ -1221,8 +1326,27 @@ impl CalendarViewState {
                         .split(',')
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
-                        .take(50)
                         .collect();
+                    if tags.len() > 50 {
+                        self.set_notice("At most 50 tags allowed.", true, now);
+                        self.mode = CalendarInputMode::EditTags {
+                            item_id,
+                            calendar_item_id,
+                            title,
+                            draft_tags,
+                        };
+                        return CalendarUiIntent::None;
+                    }
+                    if tags.iter().any(|t| t.len() > 128) {
+                        self.set_notice("Each tag must be <= 128 UTF-8 bytes.", true, now);
+                        self.mode = CalendarInputMode::EditTags {
+                            item_id,
+                            calendar_item_id,
+                            title,
+                            draft_tags,
+                        };
+                        return CalendarUiIntent::None;
+                    }
                     CalendarUiIntent::SendCommand(Box::new(CalendarCommandRequest {
                         action: "update_tags".to_string(),
                         calendar_item_id: Some(calendar_item_id),
@@ -1350,6 +1474,16 @@ impl CalendarViewState {
                     let title = draft_title.trim().to_string();
                     if title.is_empty() {
                         self.set_notice("Reminder title cannot be empty.", true, now);
+                        self.mode = CalendarInputMode::CreateReminder {
+                            item_id,
+                            calendar_item_id,
+                            default_run_at,
+                            draft_title,
+                        };
+                        return CalendarUiIntent::None;
+                    }
+                    if title.len() > 200 {
+                        self.set_notice("Reminder title must be <= 200 UTF-8 bytes.", true, now);
                         self.mode = CalendarInputMode::CreateReminder {
                             item_id,
                             calendar_item_id,
@@ -1653,7 +1787,7 @@ fn render_main_pane(
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let (lines, selected_line_idx) = match snap.view_mode.as_str() {
+    let (mut lines, mut selected_line_idx) = match snap.view_mode.as_str() {
         "sync" => build_sync_lines(snap, palette),
         "month" => build_month_lines(snap, palette),
         "day" => build_day_lines(snap, palette),
@@ -1661,6 +1795,18 @@ fn render_main_pane(
         "week" => build_week_lines(snap, palette),
         _ => build_agenda_lines(snap, palette),
     };
+    if !snap.error_message.is_empty() {
+        lines.insert(
+            0,
+            Line::from(Span::styled(
+                format!("! {}", sanitize_display_line(&snap.error_message)),
+                Style::default().fg(palette.status_error_readable),
+            )),
+        );
+        if let Some(idx) = selected_line_idx.as_mut() {
+            *idx += 1;
+        }
+    }
 
     let viewport = inner.height.max(1) as usize;
     let max_scroll = lines.len().saturating_sub(viewport);
@@ -1736,12 +1882,6 @@ fn build_agenda_lines<'a>(
     let mut lines: Vec<Line<'a>> = Vec::new();
     let mut selected_idx: Option<usize> = None;
 
-    if !snap.error_message.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!("! {}", sanitize_display_line(&snap.error_message)),
-            Style::default().fg(palette.status_error_readable),
-        )));
-    }
     if snap.items.is_empty() {
         lines.push(Line::from(Span::styled(
             "  No calendar items in this window. Press 'n' to create one.",
@@ -2180,13 +2320,26 @@ fn render_inspector_pane(
 
     let lines = build_inspector_lines(det, snap, palette);
     let viewport = inner.height.max(1) as usize;
-    let max_scroll = lines.len().saturating_sub(viewport);
+    let inner_width = inner.width.max(1) as usize;
+    let visual_rows: usize = lines
+        .iter()
+        .map(|l| {
+            let w = l.width();
+            if w == 0 {
+                1
+            } else {
+                w.div_ceil(inner_width)
+            }
+        })
+        .sum();
+    let max_scroll = visual_rows.saturating_sub(viewport);
     if state.inspector_scroll > max_scroll {
         state.inspector_scroll = max_scroll;
     }
+    let scroll_y = state.inspector_scroll.min(u16::MAX as usize) as u16;
     let para = Paragraph::new(lines)
         .wrap(Wrap { trim: false })
-        .scroll((state.inspector_scroll as u16, 0))
+        .scroll((scroll_y, 0))
         .style(Style::default().bg(palette.panel));
     frame.render_widget(para, inner);
 }
@@ -2298,10 +2451,19 @@ fn build_inspector_lines<'a>(
             Style::default().fg(palette.text_muted),
         )));
         for ann in &det.annotations {
-            lines.push(Line::from(Span::styled(
-                format!("  • {}", sanitize_display_line(&ann.body)),
-                Style::default().fg(palette.text_primary),
-            )));
+            let mut body_lines = ann.body.lines();
+            if let Some(first) = body_lines.next() {
+                lines.push(Line::from(Span::styled(
+                    format!("  • {}", sanitize_display_line(first)),
+                    Style::default().fg(palette.text_primary),
+                )));
+                for cont in body_lines {
+                    lines.push(Line::from(Span::styled(
+                        format!("    {}", sanitize_display_line(cont)),
+                        Style::default().fg(palette.text_primary),
+                    )));
+                }
+            }
         }
     }
     lines
@@ -2346,7 +2508,8 @@ fn render_status_or_prompt(
             let kind = if *kind_index == 0 { "event" } else { "todo" };
             (
                 format!(
-                    " New {kind} ({anchor_date}) [Tab kind]: {}▏",
+                    " New {kind} ({}) [Tab kind]: {}▏",
+                    sanitize_display_line(anchor_date),
                     tail_window(&sanitize_display_line(draft_title), max_prompt_chars)
                 ),
                 Style::default()
@@ -2504,17 +2667,69 @@ fn render_status_or_prompt(
     frame.render_widget(para, area);
 }
 
+fn clip_utf8_bytes(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    input[..end].to_string()
+}
+
 fn build_footer_hints(state: &CalendarViewState) -> Vec<(&'static str, &'static str)> {
-    if state.is_modal_open() {
-        return vec![("Enter", "confirm"), ("Tab", "cycle"), ("Esc", "cancel")];
+    match &state.mode {
+        CalendarInputMode::Normal => {}
+        CalendarInputMode::NewItem { .. } => {
+            return vec![("Enter", "create"), ("Tab", "kind"), ("Esc", "cancel")];
+        }
+        CalendarInputMode::AddLink { .. } => {
+            return vec![("Enter", "add"), ("Tab", "type"), ("Esc", "cancel")];
+        }
+        CalendarInputMode::EditItem {
+            is_recurring,
+            supports_exceptions,
+            ..
+        } => {
+            let mut hints = vec![("Enter", "save")];
+            if *is_recurring && *supports_exceptions {
+                hints.push(("Tab", "scope"));
+            }
+            hints.push(("Esc", "cancel"));
+            return hints;
+        }
+        CalendarInputMode::ConfirmDeleteItem {
+            is_recurring,
+            supports_exceptions,
+            ..
+        } => {
+            let mut hints = vec![("y", "delete")];
+            if *is_recurring && *supports_exceptions {
+                hints.push(("Tab", "scope"));
+            }
+            hints.push(("n/Esc", "cancel"));
+            return hints;
+        }
+        CalendarInputMode::ConfirmDeleteBinding { .. } => {
+            return vec![("y", "delete"), ("n/Esc", "cancel")];
+        }
+        CalendarInputMode::FilterEdit
+        | CalendarInputMode::NewCalendar { .. }
+        | CalendarInputMode::AddAnnotation { .. }
+        | CalendarInputMode::EditTags { .. }
+        | CalendarInputMode::CreateReminder { .. } => {
+            return vec![("Enter", "confirm"), ("Esc", "cancel")];
+        }
     }
     let Some(snap) = &state.snapshot else {
-        return vec![("r", "refresh"), ("Ctrl+Q", "quit")];
+        return vec![("r", "refresh")];
     };
     if snap.view_mode == "sync" {
         return vec![
             ("1-6", "view"),
             ("j/k", "acct"),
+            ("b", "bind"),
             ("v", "verify"),
             ("w", "discover"),
             ("z", "sync"),

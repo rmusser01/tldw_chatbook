@@ -65,7 +65,8 @@ def test_route_guard_supports_calendar_flip_and_rollback() -> None:
     assert guard.owns_route("calendar") is True
 
 
-def test_resolve_app_calendar_service_is_lazy_and_never_opens_sqlite() -> None:
+@pytest.mark.asyncio
+async def test_resolve_app_calendar_service_is_lazy_and_never_opens_sqlite() -> None:
     class _TrapApp:
         @property
         def calendar_scope_service(self) -> object:
@@ -79,10 +80,15 @@ def test_resolve_app_calendar_service_is_lazy_and_never_opens_sqlite() -> None:
     assert _resolve_app_calendar_service(app) is None
 
     svc = _make_in_memory_calendar_service()
-    wired_app = SimpleNamespace(calendar_workbench_service=svc)
-    assert _resolve_app_calendar_service(wired_app) is svc
-    services_app = SimpleNamespace(services=SimpleNamespace(calendar_service=svc))
-    assert _resolve_app_calendar_service(services_app) is svc
+    try:
+        wired_app = SimpleNamespace(calendar_workbench_service=svc)
+        resolved_app = _resolve_app_calendar_service(wired_app)
+        assert resolved_app is not None and resolved_app is svc
+        services_app = SimpleNamespace(services=SimpleNamespace(calendar_service=svc))
+        resolved_services = _resolve_app_calendar_service(services_app)
+        assert resolved_services is not None and resolved_services is svc
+    finally:
+        await svc.aclose()
 
 
 @pytest.mark.asyncio
@@ -336,3 +342,80 @@ async def test_build_demo_calendar_service_seeds_and_closes_cleanly() -> None:
         assert snap.selected_item.open_link_target_route == "schedules"
     finally:
         await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_build_demo_calendar_service_closes_on_partial_seed_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = {"called": False}
+    orig_aclose = CalendarWorkbenchService.aclose
+
+    async def _tracked_aclose(self: CalendarWorkbenchService) -> None:
+        closed["called"] = True
+        await orig_aclose(self)
+
+    async def _boom(
+        self: CalendarWorkbenchService, action: str, params: object = None
+    ) -> object:
+        raise RuntimeError(f"seed boom on {action}")
+
+    monkeypatch.setattr(CalendarWorkbenchService, "aclose", _tracked_aclose)
+    monkeypatch.setattr(CalendarWorkbenchService, "apply_command", _boom)
+
+    with pytest.raises(RuntimeError, match="seed boom"):
+        await _build_demo_calendar_service(seed_demo=True)
+    assert closed["called"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+async def test_app_console_shell_bridge_unsubscribes_calendar_on_mid_start_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view_svc = _make_in_memory_calendar_service()
+    snapshot_id = "f" * 64
+    broker = CanvasControlBroker(runtime_snapshot_id=snapshot_id)
+    await broker.start()
+    launch = broker.issue_child("calendar-fail-start-child")
+    env = dict(launch.environment)
+    env["CHATBOOK_SHELL_FLIPPED_ROUTES"] = "calendar,chat,logs"
+
+    fake_app = SimpleNamespace()
+    adapter = AppConsoleShellBridge.from_environment(
+        fake_app,
+        env,
+        logs_service=LogsViewService(),
+        runtime_snapshot_id=snapshot_id,
+        calendar_service=view_svc,
+    )
+    assert adapter is not None
+
+    counts = {"subscribed": 0, "unsubscribed": 0}
+    orig_subscribe = view_svc.subscribe
+
+    def _spy_subscribe(listener: object) -> object:
+        counts["subscribed"] += 1
+        real_unsub = orig_subscribe(listener)  # type: ignore[arg-type]
+
+        def _spy_unsub() -> None:
+            counts["unsubscribed"] += 1
+            real_unsub()
+
+        return _spy_unsub
+
+    monkeypatch.setattr(view_svc, "subscribe", _spy_subscribe)
+
+    def _fail_attach(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("publisher attach boom")
+
+    monkeypatch.setattr(adapter._publisher, "attach", _fail_attach)
+    try:
+        with pytest.raises(RuntimeError, match="publisher attach boom"):
+            await adapter.start()
+        assert adapter._calendar_unsubscribe is None
+        assert counts == {"subscribed": 1, "unsubscribed": 1}
+    finally:
+        await adapter.close()
+        await broker.aclose()
+        await view_svc.aclose()
