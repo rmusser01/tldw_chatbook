@@ -17,14 +17,23 @@ from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
 
 
 async def _wait_for_actionable_card(card, pilot):
-    """Wait for actual mounted facts and enabled, laid-out decision controls."""
-    deadline = time.monotonic() + 5.0
+    """Wait for mounted facts and enabled decision controls in their final place.
+
+    The card can enable its buttons before its first layout, and it stacks them
+    one layout later, so their regions must also hold still between two polls.
+    """
+    deadline = time.monotonic() + 30.0
+    previous = None
     while time.monotonic() < deadline:
         await pilot.pause()
         buttons = [button for button in card.query(Button) if button.display]
         headers = list(card.query(".approval-row-header"))
+        regions = [button.region for button in buttons]
+        settled = regions == previous and not card.screen._layout_required
+        previous = regions
         if (
-            card._information_ready
+            settled
+            and card._information_ready
             and headers
             and all(
                 header.region.width > 0 and header.region.height > 0

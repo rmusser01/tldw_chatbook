@@ -7,6 +7,7 @@ import pytest
 from textual.widgets import Button, Select
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS
+from Tests.UI.test_approval_action_ownership import _wait_for_actionable_card
 from Tests.UI.test_console_mcp_approval import (
     _CardHarnessApp,
     _raw_shell_call,
@@ -80,7 +81,7 @@ async def test_single_more_options_is_noncommitting_and_allow_once_is_one_gestur
     async with app.run_test(size=(80, 24)) as pilot:
         card = app.query_one(ChatApprovalCard)
         card.set_batch(_sample_calls()[:1], timeout_seconds=0, round_id="single")
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         more = card.query_one(".approval-more-options", Button)
         await pilot.click(more)
         await pilot.pause()
@@ -101,7 +102,7 @@ async def test_bulk_commits_complete_counted_batch_immediately(action, decision)
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
         card.set_batch(_sample_calls(), timeout_seconds=0, round_id="bulk")
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         button = card.query_one(f"#approval-{action}-all", Button)
         assert "3" in str(button.label)
         await pilot.click(button)
@@ -117,7 +118,7 @@ async def test_alt_a_enter_cannot_commit():
     async with app.run_test(size=(80, 24)) as pilot:
         card = app.query_one(ChatApprovalCard)
         card.set_batch(_sample_calls()[:1], timeout_seconds=0, round_id="neutral")
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         card.focus_first_decision()
         await pilot.press("enter")
         await pilot.pause()
@@ -131,10 +132,10 @@ async def test_stale_more_options_cannot_change_replacement():
     async with app.run_test() as pilot:
         card = app.query_one(ChatApprovalCard)
         card.set_batch(_sample_calls()[:1], timeout_seconds=0, round_id="old")
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         card.query_one(".approval-more-options", Button).press()
         card.set_batch(_sample_calls()[:1], timeout_seconds=0, round_id="new")
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         assert not card.has_class("approval-options-open")
         assert not card.query_one(".approval-row-decision", Select).display
         assert app.decided == []
@@ -150,7 +151,7 @@ async def test_raw_same_default_deny_selection_completes_mixed_review():
             timeout_seconds=0,
             round_id="raw",
         )
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         card.query_one("#approval-submit", Button).press()
         await pilot.pause()
         assert app.decided == []
@@ -173,7 +174,7 @@ async def test_more_options_scope_choice_requires_explicit_apply():
         card = app.query_one(ChatApprovalCard)
         call = _sample_calls()[0]
         card.set_batch([call], timeout_seconds=0, round_id="scope")
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         await pilot.click(card.query_one(".approval-more-options", Button))
         select = card.query_one(".approval-row-decision", Select)
         select.focus()
@@ -210,7 +211,7 @@ async def test_captured_replacement_revision_rejects_queued_decision():
             view=first,
             presentation_revision=1,
         )
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         card.query_one("#approval-approve-all", Button).press()
         card.set_batch(
             calls,
@@ -219,10 +220,7 @@ async def test_captured_replacement_revision_rejects_queued_decision():
             view=replace(first, revision=2),
             presentation_revision=2,
         )
-        for _ in range(10):
-            await pilot.pause()
-            if card._information_ready:
-                break
+        await _wait_for_actionable_card(card, pilot)
         assert app.decided == []
         assert card._information_ready
         assert not card.query_one("#approval-submit", Button).disabled
@@ -238,8 +236,6 @@ async def test_bulk_once_cannot_fall_back_to_temporary_scope():
         card.set_batch(calls, timeout_seconds=0, round_id="narrowed")
         # Decisions stay disabled until the round's facts lay out
         # (a41da77591); read the button once they are actionable, bounded.
-        from Tests.UI.test_approval_action_ownership import _wait_for_actionable_card
-
         await _wait_for_actionable_card(card, pilot)
         button = card.query_one("#approval-approve-all", Button)
         assert not button.disabled and str(button.label) == "Review 3 calls"
@@ -329,11 +325,11 @@ async def test_captured_warning_survives_reused_row_and_is_painted():
         card = app.query_one(ChatApprovalCard)
         payload = _owner_payload(warning=True)
         _set_payload(card, payload)
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         for round_id in ("review-round", "replacement"):
             if round_id == "replacement":
                 _set_payload(card, payload, round_id=round_id)
-                await pilot.pause()
+                await _wait_for_actionable_card(card, pilot)
             profile = card.query_one(".approval-row-profile", Static)
             assert "will fail even if approved" in str(profile.content).lower()
             _assert_painted(app, profile)
@@ -377,7 +373,7 @@ async def test_single_commit_names_selected_scope_and_escape_returns_to_opener()
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
         _set_payload(card, _owner_payload())
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         more = card.query_one(".approval-more-options", Button)
         await pilot.click(more)
         select = card.query_one(Select)
@@ -407,7 +403,7 @@ async def test_mixed_commit_paints_complete_count_and_scope_summary():
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
         _set_payload(card, _owner_payload(count=2))
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         await pilot.click(card.query_one("#approval-more-options-batch", Button))
         await pilot.pause()
         selects = list(card.query(Select))
@@ -442,7 +438,7 @@ async def test_narrow_counted_bulk_actions_remain_distinct_and_exact(action, dec
     async with app.run_test(size=(40, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
         _set_payload(card, _owner_payload(count=count))
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         allow = card.query_one("#approval-approve-all", Button)
         deny = card.query_one("#approval-deny-all", Button)
         assert "Allow" in str(allow.label) and "once" in str(allow.label)
@@ -503,7 +499,7 @@ async def test_many_tool_scope_summary_keeps_commit_painted_at_compact_size():
     async with app.run_test(size=(80, 24)) as pilot:
         card = app.query_one(ChatApprovalCard)
         _set_payload(card, payload)
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         await pilot.click(card.query_one("#approval-more-options-batch", Button))
         await pilot.pause()
         for select in card.query(Select):
@@ -541,11 +537,12 @@ async def test_batch_broader_scopes_require_disclosure_and_survive_escape():
     async with app.run_test(size=(80, 24)) as pilot:
         card = app.query_one(ChatApprovalCard)
         _set_payload(card, _owner_payload(count=2))
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         assert all(not select.display for select in card.query(Select))
         more = card.query_one("#approval-more-options-batch", Button)
         _assert_painted(app, more)
         await pilot.click(more)
+        await _wait_for_actionable_card(card, pilot)
         select = next(iter(card.query(Select)))
         select.focus()
         await pilot.press("enter", "down", "enter")
@@ -556,6 +553,7 @@ async def test_batch_broader_scopes_require_disclosure_and_survive_escape():
         summary = card.query_one("#approval-count-scope-summary", Static)
         assert "Until Chatbook exits" in str(summary.content)
         await pilot.click(more)
+        await _wait_for_actionable_card(card, pilot)
         submit = card.query_one("#approval-submit", Button)
         _assert_painted(app, submit)
         await pilot.click(submit)
@@ -572,7 +570,6 @@ async def test_ineligible_bulk_routes_to_individual_review_without_accepting_raw
     from textual.widgets import Static
 
     from Tests.Chat.test_console_raw_shell_approval import _provider
-    from Tests.UI.test_approval_action_ownership import _wait_for_actionable_card
     from tldw_chatbook.Agents.agent_models import ToolCall
     from tldw_chatbook.Agents.mcp_tool_provider import MCPPendingCall
     from tldw_chatbook.Chat.console_chat_controller import _build_approval_payload
@@ -647,7 +644,7 @@ async def test_batch_disclosure_gesture_cannot_open_a_replacement_snapshot(actio
         if action == "review":
             payload["view"] = replace(payload["view"], bulk_once=False)
         _set_payload(card, payload)
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         selector = (
             "#approval-more-options-batch"
             if action == "more"
@@ -658,7 +655,7 @@ async def test_batch_disclosure_gesture_cannot_open_a_replacement_snapshot(actio
         payload["view"] = replace(payload["view"], revision=2)
         payload["presentation_revision"] = 2
         _set_payload(card, payload)
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         assert not card._options_open
         assert all(not select.display for select in card.query(Select))
         assert not app.decided
@@ -679,7 +676,7 @@ async def test_repeated_tool_withheld_scope_is_explained_only_after_disclosure(s
     async with app.run_test(size=size) as pilot:
         card = app.query_one(ChatApprovalCard)
         _set_payload(card, payload)
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         notes = list(card.query(".approval-row-withheld-scope"))
         assert len(notes) == 2
         assert all(not note.display for note in notes)
@@ -746,7 +743,7 @@ async def test_withheld_scope_copy_refreshes_in_reused_row_and_clears_when_unaff
     async with app.run_test(size=(120, 40)) as pilot:
         card = app.query_one(ChatApprovalCard)
         _set_payload(card, original)
-        await pilot.pause()
+        await _wait_for_actionable_card(card, pilot)
         row = card.query_one(".approval-row")
         note = row.query_one(".approval-row-withheld-scope", Static)
         assert not note.display and not str(note.content)
@@ -757,7 +754,7 @@ async def test_withheld_scope_copy_refreshes_in_reused_row_and_clears_when_unaff
             ("restored", original),
         ):
             _set_payload(card, payload, round_id=round_id)
-            await pilot.pause()
+            await _wait_for_actionable_card(card, pilot)
             assert card.query_one(".approval-row") is row
             assert row.query_one(".approval-row-withheld-scope", Static) is note
             assert not note.display

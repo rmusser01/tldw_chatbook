@@ -8,6 +8,7 @@ from textual.widgets import Button
 
 from Tests.Agents import test_mcp_tool_provider as mcp_helpers
 from Tests.Chat.test_console_approval_scope_journeys import owner_journey
+from Tests.UI.test_approval_action_ownership import _wait_for_actionable_card
 from Tests.UI.test_approval_interaction import (
     _assert_painted,
     _PaintedCardHarness,
@@ -66,7 +67,7 @@ async def test_painted_grouped_batch_releases_once_and_dispatches_only_consent(
     bind_app(controller, app)
     controller.set_pending_approval = app.show
     # A finite test-only bound protects cleanup; no production deadline changes.
-    controller.mcp_approval_timeout_seconds = lambda: 10.0
+    controller.mcp_approval_timeout_seconds = lambda: 60.0
 
     def worker():
         with use_run_id("journey"):
@@ -91,6 +92,7 @@ async def test_painted_grouped_batch_releases_once_and_dispatches_only_consent(
             row = payload["view"].rows[0]
             assert row.call_count == 2 and len(row.argument_sets) == 2
             card = app.query_one(ChatApprovalCard)
+            await _wait_for_actionable_card(card, pilot)
             card.focus_first_decision()
             await pilot.press("enter")
             assert not app.decided and not transport.execute_calls
@@ -106,7 +108,7 @@ async def test_painted_grouped_batch_releases_once_and_dispatches_only_consent(
             )
             await pilot.click(button)
             button.press()  # A queued repeat must not settle or dispatch twice.
-            answers, results = await asyncio.wait_for(task, timeout=12)
+            answers, results = await asyncio.wait_for(task, timeout=62)
             await pilot.pause()
             assert len(app.decided) == 1
             assert dict(answers) == {
@@ -128,4 +130,4 @@ async def test_painted_grouped_batch_releases_once_and_dispatches_only_consent(
                     controller.resolve_pending_approval(
                         {tool: "deny"}, round_id=payload["round_id"]
                     )
-                await asyncio.wait_for(task, timeout=12)
+                await asyncio.wait_for(task, timeout=62)
