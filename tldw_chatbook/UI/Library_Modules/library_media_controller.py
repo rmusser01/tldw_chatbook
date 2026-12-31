@@ -2846,13 +2846,17 @@ class LibraryMediaController:
         if (
             self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
             or self._library_media_view != "trash"
-            or self._library_media_trash_focus_authority_generation
-            != self._library_notes_focus_intent_generation
         ):
             return
-        identity = self._library_media_trash_focus_identity
-        generation = self._library_media_trash_focus_authority_generation
-        if self._resolve_library_media_trash_focus_target(identity) is None:
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import wanted_trash_focus
+
+        generation = self._library_notes_focus_intent_generation
+        identity = wanted_trash_focus(self._media_state, generation)
+        if (
+            identity is None
+            or self._resolve_library_media_trash_focus_target(identity) is None
+        ):
             return
         self.call_after_refresh(
             self._focus_library_media_trash_after_paint,
@@ -2875,19 +2879,31 @@ class LibraryMediaController:
         self, identity: str, generation: int
     ) -> None:
         """Reacquire immediately before focusing after compositor paint."""
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import (
+            count_trash_user_focus,
+            wanted_trash_focus,
+        )
+
+        count_trash_user_focus(self.focused)
         if (
             self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
             or self._library_media_view != "trash"
-            or identity != self._library_media_trash_focus_identity
-            or generation != self._library_media_trash_focus_authority_generation
             or generation != self._library_notes_focus_intent_generation
+            or identity != wanted_trash_focus(self._media_state, generation)
         ):
             return
         target = self._resolve_library_media_trash_focus_target(identity)
-        if target is None:
+        if target is None or self.focused is target:
             return
         self._library_notes_programmatic_focus_target = target
-        target.focus()
+        # Not ``target.focus()``: that queues the move behind a click or Tab
+        # the app already holds, and would take focus back from it.
+        self.set_focus(target)
+        if self.focused is target:
+            self._media_state.counted_focus = target
+        else:
+            self._library_notes_programmatic_focus_target = None
 
     def _library_media_image_preview_capable(self) -> bool:
         """Return whether this runtime can present terminal image previews."""
@@ -3330,7 +3346,7 @@ class LibraryMediaController:
                 "Search is limited to 200 characters."
             )
             self._library_media_trash_focus_identity = "#library-media-trash-search"
-            self._sync_library_media_trash_state("#library-media-trash-search")
+            self._sync_library_media_trash_state(None)
             return
         try:
             applied = self._library_media_trash_applied_scope()
@@ -3341,7 +3357,8 @@ class LibraryMediaController:
             )
         except ValueError:
             self._library_media_trash_input_error = "Search contains invalid text."
-            self._sync_library_media_trash_state("#library-media-trash-search")
+            self._library_media_trash_focus_identity = "#library-media-trash-search"
+            self._sync_library_media_trash_state(None)
             return
         self._library_media_trash_input_error = ""
         self._library_media_trash_browse_controller.request(
@@ -3372,7 +3389,7 @@ class LibraryMediaController:
         self._library_media_trash_focus_authority_generation = (
             self._library_notes_focus_intent_generation
         )
-        self._sync_library_media_trash_state(target)
+        self._sync_library_media_trash_state(None)
 
     @on(OptionList.OptionSelected, "#library-media-trash-type-choices")
     def handle_library_media_trash_type_choice(
@@ -3478,10 +3495,11 @@ class LibraryMediaController:
             return
         if self._library_media_trash_type_choices_visible:
             self._library_media_trash_type_choices_visible = False
+            self._library_media_trash_focus_identity = "#library-media-trash-type-filter"
             self._library_media_trash_focus_authority_generation = (
                 self._library_notes_focus_intent_generation
             )
-            self._sync_library_media_trash_state("#library-media-trash-type-filter")
+            self._sync_library_media_trash_state(None)
             return
         self._exit_library_media_trash()
 
@@ -9142,37 +9160,33 @@ class LibraryMediaController:
             "trash_focus_authority_generation",
             focus_generation,
         )
-        focused = getattr(self, "focused", None)
-        focused_id = getattr(focused, "id", None)
-        focused_in_trash = bool(
-            focused_id
-            and any(
-                isinstance(ancestor, LibraryMediaTrashCanvas)
-                for ancestor in getattr(focused, "ancestors_with_self", ())
-            )
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import (
+            count_trash_user_focus,
+            wanted_trash_focus,
         )
-        newer_focus_identity = (
-            f"#{focused_id}"
-            if (
-                not state.loading
-                and focus_generation != authority_generation
-                and focused_in_trash
+
+        newer_focus_identity = None
+        if focus_generation != authority_generation and (
+            # A new request claims focus; a refresh on return (None) does not.
+            not state.loading
+            or focus_identity is None
+        ):
+            newer_focus_identity = wanted_trash_focus(
+                self._media_state, focus_generation
             )
-            else None
-        )
-        if focus_identity is not None:
-            request_key = (state.requested_scope, state.request_origin)
-            if (
-                state.loading
-                or focus_identity != self._media_state.trash_focus_identity
-                or request_key
-                != getattr(self._media_state, "trash_focus_request_key", None)
-            ):
-                self._media_state.trash_focus_authority_generation = focus_generation
-                self._media_state.trash_focus_request_key = request_key
+        if focus_identity is None:  # not a request's own target: its claim is over
+            self._media_state.trash_request_owns_focus = False
+        elif state.loading:
+            # Only a new request claims: its result comes back with the same
+            # identity, and must not outrank what the user pressed meanwhile.
+            self._media_state.trash_focus_authority_generation = focus_generation
             self._media_state.trash_focus_identity = focus_identity
+            self._media_state.trash_request_owns_focus = True
         if self._library_media_trash_retry_visible():
-            self._media_state.trash_focus_identity = "#library-media-trash-retry"
+            # As the failure arrives, unless the user pressed something meanwhile.
+            if focus_identity and self._media_state.trash_request_owns_focus:
+                self._media_state.trash_focus_identity = "#library-media-trash-retry"
         elif (
             not state.loading
             and state.freshness == "fresh"
@@ -9194,6 +9208,9 @@ class LibraryMediaController:
             # reacquire the newly mounted instance after paint.
             self._media_state.trash_focus_identity = newer_focus_identity
             self._media_state.trash_focus_authority_generation = focus_generation
+        # After every claim above, so a move the screen has not counted yet
+        # outranks them.
+        count_trash_user_focus(getattr(self, "focused", None))
         # Child teardown may temporarily move focus to a retained pane grip.
         # Mark only that recompose interval as programmatic; the queued
         # callback clears it before yielding through paint, so a real Tab in
@@ -9221,15 +9238,16 @@ class LibraryMediaController:
                 page_index = 0
             if page_index > 0:
                 selectors.append(f"#library-media-trash-row-{page_index - 1}")
-            selectors.append("#library-media-trash-back")
+            # Retry is mounted only after a failure; with no rows it is the way on.
+            selectors.extend(
+                ("#library-media-trash-retry", "#library-media-trash-back")
+            )
         elif identity == "#library-media-trash-next":
             selectors.extend(
                 ("#library-media-trash-previous", "#library-media-trash-back")
             )
         elif identity == "#library-media-trash-previous":
             selectors.extend(("#library-media-trash-next", "#library-media-trash-back"))
-        elif identity == "#library-media-trash-retry":
-            selectors.append("#library-media-trash-back")
         elif identity == "#library-media-trash-type-choices":
             selectors.extend(
                 ("#library-media-trash-type-filter", "#library-media-trash-back")
@@ -9256,7 +9274,6 @@ class LibraryMediaController:
         self._media_state.trash_focus_authority_generation = (
             self._notes_state.focus_intent_generation
         )
-        self._media_state.trash_focus_request_key = None
         controller = self._library_media_trash_browse_controller
         controller.invalidate()
         controller.state = MediaTrashBrowseState()
@@ -9319,7 +9336,6 @@ class LibraryMediaController:
         self._media_state.trash_input_error = ""
         self._media_state.trash_type_choices_visible = False
         self._media_state.trash_focus_identity = "#library-media-trash-row-0"
-        self._media_state.trash_focus_request_key = None
         media_return = self._media_state.trash_return
         self._media_state.trash_return = None
         if self._library_media_return_candidate(media_return):
@@ -9391,6 +9407,9 @@ class LibraryMediaController:
     ) -> None:
         """Permanently delete one captured Trash item through the sole service seam."""
         target = claim.target
+        started_at = self._notes_state.focus_intent_generation
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import user_moved_since
         committed = False
         failure_copy: str | None = None
         try:
@@ -9438,17 +9457,21 @@ class LibraryMediaController:
                     )
                 )
                 if accepted:
-                    self._media_state.trash_focus_identity = (
-                        "#library-media-trash-delete"
-                    )
-                    self._media_state.trash_focus_authority_generation = getattr(
-                        self._notes_state, "focus_intent_generation", 0
-                    )
+                    if not user_moved_since(self, started_at):
+                        self._media_state.trash_focus_identity = (
+                            "#library-media-trash-delete"
+                        )
+                        self._media_state.trash_focus_authority_generation = (
+                            self._notes_state.focus_intent_generation
+                        )
                     self._notify_library_media_delete_warning(failure_copy)
             elif committed:
                 self._library_media_trash_browse_controller.request_after_mutation(
                     claim,
-                    focus_identity=f"#library-media-trash-row-{target.page_index}",
+                    # None: a control the user chose meanwhile keeps focus.
+                    focus_identity=None
+                    if user_moved_since(self, started_at)
+                    else f"#library-media-trash-row-{target.page_index}",
                 )
 
     @on(Button.Pressed, "#library-media-trash-restore")
@@ -9508,6 +9531,9 @@ class LibraryMediaController:
                 before it fences outstanding reads.
         """
         target = claim.target
+        started_at = self._notes_state.focus_intent_generation
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import user_moved_since
         committed = False
         restored_items: tuple[Mapping[str, Any], ...] = ()
         failure_copy: str | None = None
@@ -9591,17 +9617,21 @@ class LibraryMediaController:
                     )
                 )
                 if accepted:
-                    self._media_state.trash_focus_identity = (
-                        "#library-media-trash-restore"
-                    )
-                    self._media_state.trash_focus_authority_generation = getattr(
-                        self._notes_state, "focus_intent_generation", 0
-                    )
+                    if not user_moved_since(self, started_at):
+                        self._media_state.trash_focus_identity = (
+                            "#library-media-trash-restore"
+                        )
+                        self._media_state.trash_focus_authority_generation = (
+                            self._notes_state.focus_intent_generation
+                        )
                     self._notify_library_media_delete_warning(failure_copy)
             elif committed:
                 self._library_media_trash_browse_controller.request_after_mutation(
                     claim,
-                    focus_identity=f"#library-media-trash-row-{target.page_index}",
+                    # None: a control the user chose meanwhile keeps focus.
+                    focus_identity=None
+                    if user_moved_since(self, started_at)
+                    else f"#library-media-trash-row-{target.page_index}",
                 )
 
     # -- TASK-36952.3.5 movers (17), byte-for-byte, original file order --
