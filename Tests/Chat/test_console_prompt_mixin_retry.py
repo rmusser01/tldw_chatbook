@@ -1,6 +1,7 @@
 """Provider-boundary original Retry versus current-choice send behavior."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -8,7 +9,15 @@ from Tests.Chat.test_console_prompt_mixin_admission import A, Scope, run_owned
 from Tests.Chat.test_console_trace_current_turn_transforms import (
     trace_harness as trace_harness,  # noqa: PLC0414 - shared native fixture
 )
-from tldw_chatbook.Chat.console_prompt_mixin_service import ConsolePromptMixinService
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleChatMessage,
+    ConsoleMessageRole,
+)
+from tldw_chatbook.Chat.console_prompt_mixin_service import (
+    ConsolePromptMixinService,
+    mark_committed_mixin_attempt,
+    mark_mixin_attempt,
+)
 from tldw_chatbook.Chat.console_prompt_mixins import MixinPreferences, MixinSelection
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -1756,6 +1765,51 @@ async def test_first_native_acceptance_publishes_usage(
     assert (
         session.prompt_mixin_preferences.preferences.entries[0].last_used_version == 1
     )
+
+
+@pytest.mark.asyncio
+async def test_a_committed_reply_knows_its_mixins_before_its_stream(
+    trace_harness, monkeypatch
+):
+    """TASK-49873: a turn that fails before its stream can still offer its Retry."""
+    h = trace_harness
+    capture_mode(monkeypatch, False)
+    select(h, monkeypatch)
+    publish, known = h.store.publish_durable_turn_owners, []
+
+    def published(*args, **kwargs):
+        owners = publish(*args, **kwargs)
+        reply = h.store.get_message(owners[1].id)
+        known.append(
+            (
+                reply.mixin_usage_count,
+                reply.mixin_replay_status,
+                reply.metadata and reply.metadata.mixin_attempt_id,
+            )
+        )
+        return owners
+
+    monkeypatch.setattr(h.store, "publish_durable_turn_owners", published)
+    accepted = await h.controller.submit_draft("input", session_id="session-1")
+    reply = h.store.get_message(accepted.assistant_message_id)
+    assert known == [(1, "recorded", reply.metadata.mixin_attempt_id)]
+
+
+def test_a_commits_mark_never_replaces_a_later_attempts():
+    """TASK-49873: publishing a turn again must not undo its Retry's mark."""
+    session = SimpleNamespace(persisted_conversation_id="chat")
+    commit = SimpleNamespace(
+        checkpoint=SimpleNamespace(mixin_snapshot_schema_version=1, attempt_id="sent"),
+        mixin_item_count=2,
+    )
+    reply = ConsoleChatMessage(role=ConsoleMessageRole.ASSISTANT, content="")
+
+    mark_committed_mixin_attempt(session, reply, commit)
+    assert (reply.metadata.mixin_attempt_id, reply.mixin_usage_count) == ("sent", 2)
+
+    mark_mixin_attempt(reply, "retry", 0)
+    mark_committed_mixin_attempt(session, reply, commit)
+    assert (reply.metadata.mixin_attempt_id, reply.mixin_usage_count) == ("retry", 0)
 
 
 @pytest.mark.asyncio

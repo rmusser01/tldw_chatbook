@@ -114,16 +114,16 @@ applies when you choose it again once the provider is ready. If you press Stop
 while the record is still being saved, the turn ends as stopped and no callout
 appears.
 
-A queued message has no callout to wait on. If its trace record fails after the
-message was saved, its reply is marked failed ("Accepted turn failed before
-provider dispatch.") and the queue stops. You can then send the next message in
-the same chat; if other messages are still queued, press **Resume** first. If
+A queued message, or a message an agent sends to start a chat, has no callout
+to wait on. If its trace record fails after the message was saved, its reply is
+marked failed ("Accepted turn failed before provider dispatch.") and, for a
+queued message, the queue stops. You can then send the next message in the same
+chat; if the queue stopped with messages still in it, press **Resume** first. If
 the failed reply cannot be saved either, the chat shows response recovery
-instead: choose **Discard** to go on. It keeps your message, which you can then
-**Resend**. The card also offers **Retry response**, but for this failure it is
-refused ("Mix-in attempt could not be saved; response was not sent.") and
-nothing is sent. If you are in another chat by then, a toast names the chat that
-needs you (see
+instead: choose **Retry response** or **Discard** to go on. **Retry response** is
+disabled, with the reason, when the request [cannot be rebuilt
+exactly](chat-basics.md#recovering-an-interrupted-response). If you are in
+another chat by then, a toast names the chat that needs you (see
 [Background & parked runs](agent-runs-and-tools.md#background--parked-runs)).
 
 When the provider answers with an error such as HTTP 429 (rate limited), 500
@@ -473,8 +473,9 @@ transcript:
   could not start. Choose Capture off for the next send, or turn Capture off
   for this chat." The failed reply keeps its text and its Retry, and a
   recovery card stays as it was (a **Retry response** still offers **Retry
-  response**, whether it rebuilds its request after you reopen the chat or
-  sends the request Chatbook still holds: see [Recovering an interrupted
+  response**, whether it rebuilds its request, after you reopen the chat or for
+  a queued or agent-sent message whose trace record failed, or sends the request
+  Chatbook still holds: see [Recovering an interrupted
   response](chat-basics.md#recovering-an-interrupted-response)). That holds for
   a failed reply with later messages after it (yours, or an answered reply,
   such as a Continue of it or a generated image), in a chat

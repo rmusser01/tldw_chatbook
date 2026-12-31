@@ -844,6 +844,7 @@ _REAL_POSTCOMMIT_SEAMS = (
     "preparation_publication",
     "checkpoint_transition",
     "provider_entry",
+    "provider_entry_before_the_stream",
 )
 
 
@@ -926,7 +927,7 @@ def _install_real_effect_failure(
         assert persistence is not None
         repository = persistence.console_dispatch_repository
         wrap_sync(repository, "cas_state")
-    elif effect_name == "provider_entry":
+    elif effect_name.startswith("provider_entry"):
         original_stream = controller._stream_assistant_response
 
         class _CrashAtProviderEntry(BaseException):
@@ -934,11 +935,14 @@ def _install_real_effect_failure(
 
         async def stream(*args: Any, **kwargs: Any):
             if should_fail():
-                # The real stream to provider entry: it saves the turn's mix-in
-                # attempt first, which the Retry's own attempt then follows. Its
-                # start alone, without the stream, reached a state the product
-                # never does (TASK-43742).
                 start = kwargs["before_provider_dispatch"]
+                if effect_name == "provider_entry_before_the_stream":
+                    # The database has the turn's mix-in attempt, but the
+                    # stream never published it (TASK-49873).
+                    await start()
+                    raise RuntimeError(f"injected {effect_name}")
+                # The real stream to provider entry: it publishes the attempt
+                # first, which the Retry's own attempt then follows.
 
                 async def start_then_crash() -> None:
                     await start()
@@ -981,7 +985,8 @@ async def test_real_postcommit_seam_failure_resumes_same_owner_once(
         first.preparation_id, fingerprint=fingerprint
     )
     assert effects is not None
-    assert effect_name not in effects.completed
+    effect = effect_name.removesuffix("_before_the_stream")
+    assert effect not in effects.completed
     counts_before = tuple(
         db.get_connection().execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         for table in ("conversations", "messages", "console_dispatch_checkpoints")
@@ -992,7 +997,7 @@ async def test_real_postcommit_seam_failure_resumes_same_owner_once(
     assert second.accepted is True
     assert second.user_message_id == first.user_message_id
     assert second.assistant_message_id == first.assistant_message_id
-    if effect_name == "provider_entry":
+    if effect_name.startswith("provider_entry"):
         assert "Retry anyway or Discard" in second.visible_copy
         assert counts == {"attempts": 1, "successes": 0}
         assert gateway.calls == 0
