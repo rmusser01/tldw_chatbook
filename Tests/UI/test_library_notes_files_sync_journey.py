@@ -14,6 +14,7 @@ from pathlib import Path
 import subprocess
 import sys
 import textwrap
+import threading
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -22,6 +23,7 @@ import pytest
 from textual.widgets import Button, Input, Static, TextArea
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.library_notes_bulk_support import until_settled
 from Tests.Notes.test_notes_sync_runtime import (
     _Adapter as _RuntimeAdapter,
     _input as _runtime_input,
@@ -120,6 +122,7 @@ from tldw_chatbook.Notes.notes_sync_filesystem import (
     NotesSyncFilesystemError,
     PosixNotesSyncFilesystem,
 )
+from tldw_chatbook.UI.Library_Modules import library_note_import_wiring
 from tldw_chatbook.UI.Library_Modules.library_notes_sync_controller import (
     LibraryNotesSyncController,
 )
@@ -129,9 +132,17 @@ from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
 from tldw_chatbook.Widgets.Library import (
     library_file_notes_git_panel as git_panel_module,
 )
+from tldw_chatbook.Widgets.Library.library_note_import_canvas import (
+    LibraryNoteImportCanvas,
+)
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 
+
+# The mounted app reads config through its real, source-bound path, which the
+# per-test sandbox refuses (`raw_source_selection_changed`) when this file runs
+# alone. Its neighbours carry the same marker.
+pytestmark = pytest.mark.bootstrap_profile
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _LIVE_HELPER = _REPO_ROOT / "Helper_Scripts" / "verify_notes_files_sync_tui.py"
@@ -924,7 +935,7 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
         folder_repository=folders,
     )
     monkeypatch.setattr(
-        library_screen_module,
+        library_note_import_wiring,
         "get_notes_sync_state_db_path",
         lambda: receipt_path,
     )
@@ -941,7 +952,13 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             screen.query_one("#library-row-browse-notes", Button).press()
             await _open_import_once(screen, pilot, source)
             screen.query_one("#note-import-destination").value = "Inbox"
-            await pilot.pause()
+            # One pause is not enough on a busy machine: until the screen has
+            # the destination the button is disabled and swallows the press.
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen.query_one("#note-import-check", Button).disabled,
+                message="the destination never enabled Check selection",
+            )
             screen.query_one("#note-import-check", Button).press()
             await _wait_for_selector(screen, pilot, "#note-import-import")
             assert database.count_notes() == 0
@@ -950,18 +967,19 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             controller = screen._library_note_import_controller
             original_factory = controller._executor_factory
             started = asyncio.Event()
-            release = asyncio.Event()
+            release = threading.Event()
+            loop = asyncio.get_running_loop()
             observed_cancel = None
 
             class _GatedCancelledExecutor:
-                async def execute_async(
-                    self, approved, *, cancel_event, progress_callback
+                def execute(
+                    self, approved, *, cancel_event, progress_callback, on_admitted
                 ) -> ImportExecutionReceipt:
                     nonlocal observed_cancel
-                    del progress_callback
+                    del progress_callback, on_admitted
                     observed_cancel = cancel_event
-                    started.set()
-                    await release.wait()
+                    loop.call_soon_threadsafe(started.set)
+                    assert release.wait(5)
                     return ImportExecutionReceipt(
                         approval_id=approved.approval_id,
                         state=ImportSessionState.CANCELLED,
@@ -976,13 +994,15 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
 
             controller._executor_factory = lambda *_args: _GatedCancelledExecutor()
             screen.query_one("#note-import-import", Button).press()
-            await asyncio.wait_for(started.wait(), timeout=2)
-            cancel = await _wait_for_selector(screen, pilot, "#note-import-cancel")
-            cancel.press()
-            await pilot.pause()
-            assert observed_cancel is not None and observed_cancel.is_set()
-            assert controller.snapshot.cancel_requested is True
-            release.set()
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                cancel = await _wait_for_selector(screen, pilot, "#note-import-cancel")
+                cancel.press()
+                await pilot.pause()
+                assert observed_cancel is not None and observed_cancel.is_set()
+                assert controller.snapshot.cancel_requested is True
+            finally:
+                release.set()
             await _wait_for_selector(screen, pilot, "#note-import-receipt")
             assert controller.snapshot.receipt.state is ImportSessionState.CANCELLED
             assert database.count_notes() == 0
@@ -992,7 +1012,13 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             await _wait_for_selector(screen, pilot, "#library-notes-add-from-files")
             await _open_import_once(screen, pilot, source)
             screen.query_one("#note-import-destination").value = "Inbox"
-            await pilot.pause()
+            # One pause is not enough on a busy machine: until the screen has
+            # the destination the button is disabled and swallows the press.
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen.query_one("#note-import-check", Button).disabled,
+                message="the destination never enabled Check selection",
+            )
             screen.query_one("#note-import-check", Button).press()
             await _wait_for_selector(screen, pilot, "#note-import-import")
             assert database.count_notes() == 0
@@ -1010,6 +1036,17 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             assert folders.get_folder_by_path(("Inbox",)) is not None
             assert receipt_path.exists()
 
+            # A painted receipt can precede the import canvas's focus replay
+            # and the tree read triggered by settlement. Let both finish
+            # before moving focus, or the replay can put it back on the body.
+            def receipt_ready() -> bool:
+                canvases = list(screen.query(LibraryNoteImportCanvas))
+                return bool(canvases) and not any(
+                    canvas._recompose_required or canvas.has_pending_recompose_callback
+                    for canvas in canvases
+                )
+
+            await until_settled(pilot, screen, receipt_ready, "settled import receipt")
             receipt_widget = screen.query_one("#note-import-receipt")
             assert _painted_widget_text(host, receipt_widget) == "1 note created"
             back = screen.query_one("#library-notes-import-back", Button)
@@ -1018,9 +1055,16 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             assert screen.focused is back
             assert str(back.label) in _painted_widget_text(host, back)
             await pilot.press("enter")
-            reopen = await _wait_for_selector(
-                screen, pilot, "#library-notes-import-receipt"
+            await until_settled(
+                pilot,
+                screen,
+                lambda: (
+                    screen.query("#library-notes-import-receipt")
+                    and not screen._library_pending_list_entry_focus
+                ),
+                "Notes list landing before reopening the receipt",
             )
+            reopen = screen.query_one("#library-notes-import-receipt", Button)
             reopen.focus()
             await pilot.pause()
             assert screen.focused is reopen
@@ -1447,7 +1491,8 @@ async def test_lasting_review_activation_receipt_and_remount_recovery_journey(
         await enter_setup(screen, pilot)
         screen.query_one("#notes-sync-check", Button).press()
         activate = await _wait_for_selector(screen, pilot, "#notes-sync-activate")
-        attention_choice = screen.query_one("#notes-sync-attention-1-0", Button)
+        # WF7-02 (#4457): rows that need attention come first.
+        attention_choice = screen.query_one("#notes-sync-attention-0-0", Button)
         assert activate.disabled
         assert attention_choice.disabled
         assert "1 safe · 1 need attention" in _painted_text(host)
@@ -1529,7 +1574,7 @@ async def test_check_again_routes_to_its_rendered_review_source(
             "review_migration" if source == "migration" else "review_changes",
         ),
     )
-    release_migration = asyncio.Event()
+    migration_checked, release_migration = asyncio.Event(), asyncio.Event()
 
     class _SourceRuntime:
         def __init__(self) -> None:
@@ -1564,6 +1609,7 @@ async def test_check_again_routes_to_its_rendered_review_source(
             self.calls.append(("check_root", selected_root))
             check_count = len([call for call in self.calls if call[0] == "check_root"])
             if source == "migration" and check_count == 1:
+                migration_checked.set()
                 await release_migration.wait()
             return self._plan(selected_root)
 
@@ -1610,16 +1656,17 @@ async def test_check_again_routes_to_its_rendered_review_source(
             action = await _wait_for_selector(screen, pilot, selector)
             action.press()
             if source == "migration":
-                await _wait_for_condition(
-                    pilot,
-                    lambda: any(call[0] == "check_root" for call in runtime.calls),
-                    message="migration review did not reach its awaited check",
-                )
-                opened_before_await = (
-                    screen._notes_state.view == "lasting_add"
-                    and screen._notes_state.lasting_origin == "roots"
-                )
-                release_migration.set()
+                # Not with the pilot: the screen's own message pump awaits this
+                # check, so a pause that starts before the check is reached
+                # waits for the pump, and the pump for the release below.
+                try:
+                    await asyncio.wait_for(migration_checked.wait(), timeout=15)
+                    opened_before_await = (
+                        screen._notes_state.view == "lasting_add"
+                        and screen._notes_state.lasting_origin == "roots"
+                    )
+                finally:
+                    release_migration.set()
                 assert opened_before_await
 
         action_selector = (
@@ -2193,9 +2240,13 @@ async def test_session_git_executes_stage_commit_cancel_push_cancel_and_result(
             local_release.set()
             await _wait_until(
                 pilot,
-                lambda: isinstance(
-                    workspace.app.screen,
-                    git_panel_module.PushDestinationAuthorizationDialog,
+                # The dialog is the current screen before it has its buttons.
+                lambda: (
+                    isinstance(
+                        workspace.app.screen,
+                        git_panel_module.PushDestinationAuthorizationDialog,
+                    )
+                    and workspace.app.screen.query("#file-notes-push-auth-confirm")
                 ),
                 "push destination authorization did not open",
             )

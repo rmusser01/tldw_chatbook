@@ -34,6 +34,7 @@ def _generation_retirement(selected, lease, store):
     enter = manager_type.__enter__
     paths = (store.root, store._generation("r4-generation"))
     previous, close = sys.getprofile(), os.close
+    helper = native_files._close_owned
     rows, pending, closing, calls, errors = [], {}, {}, [], []
 
     def in_witness(frame):
@@ -79,15 +80,17 @@ def _generation_retirement(selected, lease, store):
                     assert value in pending
                     pending[value]["private_yielded"] = True
             elif value is close and event in ("c_call", "c_return", "c_exception"):
+                # pinned_directory closes through this one helper (PR 3345).
+                creator = frame.f_back if frame.f_code is helper.__code__ else frame
                 if event == "c_call":
                     row = pending.get(frame.f_locals.get("fd"))
-                    if row is not None and row["creator"] is frame:
+                    if row is not None and row["creator"] is creator:
                         info = os.fstat(row["fd"])
                         assert (info.st_dev, info.st_ino) == row["identity"]
                         closing[id(frame)] = row
                 elif id(frame) in closing:
                     row = closing.pop(id(frame))
-                    assert row["creator"] is frame and event == "c_return"
+                    assert row["creator"] is creator and event == "c_return"
                     try:
                         os.fstat(row["fd"])
                     except OSError as error:
@@ -115,6 +118,7 @@ def _generation_retirement(selected, lease, store):
         assert generation._witnesses is witness and generation._paired_witnesses is paired
         assert activation._private.__wrapped__ is private
         assert native_files.pinned_directory.__wrapped__ is directory and os.close is close
+        assert native_files._close_owned is helper
         assert not errors and not pending and not closing
         assert all(row["closed"] and row["terminal"] and row["private_yielded"] for row in rows)
 

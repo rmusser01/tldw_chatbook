@@ -26,6 +26,17 @@ _APP_COMPOSITION_FILES = (
     _PRODUCTION / "app.py",
     _PRODUCTION / "app_service_wiring.py",
 )
+# Handlers of the lasting-sync canvases that carry the retired panel's prefix,
+# each with the one message it may answer. The retired handlers answered the
+# panel's own buttons and inputs, so these names stay refused for anything else.
+_LASTING_SYNC_HANDLERS = {
+    "handle_library_notes_sync_manage_roots": (
+        "LibraryNotesAddFromFilesCanvas.ManageRootsRequested"
+    ),
+    "handle_library_notes_sync_receipts_retry": (
+        "LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested"
+    ),
+}
 _LEGACY_CONFIG_KEYS = {
     "auto_sync_enabled",
     "sync_conflict_resolution",
@@ -33,6 +44,12 @@ _LEGACY_CONFIG_KEYS = {
     "sync_direction",
     "sync_on_close",
 }
+# TASK-32251 AC#5: the folder pickers open where the user already keeps notes.
+# This exact read, in this one module, starts no sync.
+_PICKER_START_READ = (
+    "tldw_chatbook/Library/library_browse_location.py",
+    "get_cli_setting('notes', 'sync_directory', None)",
+)
 
 
 def _python_trees() -> Iterator[tuple[Path, ast.AST]]:
@@ -47,6 +64,15 @@ def _dotted_name(node: ast.AST) -> str:
         prefix = _dotted_name(node.value)
         return f"{prefix}.{node.attr}" if prefix else node.attr
     return ""
+
+
+def _answers_only(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, message: str | None
+) -> bool:
+    """Whether a handler's sole decorator is ``@on(message)``, selector-free."""
+    return message is not None and [
+        ast.unparse(decorator) for decorator in node.decorator_list
+    ] == [f"on({message})"]
 
 
 def test_cutover_release_deletes_every_legacy_writer_module() -> None:
@@ -73,15 +99,19 @@ def test_library_screen_has_no_legacy_timer_worker_or_mutating_handler() -> None
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     violations: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
-            node.name.startswith("handle_library_notes_sync_")
-            or node.name.startswith("_library_notes_sync_")
-            or node.name
-            in {
-                "_arm_library_notes_auto_sync_timer",
-                "_cancel_library_notes_auto_sync_timer",
-                "_run_library_notes_sync",
-            }
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and (
+                node.name.startswith("handle_library_notes_sync_")
+                or node.name.startswith("_library_notes_sync_")
+                or node.name
+                in {
+                    "_arm_library_notes_auto_sync_timer",
+                    "_cancel_library_notes_auto_sync_timer",
+                    "_run_library_notes_sync",
+                }
+            )
+            and not _answers_only(node, _LASTING_SYNC_HANDLERS.get(node.name))
         ):
             violations.append(f"{node.name}:{node.lineno}")
         if isinstance(node, ast.Attribute) and node.attr.startswith(
@@ -116,7 +146,10 @@ def test_legacy_sync_config_is_read_only_and_only_the_migrator_reads_it() -> Non
                 for child in ast.walk(node)
                 if isinstance(child, ast.Constant) and isinstance(child.value, str)
             }
-            if literals & _LEGACY_CONFIG_KEYS:
+            if (
+                literals & _LEGACY_CONFIG_KEYS
+                and (path.as_posix(), ast.unparse(node)) != _PICKER_START_READ
+            ):
                 violations.append(f"{path}:{node.lineno}:{called}")
     assert violations == []
 
