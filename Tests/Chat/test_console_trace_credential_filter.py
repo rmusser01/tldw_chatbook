@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, fields, is_dataclass
 import json
 
+import pytest
+
 from tldw_chatbook.Chat.console_trace_redaction import (
     CREDENTIAL_FILTER_VERSION,
     CREDENTIAL_SANITIZER_UNAVAILABLE,
@@ -308,3 +310,63 @@ def test_sanitizer_bounds_are_validated_without_retaining_input() -> None:
             assert "secret-canary" not in str(exc)
         else:  # pragma: no cover - the constructor must reject every case
             raise AssertionError("invalid sanitizer limit accepted")
+
+
+def _picture(size: int = 1_000_001, *, media: str = "image/png") -> str:
+    """A picture's data URL whose base64 text has ``size`` characters."""
+    return f"data:{media};base64,{'iVBORw0KGgoAAAAN' * (size // 16 + 1)}"[
+        : len(media) + 13 + size
+    ]
+
+
+def test_a_picture_over_the_text_limit_is_kept_as_it_is() -> None:
+    """TASK-63733: a picture over about 750 KB made the whole request
+    uncheckable, and the message after it was refused."""
+    row = [{"type": "image_url", "image_url": {"url": _picture()}}]
+
+    result = CredentialSanitizer().sanitize(row)
+
+    assert result.available and not result.redacted
+    # Not compared in the assert: pytest would diff a megabyte.
+    kept = result.value == row
+    assert kept
+
+
+def test_a_picture_over_the_text_limit_with_a_known_credential_is_omitted() -> None:
+    """Whole: with a marker inside it is no picture, so the next pass over the
+    filtered request would refuse it."""
+    result = CredentialSanitizer(known_credentials=("PlantedKey123",)).sanitize(
+        _picture() + "PlantedKey123"
+    )
+
+    assert result.available and result.redacted
+    omitted = result.value == "[credential omitted]"
+    assert omitted
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x" * 1_000_001,
+        _picture() + "\n",
+        _picture() + " password=hunter2",
+        "see " + _picture(),
+        _picture(media="image/svg+xml"),
+        _picture(media="image/sk-live-abcdefgh12345678"),
+        _picture(media="text/plain"),
+    ],
+    ids=[
+        "text",
+        "newline",
+        "text after",
+        "text before",
+        "svg",
+        "type",
+        "not a picture",
+    ],
+)
+def test_only_a_bare_picture_may_pass_the_text_limit(text) -> None:
+    result = CredentialSanitizer().sanitize(text)
+
+    assert not result.available
+    assert result.value is None

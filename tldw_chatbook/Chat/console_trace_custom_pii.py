@@ -377,6 +377,7 @@ def redact_pii_value_with_custom_rules(
     from tldw_chatbook.Chat.console_trace_redaction import (
         PIIValueRedactionResult,
         redact_pii_value,
+        without_pictures,
     )
 
     if not isinstance(ruleset, CustomPIIRuleset):
@@ -386,7 +387,7 @@ def redact_pii_value_with_custom_rules(
     from tldw_chatbook.Chat.console_trace_regex_worker import run_custom_pii_batch
 
     custom = run_custom_pii_batch(
-        value,
+        without_pictures(value),
         ruleset.runnable_rules,
         limits=worker_limits,
     )

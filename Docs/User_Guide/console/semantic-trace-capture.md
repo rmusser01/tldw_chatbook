@@ -322,6 +322,9 @@ resource exhaustion, or catastrophic backtracking omits the affected component
 with a content-free reason code. The rest of the saved trace remains viewable,
 copyable, and exportable.
 
+Pictures are not searched for PII, by the built-in or by custom rules, and do
+not count toward the 1 MiB input cap.
+
 Pattern text remains only in the user's settings and bounded process memory.
 Durable traces store the opaque ruleset revision, irreversibly masked artifacts,
 and content-free codepoint spans. Once those masks exist, later viewing and
