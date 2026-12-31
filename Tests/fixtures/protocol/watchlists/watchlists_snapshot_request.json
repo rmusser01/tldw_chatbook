@@ -1,0 +1,9 @@
+{
+  "version": 3,
+  "type": "watchlists.snapshot.request",
+  "request_id": "wl-snap-req-001",
+  "deadline_ms": 1735600000000,
+  "payload": {
+    "refresh": true
+  }
+}

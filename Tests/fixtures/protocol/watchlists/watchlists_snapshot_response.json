@@ -1,0 +1,195 @@
+{
+  "version": 3,
+  "type": "watchlists.snapshot.response",
+  "request_id": "wl-snap-req-001",
+  "deadline_ms": null,
+  "payload": {
+    "schema_version": 1,
+    "revision": 5,
+    "backend": "local",
+    "section": "items",
+    "header_line": "Watchlists · Local · Items (1 sources, 1 unread)",
+    "status_line": "1 unread · 1/1 active · 1 alerts",
+    "partial": false,
+    "error_message": "",
+    "warnings": [],
+    "filters": {
+      "scope_kind": "all",
+      "item_status": "all",
+      "query": "",
+      "unread_notifications_only": false
+    },
+    "capabilities": {
+      "local_available": true,
+      "server_available": false,
+      "server_configured": false,
+      "can_switch_backend": false,
+      "supports_items": true,
+      "supports_bundles": true,
+      "supports_notifications": true,
+      "supports_briefings": true,
+      "create_source_types": ["rss", "atom", "url"],
+      "notices": [
+        {
+          "operation_id": "watchlists.groups.local",
+          "source": "local",
+          "supported": false,
+          "reason_code": "local_contract_missing",
+          "user_message": "Local watchlist group editing is deferred."
+        }
+      ]
+    },
+    "watchlists": [
+      {
+        "watchlist_id": 1,
+        "name": "AI Research",
+        "description": "Core papers and engineering blogs",
+        "source_count": 1,
+        "unread_count": 1,
+        "is_active": true
+      }
+    ],
+    "items": [
+      {
+        "item_id": "local:watchlist_item:101",
+        "numeric_id": 101,
+        "source_id": 11,
+        "source_name": "Systems Weekly",
+        "title": "Zero-Copy IPC in Rust",
+        "url": "https://example.test/posts/zero-copy",
+        "author": "A. Author",
+        "status": "new",
+        "is_flagged": true,
+        "published_at": "2026-12-30T10:00:00+00:00",
+        "summary": "Practical patterns for low-latency loopback IPC.",
+        "queued_for_briefing": false,
+        "alert_count": 1
+      }
+    ],
+    "selected_item_id": "local:watchlist_item:101",
+    "selected_item": {
+      "item_id": "local:watchlist_item:101",
+      "numeric_id": 101,
+      "source_id": 11,
+      "source_name": "Systems Weekly",
+      "title": "Zero-Copy IPC in Rust",
+      "url": "https://example.test/posts/zero-copy",
+      "author": "A. Author",
+      "status": "new",
+      "is_flagged": true,
+      "published_at": "2026-12-30T10:00:00+00:00",
+      "content_kind": "article",
+      "content_format": "markdown",
+      "content": "# Zero-Copy IPC\nLine two of article body.",
+      "diff_summary": "",
+      "queued_for_briefing": false,
+      "alert_count": 1,
+      "can_update_status": true,
+      "can_toggle_star": true
+    },
+    "sources": [
+      {
+        "item_id": "local:subscription:11",
+        "source_id": 11,
+        "name": "Systems Weekly",
+        "url": "https://example.test/feed.xml",
+        "source_type": "rss",
+        "active": true,
+        "paused": false,
+        "status_summary": "active",
+        "tags": ["rust", "systems"],
+        "watchlist_ids": [1],
+        "unread_count": 1,
+        "last_checked_at": "2026-12-30T10:05:00+00:00",
+        "description": "Weekly systems engineering digest"
+      }
+    ],
+    "selected_source_id": "local:subscription:11",
+    "runs": [
+      {
+        "item_id": "local:watchlist_run:201",
+        "run_id": "201",
+        "source_id": 11,
+        "source_name": "Systems Weekly",
+        "watchlist_names": ["AI Research"],
+        "status": "completed",
+        "started_at": "2026-12-30T10:05:00+00:00",
+        "finished_at": "2026-12-30T10:05:02+00:00",
+        "duration": "2.0s",
+        "found_count": 3,
+        "processed_count": 1,
+        "filtered_count": 2,
+        "error_count": 0,
+        "error_msg": "",
+        "next_action": "",
+        "can_cancel": false
+      }
+    ],
+    "selected_run_id": "local:watchlist_run:201",
+    "selected_run_detail": {
+      "item_id": "local:watchlist_run:201",
+      "run_id": "201",
+      "status": "completed",
+      "source_name": "Systems Weekly",
+      "duration": "2.0s",
+      "error_msg": "",
+      "next_action": "",
+      "log_text": "Fetched 3 entries; 1 new.",
+      "truncated": false
+    },
+    "rules": [
+      {
+        "item_id": "local:watchlist_alert_rule:301",
+        "rule_id": "301",
+        "name": "Alert on failure",
+        "condition_type": "run_failed",
+        "severity": "warning",
+        "enabled": true,
+        "job_id": 11,
+        "updated_at": "2026-12-30T09:00:00+00:00"
+      }
+    ],
+    "selected_rule_id": "local:watchlist_alert_rule:301",
+    "notifications": [
+      {
+        "notification_id": 401,
+        "title": "New article matched rule",
+        "message": "Systems Weekly published Zero-Copy IPC in Rust",
+        "category": "watchlists",
+        "severity": "info",
+        "is_read": false,
+        "source_backend": "local",
+        "created_at": "2026-12-30T10:05:03+00:00"
+      }
+    ],
+    "selected_notification_id": 401,
+    "briefings": [
+      {
+        "briefing_id": 501,
+        "watchlist_id": 1,
+        "watchlist_name": "AI Research",
+        "title": "AI Research Daily Briefing",
+        "status": "complete",
+        "created_at": "2026-12-30T11:00:00+00:00",
+        "summary": "Key highlights from Systems Weekly."
+      }
+    ],
+    "selected_briefing_id": 501,
+    "selected_briefing_body": "# AI Research Daily Briefing\nKey highlights from Systems Weekly.",
+    "overview": {
+      "total_watchlists": 1,
+      "total_sources": 1,
+      "active_sources": 1,
+      "paused_sources": 0,
+      "unread_items": 1,
+      "starred_items": 1,
+      "total_runs": 1,
+      "failed_runs": 0,
+      "active_rules": 1,
+      "unread_notifications": 1,
+      "total_briefings": 1,
+      "can_undo_mark_all_read": false
+    },
+    "truncated": false
+  }
+}

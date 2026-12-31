@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "type": "watchlists.changed",
+  "request_id": "watchlists-evt-001",
+  "deadline_ms": null,
+  "payload": {
+    "revision": 7,
+    "backend": "local",
+    "section": "items",
+    "unread_items": 3,
+    "unread_notifications": 2
+  }
+}

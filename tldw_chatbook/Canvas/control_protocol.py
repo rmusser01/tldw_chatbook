@@ -81,6 +81,8 @@ _REQUEST_REPLY = {
     "workflows.command.request": "workflows.command.response",
     "calendar.snapshot.request": "calendar.snapshot.response",
     "calendar.command.request": "calendar.command.response",
+    "watchlists.snapshot.request": "watchlists.snapshot.response",
+    "watchlists.command.request": "watchlists.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -695,6 +697,98 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "watchlists.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "watchlists.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "backend",
+                "section",
+                "header_line",
+                "status_line",
+                "partial",
+                "error_message",
+                "warnings",
+                "filters",
+                "capabilities",
+                "watchlists",
+                "items",
+                "selected_item_id",
+                "sources",
+                "selected_source_id",
+                "runs",
+                "selected_run_id",
+                "rules",
+                "selected_rule_id",
+                "notifications",
+                "briefings",
+                "selected_briefing_body",
+                "overview",
+                "truncated",
+            }
+        ),
+        frozenset(
+            {
+                "selected_item",
+                "selected_run_detail",
+                "selected_notification_id",
+                "selected_briefing_id",
+            }
+        ),
+    ),
+    "watchlists.command.request": (
+        frozenset({"action"}),
+        frozenset(
+            {
+                "section",
+                "backend",
+                "scope_kind",
+                "watchlist_id",
+                "source_id",
+                "item_status",
+                "query",
+                "unread_notifications_only",
+                "direction",
+                "row_id",
+                "run_id",
+                "briefing_id",
+                "item_id",
+                "status",
+                "flagged",
+                "name",
+                "url",
+                "source_type",
+                "active",
+                "tags",
+                "description",
+                "assigned",
+                "condition_type",
+                "severity",
+                "job_id",
+                "rule_id",
+                "enabled",
+                "notification_id",
+                "is_read",
+            }
+        ),
+    ),
+    "watchlists.command.response": (
+        frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
+        frozenset({"snapshot", "reason"}),
+    ),
+    "watchlists.changed": (
+        frozenset(
+            {
+                "revision",
+                "backend",
+                "section",
+                "unread_items",
+                "unread_notifications",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -731,6 +825,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "schedules.changed",
         "workflows.changed",
         "calendar.changed",
+        "watchlists.changed",
         "shell.handoff.returned",
     }
 )
@@ -749,6 +844,7 @@ _COALESCABLE_EVENT_TYPES = frozenset(
         "schedules.changed",
         "workflows.changed",
         "calendar.changed",
+        "watchlists.changed",
     }
 )
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
@@ -2107,6 +2203,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "calendar.changed",
                 f"calendar-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_watchlists_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``watchlists.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "watchlists.changed",
+                f"watchlists-{uuid4().hex}",
                 None,
                 payload,
             ),

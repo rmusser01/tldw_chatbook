@@ -1,0 +1,302 @@
+{
+  "cases": [
+    {
+      "name": "wrong_protocol_version",
+      "kind": "snapshot_request",
+      "expected_error": "unsupported_version",
+      "message": {
+        "version": 2,
+        "type": "watchlists.snapshot.request",
+        "request_id": "bad-v",
+        "deadline_ms": null,
+        "payload": {}
+      }
+    },
+    {
+      "name": "unexpected_message_type",
+      "kind": "snapshot_request",
+      "expected_error": "unexpected_message_type",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-t",
+        "deadline_ms": null,
+        "payload": {"action": "refresh"}
+      }
+    },
+    {
+      "name": "snapshot_request_extra_key",
+      "kind": "snapshot_request",
+      "expected_error": "unknown_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.request",
+        "request_id": "bad-extra",
+        "deadline_ms": null,
+        "payload": {"refresh": true, "extra": 1}
+      }
+    },
+    {
+      "name": "snapshot_request_non_bool_refresh",
+      "kind": "snapshot_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.snapshot.request",
+        "request_id": "bad-bool",
+        "deadline_ms": null,
+        "payload": {"refresh": "yes"}
+      }
+    },
+    {
+      "name": "unknown_command_action",
+      "kind": "command_request",
+      "expected_error": "invalid_watchlists_action",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-act",
+        "deadline_ms": null,
+        "payload": {"action": "drop_database"}
+      }
+    },
+    {
+      "name": "invalid_section_in_set_section",
+      "kind": "command_request",
+      "expected_error": "invalid_watchlists_section",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-sec",
+        "deadline_ms": null,
+        "payload": {"action": "set_section", "section": "unknown_tab"}
+      }
+    },
+    {
+      "name": "invalid_backend_in_switch_backend",
+      "kind": "command_request",
+      "expected_error": "invalid_watchlists_backend",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-be",
+        "deadline_ms": null,
+        "payload": {"action": "switch_backend", "backend": "cloud"}
+      }
+    },
+    {
+      "name": "select_scope_watchlist_missing_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-sc1",
+        "deadline_ms": null,
+        "payload": {"action": "select_scope", "scope_kind": "watchlist"}
+      }
+    },
+    {
+      "name": "select_scope_all_with_unexpected_watchlist_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-sc2",
+        "deadline_ms": null,
+        "payload": {"action": "select_scope", "scope_kind": "all", "watchlist_id": 1}
+      }
+    },
+    {
+      "name": "set_filter_empty",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-flt",
+        "deadline_ms": null,
+        "payload": {"action": "set_filter"}
+      }
+    },
+    {
+      "name": "update_source_no_changes",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-upd",
+        "deadline_ms": null,
+        "payload": {"action": "update_source", "source_id": "local:subscription:1"}
+      }
+    },
+    {
+      "name": "create_source_with_c0_control_char",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-c0",
+        "deadline_ms": null,
+        "payload": {"action": "create_source", "name": "Feed\u001b[31m", "url": "https://example.test/rss"}
+      }
+    },
+    {
+      "name": "create_watchlist_with_c1_control_char",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-c1",
+        "deadline_ms": null,
+        "payload": {"action": "create_watchlist", "name": "Bad\u009bName"}
+      }
+    },
+    {
+      "name": "rename_watchlist_zero_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-id0",
+        "deadline_ms": null,
+        "payload": {"action": "rename_watchlist", "watchlist_id": 0, "name": "New"}
+      }
+    },
+    {
+      "name": "set_item_status_invalid_status",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-st",
+        "deadline_ms": null,
+        "payload": {"action": "set_item_status", "status": "deleted"}
+      }
+    },
+    {
+      "name": "create_rule_invalid_condition",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-rule",
+        "deadline_ms": null,
+        "payload": {"action": "create_rule", "name": "R", "condition_type": "always_fire"}
+      }
+    },
+    {
+      "name": "mark_notification_read_bool_as_int_id",
+      "kind": "command_request",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.request",
+        "request_id": "bad-nid",
+        "deadline_ms": null,
+        "payload": {"action": "mark_notification_read", "notification_id": true, "is_read": true}
+      }
+    },
+    {
+      "name": "command_response_accepted_with_error_status",
+      "kind": "command_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.response",
+        "request_id": "bad-resp1",
+        "deadline_ms": null,
+        "payload": {
+          "action": "refresh",
+          "accepted": true,
+          "revision": 1,
+          "status": "error",
+          "message": "bad",
+          "severity": "error"
+        }
+      }
+    },
+    {
+      "name": "command_response_non_object_snapshot",
+      "kind": "command_response",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.command.response",
+        "request_id": "bad-resp2",
+        "deadline_ms": null,
+        "payload": {
+          "action": "refresh",
+          "accepted": true,
+          "revision": 1,
+          "status": "ok",
+          "message": "ok",
+          "severity": "information",
+          "snapshot": "not-an-object"
+        }
+      }
+    },
+    {
+      "name": "changed_event_invalid_section",
+      "kind": "changed",
+      "expected_error": "invalid_watchlists_section",
+      "message": {
+        "version": 3,
+        "type": "watchlists.changed",
+        "request_id": "bad-chg1",
+        "deadline_ms": null,
+        "payload": {
+          "revision": 2,
+          "backend": "local",
+          "section": "nope",
+          "unread_items": 0,
+          "unread_notifications": 0
+        }
+      }
+    },
+    {
+      "name": "changed_event_negative_unread",
+      "kind": "changed",
+      "expected_error": "invalid_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.changed",
+        "request_id": "bad-chg2",
+        "deadline_ms": null,
+        "payload": {
+          "revision": 2,
+          "backend": "local",
+          "section": "items",
+          "unread_items": -1,
+          "unread_notifications": 0
+        }
+      }
+    },
+    {
+      "name": "changed_event_extra_key",
+      "kind": "changed",
+      "expected_error": "unknown_payload_field",
+      "message": {
+        "version": 3,
+        "type": "watchlists.changed",
+        "request_id": "bad-chg3",
+        "deadline_ms": null,
+        "payload": {
+          "revision": 2,
+          "backend": "local",
+          "section": "items",
+          "unread_items": 0,
+          "unread_notifications": 0,
+          "leak": "secret"
+        }
+      }
+    }
+  ]
+}
