@@ -2607,8 +2607,8 @@ _BUDGETS: dict[str, int] = {
     # finalizer lets a verified download replace a damaged shared dependency;
     # what counts as damage lives in dependency_repair.py.
     # Seventh review: 4659 -> 4663, an error type for files that could not be read.
-    # Ninth review: 4663 -> 4667, the finalizer records an install that is not finished yet.
-    "tldw_chatbook/Model_Artifacts/service.py": 4667,
+    # Ninth review: 4663 -> 4665, the finalizer records an install that is not finished yet.
+    "tldw_chatbook/Model_Artifacts/service.py": 4665,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
@@ -214,23 +215,26 @@ def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
     """Record that the user chose a model whose install is not finished yet.
 
     Like the active selector there is one record per model, for the version and
-    precision chosen last. An install goes on without it: at worst a retry then
-    leaves the user's present choice alone.
+    precision chosen last. It is written before the model is stored: a retry
+    skips a stored model, so nothing would record it later. A record of a model
+    that is not stored means nothing.
 
     Args:
         core: The managed store, which calls this under its writer leases.
-        root: The model that was just stored.
+        root: The model about to be stored.
+
+    Raises:
+        ArtifactStateError: The record could not be written. The download is
+            kept, so the user can retry.
     """
-    from .service import ArtifactError
+    from .service import ArtifactError, ArtifactStateError
 
     path = _unfinished_path(core, root.artifact_id)
     try:
         core._ensure_state_parent(path.parent.parent, path.parent)
         atomic_write_json(path, {"schema_version": 1, "root": root.to_dict()})
     except (ArtifactError, OSError) as error:
-        logger.warning(
-            "Unfinished model install was not recorded: {}", type(error).__name__
-        )
+        raise ArtifactStateError("failed to record an unfinished install") from error
 
 
 def _drop_unfinished(core: ModelArtifactService, artifact_id: str) -> None:
@@ -258,16 +262,18 @@ def forget_unfinished(core: ModelArtifactService, artifact_id: str) -> None:
     _drop_unfinished(core, artifact_id)
 
 
-def settle_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
-    """Drop the record that activating a model answers.
+@contextmanager
+def settle_unfinished(core: ModelArtifactService, root: ArtifactRef) -> Iterator[None]:
+    """Drop the record that selecting a model answers, once it is selected.
 
     Selecting a version finishes its own install and outranks an interrupted one
     of another version. A repair activates the version that is selected already,
-    which is no new choice: then the other one's record stays.
+    which is no new choice: then the other one's record stays. So does every
+    record when the write of the selector, the body of this context, fails.
 
     Args:
         core: The managed store, which calls this under its writer leases.
-        root: The model about to be selected; ask before the selector is written.
+        root: The model that the body selects.
     """
     from .service import ArtifactError
 
@@ -275,7 +281,9 @@ def settle_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
         selected = core._read_active(root.artifact_id) == root
     except ArtifactError:
         selected = False
-    if not selected or _is_unfinished(core, root):
+    answered = not selected or _is_unfinished(core, root)
+    yield
+    if answered:
         _drop_unfinished(core, root.artifact_id)
 
 

@@ -2231,14 +2231,12 @@ class ModelArtifactService:
                             allow_missing=True,
                             target_must_be_directory=False,
                         )
-                        settle_unfinished(self, root_reference)
-                        atomic_write_json(
-                            active_path,
-                            {
-                                "schema_version": _ACTIVE_SCHEMA_VERSION,
-                                "root": root_reference.to_dict(),
-                            },
-                        )
+                        selector = {
+                            "schema_version": _ACTIVE_SCHEMA_VERSION,
+                            "root": root_reference.to_dict(),
+                        }
+                        with settle_unfinished(self, root_reference):
+                            atomic_write_json(active_path, selector)
                     except OSError as error:
                         raise ArtifactStateError(
                             "failed to write active artifact selector"
@@ -3019,10 +3017,10 @@ class ModelArtifactService:
                         )
                     self._assert_managed_path(checked.payload)
                     self._assert_managed_path(destination.parent)
-                    self._promote(checked.payload, destination)
-                    self._assert_managed_path(destination)
                     if chosen:
                         remember_unfinished(self, descriptor.reference)
+                    self._promote(checked.payload, destination)
+                    self._assert_managed_path(destination)
                     self._remove_finalized_download_stage(checked)
             return descriptor.reference
         except ArtifactError:

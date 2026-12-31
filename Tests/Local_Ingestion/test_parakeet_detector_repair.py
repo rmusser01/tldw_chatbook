@@ -692,11 +692,86 @@ async def test_repairing_the_version_in_use_keeps_the_record_of_another(
     assert install_unfinished(store.core, other)
 
 
-async def test_a_record_that_cannot_be_written_does_not_stop_the_install(
-    store: Store,
-) -> None:
-    (store.core.locks_path.parent / "unfinished").write_text("in the way")
+# -- tenth review of TASK-45163 ----------------------------------------------------
 
-    await store.install(V2)
+
+@pytest.mark.parametrize("problem", ["disk full", "folder blocked"])
+async def test_an_install_that_cannot_be_recorded_stops_before_it_stores_the_model(
+    store: Store, monkeypatch, problem: str
+) -> None:
+    """A retry skips a stored model, so nothing would ever record it later."""
+    from tldw_chatbook.Model_Artifacts import dependency_repair
+
+    in_the_way = store.core.locks_path.parent / "unfinished"
+
+    def disk_full(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patched:
+        if problem == "disk full":
+            patched.setattr(dependency_repair, "atomic_write_json", disk_full)
+        else:
+            in_the_way.write_text("in the way")
+        with pytest.raises(TransferError) as stopped:
+            await store.install(V2)
+    assert stopped.value.retryable
+    assert "Select Retry install" in _message(stopped.value)
+    assert store.usable() == {}
+
+    if problem == "folder blocked":
+        in_the_way.unlink()
+    report = await store.plan(V2)
+    fetched = {path: len(asked) for path, asked in store.server.requests.items()}
+    await store.install(V2, report)
 
     assert store.usable() == {V2: (True, True)}
+    now = {path: len(asked) for path, asked in store.server.requests.items()}
+    assert {path for path in now if now[path] != fetched.get(path)} == {f"/v2/{VAD}"}
+
+
+async def test_a_stop_right_after_the_model_is_stored_is_remembered(
+    store: Store, monkeypatch
+) -> None:
+    """The app can be killed at any point between two steps of the store."""
+    real = ModelArtifactService._promote
+
+    def stop_after(self, staging: Path, destination: Path) -> None:
+        real(self, staging, destination)
+        raise OSError("the app stops here")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ModelArtifactService, "_promote", stop_after)
+        with pytest.raises(TransferError):
+            await store.install(V2)
+    assert store.usable() == {V2: (False, False)}
+
+    assert _only_repairs(store, await store.plan(V2)) is False
+
+
+async def test_a_model_that_could_not_be_selected_stays_unfinished(
+    store: Store, monkeypatch
+) -> None:
+    """Every file is there, but the write that puts the model in use failed."""
+    from tldw_chatbook.Model_Artifacts import service
+
+    real = service.atomic_write_json
+    selector = store.core.active_path(artifact.parakeet_v2_reference().artifact_id)
+
+    def refused(path, *args, **kwargs):
+        if path == selector:
+            raise OSError(28, "No space left on device")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(service, "atomic_write_json", refused)
+        with pytest.raises(TransferError):
+            await store.install(V2)
+    assert store.usable() == {V2: (True, False)}
+    store.damage("altered")
+
+    assert _only_repairs(store, await store.plan(V2)) is False
+
+    await store.install(V2)
+    assert store.usable() == {V2: (True, True)}
+    store.damage("altered")
+    assert _only_repairs(store, await store.plan(V2)) is True
