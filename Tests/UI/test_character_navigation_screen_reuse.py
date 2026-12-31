@@ -203,14 +203,15 @@ async def test_unavailable_route_returns_to_originating_console_character(
         else:
             # Refresh-on-resume may replace the first focused Input. Wait for
             # the final owned node to paint, without scrolling it from the test.
+            from textual.css.query import NoMatches
             from textual.errors import NoWidget
 
             for _ in range(60):
                 await pilot.pause(0.05)
-                search = console.query_one("#console-character-search")
                 try:
+                    search = console.query_one("#console-character-search")
                     geometry = console.find_widget(search)
-                except NoWidget:
+                except (NoMatches, NoWidget):
                     continue
                 if app.focused is search and geometry.clip.contains_region(
                     search.region

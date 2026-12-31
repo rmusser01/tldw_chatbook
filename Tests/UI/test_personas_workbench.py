@@ -62,7 +62,10 @@ from tldw_chatbook.Chat.console_conversation_activation import (
     ConsoleConversationActivationResult,
 )
 from tldw_chatbook.Chat.chat_handoff_models import ChatHandoffPayload
-from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_chat_store import (
+    ConsoleChatStore,
+    ConsoleSavedSessionCleanup,
+)
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Constants import (
     CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
@@ -4425,11 +4428,16 @@ async def test_app_promotion_fault_restores_exact_roleplay_runtime_and_lane() ->
         return None
 
     async def open_target(_request):
-        owned = store.restore_persisted_session(
-            title="Target",
-            workspace_id=None,
-            persisted_conversation_id="conversation-X",
-            all_nodes=[],
+        cleanup_owner = object()
+        owned = ConsoleSavedSessionCleanup(
+            store.restore_persisted_session(
+                title="Target",
+                workspace_id=None,
+                persisted_conversation_id="conversation-X",
+                all_nodes=[],
+                cleanup_owner=cleanup_owner,
+            ),
+            cleanup_owner,
         )
         return ConsoleActivationCommit(True, owned)
 
@@ -4539,11 +4547,16 @@ async def test_named_post_commit_cancellation_restores_exact_screen_and_runtime(
         return None
 
     async def open_target(_request):
-        owned = store.restore_persisted_session(
-            title="Target",
-            workspace_id=None,
-            persisted_conversation_id="conversation-X",
-            all_nodes=[],
+        cleanup_owner = object()
+        owned = ConsoleSavedSessionCleanup(
+            store.restore_persisted_session(
+                title="Target",
+                workspace_id=None,
+                persisted_conversation_id="conversation-X",
+                all_nodes=[],
+                cleanup_owner=cleanup_owner,
+            ),
+            cleanup_owner,
         )
         return ConsoleActivationCommit(True, owned)
 
@@ -4717,11 +4730,16 @@ async def test_app_owner_cancellation_after_commit_waits_for_atomic_settlement(
             await stage_release.wait()
 
     async def open_target(_request):
-        owned = store.restore_persisted_session(
-            title="Target",
-            workspace_id=None,
-            persisted_conversation_id="conversation-X",
-            all_nodes=[],
+        cleanup_owner = object()
+        owned = ConsoleSavedSessionCleanup(
+            store.restore_persisted_session(
+                title="Target",
+                workspace_id=None,
+                persisted_conversation_id="conversation-X",
+                all_nodes=[],
+                cleanup_owner=cleanup_owner,
+            ),
+            cleanup_owner,
         )
         await hold_stage("hydrate")
         return ConsoleActivationCommit(True, owned)
@@ -6814,7 +6832,25 @@ class TestConversationsPanel:
             assert screen._pending_character_conversation_link is link
             assert screen.query_one("#personas-character-link-recovery").display
             await pilot.pause()
+            # Retry reads the profile, card, revision and link on threads before
+            # it starts the page worker, so an idle worker list does not mean
+            # that it has finished.
+            retried = asyncio.Event()
+            apply_link = screen._apply_pending_character_conversation_link
+
+            async def apply_and_signal(**kwargs):
+                try:
+                    return await apply_link(**kwargs)
+                finally:
+                    retried.set()
+
+            monkeypatch.setattr(
+                screen,
+                "_apply_pending_character_conversation_link",
+                apply_and_signal,
+            )
             assert await pilot.click("#personas-character-link-retry")
+            await asyncio.wait_for(retried.wait(), 10)
             await app.workers.wait_for_complete()
             await pilot.pause()
             if mutation == "stale":
