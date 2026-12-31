@@ -759,7 +759,12 @@ class WorkflowsScreen(BaseAppScreen):
                     raise
                 return
         elif rebuild:
-            await self.query_one(WorkflowEditor).render_empty()
+            try:
+                await self.query_one(WorkflowEditor).render_empty()
+            except (MountError, NoMatches):
+                if self._controls_live():
+                    raise
+                return
         self._show_status()
         self.call_after_refresh(self._after_render_layout_and_focus, not focus)
 

@@ -543,8 +543,13 @@ class WaitingKeys:
             Whether the queue took it. One that is closing or has ended does not.
         """
         task = queue._task
+        fired = False
 
         def once(_ended: Any = None) -> None:
+            nonlocal fired
+            if fired:
+                return
+            fired = True
             if task is not None:
                 task.remove_done_callback(once)
             step()
@@ -583,7 +588,12 @@ class WaitingKeys:
                 ):
                     keys.clear()
                 self._follow(key)
-            await app.on_event(key)  # in the app's own queue, like any key
+            try:
+                await app.on_event(key)  # in the app's own queue, like any key
+            except BaseException:
+                if text and self._sent is key:
+                    self._sent = None
+                raise
             if not text or key is not self._sent:  # else it waits again
                 return
             self._sent = None

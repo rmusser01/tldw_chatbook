@@ -2529,3 +2529,42 @@ async def test_the_folder_files_layout_sync_reads_the_workspaces_real_width(
         assert not shell.items.display, "the sync opened the Files pane at 80 columns"
     await workspace.shutdown()
     replica.close()
+
+
+@pytest.mark.unit
+async def test_waiting_keys_recovers_after_text_key_handler_raises() -> None:
+    """Batch 5 (#4584): an exception from app.on_event on a text key must not
+    leave WaitingKeys._sent stuck non-None and deadlock future keyboard input."""
+    from textual import events
+    from textual.widgets import Input
+    from tldw_chatbook.Widgets.Library.library_canvas_sync import WaitingKeys
+
+    box = Input(id="library-notes-filter")
+    delivered: list[str] = []
+    fail_once = {"yes": True}
+
+    async def on_event(event: events.Key) -> None:
+        if fail_once["yes"]:
+            fail_once["yes"] = False
+            raise RuntimeError("boom in text handler")
+        delivered.append(event.key)
+
+    app = SimpleNamespace(on_event=on_event, call_later=lambda *_a, **_k: None)
+    screen = SimpleNamespace(
+        app=app,
+        is_active=True,
+        focused=box,
+        focus_place=box,
+        query=lambda _sel: [],
+        workers=[],
+        _library_notes_semantic_role=lambda _w: "filter",
+        _library_notes_workflow_active=lambda: True,
+    )
+    waiting = WaitingKeys(screen)
+    waiting._aim = waiting._name(box)
+    waiting._keys.extend([events.Key("a", "a"), events.Key("b", "b")])
+    with pytest.raises(RuntimeError, match="boom in text handler"):
+        await waiting._send()
+    assert waiting._sent is None
+    await waiting._send()
+    assert delivered == ["b"]

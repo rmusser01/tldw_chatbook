@@ -982,10 +982,10 @@ class _ProductionRuntimeAdapter:
             self._discovery_bounds,
             for_sync=True,
         )
-        for reason_code in {f.reason_code for f in discovery.failures}:
-            if reason_code not in _DISCOVERY_FILE_GATES:
+        for failure in discovery.failures:
+            if failure.reason_code not in _DISCOVERY_FILE_GATES:
                 raise NotesSyncRootRefused(
-                    "root_discovery_incomplete", reason_code=reason_code
+                    "root_discovery_incomplete", reason_code=failure.reason_code
                 )
         return discovery
 
@@ -2462,6 +2462,14 @@ class NotesSyncRuntimeOwner:
         self._reason_task = asyncio.create_task(self._name_stored_failure(roots))
         self._reason_task.add_done_callback(lambda t: None if t.cancelled() or (exc := t.exception()) is None else _log_bounded_failure("startup pass", exc))
 
+    def _reason_pass_over(self) -> bool:
+        """Whether shutdown has begun, so the startup reason pass must stop."""
+        return (
+            self._closing
+            or not self._admission_open
+            or self._status in {"stopping", "stopped"}
+        )
+
     async def _name_stored_failure(self, roots: dict[str, NotesSyncRootRecord]) -> None:
         """Let the row of a folder stored as ``failed`` name its reason again.
 
@@ -2469,24 +2477,35 @@ class NotesSyncRuntimeOwner:
         more, read-only. Its own task: the folder's drive can hang, and neither
         start, a Check, a backup nor shutdown may wait for that.
         """
-        walk = getattr(self._adapter, "walk_root", None)
-        if not callable(walk):
-            return
-        for root_id, root in roots.items():
-            if self._closing:
+        try:
+            walk = getattr(self._adapter, "walk_root", None)
+            if not callable(walk):
                 return
-            held = self._root_status.get(root_id)
-            if held is None or held.status != "failed" or held.reason_code:
-                continue
-            try:
-                await walk(root)
-            except Exception as error:
-                if not self._closing and self._root_status.get(root_id) is held:
-                    _log_bounded_failure("startup pass", error)
-                    await self._publish(
-                        root_id, "failed", held.next_action,
-                        action_id=held.action_id, persist=False, error=error,
-                    )
+            for root_id, root in roots.items():
+                if self._reason_pass_over():
+                    return
+                held = self._root_status.get(root_id)
+                if held is None or held.status != "failed" or held.reason_code:
+                    continue
+                try:
+                    await walk(root)
+                except Exception as error:
+                    if self._reason_pass_over():
+                        return
+                    if self._root_status.get(root_id) is held:
+                        _log_bounded_failure("startup pass", error)
+                        try:
+                            await self._publish(
+                                root_id, "failed", held.next_action,
+                                action_id=held.action_id, persist=False, error=error,
+                            )
+                        except Exception as publish_error:
+                            _log_bounded_failure("startup pass", publish_error)
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self._reason_task is asyncio.current_task():
+                self._reason_task = None
 
     def _watch_lease(self, root_id: str, *, persisted: bool) -> None:
         """Start the watcher for a lease taken after start (TASK-34000.50).

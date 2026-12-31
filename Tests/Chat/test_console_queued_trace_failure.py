@@ -552,3 +552,79 @@ async def test_resend_after_discard_follows_the_discarded_attempt(
         )
         assert tuple(first)[1:] == (None, None)
         assert tuple(second)[1:] == (first[0], first[0])
+
+
+@pytest.mark.unit
+def test_known_recovery_refcount_and_cleanup() -> None:
+    """Batch 5 (#4490): nested known_recovery uses a refcount and cleans up on remove/shutdown."""
+    from types import SimpleNamespace
+    from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+    from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
+        ConsolePromptQueueCoordinator,
+        ConsolePromptQueueRegistry,
+        known_recovery,
+    )
+
+    coordinator = ConsolePromptQueueCoordinator(
+        registry=ConsolePromptQueueRegistry(),
+        context_epoch=lambda _sid: 0,
+        run_status=lambda _sid: ConsoleRunStatus.IDLE,
+        submit_queued=lambda *_a, **_k: None,
+    )
+    ctrl = SimpleNamespace(prompt_queue_coordinator=coordinator)
+    with known_recovery(ctrl, "s1"):
+        assert "s1" in coordinator.known_recoveries
+        with known_recovery(ctrl, "s1"):
+            assert coordinator.known_recoveries["s1"] == 2
+        assert "s1" in coordinator.known_recoveries
+        assert coordinator.known_recoveries["s1"] == 1
+    assert "s1" not in coordinator.known_recoveries
+
+    coordinator.known_recoveries["s2"] = 1
+    coordinator.announced_recoveries["s2"] = "m1"
+    coordinator.remove_session("s2")
+    assert "s2" not in coordinator.known_recoveries
+    assert "s2" not in coordinator.announced_recoveries
+
+    coordinator.known_recoveries["s3"] = 1
+    coordinator.announced_recoveries["s3"] = "m2"
+    coordinator.shutdown()
+    assert not coordinator.known_recoveries
+    assert not coordinator.announced_recoveries
+
+
+@pytest.mark.unit
+def test_batch5_trace_and_revision_defensive_guards() -> None:
+    """Batch 5 (#4527, #4640, #4605): empty/malformed inputs return safe refusal values."""
+    from types import SimpleNamespace
+    from tldw_chatbook.Chat.console_message_actions import held_question_is_next
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_semantic_revision import _join_file_data
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import (
+        ForkSkillTurn,
+        _fork_turn_proven,
+        fork_turn_plan,
+    )
+
+    assert _join_file_data({"image_data_base64": None, "attachments": ["data_base64"]}, [None, "x"]) is None
+    assert _join_file_data({"image_data_base64": None, "attachments": [{"data_base64": None}]}, [None]) is None
+    assert _join_file_data({"image_data_base64": None, "attachments": []}, []) is None
+
+    fork = ForkSkillTurn(user_message_id="u1", attempt_id="a1")
+    assert fork_turn_plan(fork, prefix=0, recorded=2, descriptors=()) == (None, 0)
+    assert _fork_turn_proven(
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        owner_id="o1",
+        fork=fork,
+        incoming=(),
+        current_turn_id="u1",
+        policy_id="p1",
+    ) is False
+
+    msg = SimpleNamespace(id="m1", role=ConsoleMessageRole.USER, status="complete")
+    store = SimpleNamespace(
+        iter_messages_newest_first=lambda _sid: [msg],
+        sessions=lambda: [],
+    )
+    assert held_question_is_next(store, "missing-session", "m1") is False

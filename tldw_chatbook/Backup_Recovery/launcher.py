@@ -642,16 +642,26 @@ def recovery_app(reason: str, *, restart_request=None):
             await settle(self.recovery_service.close)
 
         def _fatal_error(self) -> None:
-            """Exit after an unhandled error without printing frame locals (ADR-385 Rule 2)."""
+            """Exit after an unhandled error without printing frame locals or message secrets (ADR-385 Rule 2)."""
+            import sys
+
             import rich
             from rich.segment import Segments
+            from rich.text import Text
             from rich.traceback import Traceback
+
+            from tldw_chatbook.app_services import format_plain_traceback_without_locals
 
             self.fatal_ui_crash = True
             self.bell()
-            tb = Traceback(show_locals=False, width=None, suppress=[rich])
+            exc = sys.exc_info()[1]
+            renderable = (
+                Text(format_plain_traceback_without_locals(exc))
+                if exc is not None
+                else Traceback(show_locals=False, width=None, suppress=[rich])
+            )
             self._exit_renderables.append(
-                Segments(self.console.render(tb, self.console.options))
+                Segments(self.console.render(renderable, self.console.options))
             )
             self._close_messages_no_wait()
 

@@ -216,8 +216,8 @@ class ConsolePromptQueueCoordinator:
         self._recovered_logical_outcomes: dict[str, str] = {}
         #: The reply whose recovery each chat's unvisited marker announced.
         self.announced_recoveries: dict[str, str] = {}
-        #: Chats whose recovery the user already knows of (``known_recovery``).
-        self.known_recoveries: set[str] = set()
+        #: Chats whose recovery the user already knows of (``known_recovery`` refcount).
+        self.known_recoveries: dict[str, int] = {}
         self._settled_dispatch_recoveries: OrderedDict[tuple[str, str, str], None] = (
             OrderedDict()
         )
@@ -2478,6 +2478,7 @@ class ConsolePromptQueueCoordinator:
         self._chains.pop(session_id, None)
         self._queue_snapshots.pop(session_id, None)
         self.announced_recoveries.pop(session_id, None)
+        self.known_recoveries.pop(session_id, None)
         self._changed(session_id)
         return result
 
@@ -2493,6 +2494,8 @@ class ConsolePromptQueueCoordinator:
         )
         self._chains.clear()
         self._queue_snapshots.clear()
+        self.announced_recoveries.clear()
+        self.known_recoveries.clear()
         for session_id in session_ids:
             self._changed(session_id)
 
@@ -2645,11 +2648,15 @@ def known_recovery(controller: Any, session_id: str) -> Iterator[None]:
     that hands a blocked state back needs this too.
     """
     known = controller.prompt_queue_coordinator.known_recoveries
-    known.add(session_id)
+    known[session_id] = known.get(session_id, 0) + 1
     try:
         yield
     finally:
-        known.discard(session_id)
+        remaining = known.get(session_id, 0) - 1
+        if remaining > 0:
+            known[session_id] = remaining
+        else:
+            known.pop(session_id, None)
 
 
 def _recovery_announced(controller: Any, session_id: str) -> bool:

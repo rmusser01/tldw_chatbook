@@ -81,11 +81,13 @@ def _join_file_data(envelope: object, data: list[object]) -> dict[str, object] |
     None when a custom PII rule masked one of the field names, so that the
     envelope can no longer be read.
     """
-    if not isinstance(envelope, dict) or "image_data_base64" not in envelope:
+    if not data or not isinstance(envelope, dict) or "image_data_base64" not in envelope:
         return None
     attachments = envelope.get("attachments")
-    if not isinstance(attachments, list) or any(
-        "data_base64" not in item for item in attachments
+    if (
+        not isinstance(attachments, list)
+        or len(attachments) != len(data) - 1
+        or any(not isinstance(item, dict) or "data_base64" not in item for item in attachments)
     ):
         return None
     return {

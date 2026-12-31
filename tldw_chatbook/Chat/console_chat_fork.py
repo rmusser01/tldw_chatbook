@@ -65,7 +65,10 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Chat.console_prompt_mixins import MixinForkState
 
 if TYPE_CHECKING:
-    from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
+    from tldw_chatbook.Chat.console_chat_store import (
+        CapturePolicyState,
+        ConsoleChatSession,
+    )
     from tldw_chatbook.Chat.console_trace_repository import TraceForkBoundary
     from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
@@ -380,7 +383,9 @@ class ConsoleChatForkSnapshot:
     prompt_mixin_history: MixinForkState | None = field(default=None, repr=False)
 
 
-def require_fork_trace_choices(session: ConsoleChatSession) -> None:
+def require_fork_trace_choices(
+    session_or_state: ConsoleChatSession | CapturePolicyState,
+) -> None:
     """Refuse to fork while the source's saved trace choices are unread.
 
     A failed read leaves both choices empty and the save pending. Copying that
@@ -388,17 +393,22 @@ def require_fork_trace_choices(session: ConsoleChatSession) -> None:
     Off. After a failed save the live choices are set, and are safe to copy.
 
     Args:
-        session: The live source session.
+        session_or_state: The live source session or an immutable
+            ``CapturePolicyState`` snapshot.
 
     Raises:
         ValueError: User-facing wording when the choices are unknown.
     """
 
-    if (
-        session.capture_policy_save_pending
-        and session.capture_enabled_override is None
-        and session.pii_redaction_enabled_override is None
-    ):
+    if hasattr(session_or_state, "save_pending"):
+        save_pending = bool(session_or_state.save_pending)
+        capture_enabled = session_or_state.conversation_capture_enabled
+        pii_enabled = session_or_state.conversation_pii_redaction_enabled
+    else:
+        save_pending = bool(session_or_state.capture_policy_save_pending)
+        capture_enabled = session_or_state.capture_enabled_override
+        pii_enabled = session_or_state.pii_redaction_enabled_override
+    if save_pending and capture_enabled is None and pii_enabled is None:
         raise ValueError(
             "This chat's Capture and PII choices could not be read. "
             "Open Trace Privacy to read them again, then fork."

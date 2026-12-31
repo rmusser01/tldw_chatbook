@@ -916,7 +916,9 @@ class InterruptRoundHost(InitialHookReviewMixin):
         with self.lock:
             self.decision_view_revision += 1
             active_session_id = self._active_session_id()
-            refresh_targets = set(self.read_controller__answerable_decision_by_session())
+            refresh_targets = set(
+                self.read_controller__answerable_decision_by_session() or ()
+            )
             if active_session_id:
                 refresh_targets.add(active_session_id)
             now = time.monotonic()

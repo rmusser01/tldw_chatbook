@@ -415,7 +415,7 @@ def fork_turn_plan(
     Returns:
         The declaration, or None when it is not needed, and the prefix.
     """
-    if prefix == recorded or len(descriptors) - prefix == 1:
+    if not descriptors or prefix == recorded or len(descriptors) - prefix == 1:
         return None, prefix
     return fork, min(prefix, int(_is_system_row(descriptors[0])))
 
@@ -444,6 +444,8 @@ def _fork_turn_proven(
     conversation; every other row is context of the turn under the call's
     policy. Planning and binding both ask this.
     """
+    if not incoming:
+        return False
     user, *context = incoming
     conversation_id = _conversation_id(cursor, repository, owner_id)
     return (
@@ -951,6 +953,7 @@ def validate_rewritten_tail(
         if (
             call is None
             or route_identity not in {"agent_first", "fresh"}
+            or not all(isinstance(row, Mapping) for row in kept_values)
             or [row.get("role") for row in kept_values] not in ([], ["system"])
             or not _fork_turn_proven(
                 cursor,
@@ -966,6 +969,7 @@ def validate_rewritten_tail(
         return
     if witness.after_fork and (
         route_identity not in {"agent_first", "fresh"}
+        or not all(isinstance(row, Mapping) for row in kept_values)
         or [row.get("role") for row in kept_values] not in ([], ["system"])
         or not _follows_fork_turn(
             cursor,

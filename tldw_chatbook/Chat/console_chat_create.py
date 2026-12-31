@@ -300,8 +300,8 @@ def execute_agent_chat_create(
             scope_type=source_row.get("scope_type") or "global",
             workspace_id=source_row.get("workspace_id"),
         )
-        require_fork_trace_choices(session)
         trace = self.store.capture_policy_state(session_id)
+        require_fork_trace_choices(trace)
         new_conv = str(host.uuid4())
         saved_producer = self.app.call_from_thread(
             self.store.reserve_saved_creation, new_conv

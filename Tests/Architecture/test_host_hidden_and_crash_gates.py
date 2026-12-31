@@ -1045,3 +1045,64 @@ def test_open_project_instruction_modal_pauses_on_hide_and_resumes_timer_on_show
     assert decision.answerable_since is not None
 
 
+@pytest.mark.unit
+def test_unhide_still_refreshes_console_state_when_queued_toast_raises() -> None:
+    """Batch 5 (#4569): a failing queued notice must not skip subsequent notices
+    or _refresh_console_hidden_state."""
+
+    class _Base:
+        def __init__(self) -> None:
+            self.delivered: list[str] = []
+
+        def notify(self, message: str, **_kwargs) -> None:
+            if message == "bad":
+                raise RuntimeError("broken markup")
+            self.delivered.append(message)
+
+    class _App(LifecycleMixin, _Base):
+        def __init__(self) -> None:
+            super().__init__()
+            self.refreshed: list[bool] = []
+
+        def _refresh_console_hidden_state(self, *, now_hidden: bool) -> None:
+            self.refreshed.append(now_hidden)
+
+    app = _App()
+    app.set_presentation_hidden(True)
+    app.notify("bad")
+    app.notify("good")
+    app.set_presentation_hidden(False)
+    assert app.delivered == ["good"]
+    assert app.refreshed == [True, False]
+
+
+@pytest.mark.unit
+def test_real_textual_fatal_error_omits_exception_message_secret(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Batch 5 (#4569): _fatal_error stderr output also omits exception message secrets."""
+    secret_msg = "FATAL_EXC_MSG_SECRET_777"
+
+    class _CrashingMsgApp(LifecycleMixin, App[None]):
+        def compose(self) -> ComposeResult:
+            yield Static("hello")
+
+        def on_mount(self) -> None:
+            raise RuntimeError(secret_msg)
+
+        async def _shutdown_app_owned_lifecycles(self) -> None:
+            return None
+
+        async def _retire_app_sqlite_handles(self) -> None:
+            return None
+
+        def on_unmount(self, event) -> None:
+            event.prevent_default()
+
+    app = _CrashingMsgApp()
+    app.run(headless=True)
+    rendered = capsys.readouterr().err
+    assert "RuntimeError" in rendered
+    assert secret_msg not in rendered
+
+

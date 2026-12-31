@@ -122,20 +122,28 @@ class HostPresentationMixin:
             pass
 
     def _fatal_error(self) -> None:
-        """Exit after an unhandled UI exception without printing frame locals (ADR-385 Rule 2).
+        """Exit after an unhandled UI exception without printing frame locals or message secrets (ADR-385 Rule 2).
 
         Textual's stock ``App._fatal_error`` renders Rich's ``Traceback(show_locals=True)``
         to stderr, which under the external shell is redirected into the host log on disk.
         """
+        import sys
+
         import rich
         from rich.segment import Segments
+        from rich.text import Text
         from rich.traceback import Traceback
 
         self.__dict__["_fatal_ui_crash"] = True
         self.bell()
-        tb = Traceback(show_locals=False, width=None, suppress=[rich])
+        exc = sys.exc_info()[1]
+        renderable: Any = (
+            Text(format_plain_traceback_without_locals(exc))
+            if exc is not None
+            else Traceback(show_locals=False, width=None, suppress=[rich])
+        )
         self._exit_renderables.append(
-            Segments(self.console.render(tb, self.console.options))
+            Segments(self.console.render(renderable, self.console.options))
         )
         self._close_messages_no_wait()
 
@@ -452,22 +460,30 @@ class HostPresentationMixin:
                         type(exc).__name__,
                     )
 
-        if not new_state:
-            if dropped > 0:
-                super().notify(
-                    f"{dropped} earlier notification(s) omitted while hidden.",
-                    severity="warning",
-                    markup=False,
-                )
-            for item in queued:
-                super().notify(
-                    item["message"],
-                    title=item["title"],
-                    severity=item["severity"],
-                    timeout=item["timeout"],
-                    markup=item["markup"],
-                )
-        self._refresh_console_hidden_state(now_hidden=new_state)
+        try:
+            if not new_state:
+                if dropped > 0:
+                    try:
+                        super().notify(
+                            f"{dropped} earlier notification(s) omitted while hidden.",
+                            severity="warning",
+                            markup=False,
+                        )
+                    except Exception:  # noqa: BLE001 -- flush failure must not block unhide refresh
+                        pass
+                for item in queued:
+                    try:
+                        super().notify(
+                            item["message"],
+                            title=item["title"],
+                            severity=item["severity"],
+                            timeout=item["timeout"],
+                            markup=item["markup"],
+                        )
+                    except Exception:  # noqa: BLE001 -- flush failure must not block unhide refresh
+                        pass
+        finally:
+            self._refresh_console_hidden_state(now_hidden=new_state)
 
     def _on_notify(self, event: Any) -> None:
         """Intercept in-flight Textual ``Notify`` messages that arrive after hiding."""
