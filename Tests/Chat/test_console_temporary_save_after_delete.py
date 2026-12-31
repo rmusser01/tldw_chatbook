@@ -4,6 +4,8 @@ A mix-in attempt names its question and its reply. A deleted one is not saved,
 so its attempt cannot be saved either; before, it made every save fail.
 """
 
+import asyncio
+
 import pytest
 
 from Tests.Chat.test_console_turn_resend import (
@@ -86,6 +88,53 @@ def _save(console, kept, *, replaces=None, off_path=()):
             conversation_id, assistant_message_id=reply.persisted_message_id
         )
         assert replay.status == "recorded"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("position", "kept"),
+    [
+        (0, ["edited"]),
+        (1, ["first", "edited"]),
+        (3, ["first", REPLY, "second", "edited"]),
+    ],
+    ids=["question", "reply", "last-reply"],
+)
+async def test_a_temporary_chat_is_saved_after_an_edit(
+    tmp_path, databases, position, kept
+):
+    """An edit drops the turns below it, whose mix-in records stay (TASK-75683)."""
+    console = _temporary(tmp_path, databases)
+    for draft in ("first", "second"):
+        assert (await console.controller.submit_draft(draft)).accepted
+    console.store.update_message_content(_path(console)[position].id, "edited")
+    assert [row.content for row in _path(console)] == kept
+
+    _save(console, kept)
+
+
+@pytest.mark.asyncio
+async def test_an_edit_above_a_running_reply_is_refused(tmp_path, databases):
+    """The edit would remove the reply while it is written (TASK-75683).
+
+    A saved chat refuses it through its dispatch checkpoint; a temporary one has none.
+    """
+    console = _temporary(tmp_path, databases)
+    assert (await console.controller.submit_draft("first")).accepted
+    console.gateway.mode = "hang"
+    sending = asyncio.create_task(console.controller.submit_draft("second"))
+    await asyncio.wait_for(console.gateway.started.wait(), 10)
+
+    for position in (0, 1, 2):
+        with pytest.raises(ValueError, match="Wait for response to finish"):
+            console.store.update_message_content(
+                _path(console)[position].id, "too early"
+            )
+
+    console.gateway.mode = "ok"
+    console.gateway.release.set()
+    assert (await asyncio.wait_for(sending, 10)).accepted
+    _save(console, ["first", REPLY, "second", REPLY])
 
 
 @pytest.mark.asyncio
