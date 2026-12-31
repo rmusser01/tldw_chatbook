@@ -84,7 +84,7 @@ fn watchlists_changed_fixture_decodes_and_validates() {
 fn watchlists_protocol_rejects_invalid_fixtures_and_invariants() {
     let doc: Value = serde_json::from_str(INVALID_JSON).expect("parse invalid fixtures");
     let cases = doc["cases"].as_array().expect("cases array");
-    assert!(cases.len() >= 20, "expected >=20 negative cases");
+    assert!(cases.len() >= 30, "expected >=30 negative cases");
 
     for case in cases {
         let name = case["name"].as_str().expect("case name");

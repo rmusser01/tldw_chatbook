@@ -24,8 +24,8 @@ pub const MAX_WATCHLISTS_WARNINGS: usize = 32;
 pub const MAX_WATCHLISTS_CAPABILITY_NOTICES: usize = 32;
 pub const MAX_WATCHLISTS_NAMES_PER_RUN: usize = 16;
 pub const MAX_WATCHLISTS_COUNT: u64 = 1_000_000;
-pub const MAX_WATCHLISTS_ID_CHARS: usize = 160;
-pub const MAX_WATCHLISTS_QUERY_CHARS: usize = 256;
+pub const MAX_WATCHLISTS_ID_BYTES: usize = 160;
+pub const MAX_WATCHLISTS_QUERY_BYTES: usize = 256;
 pub const MAX_WATCHLISTS_TEXT_BYTES: usize = 1024;
 pub const MAX_WATCHLISTS_BODY_BYTES: usize = 8192;
 
@@ -254,7 +254,7 @@ fn validate_text_val(
 }
 
 fn validate_id_val(v: &Value, allow_empty: bool) -> Result<String, ProtocolError> {
-    validate_text_val(v, MAX_WATCHLISTS_ID_CHARS, allow_empty, false)
+    validate_text_val(v, MAX_WATCHLISTS_ID_BYTES, allow_empty, false)
 }
 
 fn validate_enum_val(
@@ -766,6 +766,11 @@ impl WatchlistsSnapshotResponse {
             true,
             true,
         )?;
+        if selected_briefing_id.is_none() && !selected_briefing_body.is_empty() {
+            return Err(err_field(
+                "selected_briefing_body must be empty when selected_briefing_id is absent",
+            ));
+        }
         let overview = parse_overview(&obj["overview"])?;
         let truncated = validate_bool_val(&obj["truncated"])?;
 
@@ -831,7 +836,7 @@ fn parse_filters(val: &Value) -> Result<WatchlistsFilterStatePayload, ProtocolEr
             WATCHLISTS_ITEM_STATUS_FILTERS,
             "invalid_payload_field",
         )?,
-        query: validate_text_val(&d["query"], MAX_WATCHLISTS_QUERY_CHARS, true, false)?,
+        query: validate_text_val(&d["query"], MAX_WATCHLISTS_QUERY_BYTES, true, false)?,
         unread_notifications_only: validate_bool_val(&d["unread_notifications_only"])?,
     })
 }
@@ -1532,7 +1537,7 @@ impl WatchlistsCommandRequest {
                 if let Some(v) = obj.get("query") {
                     req.query = Some(validate_text_val(
                         v,
-                        MAX_WATCHLISTS_QUERY_CHARS,
+                        MAX_WATCHLISTS_QUERY_BYTES,
                         true,
                         false,
                     )?);
@@ -1810,13 +1815,22 @@ impl WatchlistsCommandResponse {
             "invalid_payload_field",
         )?;
         let snapshot = match obj.get("snapshot") {
-            Some(v) => Some(WatchlistsSnapshotResponse::from_payload_value(v)?),
+            Some(v) => {
+                let snap = WatchlistsSnapshotResponse::from_payload_value(v)?;
+                if snap.revision != revision {
+                    return Err(err_field("snapshot.revision must match response revision"));
+                }
+                Some(snap)
+            }
             None => None,
         };
         let reason = match obj.get("reason") {
             Some(v) => Some(validate_text_val(v, 512, false, false)?),
             None => None,
         };
+        if accepted && reason.is_some() {
+            return Err(err_field("accepted response must not include reason"));
+        }
         Ok(Self {
             action,
             accepted,

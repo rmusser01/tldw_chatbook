@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import re
+import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -107,11 +108,24 @@ _CANCELLABLE_RUN_STATUSES = frozenset({"queued", "pending", "running", "in_progr
 _FAILED_RUN_STATUSES = frozenset({"failed", "error", "errored"})
 
 _PATH_TOKEN_RE = re.compile(
-    r"(?:(?:/(?:Users|home|var|tmp|private|etc|opt|mnt|Volumes|root|srv)/[^\s\"']+)|(?:~/[^\s\"']+)|(?:[A-Za-z]:\\[^\s\"']+))"
+    r"(?:(?:/(?:Users|home|var|tmp|private|etc|opt|mnt|Volumes|root|srv|usr|Library|System|app)/[^\s\"']+)|(?:~/[^\s\"']+)|(?:[A-Za-z]:\\[^\s\"']+))"
 )
-_URL_USERINFO_RE = re.compile(r"://[^/\s@]+@")
+_URL_USERINFO_RE = re.compile(r"://[^\s/?#]+@")
 _AUTH_TOKEN_RE = re.compile(
-    r"(?i)\b(?:(?:bearer|basic)\s+[^\s,;\"']+|authorization\s*:\s*(?:(?:bearer|basic|token|digest)\s+)?[^\s,;\"']+)"
+    r"(?i)(?:"
+    r"\b(?:bearer|basic)\s+[^\s,;\"']+"
+    r"|\b(?:authorization|x-api-key|api-key)\s*:\s*(?:(?:bearer|basic|token|digest)\s+)?[^\s,;\"']+"
+    r"|(?:[?&]|\b)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|passwd|secret|client_secret)\s*=\s*[^\s&;,\"']+"
+    r")"
+)
+_TRACEBACK_RE = re.compile(r"(?is)traceback\s*\(most recent call last\):.*")
+_SQL_INTERNAL_RE = re.compile(
+    r"(?i)(?:"
+    r"\bsqlite3?\b"
+    r"|\b(?:FOREIGN KEY|UNIQUE|NOT NULL|CHECK)\s+constraint\s+failed\b"
+    r"|\bno such (?:table|column)\b"
+    r"|\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\s+[A-Za-z_`\"*]"
+    r")"
 )
 
 
@@ -121,13 +135,20 @@ def _strip_control_chars(text: str, *, allow_newlines: bool = False) -> str:
         code = ord(ch)
         if allow_newlines and ch == "\n":
             out.append(ch)
-        elif ch in ("\r", "\t"):
+        elif ch in ("\n", "\r", "\t"):
             out.append(" ")
         elif code < 0x20 or code == 0x7F or (0x80 <= code <= 0x9F):
             continue
         else:
             out.append(ch)
     return "".join(out)
+
+
+def _redact_text(text: str) -> str:
+    redacted = _URL_USERINFO_RE.sub("://<redacted>@", text)
+    redacted = _AUTH_TOKEN_RE.sub("<redacted>", redacted)
+    redacted = _PATH_TOKEN_RE.sub("<path>", redacted)
+    return redacted
 
 
 def _clean_line(value: Any, *, max_chars: int = 512) -> str:
@@ -152,14 +173,49 @@ def _clean_body(value: Any, *, max_chars: int = _MAX_BODY_CHARS) -> str:
 
 
 def _sanitize_error_message(error: Any) -> str:
+    if isinstance(error, sqlite3.Error):
+        return "Storage operation failed."
     raw = str(error or "").strip()
     if not raw:
         raw = type(error).__name__ if isinstance(error, BaseException) else "Operation failed."
-    redacted = _URL_USERINFO_RE.sub("://<redacted>@", raw)
-    redacted = _AUTH_TOKEN_RE.sub("<redacted>", redacted)
-    redacted = _PATH_TOKEN_RE.sub("<path>", redacted)
-    cleaned = _clean_line(redacted, max_chars=_MAX_ERROR_CHARS)
+    tb_match = _TRACEBACK_RE.search(raw)
+    if tb_match is not None:
+        prefix = raw[: tb_match.start()].strip()
+        raw = prefix if prefix else "Operation failed."
+    if _SQL_INTERNAL_RE.search(raw):
+        return "Storage operation failed."
+    cleaned = _clean_line(_redact_text(raw), max_chars=_MAX_ERROR_CHARS)
     return cleaned or "Operation failed."
+
+
+def _sanitize_run_error_text(value: Any, *, max_chars: int = 512) -> str:
+    if value is None:
+        return ""
+    raw = str(value).strip()
+    if not raw:
+        return ""
+    if _TRACEBACK_RE.search(raw) or _SQL_INTERNAL_RE.search(raw):
+        return _sanitize_error_message(raw)[:max_chars]
+    return _clean_line(_redact_text(raw), max_chars=max_chars)
+
+
+def _validate_tags_list(raw_tags: Any) -> list[str]:
+    if raw_tags is None:
+        return []
+    if not isinstance(raw_tags, (list, tuple)):
+        raise ValueError("tags must be a list of strings.")
+    cleaned_tags: list[str] = []
+    for entry in raw_tags[:_MAX_TAGS]:
+        if not isinstance(entry, str):
+            raise ValueError("Each tag must be a string.")
+        tag = _clean_line(entry, max_chars=64)
+        if tag:
+            cleaned_tags.append(tag)
+    return cleaned_tags
+
+
+class WatchlistsServiceClosedError(RuntimeError):
+    """Raised when an operation is attempted on a closed ``WatchlistsViewService``."""
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -480,6 +536,8 @@ class WatchlistsViewService:
         self, listener: Callable[[WatchlistsChangeNotification], None]
     ) -> Callable[[], None]:
         """Register a content-free change subscriber; returns an idempotent unsubscribe handle."""
+        if self._closed:
+            return lambda: None
         if listener not in self._subscribers:
             self._subscribers.append(listener)
 
@@ -510,8 +568,11 @@ class WatchlistsViewService:
                 return
             self._closed = True
             self._subscribers.clear()
+            self._cached_snapshot = None
+            self._last_mark_all_read_ids = ()
             if not self._owns_service:
                 return
+            closed_ids: set[int] = set()
             for obj in (
                 self._notifications_db,
                 self._bundles,
@@ -523,8 +584,9 @@ class WatchlistsViewService:
                     continue
                 db_attr = getattr(obj, "_db_instance", None) or getattr(obj, "db", None)
                 for target in (obj, db_attr):
-                    if target is None:
+                    if target is None or id(target) in closed_ids:
                         continue
+                    closed_ids.add(id(target))
                     aclose_fn = getattr(target, "aclose", None)
                     close_fn = getattr(target, "close", None)
                     try:
@@ -537,7 +599,25 @@ class WatchlistsViewService:
 
     def _check_open(self) -> None:
         if self._closed:
-            raise RuntimeError("WatchlistsViewService is closed.")
+            raise WatchlistsServiceClosedError("WatchlistsViewService is closed.")
+
+    def _reset_backend_scoped_state(self) -> None:
+        self._filters = WatchlistsFilterStateView()
+        self._selected_item_id = ""
+        self._selected_source_id = ""
+        self._selected_run_id = ""
+        self._selected_rule_id = ""
+        self._selected_notification_id = None
+        self._selected_briefing_id = None
+        self._last_mark_all_read_ids = ()
+
+    def _backend_supports_cancel(self) -> bool:
+        svc = getattr(
+            self._scope,
+            "local_service" if self._backend == "local" else "server_service",
+            None,
+        )
+        return callable(getattr(svc, "cancel_run", None))
 
     def _subscriptions_db(self) -> Any | None:
         if self._bundles is not None:
@@ -655,12 +735,15 @@ class WatchlistsViewService:
             target = str(params.get("backend") or "").strip().lower()
             if target not in WATCHLISTS_BACKENDS:
                 raise ValueError(f"Unsupported Watchlists backend: {target}")
-            if target == "server" and getattr(self._scope, "server_service", None) is None:
+            if target == "server" and (
+                getattr(self._scope, "server_service", None) is None
+                or not self._server_configured
+            ):
                 return (
                     False,
                     "declined",
                     "warning",
-                    "Server Watchlists backend is unavailable.",
+                    "Server Watchlists backend is unavailable or not configured.",
                     False,
                 )
             if target == "local" and getattr(self._scope, "local_service", None) is None:
@@ -671,12 +754,9 @@ class WatchlistsViewService:
                     "Local Watchlists backend is unavailable.",
                     False,
                 )
-            self._backend = target
-            self._filters = WatchlistsFilterStateView()
-            self._selected_item_id = ""
-            self._selected_source_id = ""
-            self._selected_run_id = ""
-            self._selected_rule_id = ""
+            if target != self._backend:
+                self._backend = target
+                self._reset_backend_scoped_state()
             return True, "ok", "information", f"Switched backend to {target}.", True
 
         if action == "select_scope":
@@ -771,14 +851,17 @@ class WatchlistsViewService:
 
             if isinstance(backend_raw, str) and backend_raw.strip().lower() in WATCHLISTS_BACKENDS:
                 cand_backend = backend_raw.strip().lower()
-                if (
+                can_enter = (
                     cand_backend == "local"
                     and getattr(self._scope, "local_service", None) is not None
                 ) or (
                     cand_backend == "server"
                     and getattr(self._scope, "server_service", None) is not None
-                ):
+                    and self._server_configured
+                )
+                if can_enter and cand_backend != self._backend:
                     self._backend = cand_backend
+                    self._reset_backend_scoped_state()
             if isinstance(section_raw, str):
                 cand_section = section_raw.strip().lower()
                 if cand_section == "briefings":
@@ -825,16 +908,20 @@ class WatchlistsViewService:
             if not item_id:
                 raise ValueError("No item selected.")
             flagged_param = params.get("flagged")
-            if isinstance(flagged_param, bool):
+            if flagged_param is not None:
+                if not isinstance(flagged_param, bool):
+                    raise ValueError("flagged must be a boolean.")
                 next_flagged = flagged_param
             else:
                 if self._cached_snapshot is None:
                     self._cached_snapshot = await self._load_snapshot_locked()
+                bare_item = _bare_id(item_id)
                 current = next(
                     (
                         r.is_flagged
                         for r in self._cached_snapshot.items
-                        if r.item_id == item_id or str(r.numeric_id) == _bare_id(item_id)
+                        if r.item_id == item_id
+                        or (r.numeric_id is not None and str(r.numeric_id) == bare_item)
                     ),
                     False,
                 )
@@ -897,12 +984,26 @@ class WatchlistsViewService:
                 raise ValueError("Source URL is required.")
             if source_type not in WATCHLISTS_SOURCE_TYPES:
                 raise ValueError(f"Unsupported source_type: {source_type}")
-            tags_raw = params.get("tags") or []
-            tags = [
-                _clean_line(t, max_chars=64)
-                for t in tags_raw[:_MAX_TAGS]
-                if _clean_line(t, max_chars=64)
-            ]
+            tags = _validate_tags_list(params.get("tags"))
+            wl_id = _safe_opt_int(params.get("watchlist_id"))
+            if (
+                wl_id is not None
+                and wl_id > 0
+                and self._backend == "local"
+                and self._bundles is not None
+            ):
+                known_wls = {
+                    _safe_int(w.get("id"))
+                    for w in (self._bundles.list_watchlists(limit=_MAX_WATCHLISTS + 1) or [])
+                }
+                if wl_id not in known_wls:
+                    return (
+                        False,
+                        "declined",
+                        "warning",
+                        f"Watchlist #{wl_id} not found.",
+                        False,
+                    )
             create_payload: dict[str, Any] = {
                 "name": name,
                 "url": url,
@@ -918,7 +1019,6 @@ class WatchlistsViewService:
             created_source_id = _safe_opt_int(created.get("source_id"))
             if created_item_id:
                 self._selected_source_id = created_item_id
-            wl_id = _safe_opt_int(params.get("watchlist_id"))
             if (
                 wl_id is not None
                 and wl_id > 0
@@ -926,7 +1026,16 @@ class WatchlistsViewService:
                 and self._backend == "local"
                 and self._bundles is not None
             ):
-                self._bundles.add_source(wl_id, created_source_id)
+                try:
+                    self._bundles.add_source(wl_id, created_source_id)
+                except sqlite3.IntegrityError:
+                    return (
+                        False,
+                        "declined",
+                        "warning",
+                        f"Watchlist #{wl_id} not found.",
+                        True,
+                    )
             return True, "ok", "information", f"Created source '{name}'.", True
 
         if action == "update_source":
@@ -951,11 +1060,7 @@ class WatchlistsViewService:
                     raise ValueError("active must be a boolean.")
                 update_payload["active"] = params["active"]
             if "tags" in params and params["tags"] is not None:
-                update_payload["tags"] = [
-                    _clean_line(t, max_chars=64)
-                    for t in list(params["tags"])[:_MAX_TAGS]
-                    if _clean_line(t, max_chars=64)
-                ]
+                update_payload["tags"] = _validate_tags_list(params["tags"])
             if not update_payload:
                 raise ValueError("At least one field to update is required.")
             await self._scope.update_watch_item(
@@ -976,6 +1081,20 @@ class WatchlistsViewService:
             )
             if self._selected_source_id == source_id:
                 self._selected_source_id = ""
+            deleted_num_id = _safe_opt_int(_bare_id(source_id))
+            if (
+                self._filters.scope_kind == "source"
+                and deleted_num_id is not None
+                and self._filters.source_id == deleted_num_id
+            ):
+                self._filters = WatchlistsFilterStateView(
+                    scope_kind="all",
+                    watchlist_id=None,
+                    source_id=None,
+                    item_status=self._filters.item_status,
+                    query=self._filters.query,
+                    unread_notifications_only=self._filters.unread_notifications_only,
+                )
             return True, "ok", "information", "Deleted source.", True
 
         if action == "check_source_now":
@@ -984,6 +1103,14 @@ class WatchlistsViewService:
             )
             if not source_id:
                 raise ValueError("No source selected.")
+            if self._backend == "server":
+                return (
+                    False,
+                    "declined",
+                    "warning",
+                    "Server backend does not support source-level Check Now without a job.",
+                    False,
+                )
             launched = await self._scope.check_now(
                 source_id=source_id, runtime_backend=self._backend
             )
@@ -1084,7 +1211,16 @@ class WatchlistsViewService:
             if not isinstance(assigned, bool):
                 raise ValueError("assigned must be a boolean.")
             if assigned:
-                self._bundles.add_source(wl_id, src_id)
+                try:
+                    self._bundles.add_source(wl_id, src_id)
+                except sqlite3.IntegrityError:
+                    return (
+                        False,
+                        "declined",
+                        "warning",
+                        f"Watchlist #{wl_id} or source #{src_id} not found.",
+                        False,
+                    )
                 return True, "ok", "information", "Added source to watchlist.", True
             self._bundles.remove_source(wl_id, src_id)
             return True, "ok", "information", "Removed source from watchlist.", True
@@ -1095,6 +1231,14 @@ class WatchlistsViewService:
             )
             if not run_id:
                 raise ValueError("No run selected.")
+            if not self._backend_supports_cancel():
+                return (
+                    False,
+                    "declined",
+                    "warning",
+                    f"Run cancellation is not supported on the {self._backend} backend.",
+                    False,
+                )
             await self._scope.cancel_run(
                 run_id=run_id, runtime_backend=self._backend
             )
@@ -1133,7 +1277,9 @@ class WatchlistsViewService:
             if not rule_id:
                 raise ValueError("No alert rule selected.")
             enabled_param = params.get("enabled")
-            if isinstance(enabled_param, bool):
+            if enabled_param is not None:
+                if not isinstance(enabled_param, bool):
+                    raise ValueError("enabled must be a boolean.")
                 next_enabled = enabled_param
             else:
                 if self._cached_snapshot is None:
@@ -1239,54 +1385,56 @@ class WatchlistsViewService:
             ids = [r.item_id for r in snap.items]
             if not ids:
                 return False
-            cur = ids.index(self._selected_item_id) if self._selected_item_id in ids else 0
-            self._selected_item_id = ids[max(0, min(len(ids) - 1, cur + step))]
-            return True
+            prev = self._selected_item_id
+            cur = ids.index(prev) if prev in ids else 0
+            nxt = ids[max(0, min(len(ids) - 1, cur + step))]
+            self._selected_item_id = nxt
+            return nxt != prev
         if self._section == "sources":
             ids = [r.item_id for r in snap.sources]
             if not ids:
                 return False
-            cur = ids.index(self._selected_source_id) if self._selected_source_id in ids else 0
-            self._selected_source_id = ids[max(0, min(len(ids) - 1, cur + step))]
-            return True
+            prev = self._selected_source_id
+            cur = ids.index(prev) if prev in ids else 0
+            nxt = ids[max(0, min(len(ids) - 1, cur + step))]
+            self._selected_source_id = nxt
+            return nxt != prev
         if self._section == "runs":
             ids = [r.item_id for r in snap.runs]
             if not ids:
                 return False
-            cur = ids.index(self._selected_run_id) if self._selected_run_id in ids else 0
-            self._selected_run_id = ids[max(0, min(len(ids) - 1, cur + step))]
-            return True
+            prev = self._selected_run_id
+            cur = ids.index(prev) if prev in ids else 0
+            nxt = ids[max(0, min(len(ids) - 1, cur + step))]
+            self._selected_run_id = nxt
+            return nxt != prev
         if self._section == "rules":
             ids = [r.item_id for r in snap.rules]
             if not ids:
                 return False
-            cur = ids.index(self._selected_rule_id) if self._selected_rule_id in ids else 0
-            self._selected_rule_id = ids[max(0, min(len(ids) - 1, cur + step))]
-            return True
+            prev = self._selected_rule_id
+            cur = ids.index(prev) if prev in ids else 0
+            nxt = ids[max(0, min(len(ids) - 1, cur + step))]
+            self._selected_rule_id = nxt
+            return nxt != prev
         if self._section == "notifications":
             n_ids = [r.notification_id for r in snap.notifications]
             if not n_ids:
                 return False
-            cur = (
-                n_ids.index(self._selected_notification_id)
-                if self._selected_notification_id in n_ids
-                else 0
-            )
-            self._selected_notification_id = n_ids[
-                max(0, min(len(n_ids) - 1, cur + step))
-            ]
-            return True
+            prev_n = self._selected_notification_id
+            cur = n_ids.index(prev_n) if prev_n in n_ids else 0
+            nxt_n = n_ids[max(0, min(len(n_ids) - 1, cur + step))]
+            self._selected_notification_id = nxt_n
+            return nxt_n != prev_n
         if self._section == "artifacts":
             b_ids = [r.briefing_id for r in snap.briefings]
             if not b_ids:
                 return False
-            cur = (
-                b_ids.index(self._selected_briefing_id)
-                if self._selected_briefing_id in b_ids
-                else 0
-            )
-            self._selected_briefing_id = b_ids[max(0, min(len(b_ids) - 1, cur + step))]
-            return True
+            prev_b = self._selected_briefing_id
+            cur = b_ids.index(prev_b) if prev_b in b_ids else 0
+            nxt_b = b_ids[max(0, min(len(b_ids) - 1, cur + step))]
+            self._selected_briefing_id = nxt_b
+            return nxt_b != prev_b
         return False
 
     def _select_row_locked(self, snap: WatchlistsViewSnapshot, row_id: str) -> bool:
@@ -1319,7 +1467,7 @@ class WatchlistsViewService:
                     return True
             return False
         if self._section == "notifications":
-            parsed = _safe_opt_int(row_id)
+            parsed = _safe_opt_int(_bare_id(row_id))
             if parsed is not None and any(
                 n.notification_id == parsed for n in snap.notifications
             ):
@@ -1327,7 +1475,7 @@ class WatchlistsViewService:
                 return True
             return False
         if self._section == "artifacts":
-            parsed = _safe_opt_int(row_id)
+            parsed = _safe_opt_int(_bare_id(row_id))
             if parsed is not None and any(
                 b.briefing_id == parsed for b in snap.briefings
             ):
@@ -1344,7 +1492,11 @@ class WatchlistsViewService:
 
         local_avail = getattr(self._scope, "local_service", None) is not None
         server_avail = getattr(self._scope, "server_service", None) is not None
-        can_switch = local_avail and server_avail and self._server_configured
+        can_switch = (
+            (server_avail and self._server_configured)
+            if self._backend == "local"
+            else local_avail
+        )
 
         try:
             create_types_raw = self._scope.create_form_source_types(
@@ -1390,7 +1542,9 @@ class WatchlistsViewService:
 
         if self._backend == "local" and self._bundles is not None:
             try:
-                raw_wls = list(self._bundles.list_watchlists() or [])
+                raw_wls = list(
+                    self._bundles.list_watchlists(limit=_MAX_WATCHLISTS + 1) or []
+                )
                 if len(raw_wls) > _MAX_WATCHLISTS:
                     truncated = True
                 wl_item_counts = self._bundles.get_watchlist_item_counts()
@@ -1400,13 +1554,34 @@ class WatchlistsViewService:
                         cnt_map.get("unread") or cnt_map.get("new")
                     )
                 starred_count = _safe_int(self._bundles.get_flagged_items_count())
-                for wl in raw_wls[:_MAX_WATCHLISTS]:
-                    wl_id = _safe_int(wl.get("id"))
-                    if wl_id <= 0:
-                        continue
+                visible_wls = [
+                    (wl, _safe_int(wl.get("id")))
+                    for wl in raw_wls[:_MAX_WATCHLISTS]
+                    if _safe_int(wl.get("id")) > 0
+                ]
+                members_by_wl: dict[int, list[int]] = {}
+                bundle_db = getattr(self._bundles, "db", None)
+                bundle_conn = getattr(bundle_db, "conn", None) if bundle_db is not None else None
+                if visible_wls and bundle_conn is not None:
+                    visible_wl_ids = [wid for _, wid in visible_wls]
+                    placeholders = ",".join("?" for _ in visible_wl_ids)
+                    rows = bundle_conn.execute(
+                        f"SELECT watchlist_id, subscription_id FROM watchlist_sources "
+                        f"WHERE watchlist_id IN ({placeholders}) "
+                        f"ORDER BY added_at, subscription_id",
+                        tuple(visible_wl_ids),
+                    ).fetchall()
+                    for row in rows:
+                        members_by_wl.setdefault(int(row[0]), []).append(int(row[1]))
+                else:
+                    for _, wid in visible_wls:
+                        members_by_wl[wid] = [
+                            int(s) for s in self._bundles.list_sources(wid)
+                        ]
+                for wl, wl_id in visible_wls:
                     wl_name = _clean_line(wl.get("name"), max_chars=200) or f"Watchlist #{wl_id}"
                     watchlist_names_by_id[wl_id] = wl_name
-                    member_ids = [int(s) for s in self._bundles.list_sources(wl_id)]
+                    member_ids = members_by_wl.get(wl_id, [])
                     for sid in member_ids:
                         source_watchlist_map.setdefault(sid, []).append(wl_id)
                     c_map = wl_item_counts.get(wl_id) or {}
@@ -1633,6 +1808,7 @@ class WatchlistsViewService:
         # 4. Runs
         runs_rows: list[WatchlistRunRowView] = []
         selected_run_detail: WatchlistRunDetailView | None = None
+        supports_cancel = self._backend_supports_cancel()
         try:
             raw_runs = await self._scope.list_runs(
                 runtime_backend=self._backend, limit=_MAX_RUNS + 1, offset=0
@@ -1668,9 +1844,12 @@ class WatchlistsViewService:
                         processed_count=max(0, _safe_int(run.get("processed_count"))),
                         filtered_count=max(0, _safe_int(run.get("filtered_count"))),
                         error_count=max(0, _safe_int(run.get("error_count"))),
-                        error_msg=_clean_line(run.get("error_msg"), max_chars=512),
+                        error_msg=_sanitize_run_error_text(
+                            run.get("error_msg"), max_chars=512
+                        ),
                         next_action=_clean_line(run.get("next_action"), max_chars=256),
-                        can_cancel=st.lower() in _CANCELLABLE_RUN_STATUSES,
+                        can_cancel=supports_cancel
+                        and (st.lower() in _CANCELLABLE_RUN_STATUSES),
                     )
                 )
             valid_run_ids = {r.item_id for r in runs_rows}
@@ -1703,7 +1882,12 @@ class WatchlistsViewService:
                             include_tallies=False,
                         )
                         if isinstance(obs, Mapping):
-                            log_text = _clean_body(obs.get("log_text"), max_chars=4096)
+                            raw_log = obs.get("log_text")
+                            log_text = (
+                                _clean_body(_redact_text(str(raw_log)), max_chars=4096)
+                                if raw_log is not None
+                                else ""
+                            )
                             run_trunc = bool(obs.get("truncated", False))
                     except Exception:  # noqa: BLE001
                         pass
@@ -1773,23 +1957,33 @@ class WatchlistsViewService:
         unread_notifications_count = 0
         if self._notifications_db is not None:
             try:
-                all_active_notifs = list(
-                    self._notifications_db.list_notifications(
-                        limit=_MAX_NOTIFICATIONS + 1,
-                        include_dismissed=False,
-                    )
-                    or []
-                )
-                unread_notifications_count = sum(
-                    1 for n in all_active_notifs if not bool(n.get("is_read", False))
-                )
-                filtered_notifs = (
-                    [n for n in all_active_notifs if not bool(n.get("is_read", False))]
-                    if self._filters.unread_notifications_only
-                    else all_active_notifs
+                notif_list_kwargs: dict[str, Any] = {
+                    "limit": _MAX_NOTIFICATIONS + 1,
+                    "include_dismissed": False,
+                }
+                if self._filters.unread_notifications_only:
+                    notif_list_kwargs["is_read"] = False
+                filtered_notifs = list(
+                    self._notifications_db.list_notifications(**notif_list_kwargs) or []
                 )
                 if len(filtered_notifs) > _MAX_NOTIFICATIONS:
                     truncated = True
+                conn_fn = getattr(self._notifications_db, "connection", None)
+                if callable(conn_fn):
+                    with conn_fn() as nconn:
+                        cnt_row = nconn.execute(
+                            "SELECT COUNT(*) FROM client_notifications "
+                            "WHERE is_dismissed = 0 AND is_read = 0"
+                        ).fetchone()
+                    unread_notifications_count = (
+                        _safe_int(cnt_row[0]) if cnt_row is not None else 0
+                    )
+                elif self._filters.unread_notifications_only:
+                    unread_notifications_count = len(filtered_notifs)
+                else:
+                    unread_notifications_count = sum(
+                        1 for n in filtered_notifs if not bool(n.get("is_read", False))
+                    )
                 for n in filtered_notifs[:_MAX_NOTIFICATIONS]:
                     nid = _safe_int(n.get("id"))
                     if nid <= 0:
@@ -1834,8 +2028,10 @@ class WatchlistsViewService:
         ):
             try:
                 raw_briefings = list(
-                    subs_db.list_recent_briefings(limit=_MAX_BRIEFINGS) or []
+                    subs_db.list_recent_briefings(limit=_MAX_BRIEFINGS + 1) or []
                 )
+                if len(raw_briefings) > _MAX_BRIEFINGS:
+                    truncated = True
                 body_by_id: dict[int, str] = {}
                 for b in raw_briefings[:_MAX_BRIEFINGS]:
                     bid = _safe_int(b.get("briefing_id") or b.get("id"))
@@ -2031,6 +2227,7 @@ __all__ = [
     "WatchlistsFilterStateView",
     "WatchlistsOverviewView",
     "WatchlistsSection",
+    "WatchlistsServiceClosedError",
     "WatchlistsViewService",
     "WatchlistsViewSnapshot",
 ]

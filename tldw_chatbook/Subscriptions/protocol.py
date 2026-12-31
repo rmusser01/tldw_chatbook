@@ -39,6 +39,7 @@ from tldw_chatbook.Subscriptions.watchlists_view_service import (
     WatchlistsFilterStateView,
     WatchlistSourceRowView,
     WatchlistsOverviewView,
+    WatchlistsServiceClosedError,
     WatchlistsViewService,
     WatchlistsViewSnapshot,
 )
@@ -57,8 +58,8 @@ MAX_WATCHLISTS_WARNINGS = 32
 MAX_WATCHLISTS_CAPABILITY_NOTICES = 32
 MAX_WATCHLISTS_NAMES_PER_RUN = 16
 MAX_WATCHLISTS_COUNT = 1_000_000
-MAX_WATCHLISTS_ID_CHARS = 160
-MAX_WATCHLISTS_QUERY_CHARS = 256
+MAX_WATCHLISTS_ID_BYTES = 160
+MAX_WATCHLISTS_QUERY_BYTES = 256
 MAX_WATCHLISTS_TEXT_BYTES = 1024
 MAX_WATCHLISTS_BODY_BYTES = 8192
 _U64_MAX = (1 << 64) - 1
@@ -220,7 +221,7 @@ def _validate_text(
 def _validate_id(value: Any, *, allow_empty: bool = False) -> str:
     return _validate_text(
         value,
-        max_bytes=MAX_WATCHLISTS_ID_CHARS,
+        max_bytes=MAX_WATCHLISTS_ID_BYTES,
         allow_empty=allow_empty,
     )
 
@@ -429,23 +430,32 @@ class WatchlistsSnapshotResponse:
         section = (
             snapshot.section if snapshot.section in WATCHLISTS_SECTIONS else "items"
         )
-        capped_wls = tuple(
-            WatchlistBundleRowView(
-                watchlist_id=_clamp_int(int(w.watchlist_id), 1, _I64_MAX),
-                name=_sanitize_single_line(w.name, max_bytes=200) or "Watchlist",
-                description=_sanitize_single_line(w.description, max_bytes=512),
-                source_count=_clamp_int(int(w.source_count), 0, MAX_WATCHLISTS_COUNT),
-                unread_count=_clamp_int(int(w.unread_count), 0, MAX_WATCHLISTS_COUNT),
-                is_active=bool(w.is_active),
+        capped_wls_list: list[WatchlistBundleRowView] = []
+        valid_wl_ids: set[int] = set()
+        for w in snapshot.watchlists[:MAX_WATCHLISTS_BUNDLES]:
+            raw_wid = int(w.watchlist_id)
+            if raw_wid <= 0:
+                continue
+            wid = _clamp_int(raw_wid, 1, _I64_MAX)
+            if wid in valid_wl_ids:
+                continue
+            valid_wl_ids.add(wid)
+            capped_wls_list.append(
+                WatchlistBundleRowView(
+                    watchlist_id=wid,
+                    name=_sanitize_single_line(w.name, max_bytes=200) or "Watchlist",
+                    description=_sanitize_single_line(w.description, max_bytes=512),
+                    source_count=_clamp_int(int(w.source_count), 0, MAX_WATCHLISTS_COUNT),
+                    unread_count=_clamp_int(int(w.unread_count), 0, MAX_WATCHLISTS_COUNT),
+                    is_active=bool(w.is_active),
+                )
             )
-            for w in snapshot.watchlists[:MAX_WATCHLISTS_BUNDLES]
-            if int(w.watchlist_id) > 0
-        )
+        capped_wls = tuple(capped_wls_list)
 
         capped_items: list[WatchlistItemRowView] = []
         valid_item_ids: set[str] = set()
         for it in snapshot.items[:MAX_WATCHLISTS_ITEMS]:
-            iid = _sanitize_single_line(it.item_id, max_bytes=MAX_WATCHLISTS_ID_CHARS)
+            iid = _sanitize_single_line(it.item_id, max_bytes=MAX_WATCHLISTS_ID_BYTES)
             if not iid or iid in valid_item_ids:
                 continue
             valid_item_ids.add(iid)
@@ -476,7 +486,7 @@ class WatchlistsSnapshotResponse:
                 )
             )
         sel_item_id = _sanitize_single_line(
-            snapshot.selected_item_id, max_bytes=MAX_WATCHLISTS_ID_CHARS
+            snapshot.selected_item_id, max_bytes=MAX_WATCHLISTS_ID_BYTES
         )
         if sel_item_id not in valid_item_ids:
             sel_item_id = capped_items[0].item_id if capped_items else ""
@@ -484,7 +494,7 @@ class WatchlistsSnapshotResponse:
         sel_item_detail: WatchlistItemDetailView | None = None
         if snapshot.selected_item is not None and sel_item_id:
             det = snapshot.selected_item
-            det_id = _sanitize_single_line(det.item_id, max_bytes=MAX_WATCHLISTS_ID_CHARS)
+            det_id = _sanitize_single_line(det.item_id, max_bytes=MAX_WATCHLISTS_ID_BYTES)
             if det_id == sel_item_id:
                 sel_item_detail = WatchlistItemDetailView(
                     item_id=det_id,
@@ -527,7 +537,7 @@ class WatchlistsSnapshotResponse:
         capped_sources: list[WatchlistSourceRowView] = []
         valid_source_ids: set[str] = set()
         for src in snapshot.sources[:MAX_WATCHLISTS_SOURCES]:
-            sid = _sanitize_single_line(src.item_id, max_bytes=MAX_WATCHLISTS_ID_CHARS)
+            sid = _sanitize_single_line(src.item_id, max_bytes=MAX_WATCHLISTS_ID_BYTES)
             if not sid or sid in valid_source_ids:
                 continue
             valid_source_ids.add(sid)
@@ -573,7 +583,7 @@ class WatchlistsSnapshotResponse:
                 )
             )
         sel_source_id = _sanitize_single_line(
-            snapshot.selected_source_id, max_bytes=MAX_WATCHLISTS_ID_CHARS
+            snapshot.selected_source_id, max_bytes=MAX_WATCHLISTS_ID_BYTES
         )
         if sel_source_id not in valid_source_ids:
             sel_source_id = capped_sources[0].item_id if capped_sources else ""
@@ -581,14 +591,18 @@ class WatchlistsSnapshotResponse:
         capped_runs: list[WatchlistRunRowView] = []
         valid_run_ids: set[str] = set()
         for r in snapshot.runs[:MAX_WATCHLISTS_RUNS]:
-            rid = _sanitize_single_line(r.item_id, max_bytes=MAX_WATCHLISTS_ID_CHARS)
+            rid = _sanitize_single_line(r.item_id, max_bytes=MAX_WATCHLISTS_ID_BYTES)
             if not rid or rid in valid_run_ids:
                 continue
             valid_run_ids.add(rid)
             capped_runs.append(
                 WatchlistRunRowView(
                     item_id=rid,
-                    run_id=_sanitize_single_line(r.run_id, max_bytes=64) or rid,
+                    run_id=(
+                        _sanitize_single_line(r.run_id, max_bytes=64)
+                        or _sanitize_single_line(rid, max_bytes=64)
+                        or "run"
+                    ),
                     source_id=(
                         _clamp_int(int(r.source_id), 1, _I64_MAX)
                         if r.source_id is not None and int(r.source_id) > 0
@@ -625,7 +639,7 @@ class WatchlistsSnapshotResponse:
                 )
             )
         sel_run_id = _sanitize_single_line(
-            snapshot.selected_run_id, max_bytes=MAX_WATCHLISTS_ID_CHARS
+            snapshot.selected_run_id, max_bytes=MAX_WATCHLISTS_ID_BYTES
         )
         if sel_run_id not in valid_run_ids:
             sel_run_id = capped_runs[0].item_id if capped_runs else ""
@@ -633,11 +647,15 @@ class WatchlistsSnapshotResponse:
         sel_run_detail: WatchlistRunDetailView | None = None
         if snapshot.selected_run_detail is not None and sel_run_id:
             rd = snapshot.selected_run_detail
-            rd_id = _sanitize_single_line(rd.item_id, max_bytes=MAX_WATCHLISTS_ID_CHARS)
+            rd_id = _sanitize_single_line(rd.item_id, max_bytes=MAX_WATCHLISTS_ID_BYTES)
             if rd_id == sel_run_id:
                 sel_run_detail = WatchlistRunDetailView(
                     item_id=rd_id,
-                    run_id=_sanitize_single_line(rd.run_id, max_bytes=64) or rd_id,
+                    run_id=(
+                        _sanitize_single_line(rd.run_id, max_bytes=64)
+                        or _sanitize_single_line(rd_id, max_bytes=64)
+                        or "run"
+                    ),
                     status=_sanitize_single_line(rd.status, max_bytes=32) or "unknown",
                     source_name=_sanitize_single_line(rd.source_name, max_bytes=256),
                     duration=_sanitize_single_line(rd.duration, max_bytes=32),
@@ -651,7 +669,7 @@ class WatchlistsSnapshotResponse:
         valid_rule_ids: set[str] = set()
         for rule in snapshot.rules[:MAX_WATCHLISTS_RULES]:
             rl_id = _sanitize_single_line(
-                rule.item_id, max_bytes=MAX_WATCHLISTS_ID_CHARS
+                rule.item_id, max_bytes=MAX_WATCHLISTS_ID_BYTES
             )
             if not rl_id or rl_id in valid_rule_ids:
                 continue
@@ -659,7 +677,11 @@ class WatchlistsSnapshotResponse:
             capped_rules.append(
                 WatchlistAlertRuleRowView(
                     item_id=rl_id,
-                    rule_id=_sanitize_single_line(rule.rule_id, max_bytes=64) or rl_id,
+                    rule_id=(
+                        _sanitize_single_line(rule.rule_id, max_bytes=64)
+                        or _sanitize_single_line(rl_id, max_bytes=64)
+                        or "rule"
+                    ),
                     name=_sanitize_single_line(rule.name, max_bytes=200)
                     or "Untitled rule",
                     condition_type=_sanitize_single_line(
@@ -678,7 +700,7 @@ class WatchlistsSnapshotResponse:
                 )
             )
         sel_rule_id = _sanitize_single_line(
-            snapshot.selected_rule_id, max_bytes=MAX_WATCHLISTS_ID_CHARS
+            snapshot.selected_rule_id, max_bytes=MAX_WATCHLISTS_ID_BYTES
         )
         if sel_rule_id not in valid_rule_ids:
             sel_rule_id = capped_rules[0].item_id if capped_rules else ""
@@ -686,10 +708,12 @@ class WatchlistsSnapshotResponse:
         capped_notifs: list[WatchlistNotificationRowView] = []
         valid_nids: set[int] = set()
         for n in snapshot.notifications[:MAX_WATCHLISTS_NOTIFICATIONS]:
-            nid = int(n.notification_id)
-            if nid <= 0 or nid in valid_nids:
+            raw_nid = int(n.notification_id)
+            if raw_nid <= 0:
                 continue
-            nid = _clamp_int(nid, 1, _I64_MAX)
+            nid = _clamp_int(raw_nid, 1, _I64_MAX)
+            if nid in valid_nids:
+                continue
             valid_nids.add(nid)
             capped_notifs.append(
                 WatchlistNotificationRowView(
@@ -716,10 +740,12 @@ class WatchlistsSnapshotResponse:
         capped_briefings: list[WatchlistBriefingRowView] = []
         valid_bids: set[int] = set()
         for b in snapshot.briefings[:MAX_WATCHLISTS_BRIEFINGS]:
-            bid = int(b.briefing_id)
-            if bid <= 0 or bid in valid_bids:
+            raw_bid = int(b.briefing_id)
+            if raw_bid <= 0:
                 continue
-            bid = _clamp_int(bid, 1, _I64_MAX)
+            bid = _clamp_int(raw_bid, 1, _I64_MAX)
+            if bid in valid_bids:
+                continue
             valid_bids.add(bid)
             capped_briefings.append(
                 WatchlistBriefingRowView(
@@ -776,7 +802,7 @@ class WatchlistsSnapshotResponse:
                 else "all"
             ),
             query=_sanitize_single_line(
-                snapshot.filters.query, max_bytes=MAX_WATCHLISTS_QUERY_CHARS
+                snapshot.filters.query, max_bytes=MAX_WATCHLISTS_QUERY_BYTES
             ),
             unread_notifications_only=bool(snapshot.filters.unread_notifications_only),
         )
@@ -1131,6 +1157,8 @@ class WatchlistsSnapshotResponse:
             max_bytes=MAX_WATCHLISTS_BODY_BYTES,
             allow_newlines=True,
         )
+        if selected_briefing_id is None and selected_briefing_body:
+            raise ControlProtocolError("invalid_payload_field")
         overview = _parse_overview(d["overview"])
         truncated = _validate_bool(d["truncated"])
 
@@ -1314,7 +1342,7 @@ def _parse_filters(raw: Any) -> WatchlistsFilterStateView:
             else None
         ),
         item_status=_validate_enum(d["item_status"], WATCHLISTS_ITEM_STATUS_FILTERS),
-        query=_validate_text(d["query"], max_bytes=MAX_WATCHLISTS_QUERY_CHARS),
+        query=_validate_text(d["query"], max_bytes=MAX_WATCHLISTS_QUERY_BYTES),
         unread_notifications_only=_validate_bool(d["unread_notifications_only"]),
     )
 
@@ -1877,8 +1905,8 @@ class WatchlistsCommandRequest:
     params: Mapping[str, Any]
 
     def to_payload(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"action": self.action}
-        out.update(self.params)
+        out: dict[str, Any] = dict(self.params)
+        out["action"] = self.action
         return out
 
     def to_message(
@@ -1972,7 +2000,7 @@ def _parse_command_params(action: str, payload: Mapping[str, Any]) -> dict[str, 
             )
         if "query" in d:
             out["query"] = _validate_text(
-                d["query"], max_bytes=MAX_WATCHLISTS_QUERY_CHARS
+                d["query"], max_bytes=MAX_WATCHLISTS_QUERY_BYTES
             )
         if "unread_notifications_only" in d:
             out["unread_notifications_only"] = _validate_bool(
@@ -2292,11 +2320,15 @@ class WatchlistsCommandResponse:
             if not isinstance(d["snapshot"], Mapping):
                 raise ControlProtocolError("invalid_payload_field")
             snapshot = WatchlistsSnapshotResponse.from_payload(d["snapshot"])
+            if snapshot.revision != revision:
+                raise ControlProtocolError("invalid_payload_field")
         reason = (
             _validate_text(d["reason"], max_bytes=512, allow_empty=False)
             if "reason" in d
             else None
         )
+        if accepted and reason is not None:
+            raise ControlProtocolError("invalid_payload_field")
         return cls(
             action=action,
             accepted=accepted,
@@ -2325,7 +2357,10 @@ class WatchlistsProtocolHostHandler:
         self, message: ControlMessage
     ) -> ControlMessage:
         req = WatchlistsSnapshotRequest.from_message(message)
-        snap = await self.service.get_snapshot(refresh=req.refresh)
+        try:
+            snap = await self.service.get_snapshot(refresh=req.refresh)
+        except WatchlistsServiceClosedError as exc:
+            raise ControlProtocolError("authority_unavailable") from exc
         return WatchlistsSnapshotResponse.from_view_snapshot(snap).to_message(
             message.request_id
         )
@@ -2334,7 +2369,10 @@ class WatchlistsProtocolHostHandler:
         self, message: ControlMessage
     ) -> ControlMessage:
         req = WatchlistsCommandRequest.from_message(message)
-        result = await self.service.apply_command(req.action, req.params)
+        try:
+            result = await self.service.apply_command(req.action, req.params)
+        except WatchlistsServiceClosedError as exc:
+            raise ControlProtocolError("authority_unavailable") from exc
         return WatchlistsCommandResponse.from_result(result).to_message(
             message.request_id
         )
@@ -2353,11 +2391,11 @@ __all__ = [
     "MAX_WATCHLISTS_BUNDLES",
     "MAX_WATCHLISTS_CAPABILITY_NOTICES",
     "MAX_WATCHLISTS_COUNT",
-    "MAX_WATCHLISTS_ID_CHARS",
+    "MAX_WATCHLISTS_ID_BYTES",
     "MAX_WATCHLISTS_ITEMS",
     "MAX_WATCHLISTS_NAMES_PER_RUN",
     "MAX_WATCHLISTS_NOTIFICATIONS",
-    "MAX_WATCHLISTS_QUERY_CHARS",
+    "MAX_WATCHLISTS_QUERY_BYTES",
     "MAX_WATCHLISTS_RULES",
     "MAX_WATCHLISTS_RUNS",
     "MAX_WATCHLISTS_SOURCES",
