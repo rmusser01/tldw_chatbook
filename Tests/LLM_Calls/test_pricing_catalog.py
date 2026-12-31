@@ -354,12 +354,31 @@ def test_realtime_gpt_realtime_mini_diverges_cached_audio_from_cached_text():
     assert pricing.audio_out_per_mtok == 20.00
 
 
+def test_realtime_mini_replacement_seeded_rates():
+    pricing = _catalog().get_pricing("openai", "gpt-realtime-2.1-mini")
+    assert pricing is not None
+    assert (pricing.input_per_mtok, pricing.output_per_mtok) == (0.60, 2.40)
+    assert (pricing.audio_in_per_mtok, pricing.audio_out_per_mtok) == (10.00, 20.00)
+    assert pricing.cache_read_per_mtok == 0.06
+    assert pricing.cached_audio_in_per_mtok == 0.30
+
+
+def test_every_replacement_for_an_ending_realtime_model_has_a_price():
+    from tldw_chatbook.Chat import console_voice_input as cvi
+
+    models = {cvi.DEFAULT_REALTIME_MODEL}
+    models.update(new for _end, new in cvi._ENDING_REALTIME_MODELS.values())
+    for model in models:
+        assert _catalog().get_pricing("openai", model) is not None, model
+
+
 def test_all_shipped_realtime_variants_resolve_with_audio_rates():
     catalog = _catalog()
     for model in (
         "gpt-realtime",
         "gpt-realtime-mini",
         "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
         "gpt-realtime-2",
         "gpt-realtime-1.5",
     ):
