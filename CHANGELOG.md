@@ -68,6 +68,10 @@ and this project adheres to Some kind of Versioning
   name the variable in the Env var field.
 
 ### Fixed
+- The app starts again with a subscriptions database that was last used before
+  11 August 2026. Opening Watchlists once in 0.1.8.0 was enough to write such a
+  file, and 0.1.8.1 to 0.2.3 then ended at start with "no such table:
+  briefing_items". Sources, items and site settings are kept.
 - Legacy `[hooks]` commands work again while the Console agent runtime is on.
   Every Stop and SubagentStop hook was silently skipped, and a PreToolUse hook
   matching an agent tool call blocked that call with "hook: hooks engine
