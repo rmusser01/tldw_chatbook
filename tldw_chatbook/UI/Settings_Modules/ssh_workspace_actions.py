@@ -11,6 +11,7 @@ from textual.widgets import Button, Input, Static
 
 from ...app_services import read_workspace_registry
 from ...Workspaces.registry_service import WorkspaceRegistryServiceError
+from .workspace_details import clear_added_ssh_fields
 
 if TYPE_CHECKING:
     from ..Screens.settings_screen import SettingsScreen
@@ -133,7 +134,10 @@ def render_workspace_ssh_bindings(
             compact=True,
         )
         yield Button(
-            "Add SSH folder", id="settings-workspace-ssh-add", compact=True
+            "Add SSH folder",
+            id="settings-workspace-ssh-add",
+            compact=True,
+            disabled=screen._settings_workspace_ssh_adding is not None,
         )
     yield screen._workspace_ssh_result_widget(workspace_id)
 
@@ -188,6 +192,8 @@ def handle_workspace_ssh_add_finished(
     error: str | None,
 ) -> None:
     """UI-thread tail of SSH folder add: re-enable, report, refresh, probe."""
+    added = screen._settings_workspace_ssh_adding
+    screen._settings_workspace_ssh_adding = None
     if not screen.is_attached:
         return
     old_add_buttons = list(screen.query("#settings-workspace-ssh-add"))
@@ -204,6 +210,7 @@ def handle_workspace_ssh_add_finished(
     screen._set_workspace_ssh_result(
         f"SSH folder added ({access_word}). Probing host…"
     )
+    clear_added_ssh_fields(screen, added or ())
     screen._refresh_settings_workspaces_pane()
 
     def _finish_add_reenable(buttons: list[Any]) -> None:

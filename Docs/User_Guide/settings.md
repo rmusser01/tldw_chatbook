@@ -1929,8 +1929,23 @@ picker), and a "Switch to this workspace" checkbox, checked by default —
 here, unlike the old inline row, checking it activates the workspace
 immediately on Create. Escape cancels the dialog with nothing created.
 **Show archived** widens the list; each row shows the workspace's name and
-its bound-folder count ("N folders"); click a row to open its card. A
-folder you add that contains a `.SKILLS/` project skills folder is
+its bound-folder count ("N folders"); click a row to open its card.
+
+Text you have typed on a card and not saved, added or applied yet (the name,
+the description, a folder path, the SSH fields, the keyword index choices)
+stays when you come back to Settings from another screen opened over it, such
+as **Backup & Restore**, or from a dialog, and when you use **Show archived**,
+**Set active** or a folder's buttons. Coming back with such text unsaved, the
+page does not pick up workspace changes made elsewhere; it does the next time
+you come back with nothing unsaved. If someone changed the same name or description
+meanwhile, **Save details** refuses rather than replace it. Opening a workspace
+from the list, or pressing **View archived**, asks first: **Stay** (focused, and
+what **Esc** does) keeps the text, **Discard** opens the card you chose. To drop
+the text on the card you are on, click its own row and choose **Discard**.
+Switching to another category, or to another tab such as Console, still drops
+it without asking.
+
+A folder you add that contains a `.SKILLS/` project skills folder is
 annotated "— contains N project skill(s)" in the list, and creation is
 followed by a chained import prompt for it — see
 [Project skills](library/skills.md#project-skills-skills).
