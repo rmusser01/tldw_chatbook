@@ -348,6 +348,17 @@ def _lineage_fence(
     )
 
 
+def test_a_saved_notice_after_the_latest_exchange_leaves_it_history() -> None:
+    """TASK-54937: Compact now fences a complete exchange as history."""
+
+    lineage = _transaction_inputs()[2] + (_message("notice", "system", "blocked"),)
+
+    fence = _lineage_fence(lineage, active_request=False)
+
+    assert fence.history == lineage
+    assert fence.request == ()
+
+
 def _legacy(summary: str, boundary: str = "a0") -> EffectiveMemoryResult:
     return EffectiveMemoryResult(
         EffectiveMemoryKind.LEGACY_PREFIX,
