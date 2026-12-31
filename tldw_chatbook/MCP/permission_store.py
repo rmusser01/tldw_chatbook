@@ -879,6 +879,68 @@ def _profile_chain(payload: dict[str, Any], profile_id: str) -> list[dict[str, A
     ]
 
 
+def _tool_policy(
+    payload: dict[str, Any], server_key: str, tool_name: str, profile_id: str
+) -> tuple[str, str, str, dict[str, Any]]:
+    """Return state, origin, owning profile and tool entry before safety floors."""
+    profiles = _as_mapping(payload.get("profiles"))
+    for owner in _profile_chain_ids(payload, profile_id):
+        profile = _as_mapping(profiles.get(owner))
+        server = _as_mapping(_as_mapping(profile.get("servers")).get(server_key))
+        entry = _as_mapping(_as_mapping(server.get("tools")).get(tool_name))
+        if entry.get("state") in STORE_STATES:
+            return entry["state"], "tool_override", owner, entry
+        if server.get("default") in STORE_STATES:
+            return server["default"], "server_default", owner, {}
+        if profile.get("global_default") in STORE_STATES:
+            return profile["global_default"], "global_default", owner, {}
+    # Missing or hand-edited defaults must fail safe.
+    return DEFAULT_GLOBAL, "global_default", _DEFAULT_PROFILE_ID, {}
+
+
+def _repair_incomplete_config_markers(payload: Any) -> bool:
+    """Prepare a repair on a private decoded document, never on a live snapshot."""
+    profiles = _as_mapping(_as_mapping(payload).get("profiles"))
+    default = _as_mapping(profiles.get(_DEFAULT_PROFILE_ID))
+    if profile_lifecycle_disposition(default) != "legacy":
+        return False
+
+    repaired = False
+    for profile_id, profile in profiles.items():
+        if profile_id == _DEFAULT_PROFILE_ID or not isinstance(profile, dict):
+            continue
+        if profile_lifecycle_disposition(profile) != "legacy":
+            continue
+        for key, server in _as_mapping(profile.get("servers")).items():
+            if key in HASH_FREE_SERVER_KEYS:
+                continue
+            tools = _as_mapping(_as_mapping(server).get("tools"))
+            for name, entry in list(tools.items()):
+                if (
+                    not name
+                    or not isinstance(entry, dict)
+                    or entry.get("config_changed") is not True
+                    or entry.keys() - {"config_changed", "arg_rules"}
+                ):
+                    continue
+                # A stateless entry never supplied a verdict. Use the same
+                # precedence walk as the live resolver, including server defaults.
+                state, origin, _, grant = _tool_policy(payload, key, name, profile_id)
+                del entry["config_changed"]
+                if state == "allow" and origin == "tool_override":
+                    if not isinstance(grant.get("config_changed", False), bool):
+                        return False
+                    grant["config_changed"] = True
+                elif state == "allow":
+                    # A broader Allow has no definition hash to mark for review.
+                    entry["state"] = "ask"
+                if not entry:
+                    del tools[name]
+                repaired = True
+
+    return repaired and _validate_strict_payload(payload)
+
+
 def _lifecycle_resolution_block(
     payload: Mapping[str, Any], profile_id: str
 ) -> str | None:
@@ -998,6 +1060,59 @@ class MCPPermissionStore:
 
         return _normalize_payload_shape(payload)
 
+    def _read_permission_document(self) -> tuple[Any, bytes] | None:
+        """Decode the original bytes with strict recovery and JSON checks."""
+        from .recovery_activation import readable
+
+        if not readable(self, "mcp.permissions"):
+            # TASK-46190: workflow effects, session approvals and Tool Packs
+            # decide on this snapshot without an activation gate.
+            raise PermissionStoreSnapshotError("unavailable")
+        try:
+            if mcp_sources.binding(self)[2]:
+                with mcp_sources.reader(self) as handle:
+                    raw_bytes = handle.buffer.read()
+            else:
+                raw_bytes = self.path.read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise PermissionStoreSnapshotError("io_error") from exc
+
+        try:
+            payload = json.loads(
+                raw_bytes.decode("utf-8"),
+                object_pairs_hook=_reject_duplicate_keys,
+                parse_constant=_reject_json_constant,
+            )
+        except PermissionStoreSnapshotError:
+            raise
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
+            raise PermissionStoreSnapshotError("invalid_json") from exc
+
+        return payload, raw_bytes
+
+    @mcp_sources.guarded
+    def repair_incomplete_config_markers(self) -> bool:
+        """Repair the old inherited downgrade writer's exact shape (ADR-437).
+
+        Returns:
+            True only when one complete, strictly valid repair was published.
+            Missing, unreadable and otherwise malformed stores stay untouched.
+        """
+        with self.mutation_fence():
+            try:
+                document = self._read_permission_document()
+            except PermissionStoreSnapshotError:
+                return False
+            if document is None:
+                return False
+            payload, _ = document
+            if not _repair_incomplete_config_markers(payload):
+                return False
+            self._save_locked(payload)
+            return True
+
     @mcp_sources.guarded
     def read_snapshot_strict(self) -> PermissionStoreSnapshot:
         """Read schema 1 once without creating, renaming, normalizing, or saving.
@@ -1015,19 +1130,8 @@ class MCPPermissionStore:
             PermissionStoreSnapshotError: If the store cannot be read as an
                 exact, schema-1 permission payload.
         """
-        from .recovery_activation import readable
-
-        if not readable(self, "mcp.permissions"):
-            # TASK-46190: workflow effects, session approvals and Tool Packs
-            # decide on this snapshot without an activation gate.
-            raise PermissionStoreSnapshotError("unavailable")
-        try:
-            if mcp_sources.binding(self)[2]:
-                with mcp_sources.reader(self) as handle:
-                    raw_bytes = handle.buffer.read()
-            else:
-                raw_bytes = self.path.read_bytes()
-        except FileNotFoundError:
+        document = self._read_permission_document()
+        if document is None:
             fresh = _fresh_payload()
             frozen = _freeze_snapshot(fresh)
             digest = hashlib.sha256(
@@ -1038,20 +1142,7 @@ class MCPPermissionStore:
                 generation=f"missing:{digest}",
                 file_exists=False,
             )
-        except OSError as exc:
-            raise PermissionStoreSnapshotError("io_error") from exc
-
-        try:
-            payload = json.loads(
-                raw_bytes.decode("utf-8"),
-                object_pairs_hook=_reject_duplicate_keys,
-                parse_constant=_reject_json_constant,
-            )
-        except PermissionStoreSnapshotError:
-            raise
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
-            raise PermissionStoreSnapshotError("invalid_json") from exc
-
+        payload, raw_bytes = document
         if not _validate_strict_payload(payload):
             raise PermissionStoreSnapshotError("invalid_shape")
 
@@ -2269,37 +2360,37 @@ class MCPPermissionStore:
         profile_id: str = _DEFAULT_PROFILE_ID,
         expected_profile_digest: str | None = None,
         expected_revision: int | None = None,
+        current_definition_hash: str | None = None,
     ) -> bool:
-        """Set ``config_changed: true`` on a tool entry.
+        """Mark an existing tool override without creating a permission.
 
         Args:
             server_key: Owning server's stable key.
             tool_name: Tool name within that server.
-            profile_id: Profile to write; defaults to the ``default``
-                profile (byte-identical to the pre-profiles behavior).
+            profile_id: Profile that owns the override.
+            expected_profile_digest: Optional policy precondition for the owner.
+            expected_revision: Optional revision precondition for an imported owner.
+            current_definition_hash: When auditing a live downgrade, skip grants
+                removed, denied or reapproved since the original observation.
 
         Returns:
-            True only on the not-already-set -> set transition (the
-            emit-once signal Task 4 uses to append a single audit entry).
-            Returns False -- without writing to disk or creating any
-            entry -- when the marker is already set, so a resolution pass
-            over a tool that is already downgraded does not rewrite the
-            store file on every call.
+            True only on the first transition, so the audit is emitted once.
         """
 
         def change(profile: dict[str, Any]) -> bool:
-            servers = profile.get("servers", {})
-            entry = servers.get(server_key, {})
-            tools = entry.get("tools", {})
-            tool_entry = tools.get(tool_name, {})
-            if bool(tool_entry.get("config_changed")):
+            entry = self._tool_entry(profile, server_key, tool_name)
+            if (
+                not entry
+                or entry.get("state") not in STORE_STATES
+                or entry.get("config_changed")
+            ):
                 return False
-
-            servers = profile.setdefault("servers", {})
-            entry = servers.setdefault(server_key, {})
-            tools = entry.setdefault("tools", {})
-            tool_entry = tools.setdefault(tool_name, {})
-            tool_entry["config_changed"] = True
+            if current_definition_hash is not None and (
+                entry["state"] != "allow"
+                or entry.get("definition_hash") == current_definition_hash
+            ):
+                return False
+            entry["config_changed"] = True
             return True
 
         return self._mutate_profile_locked(
@@ -2457,6 +2548,8 @@ class EffectiveToolState:
         risk_floored: True when an *inherited* ``allow`` was downgraded to
             ``ask`` by the high-risk floor, or when any ``allow`` on a
             one-way-door tool was downgraded to ``ask`` (ADR-419).
+        config_changed_profile_id: Owner of the explicit grant downgraded by
+            a live definition check. Only this profile can receive its marker.
         one_way_door: True when the tool is classified as a Layer-A
             irreversible "one-way door" (ADR-419). Preserved even when
             ``state`` is ``deny`` so Settings UI can explain the floor.
@@ -2467,6 +2560,7 @@ class EffectiveToolState:
     config_changed: bool = False
     risk_floored: bool = False
     one_way_door: bool = False
+    config_changed_profile_id: str | None = None
 
     @property
     def ui_label(self) -> str:
@@ -2580,53 +2674,21 @@ def resolve_effective_state(
             state="deny", origin=lifecycle_block, one_way_door=one_way_door
         )
 
+    state, origin, owner, tool_entry = _tool_policy(
+        payload, tool.server_key, tool.name, profile_id
+    )
     config_changed = False
-    state: str | None = None
-    origin = ""
-
-    for profile in _profile_chain(payload, profile_id):
-        servers = _as_mapping(profile.get("servers"))
-        server_entry = _as_mapping(servers.get(tool.server_key))
-        tools = _as_mapping(server_entry.get("tools"))
-        tool_entry = tools.get(tool.name)
-        if not isinstance(tool_entry, Mapping):
-            tool_entry = None
-
-        if tool_entry is not None and tool_entry.get("state") in STORE_STATES:
-            origin = "tool_override"
-            state = tool_entry["state"]
-            if state == "allow" and tool.server_key not in HASH_FREE_SERVER_KEYS:
-                current_hash = definition_hash(tool.description, tool.input_schema)
-                stale_hash = tool_entry.get("definition_hash") != current_hash
-                marked_changed = bool(tool_entry.get("config_changed"))
-                if stale_hash or marked_changed:
-                    state = "ask"
-                    config_changed = True
-            break
-
-        server_default = server_entry.get("default")
-        if server_default in STORE_STATES:
-            origin = "server_default"
-            state = server_default
-            break
-
-        global_default = profile.get("global_default")
-        if global_default in STORE_STATES:
-            origin = "global_default"
-            state = global_default
-            break
-        # Nothing at any precedence level in this profile: inherit from
-        # the next profile in the chain (named -> default).
-
-    if state is None:
-        # Chain exhausted with no valid verdict anywhere -- including the
-        # I2 case of a hand-edited `mcp_permissions.json` carrying an
-        # invalid `global_default` (e.g. "banana") in every profile that
-        # passes `load()`'s corruption check. Fail safe to the same
-        # default a missing key already gets, never the raw junk value
-        # (which used to `KeyError` out of `ui_label` and panic the app).
-        origin = "global_default"
-        state = DEFAULT_GLOBAL
+    if (
+        origin == "tool_override"
+        and state == "allow"
+        and tool.server_key not in HASH_FREE_SERVER_KEYS
+    ):
+        current_hash = definition_hash(tool.description, tool.input_schema)
+        if tool_entry.get("definition_hash") != current_hash or tool_entry.get(
+            "config_changed"
+        ):
+            state = "ask"
+            config_changed = True
 
     risk_floored = False
     if state == "allow" and (
@@ -2641,6 +2703,7 @@ def resolve_effective_state(
         state=state,
         origin=origin,
         config_changed=config_changed,
+        config_changed_profile_id=owner if config_changed else None,
         risk_floored=risk_floored,
         one_way_door=one_way_door,
     )
@@ -2938,41 +3001,7 @@ def resolve_effective_state_by_key(
             state="deny", origin=lifecycle_block, one_way_door=one_way_door
         )
 
-    state: str | None = None
-    origin = ""
-
-    for profile in _profile_chain(payload, profile_id):
-        servers = _as_mapping(profile.get("servers"))
-        server_entry = _as_mapping(servers.get(server_key))
-        tools = _as_mapping(server_entry.get("tools"))
-        tool_entry = tools.get(tool_name)
-        if not isinstance(tool_entry, Mapping):
-            tool_entry = None
-
-        if tool_entry is not None and tool_entry.get("state") in STORE_STATES:
-            origin = "tool_override"
-            state = tool_entry["state"]
-            break
-
-        server_default = server_entry.get("default")
-        if server_default in STORE_STATES:
-            origin = "server_default"
-            state = server_default
-            break
-
-        global_default = profile.get("global_default")
-        if global_default in STORE_STATES:
-            origin = "global_default"
-            state = global_default
-            break
-        # Nothing at any precedence level in this profile: inherit from
-        # the next profile in the chain (named -> default).
-
-    if state is None:
-        # Chain exhausted with no valid verdict anywhere -- same I2
-        # hand-edited-junk fallback as resolve_effective_state().
-        origin = "global_default"
-        state = DEFAULT_GLOBAL
+    state, origin, _, _ = _tool_policy(payload, server_key, tool_name, profile_id)
 
     if state == "allow" and one_way_door:
         return EffectiveToolState(

@@ -287,3 +287,4 @@ Do not reuse numbers.
 | [ADR-364](364-finalized-style-owner-retirement-rejected.md) — Finalized Style ownership | Accepted | Preserve Textual's native finalized Style ownership. |
 | [ADR-365](365-console-transcript-viewport-ownership.md) — Console transcript viewport ownership | Accepted | Fence actions to their activation and retain one passive previous viewport. |
 | [ADR-436](436-console-conversation-outputs-read-projection.md) — Conversation Outputs | Accepted | List outputs at read time from their existing owners, with no new store. |
+| [ADR-437](437-inherited-tool-permission-markers.md) — Inherited tool permission markers | Accepted | Record definition changes on the owning grant and repair incomplete markers before workspace binding. |

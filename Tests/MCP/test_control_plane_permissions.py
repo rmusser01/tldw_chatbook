@@ -430,13 +430,38 @@ def test_effective_tool_states_fresh_mismatch_emits_exactly_one_downgraded_recor
     assert len(records_after_second_call) == 1
 
 
+@pytest.mark.parametrize("owner", ["default", "research"])
+def test_downgrade_marks_grant_owner_once_and_requires_reapproval(tmp_path, owner):
+    service, local_store = _service(tmp_path)
+    permissions = service.permission_store
+    key = "local:demo", "search"
+    original = _tool()
+    changed = _tool(description="Search current documents")
+    permissions.ensure_profile("research")
+    service.set_tool_state(*key, "allow", tool=original, profile_id=owner)
+    if owner == "default":
+        permissions.add_tool_arg_rule(
+            *key, args={"q": "docs"}, definition_hash="b" * 64, profile_id="research"
+        )
+    other = "research" if owner == "default" else "default"
+    before = permissions.get_tool_entry(*key, profile_id=other)
+
+    for tool in (changed, changed, original):
+        state = service.effective_tool_states([tool], profile_id="research")[key]
+        assert state.state == "ask" and state.config_changed
+        permissions.read_snapshot_strict()
+    assert permissions.get_tool_entry(*key, profile_id=owner)["config_changed"] is True
+    assert permissions.get_tool_entry(*key, profile_id=other) == before
+    assert len(_permission_log_records(local_store)) == 1
+    service.set_tool_state(*key, "allow", tool=changed, profile_id=owner)
+    assert (
+        service.effective_tool_states([changed], profile_id="research")[key].state
+        == "allow"
+    )
+
+
 def test_effective_tool_states_no_explicit_entry_never_marks_or_audits(tmp_path):
-    """CROSS-TASK INVARIANT (T2 review): `mark_config_changed` uses
-    `setdefault` and CAN create a stateless `{"config_changed": true}` entry
-    that resolution then silently ignores. A tool with no explicit
-    tool-level entry (state inherited from the global default) must never
-    trigger a marker or an audit record, no matter what its live definition
-    looks like -- there is nothing to "rug-pull" against."""
+    """A global default has no approved tool definition to mark or audit."""
     service, store = _service(tmp_path)
     permission_store = service.permission_store
     permission_store.set_global_default("allow")

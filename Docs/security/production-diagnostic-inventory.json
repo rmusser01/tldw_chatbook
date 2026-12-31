@@ -3166,6 +3166,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "0781893d6c09aac5898f",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Tool_Packs/binding.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "1ace6c7573a9c080a918",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Tools/__init__.py",

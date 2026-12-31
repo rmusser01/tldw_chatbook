@@ -383,6 +383,147 @@ def test_set_tool_state_allow_stores_hash_and_clears_config_changed(tmp_path):
     assert "config_changed" not in tool_entry
 
 
+def test_no_stateless_marker_on_missing_or_rule_only_entry(tmp_path):
+    store = MCPPermissionStore(tmp_path / "permissions.json")
+    key = "local:demo", "search"
+    assert not store.mark_config_changed(*key, profile_id="absent")
+    assert not store.path.exists()
+    store.add_tool_arg_rule(*key, args={"q": "docs"}, definition_hash="b" * 64)
+    original = store.path.read_bytes()
+    assert not store.mark_config_changed(*key)
+    assert store.path.read_bytes() == original
+    store.read_snapshot_strict()
+
+
+@pytest.mark.parametrize("replacement", [None, "ask", "deny", "allow"])
+def test_stale_downgrade_cannot_mark_removed_or_reapproved_grants(
+    tmp_path, replacement
+):
+    store = MCPPermissionStore(tmp_path / "permissions.json")
+    key = "local:demo", "search"
+    store.set_tool_state(*key, "allow", definition_hash="a" * 64)
+    current_hash = "b" * 64
+    store.set_tool_state(
+        *key,
+        replacement,
+        definition_hash=current_hash if replacement == "allow" else None,
+    )
+    original = store.path.read_bytes()
+    assert not store.mark_config_changed(*key, current_definition_hash=current_hash)
+    assert store.path.read_bytes() == original
+    store.read_snapshot_strict()
+
+
+def test_marker_repair_preserves_rules_denials_and_inheritance(tmp_path):
+    store = MCPPermissionStore(tmp_path / "permissions.json")
+    key = "local:demo", "search"
+    store.set_tool_state(*key, "allow", definition_hash="a" * 64)
+    store.set_tool_state("local:demo", "blocked", "deny")
+    store.set_kill_switch(True)
+    store.add_tool_arg_rule(
+        *key, args={"q": "docs"}, definition_hash="b" * 64, profile_id="research"
+    )
+    original_rules = store.get_tool_entry(*key, profile_id="research")
+    payload = store.load()
+    tools = payload["profiles"]["research"]["servers"]["local:demo"]["tools"]
+    tools["search"]["config_changed"] = True
+    tools["blocked"] = {"config_changed": True}
+    payload["profiles"]["other"] = {
+        "servers": {"local:demo": {"tools": {"search": {"config_changed": True}}}}
+    }
+    store.save(payload)
+    with pytest.raises(PermissionStoreSnapshotError, match="invalid_shape"):
+        store.read_snapshot_strict()
+
+    assert store.repair_incomplete_config_markers()
+    store.read_snapshot_strict()
+    assert store.get_kill_switch() is True
+    assert store.get_tool_entry(*key, profile_id="research") == original_rules
+    assert store.get_tool_entry(*key, profile_id="other") is None
+    assert store.get_tool_entry(*key) == {
+        "state": "allow",
+        "definition_hash": "a" * 64,
+        "config_changed": True,
+    }
+    assert store.get_tool_entry("local:demo", "blocked", profile_id="research") is None
+    assert store.get_tool_entry("local:demo", "blocked")["state"] == "deny"
+    repaired = store.path.read_bytes()
+    assert not store.repair_incomplete_config_markers()
+    assert store.path.read_bytes() == repaired
+
+
+@pytest.mark.parametrize("fallback", ["ask", "deny", "allow"])
+def test_marker_repair_respects_more_specific_server_policy(tmp_path, fallback):
+    store = MCPPermissionStore(tmp_path / "permissions.json")
+    key = "local:demo", "search"
+    store.set_tool_state(*key, "allow", definition_hash="a" * 64)
+    payload = store.load()
+    payload["profiles"]["named"] = {
+        "servers": {
+            "local:demo": {
+                "default": fallback,
+                "tools": {"search": {"config_changed": True}},
+            }
+        }
+    }
+    store.save(payload)
+
+    assert store.repair_incomplete_config_markers()
+    store.read_snapshot_strict()
+    assert "config_changed" not in store.get_tool_entry(*key)
+    entry = store.get_tool_entry(*key, profile_id="named")
+    assert entry == ({"state": "ask"} if fallback == "allow" else None)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "unknown",
+        "false",
+        "duplicate",
+        "bad_json",
+        "bad_profile",
+        "empty_name",
+        "hash_free",
+        "default",
+    ],
+)
+def test_marker_repair_never_resets_or_partially_repairs_other_damage(tmp_path, damage):
+    store = MCPPermissionStore(tmp_path / "permissions.json")
+    payload = _fresh_payload_shape()
+    entry = {"config_changed": True}
+    payload["profiles"]["named"] = {
+        "servers": {"local:demo": {"tools": {"search": entry}}}
+    }
+    server = payload["profiles"]["named"]["servers"]["local:demo"]
+    if damage == "empty_name":
+        server["tools"] = {"": entry}
+    elif damage == "hash_free":
+        payload["profiles"]["named"]["servers"] = {"agent:builtin": server}
+    elif damage == "default":
+        payload["profiles"]["default"]["servers"] = payload["profiles"].pop("named")[
+            "servers"
+        ]
+    elif damage == "unknown":
+        entry["unknown"] = True
+    elif damage == "false":
+        entry["config_changed"] = False
+    elif damage == "bad_profile":
+        payload["profiles"]["bad"] = {"servers": None}
+    raw = json.dumps(payload)
+    if damage == "duplicate":
+        raw = raw.replace(
+            '"schema_version": 1', '"schema_version": 1, "schema_version": 1'
+        )
+    if damage == "bad_json":
+        raw = raw[:-1]
+    store.path.write_bytes(raw.encode())
+    assert not store.repair_incomplete_config_markers()
+    assert store.path.read_bytes() == raw.encode()
+    with pytest.raises(PermissionStoreSnapshotError):
+        store.read_snapshot_strict()
+
+
 def test_mark_config_changed_returns_true_then_false(tmp_path):
     store = MCPPermissionStore(tmp_path / "mcp_permissions.json")
     server_key = "local:demo-server"

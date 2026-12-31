@@ -10,6 +10,7 @@ import re
 from typing import Literal
 
 from tldw_chatbook.MCP.permission_store import (
+    MCPPermissionStore,
     PermissionStoreSnapshot,
     profile_lifecycle_disposition,
 )
@@ -161,6 +162,10 @@ class ToolPackService:
         receipt_root: Path,
     ) -> "ToolPackService":
         """Compose every owner around one lifecycle and reference authority."""
+        # Off-thread setup precedes guard activation and receipt reconciliation.
+        # Strict reads themselves must never mutate the permission store.
+        if isinstance(permission_store, MCPPermissionStore):
+            permission_store.repair_incomplete_config_markers()
         lifecycle = ToolProfileLifecycleCoordinator()
         references = _WorkspaceReferences(workspace_registry)
         receipts = ToolPackReceiptStore(receipt_root)

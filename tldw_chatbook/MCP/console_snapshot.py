@@ -1024,23 +1024,23 @@ async def _capture_console_definition_selection(
                 )
                 for tool in tools
             }
-            changed = [
-                tool
-                for tool in tools
-                if states[(tool.server_key, tool.name)].config_changed
-            ]
+            changed = []
+            for tool in tools:
+                owner = states[(tool.server_key, tool.name)].config_changed_profile_id
+                if owner is not None:
+                    changed.append((tool, owner))
             if changed:
                 # Preserve the original admitted downgrade and audit owner.
                 if _bounded_sources is not None:
                     return _DefinitionSelection(MappingProxyType({}), (), False, True)
 
                 def audit_changes():
-                    for tool in changed:
+                    for tool, owner in changed:
                         captured.require_current()
                         captured.audit_writer(
                             captured.permission,
                             tool,
-                            profile_id=profile_id,
+                            profile_id=owner,
                             _captured_execution_log=captured.log_owner,
                         )
 
