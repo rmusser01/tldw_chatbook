@@ -290,6 +290,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
     DerivedTraceProvenance,
+    ForkSkillTurn,
     ProviderArtifactTraceProvenance,
     SavedRevisionTraceProvenance,
     TraceProvenance,
@@ -299,7 +300,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     admit_message_provenance,
     compaction_transform_provenance,
-    mark_redispatch,
+    declare_fork_turn, mark_fork_turn, mark_redispatch,
     current_turn_source_revision_id as current_turn_source_revision_id,  # noqa: PLC0414 - retained live trace patch seam
     frozen_policy_from_provenance,
 )
@@ -3751,6 +3752,7 @@ class ConsoleChatController:
         self._trace_call_boundaries_by_preparation: dict[str, object] = {}
         #: TASK-33621.5: whether each trace-paused send reached the provider.
         self._trace_call_provider_contacts: dict[str, object] = {}
+        self._fork_skill_turns: dict[str, ForkSkillTurn] = {}
         self._provider_config = provider_config
         #: Task 4 (D2 fix wave, "bonus race"): screen-owned callable that
         #: builds a fresh default `ConsoleSessionSettings` snapshot (mirrors
@@ -13003,7 +13005,7 @@ class ConsoleChatController:
         for position, row in enumerate(provider_messages):
             if MIXIN_ATTEMPT_KEY in row:
                 visible_messages[position][MIXIN_ATTEMPT_KEY] = row[MIXIN_ATTEMPT_KEY]
-        return build_console_request_for_preparation(
+        request = build_console_request_for_preparation(
             preparation,
             visible_messages,
             route=route,
@@ -13017,6 +13019,8 @@ class ConsoleChatController:
             thinking_policy=thinking.saved_policy,
             effective_thinking_policy=thinking.effective_policy,
         )
+        users = echoed_user_id, committed_user_id
+        return mark_fork_turn(self, preparation, *users, request)
 
     _is_current_user_text_transform = staticmethod(_is_current_user_text_transform)
 
@@ -22200,13 +22204,10 @@ class ConsoleChatController:
                         else ""
                     )
                     if execution_mode == "fork":
-                        leading = (
-                            [provider_messages[0]]
-                            if provider_messages
-                            and provider_messages[0].get("role")
-                            == ConsoleMessageRole.SYSTEM.value
-                            else []
-                        )
+                        first = provider_messages[0]
+                        leading = [first] if first.get("role") == "system" else []
+                        # The only writer (ADR-337 fork amendment, TASK-49610).
+                        declare_fork_turn(self, turn_context, rendered_message)
                         return leading + [rendered_message], None, (), bindings, block
 
                     new_messages = list(provider_messages)

@@ -63,6 +63,28 @@ def _is_tool_descriptor(descriptor: TraceProvenance, kind: str) -> bool:
     )
 
 
+#: Rows, each with the call it was written under.
+#: CROSS JOIN keeps the order on a database without statistics: otherwise the call
+#: of every event in the segment is looked up for each row, which took seconds
+#: once one call had recorded a chat of 2,000 messages.
+_EARNED_ROWS_SQL = """SELECT n.sequence, n.component_kind, n.reference_kind, c.call_id,
+       c.owner_id, c.segment_id, c.turn_id, c.run_id, c.policy_id,
+       c.route_identity, c.call_sequence
+  FROM console_trace_surface_nodes n
+  LEFT JOIN console_trace_surface_replacements r
+       ON r.replacement_node_id = n.node_id AND r.segment_id = n.segment_id
+  CROSS JOIN console_trace_events e ON e.segment_id = n.segment_id AND (
+       (e.surface_node_id = n.node_id AND e.event_type = 'surface_append')
+       OR (e.surface_replacement_id = r.replacement_id
+       AND e.event_type = 'surface_replace'))
+  CROSS JOIN console_trace_calls c ON c.call_id = (
+       SELECT b.call_id FROM console_trace_events b
+        WHERE b.segment_id = e.segment_id AND b.event_type = 'call_boundary'
+          AND b.sequence < e.sequence ORDER BY b.sequence DESC LIMIT 1)
+ WHERE n.segment_id = ? AND n.sequence IN ({})
+ ORDER BY n.sequence LIMIT 257"""
+
+
 def earned_tool_rows(
     service: object,
     cursor: sqlite3.Cursor,
@@ -100,22 +122,7 @@ def earned_tool_rows(
     if not sequences or depth > _MAX_RUN_CHAINS:
         return False
     rows = cursor.execute(
-        """SELECT n.sequence, n.component_kind, n.reference_kind, c.call_id,
-                  c.owner_id, c.segment_id, c.turn_id, c.run_id, c.policy_id,
-                  c.route_identity, c.call_sequence
-             FROM console_trace_surface_nodes n
-             LEFT JOIN console_trace_surface_replacements r
-                    ON r.replacement_node_id = n.node_id AND r.segment_id = n.segment_id
-             JOIN console_trace_events e ON e.segment_id = n.segment_id AND (
-                  (e.surface_node_id = n.node_id AND e.event_type = 'surface_append')
-                  OR (e.surface_replacement_id = r.replacement_id
-                      AND e.event_type = 'surface_replace'))
-             JOIN console_trace_calls c ON c.call_id = (
-                  SELECT b.call_id FROM console_trace_events b
-                   WHERE b.segment_id = e.segment_id AND b.event_type = 'call_boundary'
-                     AND b.sequence < e.sequence ORDER BY b.sequence DESC LIMIT 1)
-            WHERE n.segment_id = ? AND n.sequence IN ({})
-            ORDER BY n.sequence LIMIT 257""".format(",".join("?" for _ in sequences)),
+        _EARNED_ROWS_SQL.format(",".join("?" for _ in sequences)),
         (segment_id, *sequences),
     ).fetchall()
     if tuple(row[0] for row in rows) != tuple(sorted(sequences)):

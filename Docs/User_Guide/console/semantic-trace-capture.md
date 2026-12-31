@@ -408,9 +408,9 @@ transcript:
   start**, and **Send without capture** sends it. **Resend** of a broken turn
   that starts again from your message is captured the same way, also when the
   turn's last request may have been answered (you discarded it after a crash, or
-  stopped it), but not for a skill with `context: fork` (see below). An action that
-  follows the chat's Capture setting, captured or not, uses up the one-time
-  **Next send** choice as a send does. After a Regenerate sent with Capture off
+  stopped it), but not for a skill with `context: fork` in a chat with earlier
+  messages, once anything in it was captured (see below). An action that follows the chat's Capture setting,
+  captured or not, uses up the one-time **Next send** choice as a send does. After a Regenerate sent with Capture off
   (a one-time **Next send** choice, or the chat's Capture turned off for it),
   in a chat with project instructions on the agent path, your next message may
   stop at **Trace capture could not start**; **Send without capture** sends it.
@@ -482,6 +482,7 @@ transcript:
   request is sent), when a plugin's hook adds its own input to the request (a
   run hook's context is sent and captured; see [Run
   hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)),
+  when it retries a skill with `context: fork` in a chat with earlier messages,
   when the Retry would replace more than 256 recorded trace rows (those of
   history that Compact now or another branch changed count too), and in a chat
   whose provider replays its own reasoning checkpoints (Kimi) unless the
@@ -507,12 +508,20 @@ transcript:
   and a skill are recorded as the text they stand for. The transcript still
   shows what you typed.
 - A skill that runs on its own text (`context: fork` in its file) leaves the
-  earlier messages out of the request. It is captured, but not yet in every
-  case. In a chat that has earlier messages it still stops at **Trace capture
-  could not start** when the agent sends it with project instructions
-  (AGENTS.md), or when a run hook adds context, and so may the message after
-  it. Regenerate, Edit & resend and Resend of such a message are not sent
-  either. **Send without capture**, or Capture Off for that send, sends it.
+  chat's earlier messages out of the request on purpose. It is captured that
+  way, with project instructions (AGENTS.md) or a prompt hook's context too, and
+  so is the message after it. These are still not sent with capture on, so
+  choose **Send without capture** or turn Capture off for that send (TASK-49610):
+  - Regenerate, Edit & resend, Resend and Retry of such a message in a chat with
+    earlier messages, once anything in it was captured, that message included;
+  - one sent with a prompt mix-in *and* project instructions or a hook's
+    context;
+  - one without either, once the chat holds more than 256 recorded rows;
+  - the message after it, when the turn before the skill failed;
+  - right after it, a Regenerate or Edit & resend of an *earlier* message in a
+    chat of more than 256 recorded rows. Send a message first, and it works;
+  - probably one with project instructions or a hook's context in a chat whose
+    provider replays its own reasoning checkpoints (Kimi).
 - **Impersonate** sends with capture off, so the trace has no call for it. A
   citation repair ("Citations repaired") is sent with capture off too; the
   reply it repairs keeps its own trace call. Your next send in the chat is
@@ -531,7 +540,13 @@ transcript:
   as usual, and its trace still shows exactly what the provider received
   (TASK-38298). A chain covers at most about 65,000 recorded rows (about
   32,000 exchanges). A longer history, or more than 255 rows kept after the
-  rewrite point, still stops at **Trace capture blocked**.
+  rewrite point, still stops at **Trace capture blocked**. The message right
+  after a captured fork skill is the exception: it records the whole chat again,
+  past those 255 rows too, unless the skill was sent with a prompt mix-in or the
+  turn before it failed (TASK-49610). So is the message after one whose own
+  text, changed by a skill, plugin, dictionary or world info, left no room for
+  the earlier chat. Both also hold for the first message of a chat you fork
+  right after such a message.
 - A fork shares the immutable trace prefix visible at its boundary and adds only
   its own suffix. The complete inherited history remains coherent in the fork
   without copying the prefix. The fork's first message is captured with project

@@ -1145,44 +1145,33 @@ def test_a_plugin_rule_is_the_only_new_part_of_an_image_message():
         assert not _is_current_user_text_transform(source, changed), changed
 
 
-@pytest.mark.parametrize(
-    ("agent_lane", "source_name"),
-    [
-        (True, "NOTES.md"),
-        (False, "NOTES.md"),
-        (False, "AGENTS.md"),
-        pytest.param(
-            True,
-            "AGENTS.md",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="TASK-49610: the history is left out and a second row is new",
-            ),
-        ),
-    ],
-)
-async def test_an_own_fork_skill_is_sent_and_captured(
-    tmp_path, monkeypatch, agent_lane, source_name
-):
-    """TASK-49395: a fork skill sends its own text without the chat's history."""
+async def _use_own_fork_skill(app, store_dir):
+    """Give the Console the user's own ``own-fork`` skill (``context: fork``)."""
     from Tests.Chat.console_controller_factory import update_app
     from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
     from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
 
     local = LocalSkillsService(
-        store_dir=tmp_path / "skills", allow_untrusted_without_trust_service=True
+        store_dir=store_dir, allow_untrusted_without_trust_service=True
     )
     await local.create_skill(
         name="own-fork",
         content="---\nname: own-fork\ndescription: Fork\ncontext: fork\n---\nFORK_BODY",
     )
     skills = SkillsScopeService(local_service=local)
+    app.controller._skills_service = skills
+    app.controller._agent_bridge._skills_service = skills
+    update_app(app.controller, local_skills_service=local, skills_scope_service=skills)
+
+
+@_BOTH_LANES
+@pytest.mark.parametrize("source_name", ["NOTES.md", "AGENTS.md"])
+async def test_an_own_fork_skill_is_sent_and_captured(
+    tmp_path, monkeypatch, agent_lane, source_name
+):
+    """TASK-49395: a fork skill sends its own text without the chat's history."""
     async with _project_console(tmp_path, monkeypatch, source_name=source_name) as app:
-        app.controller._skills_service = skills
-        app.controller._agent_bridge._skills_service = skills
-        update_app(
-            app.controller, local_skills_service=local, skills_scope_service=skills
-        )
+        await _use_own_fork_skill(app, tmp_path / "skills")
         _use_lane(app, monkeypatch, agent_lane)
         for draft in ("$own-fork first", "plain one", "$own-fork again", "plain two"):
             for messages in await _say_and_read_capture(app, draft):

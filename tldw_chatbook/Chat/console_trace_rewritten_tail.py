@@ -24,14 +24,18 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from tldw_chatbook.Chat.console_trace_final_values import (
+    MAX_SURFACE_REPLACEMENT_SPAN,
     RewrittenTailWitness,
     is_image_row,
     rewritten_history_revision_id,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
+    DerivedTraceProvenance,
+    ForkSkillTurn,
     ProviderArtifactTraceProvenance,
     TraceProvenance,
     TraceProvenanceSource,
+    TraceTransformKind,
     current_turn_source_revision_id,
     is_turn_context_descriptor,
     turn_context_source,
@@ -81,11 +85,15 @@ def history_parents(
     """
 
     def read(sql: str, ids: Iterable[str]) -> dict[str, str | None]:
-        ids = tuple(ids)
-        rows = cursor.execute(
-            sql.format(ids=",".join("?" for _ in ids)), (conversation_id, *ids)
-        ).fetchall()
-        return {str(row[0]): row[1] for row in rows}
+        ids, found = tuple(ids), {}
+        # SQLite binds at most 32,766 values, and a long chat holds more ids.
+        for start in range(0, len(ids), 30_000):
+            part = ids[start : start + 30_000]
+            rows = cursor.execute(
+                sql.format(ids=",".join("?" for _ in part)), (conversation_id, *part)
+            )
+            found |= {str(row[0]): row[1] for row in rows}
+        return found
 
     parents = read(_PARENTS_SQL, message_ids)
     if len(parents) != len(set(message_ids)):
@@ -386,6 +394,214 @@ def _untraced_replies(
     return True
 
 
+def fork_turn_plan(
+    fork: ForkSkillTurn,
+    prefix: int,
+    recorded: int,
+    descriptors: Sequence[TraceProvenance],
+) -> tuple[ForkSkillTurn | None, int]:
+    """Say whether a declared fork needs its own proof, and which rows it keeps.
+
+    An append, an unchanged request and a one-row replacement keep their own
+    rules: the declaration proves nothing there. Otherwise the turn keeps no
+    recorded message row, only the leading system row.
+
+    Args:
+        fork: The declaration on the call's route.
+        prefix: How many leading rows still match the recorded surface.
+        recorded: How many rows the recorded surface holds.
+        descriptors: The call's descriptors.
+
+    Returns:
+        The declaration, or None when it is not needed, and the prefix.
+    """
+    if prefix == recorded or len(descriptors) - prefix == 1:
+        return None, prefix
+    return fork, min(prefix, int(_is_system_row(descriptors[0])))
+
+
+def _is_system_row(descriptor: TraceProvenance) -> bool:
+    return (
+        type(descriptor) is ProviderArtifactTraceProvenance
+        and descriptor.source is TraceProvenanceSource.RENDERED_SYSTEM
+    )
+
+
+def _fork_turn_proven(
+    cursor: sqlite3.Cursor,
+    repository: ConsoleTraceRepository,
+    *,
+    owner_id: str,
+    fork: ForkSkillTurn,
+    incoming: Sequence[TraceProvenance],
+    current_turn_id: str | None,
+    policy_id: str | None,
+) -> bool:
+    """Whether ``incoming`` is exactly a declared fork skill's own turn.
+
+    The declaration names the turn that owns the call; the first row is a text
+    transform of that saved message, undeleted and in the attached
+    conversation; every other row is context of the turn under the call's
+    policy. Planning and binding both ask this.
+    """
+    user, *context = incoming
+    conversation_id = _conversation_id(cursor, repository, owner_id)
+    return (
+        fork.user_message_id == current_turn_id
+        and type(user) is DerivedTraceProvenance
+        and user.transform is TraceTransformKind.CURRENT_TURN_TEXT
+        and bool(context)
+        and all(
+            is_turn_context_descriptor(row) and row.policy.policy_id == policy_id
+            for row in context
+        )
+        and conversation_id is not None
+        and _chain_messages(
+            cursor,
+            repository,
+            conversation_id=conversation_id,
+            revision_ids=(current_turn_source_revision_id(user),),
+            current_turn_id=current_turn_id,
+        )
+        is not None
+    )
+
+
+def build_fork_turn_witness(
+    cursor: sqlite3.Cursor,
+    repository: ConsoleTraceRepository,
+    *,
+    owner_id: str,
+    retained: Sequence[TraceProvenance],
+    incoming: Sequence[TraceProvenance],
+    fork: ForkSkillTurn,
+    current_turn_id: str | None,
+    policy_id: str | None,
+) -> RewrittenTailWitness | None:
+    """Prove that a declared fork skill's turn replaces the whole message tail.
+
+    ADR-337 fork amendment (TASK-49610). The skill leaves the history out on
+    purpose, so nothing here says what the user's row hangs off.
+
+    Args:
+        cursor: Cursor in the caller-owned transaction.
+        repository: Trace repository used for owner and revision reads.
+        owner_id: Trace owner whose attached conversation holds the user.
+        retained: Descriptors kept before the replacement: at most the
+            rendered system slot.
+        incoming: The user's row, then the turn's own context rows.
+        fork: The declaration on the call's route.
+        current_turn_id: Saved user message that owns the incoming call.
+        policy_id: The call's frozen disclosure policy.
+
+    Returns:
+        The witness when every part is proven, otherwise None.
+
+    Raises:
+        sqlite3.Error: If a revision or message read fails.
+    """
+    if not all(map(_is_system_row, retained)) or not _fork_turn_proven(
+        cursor,
+        repository,
+        owner_id=owner_id,
+        fork=fork,
+        incoming=incoming,
+        current_turn_id=current_turn_id,
+        policy_id=policy_id,
+    ):
+        return None
+    return RewrittenTailWitness(
+        (),
+        current_turn_source_revision_id(incoming[0]),
+        project_context_count=len(incoming) - 1,
+        fork=fork,
+    )
+
+
+#: The turn whose first call wrote one surface row as its own text transform:
+#: the call of the last boundary before the event that appended the row, or put
+#: it in place of others. Rows and events are numbered apart. After it that call
+#: wrote only its context rows (and may have put its system slot back), so the
+#: row is its own user: an old message whose image a model without vision left
+#: out is stored alike. The replacement lookup must keep both index columns.
+#: A plain-path action's first call has the action's own route.
+_ROW_TURN_SQL = """SELECT c.turn_id, m.conversation_id
+  FROM console_trace_surface_nodes n
+  JOIN console_trace_events w ON w.segment_id = n.segment_id AND (
+    w.event_type = 'surface_append' AND w.surface_node_id = n.node_id
+    OR w.event_type = 'surface_replace' AND w.surface_replacement_id IN (
+      SELECT replacement_id FROM console_trace_surface_replacements
+       WHERE segment_id = n.segment_id
+         AND predecessor_head_id = n.predecessor_node_id
+         AND replacement_node_id = n.node_id))
+  JOIN console_trace_calls c ON c.call_id = (
+    SELECT call_id FROM console_trace_events
+     WHERE segment_id = n.segment_id AND event_type = 'call_boundary'
+       AND sequence < w.sequence ORDER BY sequence DESC LIMIT 1)
+  JOIN console_trace_surface_nodes e ON e.node_id = c.surface_node_id
+  JOIN messages m ON m.id = c.turn_id
+ WHERE n.node_id = ? AND n.reference_kind = 'artifact'
+   AND n.component_kind = 'active_request' AND c.call_sequence = 0
+   AND c.route_identity IN (
+     'agent_first', 'fresh', 'edit', 'regenerate', 'continue', 'retry')
+   AND NOT EXISTS (SELECT 1 FROM console_trace_surface_nodes o
+     WHERE o.segment_id = n.segment_id
+       AND o.sequence > n.sequence AND o.sequence <= e.sequence
+       AND (o.reference_kind <> 'artifact' OR o.component_kind NOT IN (
+         'project_instruction', 'hook_context', 'rendered_system')))"""
+
+#: The nearest user message above one, unless a conversation memory stands for
+#: it. A greeting is not enough: a request folds it into the system row.
+_LEFT_OUT_SQL = """WITH RECURSIVE up(id) AS (
+  SELECT parent_message_id FROM messages WHERE id = ?1 AND conversation_id = ?2
+  UNION
+  SELECT m.parent_message_id FROM up JOIN messages m ON m.id = up.id
+   WHERE m.conversation_id = ?2 AND NOT (m.role IS 'user' AND m.deleted = 0)
+     AND NOT EXISTS (SELECT 1 FROM console_conversation_memories
+       WHERE conversation_id = ?2 AND boundary_message_id = m.id))
+SELECT m.id FROM up JOIN messages m ON m.id = up.id
+ WHERE m.conversation_id = ?2 AND m.role IS 'user' AND m.deleted = 0
+   AND NOT EXISTS (SELECT 1 FROM console_conversation_memories
+     WHERE conversation_id = ?2 AND boundary_message_id = m.id)"""
+
+
+def _follows_fork_turn(
+    cursor: sqlite3.Cursor,
+    repository: ConsoleTraceRepository,
+    *,
+    conversation_id: str,
+    segment_id: str | None,
+    removed_start: int | None,
+) -> bool:
+    """Whether the recorded surface is a turn sent without its earlier history.
+
+    A captured fork skill's, above all. The declaration is not stored, so this
+    reads what it left behind: the surface's first message row is a first
+    call's own transformed user row, though its message has earlier history
+    that no conversation memory stands for. A request trimmed down to its own
+    changed user (TASK-45922) leaves the same, and so does an action on such a
+    message as the chat's first captured call. The owner approved the lift
+    after all of them (ADR-337, 2026-12-26). The message may be deleted since.
+    Planning and binding both ask this, with no message row kept before
+    ``removed_start``. In a chat forked after such a turn, the row is an
+    inherited one, and its message and history are the source chat's.
+    """
+    if segment_id is None or removed_start is None:
+        return False
+    for node in repository.read_lineage_surface_nodes(
+        cursor,
+        segment_id=segment_id,
+        start_sequence=removed_start,
+        end_sequence=removed_start,
+    ):
+        turn = cursor.execute(_ROW_TURN_SQL, (node.node_id,)).fetchone()
+        if turn is not None and (
+            turn[1] == conversation_id or node.segment_id != segment_id
+        ):
+            return cursor.execute(_LEFT_OUT_SQL, tuple(turn)).fetchone() is not None
+    return False
+
+
 def build_rewritten_tail_witness(
     cursor: sqlite3.Cursor,
     repository: ConsoleTraceRepository,
@@ -400,6 +616,7 @@ def build_rewritten_tail_witness(
     removed_start: int | None = None,
     policy_id: str | None = None,
     values: Sequence[object] = (),
+    fork: ForkSkillTurn | None = None,
 ) -> RewrittenTailWitness | None:
     """Prove that ``incoming`` is the current saved branch after ``retained``.
 
@@ -422,6 +639,8 @@ def build_rewritten_tail_witness(
         policy_id: The call's frozen disclosure policy.
         values: The provider values of ``retained`` then ``incoming``; a
             saved generated image's row is proven by its value (TASK-33621.215).
+        fork: The app's declaration that this turn's fork skill left the
+            history out; :func:`build_fork_turn_witness` proves it instead.
 
     Returns:
         The witness when every row is proven, otherwise None.
@@ -431,6 +650,17 @@ def build_rewritten_tail_witness(
     """
     from tldw_chatbook.Chat.console_trace_action_calls import unanswered_reply
 
+    if fork is not None:
+        return build_fork_turn_witness(
+            cursor,
+            repository,
+            owner_id=owner_id,
+            retained=retained,
+            incoming=incoming,
+            fork=fork,
+            current_turn_id=current_turn_id,
+            policy_id=policy_id,
+        )
     if after_action is not None and (
         removed_start is None
         or removed_start < after_action.user_sequence
@@ -632,6 +862,18 @@ def build_rewritten_tail_witness(
             skipped_reply_id=skipped_reply_id,
             kept_image_ids=kept_image_ids,
             kept_anchor_id=kept_anchor_id,
+            # Only this message records a whole long chat again.
+            after_fork=len(incoming) > MAX_SURFACE_REPLACEMENT_SPAN
+            and user_index is None
+            and after_action is None
+            and all(map(_is_system_row, retained))
+            and _follows_fork_turn(
+                cursor,
+                repository,
+                conversation_id=conversation_id,
+                segment_id=segment_id,
+                removed_start=removed_start,
+            ),
         )
     except ValueError:
         return None
@@ -649,6 +891,7 @@ def validate_rewritten_tail(
     segment_id: str | None = None,
     reserved_call_id: str | None = None,
     removed_start: int | None = None,
+    route_identity: str | None = None,
     values: Sequence[object] = (),
     kept_values: Sequence[object] = (),
 ) -> None:
@@ -665,11 +908,13 @@ def validate_rewritten_tail(
         segment_id: The reserved call's segment.
         reserved_call_id: The reserved call being bound.
         removed_start: First sequence the bound replacement removes.
+        route_identity: The bound change's route, for a fork skill's turn.
         values: The provider values of ``descriptors``; a saved generated
             image's row is proven again by its value (TASK-33621.215), and
             each turn-context row's marker against its source.
         kept_values: The bound values of the kept rows the witness names as
-            saved generated images (``kept_image_ids``), oldest first.
+            saved generated images (``kept_image_ids``), oldest first. For a
+            fork skill's turn, and a long message after one, of every kept row.
 
     Raises:
         ValueError: ``rewritten_tail_unavailable`` if any proof no longer holds.
@@ -699,6 +944,36 @@ def validate_rewritten_tail(
         )
         or current_turn_id is None
         or conversation_id is None
+    ):
+        raise ValueError("rewritten_tail_unavailable")
+    if witness.fork is not None:
+        call = repository.get_call(cursor, reserved_call_id)
+        if (
+            call is None
+            or route_identity not in {"agent_first", "fresh"}
+            or [row.get("role") for row in kept_values] not in ([], ["system"])
+            or not _fork_turn_proven(
+                cursor,
+                repository,
+                owner_id=owner_id,
+                fork=witness.fork,
+                incoming=descriptors,
+                current_turn_id=current_turn_id,
+                policy_id=call.policy_id,
+            )
+        ):
+            raise ValueError("rewritten_tail_unavailable")
+        return
+    if witness.after_fork and (
+        route_identity not in {"agent_first", "fresh"}
+        or [row.get("role") for row in kept_values] not in ([], ["system"])
+        or not _follows_fork_turn(
+            cursor,
+            repository,
+            conversation_id=conversation_id,
+            segment_id=segment_id,
+            removed_start=removed_start,
+        )
     ):
         raise ValueError("rewritten_tail_unavailable")
     if witness.after_call_id is not None:

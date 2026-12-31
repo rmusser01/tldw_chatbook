@@ -1919,14 +1919,13 @@ class ConsoleTraceService:
                 segment_id=segment_id,
                 reserved_call_id=reserved_call.call_id,
                 removed_start=replacement.start_sequence,
+                route_identity=surface_delta.route_identity,
                 values=values,
                 kept_values=(
                     getattr(_binding(bundle, "messages_payload"), "value", None) or ()
                 )[
-                    max(
+                    surface_delta.rewritten_tail.kept_start(
                         replacement.item.ordinal
-                        - len(surface_delta.rewritten_tail.kept_image_ids),
-                        0,
                     ) : replacement.item.ordinal
                 ],
             )
@@ -2545,6 +2544,7 @@ class ConsoleTraceService:
         after_action: object | None = None,
         deferred_refusals: list[Callable[[], None]] | None = None,
         retry: bool = False,
+        fork: object | None = None,
     ) -> tuple[SurfaceDeltaAdmission, object]:
         """Plan an append, no-op, or bounded one-item surface replacement.
 
@@ -2850,6 +2850,10 @@ class ConsoleTraceService:
         ):
             # An action's call re-records its turn (TASK-42560).
             prefix = min(prefix, action_user_index)
+        if fork is not None:
+            fork, prefix = _rewritten_tails().fork_turn_plan(
+                fork, prefix, len(active), descriptors
+            )
         if fallback_parent is not None and not prefix == len(active) == len(descriptors):
             # A fallback chain's first call may rewrite the run's tail
             # (ADR-337 amendment 2026-11-24, TASK-42525); nothing else may.
@@ -3070,6 +3074,7 @@ class ConsoleTraceService:
                     removed_start=min(s for _, s, _ in active[prefix:]),
                     policy_id=current_policy_id,
                     values=values,
+                    fork=fork,
                 )
                 if not compound
                 and (

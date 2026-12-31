@@ -250,10 +250,10 @@ _UNCODED_TRACE_VALUE_ERRORS = {
     ("console_trace_projection", "_decode_legacy_row"): "capture_error",
 }
 #: Raise sites that carry no code, counted so a new one is reviewed before
-#: it ships (measured 2026-11-23): formatted messages, prose messages (a log
-#: token cannot hold spaces; 42 distinct messages at 45 sites), and
+#: it ships (measured 2026-12-26): formatted messages, prose messages (a log
+#: token cannot hold spaces; 43 distinct messages at 46 sites), and
 #: argument-less raises.
-_UNCODED_TRACE_RAISE_COUNTS = {"formatted": 9, "prose": 45, "bare": 2}
+_UNCODED_TRACE_RAISE_COUNTS = {"formatted": 9, "prose": 46, "bare": 2}
 
 
 def _trace_refusal_codes() -> tuple[set[str], list[str], set, dict[str, int]]:
