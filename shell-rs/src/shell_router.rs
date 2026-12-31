@@ -80,6 +80,11 @@ use crate::workflows_protocol::{
 use crate::workflows_view::{
     render_workflows_view_with_attention, WorkflowsUiIntent, WorkflowsViewState,
 };
+use crate::writing_protocol::{
+    WritingChangedEvent, WritingCommandRequest, WritingCommandResponse, WritingSnapshotResponse,
+    WRITING_BACKENDS, WRITING_MODES, WRITING_SECTIONS,
+};
+use crate::writing_view::{render_writing_view_with_attention, WritingUiIntent, WritingViewState};
 
 /// Destinations currently native to the Ratatui shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +99,7 @@ pub enum NativeDestination {
     Workflows,
     Calendar,
     Watchlists,
+    Writing,
 }
 
 impl NativeDestination {
@@ -109,6 +115,7 @@ impl NativeDestination {
             Self::Workflows => "workflows",
             Self::Calendar => "calendar",
             Self::Watchlists => "watchlists_collections",
+            Self::Writing => "writing",
         }
     }
 
@@ -126,6 +133,7 @@ impl NativeDestination {
             "watchlists_collections" | "watchlists" | "subscriptions" | "subscription" => {
                 Some(Self::Watchlists)
             }
+            "writing" => Some(Self::Writing),
             _ => None,
         }
     }
@@ -178,6 +186,10 @@ pub enum ShellUiIntent {
         refresh: bool,
     },
     WatchlistsCommand(Box<WatchlistsCommandRequest>),
+    WritingSnapshot {
+        refresh: bool,
+    },
+    WritingCommand(Box<WritingCommandRequest>),
     /// User requested a destination not yet migrated to Ratatui (Textual handoff boundary).
     UnmigratedDestination(String),
     Quit,
@@ -197,6 +209,7 @@ pub struct ShellAppState {
     pub workflows: WorkflowsViewState,
     pub calendar: CalendarViewState,
     pub watchlists: WatchlistsViewState,
+    pub writing: WritingViewState,
     /// Whether the connected host serves `home.*` natively. When `false` (for example
     /// a Textual host without a registered `HomeViewService`), `Ctrl+1` routes `"home"`
     /// through `UnmigratedDestination("home")` for terminal handoff instead of an error screen.
@@ -222,6 +235,9 @@ pub struct ShellAppState {
     /// Whether the connected host serves `watchlists.*` natively. When `false`, `Ctrl+5` routes
     /// `"watchlists_collections"` through `UnmigratedDestination("watchlists_collections")` for terminal handoff.
     pub watchlists_available: bool,
+    /// Whether the connected host serves `writing.*` natively. When `false`, `F10` routes
+    /// `"writing"` through `UnmigratedDestination("writing")` for terminal handoff.
+    pub writing_available: bool,
     /// Most recent `HomeNavigationPayload` routed by `apply_home_command_response`
     /// (preserves deep-link `screen_context` for callers/handoff inspection).
     pub last_navigation_context: Option<HomeNavigationPayload>,
@@ -257,6 +273,7 @@ impl ShellAppState {
             workflows: WorkflowsViewState::new(),
             calendar: CalendarViewState::new(),
             watchlists: WatchlistsViewState::new(),
+            writing: WritingViewState::new(),
             home_available: true,
             acp_available: true,
             plugins_available: true,
@@ -265,6 +282,7 @@ impl ShellAppState {
             workflows_available: true,
             calendar_available: true,
             watchlists_available: true,
+            writing_available: true,
             last_navigation_context: None,
             last_calendar_navigation: None,
             last_acp_follow_intent: None,
@@ -303,6 +321,7 @@ impl ShellAppState {
         let had_workflows = self.workflows.notice.is_some();
         let had_calendar = self.calendar.notice.is_some();
         let had_watchlists = self.watchlists.notice.is_some();
+        let had_writing = self.writing.notice.is_some();
         self.home.expire_notice_if_needed(now);
         self.console.expire_notice_if_needed(now);
         self.logs.expire_notice_if_needed(now);
@@ -313,6 +332,7 @@ impl ShellAppState {
         self.workflows.expire_notice_if_needed(now);
         self.calendar.expire_notice_if_needed(now);
         self.watchlists.expire_notice_if_needed(now);
+        self.writing.expire_notice_if_needed(now);
         (had_home && self.home.notice.is_none())
             || (had_console && self.console.notice.is_none())
             || (had_logs && self.logs.notice.is_none())
@@ -323,6 +343,7 @@ impl ShellAppState {
             || (had_workflows && self.workflows.notice.is_none())
             || (had_calendar && self.calendar.notice.is_none())
             || (had_watchlists && self.watchlists.notice.is_none())
+            || (had_writing && self.writing.notice.is_none())
     }
 
     /// Take pending OSC 52 clipboard text from whichever destination produced it.
@@ -525,6 +546,28 @@ impl ShellAppState {
         self.watchlists.apply_command_response(response);
     }
 
+    /// Record a `writing.changed` push event even when another destination is active.
+    pub fn note_writing_changed(&mut self, event: &WritingChangedEvent) -> bool {
+        self.writing.note_changed(event)
+    }
+
+    pub fn apply_writing_snapshot(&mut self, snapshot: WritingSnapshotResponse) {
+        self.writing.apply_snapshot(snapshot);
+    }
+
+    pub fn apply_writing_snapshot_with_refresh(
+        &mut self,
+        snapshot: WritingSnapshotResponse,
+        was_refresh: bool,
+    ) {
+        self.writing
+            .apply_snapshot_with_refresh(snapshot, was_refresh);
+    }
+
+    pub fn apply_writing_command_response(&mut self, response: WritingCommandResponse) {
+        self.writing.apply_command_response(response);
+    }
+
     pub fn apply_acp_snapshot(&mut self, snapshot: AcpSnapshotResponse) {
         self.acp.apply_snapshot(snapshot);
     }
@@ -720,6 +763,38 @@ impl ShellAppState {
                 .get("briefing_id")
                 .and_then(Value::as_i64)
                 .filter(|&v| v > 0);
+            let writing_section = nav
+                .screen_context
+                .get("section")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| WRITING_SECTIONS.contains(&s.as_str()));
+            let writing_mode = nav
+                .screen_context
+                .get("mode")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| WRITING_MODES.contains(&s.as_str()));
+            let writing_backend = nav
+                .screen_context
+                .get("backend")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| WRITING_BACKENDS.contains(&s.as_str()));
+            let writing_project_id = nav
+                .screen_context
+                .get("project_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let writing_scene_id = nav
+                .screen_context
+                .get("scene_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             self.last_navigation_context = Some(nav);
 
             if matches!(
@@ -827,6 +902,32 @@ impl ShellAppState {
                 }
                 return ShellUiIntent::WatchlistsSnapshot { refresh: true };
             }
+            if matches!(
+                NativeDestination::from_destination_id(&target_route),
+                Some(NativeDestination::Writing)
+            ) && self.writing_available
+                && (writing_section.is_some()
+                    || writing_mode.is_some()
+                    || writing_backend.is_some()
+                    || writing_project_id.is_some()
+                    || writing_scene_id.is_some())
+            {
+                self.writing.reset_transient_modals();
+                self.active = NativeDestination::Writing;
+                let cmd = WritingCommandRequest {
+                    action: "apply_nav_context".to_string(),
+                    section: writing_section,
+                    mode: writing_mode,
+                    backend: writing_backend,
+                    project_id: writing_project_id,
+                    scene_id: writing_scene_id,
+                    ..WritingCommandRequest::default()
+                };
+                if cmd.validate().is_ok() {
+                    return ShellUiIntent::WritingCommand(Box::new(cmd));
+                }
+                return ShellUiIntent::WritingSnapshot { refresh: true };
+            }
             return self.route_destination_id(&target_route, contract);
         }
         ShellUiIntent::None
@@ -930,6 +1031,9 @@ impl ShellAppState {
         if self.active == NativeDestination::Watchlists {
             self.watchlists.reset_transient_modals();
         }
+        if self.active == NativeDestination::Writing {
+            self.writing.reset_transient_modals();
+        }
         self.active = dest;
         match dest {
             NativeDestination::Home => {
@@ -1028,6 +1132,15 @@ impl ShellAppState {
                     ShellUiIntent::None
                 }
             }
+            NativeDestination::Writing => {
+                if self.writing.snapshot.is_none() || self.writing.needs_host_refresh {
+                    ShellUiIntent::WritingSnapshot { refresh: true }
+                } else if self.writing.pending_reconcile {
+                    ShellUiIntent::WritingSnapshot { refresh: false }
+                } else {
+                    ShellUiIntent::None
+                }
+            }
         }
     }
 
@@ -1099,6 +1212,11 @@ impl ShellAppState {
         self.active == NativeDestination::Watchlists && self.watchlists.pending_reconcile
     }
 
+    /// Whether Writing has immediate reconcile work runnable now.
+    pub fn has_runnable_writing_work(&self) -> bool {
+        self.active == NativeDestination::Writing && self.writing.pending_reconcile
+    }
+
     /// Whether any destination has immediate reconcile work runnable right now.
     pub fn has_immediate_work(&self) -> bool {
         self.has_runnable_home_work()
@@ -1111,6 +1229,7 @@ impl ShellAppState {
             || self.has_runnable_workflows_work()
             || self.has_runnable_calendar_work()
             || self.has_runnable_watchlists_work()
+            || self.has_runnable_writing_work()
     }
 
     /// Set a transient error notice on the currently active destination.
@@ -1127,6 +1246,7 @@ impl ShellAppState {
             NativeDestination::Workflows => self.workflows.notice = Some(notice),
             NativeDestination::Calendar => self.calendar.notice = Some(notice),
             NativeDestination::Watchlists => self.watchlists.notice = Some(notice),
+            NativeDestination::Writing => self.writing.notice = Some(notice),
         }
     }
 
@@ -1144,6 +1264,7 @@ impl ShellAppState {
             NativeDestination::Workflows => self.workflows.notice = Some(notice),
             NativeDestination::Calendar => self.calendar.notice = Some(notice),
             NativeDestination::Watchlists => self.watchlists.notice = Some(notice),
+            NativeDestination::Writing => self.writing.notice = Some(notice),
         }
     }
 
@@ -1273,6 +1394,19 @@ impl ShellAppState {
                     }
                 }
             }
+            NativeDestination::Writing => {
+                match self.writing.handle_key_event(key, contract, Instant::now()) {
+                    WritingUiIntent::None => ShellUiIntent::None,
+                    WritingUiIntent::Quit => ShellUiIntent::Quit,
+                    WritingUiIntent::RequestSnapshot { refresh } => {
+                        ShellUiIntent::WritingSnapshot { refresh }
+                    }
+                    WritingUiIntent::SendCommand(cmd) => ShellUiIntent::WritingCommand(cmd),
+                    WritingUiIntent::SwitchDestination(dest_id) => {
+                        self.route_destination_id(&dest_id, contract)
+                    }
+                }
+            }
         }
     }
 
@@ -1288,6 +1422,7 @@ impl ShellAppState {
                 NativeDestination::Workflows => self.workflows_available,
                 NativeDestination::Calendar => self.calendar_available,
                 NativeDestination::Watchlists => self.watchlists_available,
+                NativeDestination::Writing => self.writing_available,
                 NativeDestination::Console | NativeDestination::Logs => true,
             };
             if available {
@@ -1303,6 +1438,9 @@ impl ShellAppState {
         }
         if self.active == NativeDestination::Watchlists {
             self.watchlists.reset_transient_modals();
+        }
+        if self.active == NativeDestination::Writing {
+            self.writing.reset_transient_modals();
         }
         let resolved_dest = contract
             .routes
@@ -1361,6 +1499,9 @@ impl ShellAppState {
         self.watchlists.pending_reconcile = true;
         self.watchlists.needs_host_refresh = true;
         self.watchlists.reset_transient_modals();
+        self.writing.pending_reconcile = true;
+        self.writing.needs_host_refresh = true;
+        self.writing.reset_transient_modals();
 
         let mut allow_late_keys = true;
         if let Some(dest_id) = &event.return_destination {
@@ -1374,6 +1515,7 @@ impl ShellAppState {
                     NativeDestination::Workflows => self.workflows_available,
                     NativeDestination::Calendar => self.calendar_available,
                     NativeDestination::Watchlists => self.watchlists_available,
+                    NativeDestination::Writing => self.writing_available,
                     NativeDestination::Console | NativeDestination::Logs => true,
                 };
                 if !native_available {
@@ -1425,6 +1567,9 @@ impl ShellAppState {
                 }
                 NativeDestination::Watchlists => {
                     intents.push(ShellUiIntent::WatchlistsSnapshot { refresh: true });
+                }
+                NativeDestination::Writing => {
+                    intents.push(ShellUiIntent::WritingSnapshot { refresh: true });
                 }
             }
         }
@@ -1634,6 +1779,15 @@ pub fn render_shell_app(
         NativeDestination::Watchlists => {
             render_watchlists_view_with_attention(
                 &mut state.watchlists,
+                global_badge.as_deref(),
+                contract,
+                palette,
+                frame,
+            );
+        }
+        NativeDestination::Writing => {
+            render_writing_view_with_attention(
+                &mut state.writing,
                 global_badge.as_deref(),
                 contract,
                 palette,

@@ -49,6 +49,8 @@ use tldw_shell::watchlists_view::{
 };
 use tldw_shell::workflows_protocol::WorkflowsSnapshotResponse;
 use tldw_shell::workflows_view::{render_workflows_view, WorkflowsUiIntent, WorkflowsViewState};
+use tldw_shell::writing_protocol::WritingSnapshotResponse;
+use tldw_shell::writing_view::{render_writing_view, WritingUiIntent, WritingViewState};
 
 const DEMO_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/logs/logs_snapshot_response_populated.json");
@@ -70,6 +72,8 @@ const DEMO_CALENDAR_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/calendar/calendar_snapshot_response.json");
 const DEMO_WATCHLISTS_SNAPSHOT_JSON: &str =
     include_str!("../../Tests/fixtures/protocol/watchlists/watchlists_snapshot_response.json");
+const DEMO_WRITING_SNAPSHOT_JSON: &str =
+    include_str!("../../Tests/fixtures/protocol/writing/writing_snapshot_response.json");
 
 struct TerminalGuard;
 
@@ -1792,6 +1796,93 @@ fn run_demo_watchlists(contract: &ShellContract) -> Result<i32, String> {
     Ok(0)
 }
 
+fn run_demo_writing(contract: &ShellContract) -> Result<i32, String> {
+    let palette = contract.resolved_palette()?;
+    let msg: ControlMessage = serde_json::from_str(DEMO_WRITING_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo writing fixture: {err}"))?;
+    let snapshot = WritingSnapshotResponse::from_control_message(&msg)
+        .map_err(|err| format!("invalid demo writing snapshot: {err}"))?;
+
+    let mut state = WritingViewState::new();
+    state.apply_snapshot(snapshot);
+    state.notice = Some(TransientNotice::sticky(
+        "Demo Writing mode (offline fixture; no host attached)",
+        false,
+    ));
+
+    let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
+    let _guard = TerminalGuard;
+    let mut dirty = true;
+    loop {
+        if TERMINATE_SIGNAL.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        if RESUME_REDRAW.swap(false, Ordering::AcqRel) {
+            let _ = terminal.clear();
+            dirty = true;
+        }
+        let had_notice = state.notice.is_some();
+        state.expire_notice_if_needed(Instant::now());
+        if had_notice && state.notice.is_none() {
+            dirty = true;
+        }
+        if dirty {
+            terminal
+                .draw(|frame| render_writing_view(&mut state, contract, &palette, frame))
+                .map_err(|e| e.to_string())?;
+            dirty = false;
+        }
+        let poll_ready = match event::poll(Duration::from_millis(50)) {
+            Ok(ready) => ready,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        if poll_ready {
+            let ev = match event::read() {
+                Ok(ev) => ev,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            match ev {
+                Event::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    dirty = true;
+                    match state.handle_key_event(key, contract, Instant::now()) {
+                        WritingUiIntent::Quit => break,
+                        WritingUiIntent::SendCommand(cmd) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: command '{}' requires live host",
+                                cmd.action
+                            )));
+                        }
+                        WritingUiIntent::RequestSnapshot { .. } => {
+                            state.notice = Some(TransientNotice::info(
+                                "Demo mode: refresh requires live host",
+                            ));
+                        }
+                        WritingUiIntent::SwitchDestination(dest) => {
+                            state.notice = Some(TransientNotice::info(format!(
+                                "Demo mode: use --demo-shell to switch to '{dest}'"
+                            )));
+                        }
+                        WritingUiIntent::None => {}
+                    }
+                }
+                Event::Resize(_, _) => dirty = true,
+                _ => {}
+            }
+        }
+    }
+    drop(_guard);
+    let term_sig = TERMINATE_SIGNAL.load(Ordering::Acquire);
+    if term_sig != 0 {
+        return Ok(128 + term_sig);
+    }
+    Ok(0)
+}
+
 fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<i32, String> {
     let palette = contract.resolved_palette()?;
     let logs_msg: ControlMessage = serde_json::from_str(DEMO_SNAPSHOT_JSON)
@@ -1834,6 +1925,10 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
         .map_err(|err| format!("failed to parse demo watchlists fixture: {err}"))?;
     let watchlists_snap = WatchlistsSnapshotResponse::from_control_message(&watchlists_msg)
         .map_err(|err| format!("invalid demo watchlists snapshot: {err}"))?;
+    let writing_msg: ControlMessage = serde_json::from_str(DEMO_WRITING_SNAPSHOT_JSON)
+        .map_err(|err| format!("failed to parse demo writing fixture: {err}"))?;
+    let writing_snap = WritingSnapshotResponse::from_control_message(&writing_msg)
+        .map_err(|err| format!("invalid demo writing snapshot: {err}"))?;
 
     let mut state = ShellAppState::new(start);
     state.apply_home_snapshot(home_snap);
@@ -1846,8 +1941,9 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
     state.apply_workflows_snapshot(workflows_snap);
     state.apply_calendar_snapshot(calendar_snap);
     state.apply_watchlists_snapshot(watchlists_snap);
+    state.apply_writing_snapshot(writing_snap);
     state.set_active_info(
-        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / Ctrl+5 Watchlists / Ctrl+7 Schedules / Ctrl+8 Workflows / F8 Plugins / F9 Kanban / F11 Calendar / Ctrl+0 ACP; offline)",
+        "Demo Shell (Ctrl+1 Home / Ctrl+2 Console / F3 Logs / Ctrl+5 Watchlists / Ctrl+7 Schedules / Ctrl+8 Workflows / F8 Plugins / F9 Kanban / F10 Writing / F11 Calendar / Ctrl+0 ACP; offline)",
     );
 
     let mut terminal = ratatui::try_init().map_err(|err| err.to_string())?;
@@ -1976,6 +2072,15 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                                 "Demo mode: Watchlists refresh requires live host",
                             );
                         }
+                        ShellUiIntent::WritingCommand(cmd) => {
+                            state.set_active_info(format!(
+                                "Demo mode: Writing command '{}' requires live host",
+                                cmd.action
+                            ));
+                        }
+                        ShellUiIntent::WritingSnapshot { refresh: true } => {
+                            state.set_active_info("Demo mode: Writing refresh requires live host");
+                        }
                         ShellUiIntent::HomeSnapshot { refresh: false }
                         | ShellUiIntent::AcpSnapshot { refresh: false }
                         | ShellUiIntent::PluginsSnapshot { refresh: false }
@@ -1984,6 +2089,7 @@ fn run_demo_shell(contract: &ShellContract, start: NativeDestination) -> Result<
                         | ShellUiIntent::WorkflowsSnapshot { refresh: false }
                         | ShellUiIntent::CalendarSnapshot { refresh: false }
                         | ShellUiIntent::WatchlistsSnapshot { refresh: false }
+                        | ShellUiIntent::WritingSnapshot { refresh: false }
                         | ShellUiIntent::ConsoleSnapshot(_)
                         | ShellUiIntent::ConsoleReplyTail(_)
                         | ShellUiIntent::LogsSnapshot { .. }
@@ -2021,6 +2127,7 @@ struct ReconcileSchedule {
     workflows: Instant,
     calendar: Instant,
     watchlists: Instant,
+    writing: Instant,
 }
 
 impl ReconcileSchedule {
@@ -2037,6 +2144,7 @@ impl ReconcileSchedule {
             workflows: now,
             calendar: now,
             watchlists: now,
+            writing: now,
         }
     }
 }
@@ -2342,6 +2450,29 @@ fn execute_shell_intent(
                 )),
             }
         }
+        ShellUiIntent::WritingSnapshot { refresh } => {
+            match session.request_writing_snapshot(refresh, HOST_RPC_TIMEOUT) {
+                Ok(snap) => {
+                    state.apply_writing_snapshot_with_refresh(snap, refresh);
+                    if state.writing.pending_reconcile {
+                        schedule.writing = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    }
+                }
+                Err(err) => {
+                    schedule.writing = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                    state.set_active_error(format!("Writing snapshot failed: {err}"));
+                }
+            }
+        }
+        ShellUiIntent::WritingCommand(cmd_req) => {
+            match session.send_writing_command(&cmd_req, HOST_RPC_TIMEOUT) {
+                Ok(resp) => state.apply_writing_command_response(resp),
+                Err(err) => state.set_active_error(format!(
+                    "Writing command '{}' failed: {err}",
+                    cmd_req.action
+                )),
+            }
+        }
         ShellUiIntent::None => {}
     }
     ShellLoopAction::Continue
@@ -2615,6 +2746,13 @@ fn run_live_shell(
             Ok(())
         };
 
+    let hydrate_writing =
+        |state: &mut ShellAppState| -> Result<(), tldw_shell::protocol::ProtocolError> {
+            let snap = session.request_writing_snapshot(true, HOST_RPC_TIMEOUT)?;
+            state.apply_writing_snapshot_with_refresh(snap, true);
+            Ok(())
+        };
+
     let probe_optional_acp = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_acp(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -2671,6 +2809,14 @@ fn run_live_shell(
         }
     };
 
+    let probe_optional_writing = |state: &mut ShellAppState| {
+        if let Err(err) = hydrate_writing(state) {
+            if err.code == "host_control_error" && err.detail == "authority_unavailable" {
+                state.writing_available = false;
+            }
+        }
+    };
+
     let probe_optional_home = |state: &mut ShellAppState| {
         if let Err(err) = hydrate_home(state) {
             if err.code == "host_control_error" && err.detail == "authority_unavailable" {
@@ -2693,6 +2839,7 @@ fn run_live_shell(
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2708,6 +2855,7 @@ fn run_live_shell(
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2723,6 +2871,7 @@ fn run_live_shell(
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2739,6 +2888,7 @@ fn run_live_shell(
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2755,6 +2905,7 @@ fn run_live_shell(
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2771,6 +2922,7 @@ fn run_live_shell(
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2787,6 +2939,7 @@ fn run_live_shell(
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2803,6 +2956,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_calendar(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2819,6 +2973,7 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_watchlists(&mut state);
+                probe_optional_writing(&mut state);
             }
             res.err()
         }
@@ -2835,6 +2990,24 @@ fn run_live_shell(
                 probe_optional_schedules(&mut state);
                 probe_optional_workflows(&mut state);
                 probe_optional_calendar(&mut state);
+                probe_optional_writing(&mut state);
+            }
+            res.err()
+        }
+        NativeDestination::Writing => {
+            let res = hydrate_writing(&mut state)
+                .map_err(|err| format!("initial writing snapshot failed: {err}"));
+            if res.is_ok() {
+                let _ = hydrate_console(&mut state, false);
+                let _ = hydrate_logs(&mut state);
+                probe_optional_home(&mut state);
+                probe_optional_acp(&mut state);
+                probe_optional_plugins(&mut state);
+                probe_optional_kanban(&mut state);
+                probe_optional_schedules(&mut state);
+                probe_optional_workflows(&mut state);
+                probe_optional_calendar(&mut state);
+                probe_optional_watchlists(&mut state);
             }
             res.err()
         }
@@ -2925,6 +3098,11 @@ fn run_live_shell(
                 if state.note_watchlists_changed(&evt)
                     && state.active == NativeDestination::Watchlists
                 {
+                    dirty = true;
+                }
+            }
+            if let Some(evt) = session.take_writing_changed() {
+                if state.note_writing_changed(&evt) && state.active == NativeDestination::Writing {
                     dirty = true;
                 }
             }
@@ -3153,6 +3331,26 @@ fn run_live_shell(
                 }
             }
 
+            if state.has_runnable_writing_work() && now >= schedule.writing {
+                let do_refresh = state.writing.needs_host_refresh;
+                match session.request_writing_snapshot(do_refresh, HOST_RPC_TIMEOUT) {
+                    Ok(snap) => {
+                        state.apply_writing_snapshot_with_refresh(snap, do_refresh);
+                        if state.writing.pending_reconcile {
+                            schedule.writing = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        }
+                        dirty = true;
+                    }
+                    Err(err) => {
+                        schedule.writing = Instant::now() + RECONCILE_ERROR_BACKOFF;
+                        state.writing.notice = Some(TransientNotice::error(format!(
+                            "Failed to refresh Writing: {err}"
+                        )));
+                        dirty = true;
+                    }
+                }
+            }
+
             if session.is_closed() {
                 break;
             }
@@ -3188,6 +3386,8 @@ fn run_live_shell(
                 state.has_runnable_calendar_work() && now_after >= schedule.calendar;
             let runnable_watchlists =
                 state.has_runnable_watchlists_work() && now_after >= schedule.watchlists;
+            let runnable_writing =
+                state.has_runnable_writing_work() && now_after >= schedule.writing;
             let poll_budget = if runnable_home
                 || runnable_console
                 || runnable_logs
@@ -3198,6 +3398,7 @@ fn run_live_shell(
                 || runnable_workflows
                 || runnable_calendar
                 || runnable_watchlists
+                || runnable_writing
             {
                 Duration::ZERO
             } else {
@@ -3345,6 +3546,8 @@ fn run_live_shell(
                                                     | ShellUiIntent::SchedulesSnapshot { .. }
                                                     | ShellUiIntent::WorkflowsSnapshot { .. }
                                                     | ShellUiIntent::CalendarSnapshot { .. }
+                                                    | ShellUiIntent::WatchlistsSnapshot { .. }
+                                                    | ShellUiIntent::WritingSnapshot { .. }
                                             ) {
                                                 continue;
                                             }
@@ -3459,12 +3662,12 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         }
         if arg == "--start" {
             let val = args.get(idx + 1).ok_or_else(|| {
-                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists)"
+                "missing value after --start (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists|writing)"
                     .to_string()
             })?;
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists|writing)"
                 )
             })?;
             idx += 2;
@@ -3473,7 +3676,7 @@ fn parse_start_and_host_cmd(args: &[String]) -> Result<(NativeDestination, &[Str
         if let Some(val) = arg.strip_prefix("--start=") {
             start = NativeDestination::from_destination_id(val).ok_or_else(|| {
                 format!(
-                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists)"
+                    "unsupported --start destination '{val}' (expected home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists|writing)"
                 )
             })?;
             idx += 1;
@@ -3509,12 +3712,13 @@ fn main() {
         eprintln!("  tldw-shell --demo-workflows");
         eprintln!("  tldw-shell --demo-calendar");
         eprintln!("  tldw-shell --demo-watchlists");
+        eprintln!("  tldw-shell --demo-writing");
         eprintln!("  tldw-shell --demo-console");
-        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists]");
+        eprintln!("  tldw-shell --demo-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists|writing]");
         eprintln!("  tldw-shell --live-logs -- <host-command> [args...]");
         eprintln!("  tldw-shell --live-console -- <host-command> [args...]");
         eprintln!(
-            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists] -- <host-command> [args...]"
+            "  tldw-shell --live-shell [--start home|console|chat|logs|acp|plugins|kanban|schedules|workflows|calendar|watchlists|writing] -- <host-command> [args...]"
         );
         std::process::exit(0);
     }
@@ -3609,6 +3813,16 @@ fn main() {
         }
     }
 
+    if args[0] == "--demo-writing" && args.len() == 1 {
+        match run_demo_writing(&contract) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tldw-shell: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if args[0] == "--demo-console" && args.len() == 1 {
         match run_demo_console(&contract) {
             Ok(code) => std::process::exit(code),
@@ -3688,7 +3902,7 @@ fn main() {
     }
 
     eprintln!(
-        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-schedules, --demo-workflows, --demo-calendar, --demo-watchlists, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
+        "tldw-shell: unrecognized arguments; pass --demo, --demo-home, --demo-acp, --demo-plugins, --demo-kanban, --demo-schedules, --demo-workflows, --demo-calendar, --demo-watchlists, --demo-writing, --demo-console, --demo-shell, --live-logs, --live-console, or --live-shell"
     );
     std::process::exit(1);
 }

@@ -2009,3 +2009,256 @@ fn real_python_host_and_rust_shell_router_drive_live_watchlists() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_writing() {
+    let python = match std::env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "f".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-writing-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("writing-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-writing-after-ms",
+            "250",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env(
+        "CHATBOOK_SHELL_FLIPPED_ROUTES",
+        "home,acp,plugins,kanban,schedules,workflows,calendar,watchlists_collections,writing,chat,logs",
+    );
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn standalone console_shell_host"),
+        probe_dir,
+    );
+    let session = broker
+        .accept_authenticated(Duration::from_secs(20))
+        .expect("authenticate real Python host");
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+
+    // 1. Switch Console -> Writing via F10 and hydrate live snapshot.
+    let f10_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::F(10), KeyModifiers::NONE), &contract);
+    assert_eq!(app.active, NativeDestination::Writing);
+    assert_eq!(f10_intent, ShellUiIntent::WritingSnapshot { refresh: true });
+
+    let init_snap = session
+        .request_writing_snapshot(true, Duration::from_secs(10))
+        .expect("initial writing snapshot");
+    assert_eq!(init_snap.backend, "local");
+    assert_eq!(init_snap.mode, "workbench");
+    assert_eq!(init_snap.section, "outline");
+    assert!(init_snap
+        .projects
+        .iter()
+        .any(|p| p.title == "Starlight Chronicle"));
+    assert!(init_snap
+        .outline
+        .iter()
+        .any(|r| r.kind == "scene" && r.title == "Opening Beat"));
+    let init_rev = init_snap.revision;
+    app.apply_writing_snapshot_with_refresh(init_snap, true);
+
+    // 2. Receive live pushed writing.changed from --emit-writing-after-ms and reconcile.
+    let pushed = session
+        .wait_writing_changed(Duration::from_secs(10))
+        .expect("live writing.changed");
+    if pushed.revision > init_rev {
+        assert!(app.note_writing_changed(&pushed));
+        assert!(app.has_runnable_writing_work());
+        let live_snap = session
+            .request_writing_snapshot(false, Duration::from_secs(10))
+            .expect("reconcile writing snapshot");
+        app.apply_writing_snapshot(live_snap);
+    }
+    assert!(app.writing.snapshot.as_ref().is_some_and(|s| s
+        .outline
+        .iter()
+        .any(|r| r.title == "Live Pushed Writing Scene")));
+
+    // 3. Edit prose of the active scene via 'e' modal -> append prose -> Enter to save.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+        &contract,
+    );
+    for ch in " Stars rose above the harbor.".chars() {
+        let _ = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let save_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
+    let ShellUiIntent::WritingCommand(save_cmd) = save_intent else {
+        panic!("expected WritingCommand(save_scene), got {save_intent:?}");
+    };
+    assert_eq!(save_cmd.action, "save_scene");
+    let save_resp = session
+        .send_writing_command(&save_cmd, Duration::from_secs(10))
+        .expect("save_scene response");
+    assert!(save_resp.accepted);
+    app.apply_writing_command_response(save_resp);
+    assert!(app.writing.snapshot.as_ref().is_some_and(|s| s
+        .active_scene
+        .as_ref()
+        .is_some_and(|sc| sc.body_markdown.contains("Stars rose above the harbor."))));
+
+    // 4. Switch to Versions ('3') and create a version snapshot via 'n' modal.
+    let ver_sec_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WritingCommand(ver_sec_cmd) = ver_sec_intent else {
+        panic!("expected WritingCommand(set_section versions), got {ver_sec_intent:?}");
+    };
+    let ver_sec_resp = session
+        .send_writing_command(&ver_sec_cmd, Duration::from_secs(10))
+        .expect("set_section versions response");
+    assert!(ver_sec_resp.accepted);
+    app.apply_writing_command_response(ver_sec_resp);
+
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        &contract,
+    );
+    for ch in "Harbor Revision".chars() {
+        let _ = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let ver_create_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
+    let ShellUiIntent::WritingCommand(ver_create_cmd) = ver_create_intent else {
+        panic!("expected WritingCommand(create_version), got {ver_create_intent:?}");
+    };
+    let ver_create_resp = session
+        .send_writing_command(&ver_create_cmd, Duration::from_secs(10))
+        .expect("create_version response");
+    assert!(ver_create_resp.accepted);
+    app.apply_writing_command_response(ver_create_resp);
+    assert!(app
+        .writing
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.versions.iter().any(|v| v.label == "Harbor Revision")));
+
+    // 5. Switch to Story Bible ('2'), create a character entry via 'n' modal, and render.
+    let bible_sec_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::WritingCommand(bible_sec_cmd) = bible_sec_intent else {
+        panic!("expected WritingCommand(set_section story_bible), got {bible_sec_intent:?}");
+    };
+    let bible_sec_resp = session
+        .send_writing_command(&bible_sec_cmd, Duration::from_secs(10))
+        .expect("set_section story_bible response");
+    assert!(bible_sec_resp.accepted);
+    app.apply_writing_command_response(bible_sec_resp);
+
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        &contract,
+    );
+    for ch in "First Mate Orion".chars() {
+        let _ = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let _ = app.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &contract);
+    for ch in "Keeps the star charts.".chars() {
+        let _ = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let bible_create_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
+    let ShellUiIntent::WritingCommand(bible_create_cmd) = bible_create_intent else {
+        panic!("expected WritingCommand(create_bible_entry), got {bible_create_intent:?}");
+    };
+    let bible_create_resp = session
+        .send_writing_command(&bible_create_cmd, Duration::from_secs(10))
+        .expect("create_bible_entry response");
+    assert!(bible_create_resp.accepted);
+    app.apply_writing_command_response(bible_create_resp);
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render writing");
+    let rendered: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("First Mate Orion"),
+        "expected created Story Bible entry in rendered buffer:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Captain Aria"),
+        "expected seeded Story Bible entry in rendered buffer:\n{rendered}"
+    );
+
+    // 6. Switch Writing -> Console (Ctrl+2) cleanly and shut down.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}

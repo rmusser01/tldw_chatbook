@@ -75,6 +75,14 @@ from tldw_chatbook.Workflows.workflows_view_service import (
     WorkflowsViewService,
     WorkflowsViewSnapshot,
 )
+from tldw_chatbook.Writing_Interop.protocol import (
+    WritingChangedEvent,
+    WritingProtocolHostHandler,
+)
+from tldw_chatbook.Writing_Interop.writing_view_service import (
+    WritingChangeNotification,
+    WritingViewService,
+)
 
 
 class AppConsoleShellBridge:
@@ -100,6 +108,7 @@ class AppConsoleShellBridge:
         workflows_protocol: WorkflowsProtocolHostHandler | None = None,
         calendar_protocol: CalendarProtocolHostHandler | None = None,
         watchlists_protocol: WatchlistsProtocolHostHandler | None = None,
+        writing_protocol: WritingProtocolHostHandler | None = None,
         buffer_handler: Any = None,
         poll_interval: float = 0.5,
     ) -> None:
@@ -119,6 +128,7 @@ class AppConsoleShellBridge:
         self._workflows_protocol = workflows_protocol
         self._calendar_protocol = calendar_protocol
         self._watchlists_protocol = watchlists_protocol
+        self._writing_protocol = writing_protocol
         self._buffer_handler = buffer_handler
         self._publisher = ServedRelayPublisher(
             bridge.client, poll_interval=float(poll_interval)
@@ -131,6 +141,7 @@ class AppConsoleShellBridge:
         self._workflows_unsubscribe: Callable[[], None] | None = None
         self._calendar_unsubscribe: Callable[[], None] | None = None
         self._watchlists_unsubscribe: Callable[[], None] | None = None
+        self._writing_unsubscribe: Callable[[], None] | None = None
 
     @classmethod
     def from_environment(
@@ -148,6 +159,7 @@ class AppConsoleShellBridge:
         workflows_service: WorkflowsViewService | None = None,
         calendar_service: CalendarWorkbenchService | None = None,
         watchlists_service: WatchlistsViewService | None = None,
+        writing_service: WritingViewService | None = None,
         buffer_handler: Any = None,
         route_guard: ConsoleShellRouteGuard | None = None,
         on_report_bug: Any = None,
@@ -244,6 +256,17 @@ class AppConsoleShellBridge:
             else None
         )
 
+        writing_protocol = (
+            WritingProtocolHostHandler(writing_service)
+            if writing_service is not None
+            else None
+        )
+        writing_handler = (
+            writing_protocol.handle_message_async
+            if writing_protocol is not None
+            else None
+        )
+
         bridge = LogsShellHostBridge.from_environment(
             environment,
             logs_service=logs_service,
@@ -259,6 +282,7 @@ class AppConsoleShellBridge:
             workflows_handler=workflows_handler,
             calendar_handler=calendar_handler,
             watchlists_handler=watchlists_handler,
+            writing_handler=writing_handler,
             on_handoff=on_handoff,
             scrub_environment=scrub_environment,
         )
@@ -297,6 +321,10 @@ class AppConsoleShellBridge:
             # WatchlistsViewService is wired so Textual WatchlistsCollectionsScreen stays
             # authoritative and handoff to "watchlists_collections" succeeds.
             resolved_guard.rollback_route("watchlists_collections")
+        if writing_service is None:
+            # Never claim shell ownership of "writing" unless a real WritingViewService is
+            # wired so Textual WritingScreen stays authoritative and handoff to "writing" succeeds.
+            resolved_guard.rollback_route("writing")
         if scrub_environment and isinstance(environment, MutableMapping):
             environment.pop(_ENV_FLIPPED_ROUTES, None)
         return cls(
@@ -311,6 +339,7 @@ class AppConsoleShellBridge:
             workflows_protocol=workflows_protocol,
             calendar_protocol=calendar_protocol,
             watchlists_protocol=watchlists_protocol,
+            writing_protocol=writing_protocol,
             buffer_handler=buffer_handler,
             poll_interval=poll_interval,
         )
@@ -350,6 +379,10 @@ class AppConsoleShellBridge:
     @property
     def watchlists_protocol(self) -> WatchlistsProtocolHostHandler | None:
         return self._watchlists_protocol
+
+    @property
+    def writing_protocol(self) -> WritingProtocolHostHandler | None:
+        return self._writing_protocol
 
     @property
     def route_guard(self) -> ConsoleShellRouteGuard:
@@ -496,6 +529,22 @@ class AppConsoleShellBridge:
                     _on_watchlists_changed
                 )
 
+            if (
+                self._writing_protocol is not None
+                and self._writing_unsubscribe is None
+            ):
+                writing_proto = self._writing_protocol
+
+                def _on_writing_changed(note: WritingChangeNotification) -> None:
+                    with contextlib.suppress(Exception):
+                        self._bridge.publish_writing_changed(
+                            WritingChangedEvent.from_notification(note)
+                        )
+
+                self._writing_unsubscribe = writing_proto.service.subscribe(
+                    _on_writing_changed
+                )
+
             def _projection_source() -> Any:
                 runtime = getattr(self._app, "console_runtime", None)
                 if runtime is None:
@@ -539,6 +588,11 @@ class AppConsoleShellBridge:
         if callable(unsub_watchlists):
             with contextlib.suppress(Exception):
                 unsub_watchlists()
+        unsub_writing = self._writing_unsubscribe
+        self._writing_unsubscribe = None
+        if callable(unsub_writing):
+            with contextlib.suppress(Exception):
+                unsub_writing()
         try:
             self._route_guard.release_all()
             if self._installed_route_guard:
@@ -697,6 +751,31 @@ def _resolve_app_watchlists_service(app: Any) -> WatchlistsViewService | None:
         getattr(app, "watchlists_service", None),
     ):
         if isinstance(candidate, WatchlistsViewService):
+            return candidate
+    return None
+
+
+def _resolve_app_writing_service(app: Any) -> WritingViewService | None:
+    """Resolve an app-owned ``WritingViewService`` without eagerly opening Writing SQLite."""
+    services = getattr(app, "services", None)
+    platform = getattr(services, "platform", None) if services is not None else None
+    for candidate in (
+        getattr(services, "writing_view_service", None)
+        if services is not None
+        else None,
+        getattr(services, "writing_service", None)
+        if services is not None
+        else None,
+        getattr(platform, "writing_view_service", None)
+        if platform is not None
+        else None,
+        getattr(platform, "writing_service", None)
+        if platform is not None
+        else None,
+        getattr(app, "writing_view_service", None),
+        getattr(app, "writing_service", None),
+    ):
+        if isinstance(candidate, WritingViewService):
             return candidate
     return None
 
@@ -998,6 +1077,7 @@ def start_external_shell_host(
             workflows_service=_resolve_app_workflows_service(app),
             calendar_service=_resolve_app_calendar_service(app),
             watchlists_service=_resolve_app_watchlists_service(app),
+            writing_service=_resolve_app_writing_service(app),
             buffer_handler=getattr(app, "_persistent_log_handler", None),
             route_guard=route_guard,
             on_shutdown=_on_shutdown,

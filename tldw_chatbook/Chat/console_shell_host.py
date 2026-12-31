@@ -110,6 +110,13 @@ from tldw_chatbook.Workflows.protocol import (
     WorkflowsProtocolHostHandler,
 )
 from tldw_chatbook.Workflows.workflows_view_service import WorkflowsViewService
+from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
+from tldw_chatbook.Writing_Interop.protocol import (
+    WritingChangedEvent,
+    WritingProtocolHostHandler,
+)
+from tldw_chatbook.Writing_Interop.writing_scope_service import WritingScopeService
+from tldw_chatbook.Writing_Interop.writing_view_service import WritingViewService
 
 
 class _DemoConsoleCommands(ConsoleRemoteCommands):
@@ -418,6 +425,7 @@ _SUPPORTED_FLIPPED_ROUTES: frozenset[str] = frozenset(
         "workflows",
         "calendar",
         "watchlists_collections",
+        "writing",
     }
 )
 _ENV_FLIPPED_ROUTES = "CHATBOOK_SHELL_FLIPPED_ROUTES"
@@ -1180,6 +1188,91 @@ async def _build_demo_watchlists_service(
         raise
 
 
+async def _build_demo_writing_service(
+    *, seed_demo: bool
+) -> tuple[WritingViewService, WritingProtocolHostHandler]:
+    """Build an in-memory profile-free WritingViewService for loopback testing."""
+    local_svc: LocalWritingService | None = None
+    service: WritingViewService | None = None
+    try:
+        local_svc = LocalWritingService(":memory:")
+        scope = WritingScopeService(local_service=local_svc, server_service=None)
+        service = WritingViewService(
+            scope,
+            backend="local",
+            mode="workbench",
+            section="outline",
+            server_configured=False,
+            owns_service=True,
+        )
+        if seed_demo:
+            await service.execute_command(
+                "create_project",
+                title="Starlight Chronicle",
+                description="Deterministic demo novel for live Rust loopback.",
+            )
+            await service.execute_command("create_manuscript", title="Act I")
+            await service.execute_command("create_chapter", title="Chapter 1: Departure")
+            sc_res = await service.execute_command(
+                "create_scene", title="Opening Beat"
+            )
+            primary_scene_id = (
+                sc_res.snapshot.selected_scene_id
+                if sc_res.snapshot is not None
+                else ""
+            )
+            if primary_scene_id:
+                await service.execute_command(
+                    "save_scene",
+                    scene_id=primary_scene_id,
+                    title="Opening Beat",
+                    body_markdown="The dock lights flickered over dark water.",
+                )
+                await service.execute_command(
+                    "create_version",
+                    scene_id=primary_scene_id,
+                    label="Initial Draft",
+                )
+            extra_res = await service.execute_command(
+                "create_scene", title="Cut Epilogue"
+            )
+            extra_scene_id = (
+                extra_res.snapshot.selected_scene_id
+                if extra_res.snapshot is not None
+                else ""
+            )
+            if extra_scene_id:
+                await service.execute_command(
+                    "delete_entity",
+                    entity_kind="scene",
+                    entity_id=extra_scene_id,
+                )
+            await service.execute_command(
+                "create_bible_entry",
+                bible_kind="character",
+                name="Captain Aria",
+                summary="Navigator of the outer-rim courier.",
+            )
+            if primary_scene_id:
+                await service.execute_command(
+                    "apply_nav_context",
+                    section="outline",
+                    mode="workbench",
+                    scene_id=primary_scene_id,
+                )
+            await service.get_snapshot(force_refresh=True)
+        handler = WritingProtocolHostHandler(service)
+        return service, handler
+    except BaseException:
+        if service is not None:
+            with contextlib.suppress(Exception):
+                await service.aclose()
+        elif local_svc is not None:
+            with contextlib.suppress(Exception):
+                local_svc.close()
+        raise
+
+
 async def _run_standalone_console_host(
     *,
     seed_demo: bool,
@@ -1193,6 +1286,7 @@ async def _run_standalone_console_host(
     emit_workflows_after_ms: int | None = None,
     emit_calendar_after_ms: int | None = None,
     emit_watchlists_after_ms: int | None = None,
+    emit_writing_after_ms: int | None = None,
     test_handoff_return_ms: int | None = None,
 ) -> int:
     logs_service, records = _build_demo_logs_service()
@@ -1318,6 +1412,28 @@ async def _run_standalone_console_host(
         _svc, proto = await _ensure_watchlists_ready()
         return await proto.handle_message(request)
 
+    writing_lock = asyncio.Lock()
+    writing_state: dict[str, Any] = {}
+
+    async def _ensure_writing_ready() -> tuple[
+        WritingViewService, WritingProtocolHostHandler
+    ]:
+        existing = writing_state.get("pair")
+        if existing is not None:
+            return existing
+        async with writing_lock:
+            existing = writing_state.get("pair")
+            if existing is not None:
+                return existing
+            svc, proto = await _build_demo_writing_service(seed_demo=seed_demo)
+            pair = (svc, proto)
+            writing_state["pair"] = pair
+            return pair
+
+    async def _writing_handler(request: ControlMessage) -> ControlMessage:
+        _svc, proto = await _ensure_writing_ready()
+        return await proto.handle_message_async(request)
+
     snapshot_id = hashlib.sha256(
         f"console-shell-host-{os.getpid()}".encode("utf-8")
     ).hexdigest()
@@ -1374,6 +1490,7 @@ async def _run_standalone_console_host(
         workflows_handler=_workflows_handler,
         calendar_handler=_calendar_handler,
         watchlists_handler=_watchlists_handler,
+        writing_handler=_writing_handler,
         on_handoff=on_handoff,
     )
     if bridge is None:
@@ -1666,6 +1783,22 @@ async def _run_standalone_console_host(
 
             emitter_tasks.append(asyncio.create_task(_emit_watchlists_later()))
 
+        if emit_writing_after_ms is not None and emit_writing_after_ms >= 0:
+
+            async def _emit_writing_later() -> None:
+                await asyncio.sleep(emit_writing_after_ms / 1000.0)
+                writing_service, _writing_protocol = await _ensure_writing_ready()
+                created = await writing_service.execute_command(
+                    "create_scene",
+                    title="Live Pushed Writing Scene",
+                )
+                if created.snapshot is not None:
+                    bridge.publish_writing_changed(
+                        WritingChangedEvent.from_snapshot(created.snapshot)
+                    )
+
+            emitter_tasks.append(asyncio.create_task(_emit_writing_later()))
+
         await bridge.wait_until_done()
     finally:
         for task in emitter_tasks:
@@ -1703,6 +1836,10 @@ async def _run_standalone_console_host(
         if watchlists_pair is not None:
             with contextlib.suppress(Exception):
                 await watchlists_pair[0].aclose()
+        writing_pair = writing_state.get("pair")
+        if writing_pair is not None:
+            with contextlib.suppress(Exception):
+                await writing_pair[0].aclose()
     return 0
 
 
@@ -1777,6 +1914,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional test hook: create a live Watchlists source and emit watchlists.changed after N ms.",
     )
     parser.add_argument(
+        "--emit-writing-after-ms",
+        type=int,
+        default=None,
+        help="Optional test hook: create a live Writing scene and emit writing.changed after N ms.",
+    )
+    parser.add_argument(
         "--test-handoff-return-ms",
         type=int,
         default=None,
@@ -1797,6 +1940,7 @@ def main(argv: list[str] | None = None) -> int:
                 emit_workflows_after_ms=args.emit_workflows_after_ms,
                 emit_calendar_after_ms=args.emit_calendar_after_ms,
                 emit_watchlists_after_ms=args.emit_watchlists_after_ms,
+                emit_writing_after_ms=args.emit_writing_after_ms,
                 test_handoff_return_ms=args.test_handoff_return_ms,
             )
         )

@@ -43,6 +43,7 @@ from tldw_chatbook.Scheduling.protocol import SchedulesChangedEvent
 from tldw_chatbook.Subscriptions.protocol import WatchlistsChangedEvent
 from tldw_chatbook.Utils.logs_service import LogsViewService
 from tldw_chatbook.Workflows.protocol import WorkflowsChangedEvent
+from tldw_chatbook.Writing_Interop.protocol import WritingChangedEvent
 
 _CONTROL_ENV_KEYS: tuple[str, ...] = (
     _ENV_HOST,
@@ -73,6 +74,7 @@ class LogsShellHostBridge:
         workflows_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         calendar_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         watchlists_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        writing_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
     ) -> None:
         self._service = logs_service
@@ -87,6 +89,7 @@ class LogsShellHostBridge:
         self._workflows_handler = workflows_handler
         self._calendar_handler = calendar_handler
         self._watchlists_handler = watchlists_handler
+        self._writing_handler = writing_handler
         self._on_handoff = on_handoff
         self._client = CanvasControlClient(
             environment,
@@ -123,6 +126,9 @@ class LogsShellHostBridge:
         self._pending_watchlists_changed: WatchlistsChangedEvent | None = None
         self._last_sent_watchlists_revision: int | None = None
         self._watchlists_flush_task: asyncio.Task[None] | None = None
+        self._pending_writing_changed: WritingChangedEvent | None = None
+        self._last_sent_writing_revision: int | None = None
+        self._writing_flush_task: asyncio.Task[None] | None = None
         self._bound_buffer_handler: Any | None = None
 
     @classmethod
@@ -143,6 +149,7 @@ class LogsShellHostBridge:
         workflows_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         calendar_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         watchlists_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
+        writing_handler: Callable[[ControlMessage], Awaitable[ControlMessage]] | None = None,
         on_handoff: Callable[[str, str, list[str]], Awaitable[tuple[bool, str | None]]] | None = None,
         scrub_environment: bool = True,
     ) -> LogsShellHostBridge | None:
@@ -177,6 +184,7 @@ class LogsShellHostBridge:
             workflows_handler=workflows_handler,
             calendar_handler=calendar_handler,
             watchlists_handler=watchlists_handler,
+            writing_handler=writing_handler,
             on_handoff=on_handoff,
         )
 
@@ -260,6 +268,7 @@ class LogsShellHostBridge:
                 self._workflows_flush_task,
                 self._calendar_flush_task,
                 self._watchlists_flush_task,
+                self._writing_flush_task,
             )
             if task is not None and not task.done()
         ]
@@ -295,6 +304,9 @@ class LogsShellHostBridge:
         self._watchlists_flush_task = None
         self._pending_watchlists_changed = None
         self._last_sent_watchlists_revision = None
+        self._writing_flush_task = None
+        self._pending_writing_changed = None
+        self._last_sent_writing_revision = None
         await self._client.aclose()
 
     def publish_record(
@@ -868,6 +880,64 @@ class LogsShellHostBridge:
             except ControlProtocolError:
                 return
 
+    def publish_writing_changed(self, event: WritingChangedEvent) -> None:
+        """Schedule a coalesced ``writing.changed`` push (latest-wins by revision).
+
+        Safe to call from any thread once :meth:`start` has captured the running loop.
+        """
+        if not isinstance(event, WritingChangedEvent):
+            raise TypeError("event must be a WritingChangedEvent")
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not loop:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(
+                    self._schedule_coalesced_writing_push, event
+                )
+            return
+        self._schedule_coalesced_writing_push(event)
+
+    def _schedule_coalesced_writing_push(
+        self, event: WritingChangedEvent
+    ) -> None:
+        if self._loop is None or self._loop.is_closed():
+            return
+        if (
+            self._last_sent_writing_revision is not None
+            and event.revision < self._last_sent_writing_revision
+        ):
+            return
+        if (
+            self._pending_writing_changed is not None
+            and event.revision < self._pending_writing_changed.revision
+        ):
+            return
+        self._pending_writing_changed = event
+        if self._writing_flush_task is None or self._writing_flush_task.done():
+            self._writing_flush_task = asyncio.create_task(
+                self._flush_pending_writing_changed()
+            )
+
+    async def _flush_pending_writing_changed(self) -> None:
+        while self._pending_writing_changed is not None:
+            event = self._pending_writing_changed
+            self._pending_writing_changed = None
+            if (
+                self._last_sent_writing_revision is not None
+                and event.revision < self._last_sent_writing_revision
+            ):
+                continue
+            self._last_sent_writing_revision = event.revision
+            try:
+                await self._client.send_writing_changed_event(event.to_payload())
+            except ControlProtocolError:
+                return
+
     async def send_handoff_returned(
         self,
         handoff_id: str,
@@ -1012,6 +1082,10 @@ class LogsShellHostBridge:
             if self._watchlists_handler is None:
                 raise ControlProtocolError("authority_unavailable")
             return await self._watchlists_handler(message)
+        if message.message_type.startswith("writing."):
+            if self._writing_handler is None:
+                raise ControlProtocolError("authority_unavailable")
+            return await self._writing_handler(message)
         return await self._handler.handle_message_async(message)
 
 
