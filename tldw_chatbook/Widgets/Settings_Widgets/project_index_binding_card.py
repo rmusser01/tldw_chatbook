@@ -186,11 +186,35 @@ class ProjectIndexBindingCard(Vertical):
 
     def has_unsaved_editor_state(self) -> bool:
         """Whether the card's choices differ from the ones applied (TASK-41049)."""
+        keywords, model = self.take_choices()
+        return keywords[0] != keywords[1] or model[0] != model[1]
+
+    def take_choices(self) -> tuple[tuple, tuple]:
+        """The choices shown and the applied ones under them, for a rebuilt card.
+
+        Returns:
+            (shown, applied) for the folders and suffixes, then for the model.
+        """
         return (
-            tuple(field.value for field in self._keyword_inputs()) != self._painted_choices
-            or self.query_one(".project-semantic-model", Input).value
-            != self._painted_semantic_model
+            (tuple(f.value for f in self._keyword_inputs()), self._painted_choices),
+            (
+                self.query_one(".project-semantic-model", Input).value,
+                self._painted_semantic_model,
+            ),
         )
+
+    def put_back_choices(self, taken: tuple[tuple, tuple]) -> None:
+        """Show the unsaved choices ``take_choices`` read from this card's
+        predecessor, over the applied ones they were typed over; a status load
+        then keeps them, and typing the applied ones back is no edit."""
+        (keywords, applied), (model, applied_model) = taken
+        if keywords != applied:
+            self._painted_choices = applied
+            for field, value in zip(self._keyword_inputs(), keywords):
+                field.value = value
+        if model != applied_model:
+            self._painted_semantic_model = applied_model
+            self.query_one(".project-semantic-model", Input).value = model
 
     def _poll(self) -> None:
         if (
