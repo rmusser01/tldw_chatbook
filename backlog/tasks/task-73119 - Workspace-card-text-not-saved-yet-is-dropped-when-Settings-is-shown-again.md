@@ -62,5 +62,5 @@ Text typed on the workspace card now survives a rebuild of the same card, and op
 - `test_dirty_state_line_renders_without_a_new_row_at_211x44` (Console Behavior banner) is flaky under load: it reads the banner after one pause. Repeated alone it failed once in six runs here and once in six on unchanged dev, both times one edit behind.
 - Reviewed by an Opus subagent; its findings are fixed, except the unnecessary question named above. The later move of the SSH lines into `ssh_workspace_actions.py` was tested, not reviewed again.
 
-**Files**: `settings_screen.py`, `Settings_Modules/workspace_details.py`, `ssh_workspace_actions.py`, `unsaved_state.py`, `workspace_archive.py`, `Widgets/Settings_Widgets/project_index_binding_card.py`, the new test file, `Docs/User_Guide/settings.md`.
+**Files**: `settings_screen.py`, `Settings_Modules/workspace_details.py`, `ssh_workspace_actions.py`, `unsaved_state.py`, `workspace_archive.py`, `Widgets/Settings_Widgets/project_index_binding_card.py`, the new test file, `Tests/UI/test_workspace_archive_review_regressions.py` (its fake screen needed `_active_category_id`, which Undo archive now reads), `Docs/User_Guide/settings.md`.
 <!-- SECTION:NOTES:END -->
