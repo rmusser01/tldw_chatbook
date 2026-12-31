@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "type": "calendar.command.response",
+  "request_id": "cal-cmd-001",
+  "deadline_ms": null,
+  "payload": {
+    "action": "open_linked",
+    "accepted": true,
+    "revision": 5,
+    "status": "ok",
+    "message": "Opening ADR-385 Notes.",
+    "severity": "information",
+    "navigation": {
+      "target_route": "library",
+      "screen_context": {
+        "mode": "notes",
+        "note_id": "note-42"
+      }
+    }
+  }
+}

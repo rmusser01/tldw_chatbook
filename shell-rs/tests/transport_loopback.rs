@@ -1196,3 +1196,121 @@ fn broker_roundtrips_workflows_snapshot_command_and_coalesces_workflows_changed_
     drop(session);
     child.join().expect("child join");
 }
+
+#[test]
+fn broker_roundtrips_calendar_snapshot_command_and_coalesces_calendar_changed_highest_revision() {
+    use tldw_shell::calendar_protocol::CalendarCommandRequest;
+
+    const CAL_SNAP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/calendar/calendar_snapshot_response.json");
+    const CAL_CMD_RESP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/calendar/calendar_command_response.json");
+
+    let secret = "8".repeat(48);
+    let broker = ShellControlBroker::bind("calendar-loopback-child", secret.clone(), None)
+        .expect("bind broker");
+    let env_map = broker.launch_env();
+    let host = env_map.host.clone();
+    let port = env_map.port;
+    let child_id = env_map.child_id.clone();
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect((host.as_str(), port)).expect("connect");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-cal-1",
+            None,
+            json!({
+                "child_id": child_id,
+                "secret": secret,
+                "runtime_snapshot_id": "2".repeat(64),
+            }),
+        )
+        .expect("auth msg");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let auth_rep = read_control_frame(&mut stream).expect("read auth reply");
+        assert_eq!(auth_rep.message_type, "auth.response");
+
+        let snap_req = read_control_frame(&mut stream).expect("read snap req");
+        assert_eq!(snap_req.message_type, "calendar.snapshot.request");
+        let mut snap_msg: ControlMessage =
+            serde_json::from_str(CAL_SNAP_JSON).expect("fixture snap");
+        snap_msg.request_id = snap_req.request_id;
+        write_control_frame(&mut stream, &snap_msg).expect("write snap");
+
+        let cmd_req = read_control_frame(&mut stream).expect("read cmd req");
+        assert_eq!(cmd_req.message_type, "calendar.command.request");
+        assert_eq!(cmd_req.payload["action"], "open_linked");
+        let mut cmd_msg: ControlMessage =
+            serde_json::from_str(CAL_CMD_RESP_JSON).expect("fixture cmd resp");
+        cmd_msg.request_id = cmd_req.request_id;
+        write_control_frame(&mut stream, &cmd_msg).expect("write cmd resp");
+
+        // Out-of-order burst: rev 12, rev 21, rev 15 -> highest rev 21 must win.
+        for rev in [12u64, 21, 15] {
+            let evt = ControlMessage::new(
+                "calendar.changed",
+                format!("cal-evt-{rev}"),
+                None,
+                json!({
+                    "revision": rev,
+                    "view_mode": "week",
+                    "source_mode": "local",
+                    "visible_item_count": 3,
+                }),
+            )
+            .expect("evt");
+            write_control_frame(&mut stream, &evt).expect("write evt");
+        }
+        let barrier = read_control_frame(&mut stream).expect("read barrier");
+        assert_eq!(barrier.message_type, "health.request");
+        let barrier_rep = ControlMessage::new(
+            "health.response",
+            barrier.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("barrier reply");
+        write_control_frame(&mut stream, &barrier_rep).expect("write barrier reply");
+        let _ = read_control_frame(&mut stream);
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    let snap = session
+        .request_calendar_snapshot(true, Duration::from_secs(5))
+        .expect("request_calendar_snapshot");
+    assert_eq!(snap.view_mode, "agenda");
+    assert_eq!(snap.items.len(), 1);
+
+    let cmd = session
+        .send_calendar_command(
+            &CalendarCommandRequest {
+                action: "open_linked".to_string(),
+                item_id: Some("calendar_item:101".to_string()),
+                ..CalendarCommandRequest::default()
+            },
+            Duration::from_secs(5),
+        )
+        .expect("send_calendar_command");
+    assert!(cmd.accepted);
+    assert_eq!(cmd.status, "ok");
+    assert_eq!(
+        cmd.navigation.as_ref().map(|n| n.target_route.as_str()),
+        Some("library")
+    );
+
+    session
+        .send_health_check(Duration::from_secs(2))
+        .expect("fifo barrier");
+    let evt = session
+        .wait_calendar_changed(Duration::from_secs(2))
+        .expect("coalesced calendar.changed");
+    assert_eq!(evt.revision, 21);
+    assert_eq!(evt.view_mode, "week");
+    assert!(session.take_calendar_changed().is_none());
+
+    drop(session);
+    child.join().expect("child join");
+}

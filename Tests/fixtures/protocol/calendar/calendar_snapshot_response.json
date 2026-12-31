@@ -1,0 +1,159 @@
+{
+  "version": 3,
+  "type": "calendar.snapshot.response",
+  "request_id": "cal-snap-001",
+  "deadline_ms": null,
+  "payload": {
+    "schema_version": 1,
+    "revision": 4,
+    "source_mode": "local",
+    "view_mode": "agenda",
+    "anchor_date": "2026-12-30",
+    "window_start": "2026-12-28",
+    "window_end": "2027-01-10",
+    "timezone": "UTC",
+    "header_line": "Calendar · Local · Agenda · 2026-12-28..2027-01-10 (1 items)",
+    "status_line": "1 item(s) in window · UTC",
+    "route_disabled": false,
+    "partial": false,
+    "error_message": "",
+    "warnings": [],
+    "filters": {
+      "calendar_ids": [],
+      "show_local": true,
+      "show_provider": true,
+      "show_scheduled": true,
+      "show_events": true,
+      "show_todos": true,
+      "query": ""
+    },
+    "capabilities": {
+      "local_available": true,
+      "server_available": false,
+      "server_configured": false,
+      "supports_occurrence_exceptions": true,
+      "occurrence_exception_notice": "Local Calendar supports single-occurrence and this-and-following recurrence edits.",
+      "can_switch_source": false,
+      "auto_sync_on_open": false,
+      "notices": [
+        {
+          "operation_id": "calendar.memberships.local",
+          "source": "local",
+          "supported": false,
+          "reason_code": "not_implemented_locally",
+          "user_message": "Calendar memberships and sharing are server-only."
+        }
+      ]
+    },
+    "calendars": [
+      {
+        "calendar_id": 1,
+        "name": "Personal",
+        "description": "Default local calendar",
+        "color": "#4f8cff",
+        "timezone": "UTC",
+        "visibility": "private",
+        "item_count": 1
+      }
+    ],
+    "items": [
+      {
+        "item_id": "calendar_item:101",
+        "calendar_id": 1,
+        "calendar_item_id": 101,
+        "title": "Architecture Review",
+        "kind": "event",
+        "source_owner": "tldw",
+        "ownership_label": "Local",
+        "start_at": "2026-12-30T10:00:00+00:00",
+        "end_at": "2026-12-30T11:00:00+00:00",
+        "due_at": "",
+        "day_key": "2026-12-30",
+        "time_label": "10:00-11:00",
+        "all_day": false,
+        "status": "confirmed",
+        "location": "Room 4B",
+        "local_tags": ["adr-385", "ratatui"],
+        "is_editable": true,
+        "is_recurring": false,
+        "read_only_reason": "",
+        "link_count": 1,
+        "has_internal_link": true
+      }
+    ],
+    "selected_item_id": "calendar_item:101",
+    "selected_item": {
+      "item_id": "calendar_item:101",
+      "calendar_id": 1,
+      "calendar_item_id": 101,
+      "calendar_name": "Personal",
+      "title": "Architecture Review",
+      "kind": "event",
+      "source_owner": "tldw",
+      "ownership_label": "Local",
+      "description": "Review Calendar v3 protocol contract.\nCheck cross-language fixtures.",
+      "location": "Room 4B",
+      "start_at": "2026-12-30T10:00:00+00:00",
+      "end_at": "2026-12-30T11:00:00+00:00",
+      "due_at": "",
+      "time_label": "10:00-11:00",
+      "timezone": "UTC",
+      "all_day": false,
+      "status": "confirmed",
+      "local_tags": ["adr-385", "ratatui"],
+      "is_editable": true,
+      "is_recurring": false,
+      "read_only_reason": "",
+      "annotations": [
+        {
+          "annotation_id": 7,
+          "body": "Prepare golden fixtures",
+          "tags": ["prep"],
+          "created_at": "2026-12-30T08:00:00+00:00",
+          "updated_at": "2026-12-30T08:00:00+00:00"
+        }
+      ],
+      "links": [
+        {
+          "link_id": 9,
+          "target_type": "note",
+          "target_id": "note-42",
+          "label": "ADR-385 Notes",
+          "safe_internal": true
+        }
+      ],
+      "can_edit": true,
+      "can_delete": true,
+      "can_copy_local": true,
+      "can_annotate": true,
+      "can_edit_tags": true,
+      "can_manage_links": true,
+      "can_create_reminder": true,
+      "can_open_link": true,
+      "open_link_target_route": "library",
+      "open_link_label": "ADR-385 Notes"
+    },
+    "day_buckets": [
+      {
+        "day": "2026-12-30",
+        "in_month": true,
+        "is_today": true,
+        "is_anchor": true,
+        "item_ids": ["calendar_item:101"],
+        "busy_minutes": 60,
+        "free_minutes": 660,
+        "all_day_count": 0,
+        "free_slots": ["08:00-10:00 (120m)", "11:00-20:00 (540m)"]
+      }
+    ],
+    "sync": {
+      "accounts": [],
+      "bindings": [],
+      "sync_events": [],
+      "discovered_calendars": []
+    },
+    "total_items_in_window": 1,
+    "visible_item_count": 1,
+    "truncated": false
+  }
+}

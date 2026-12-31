@@ -79,6 +79,8 @@ _REQUEST_REPLY = {
     "schedules.command.request": "schedules.command.response",
     "workflows.snapshot.request": "workflows.snapshot.response",
     "workflows.command.request": "workflows.command.response",
+    "calendar.snapshot.request": "calendar.snapshot.response",
+    "calendar.command.request": "calendar.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -592,6 +594,107 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "calendar.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "calendar.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "source_mode",
+                "view_mode",
+                "anchor_date",
+                "window_start",
+                "window_end",
+                "timezone",
+                "header_line",
+                "status_line",
+                "route_disabled",
+                "partial",
+                "error_message",
+                "warnings",
+                "filters",
+                "capabilities",
+                "calendars",
+                "items",
+                "selected_item_id",
+                "day_buckets",
+                "sync",
+                "total_items_in_window",
+                "visible_item_count",
+                "truncated",
+            }
+        ),
+        frozenset({"selected_item"}),
+    ),
+    "calendar.command.request": (
+        frozenset({"action"}),
+        frozenset(
+            {
+                "view_mode",
+                "delta",
+                "day",
+                "item_id",
+                "direction",
+                "query",
+                "calendar_ids",
+                "show_local",
+                "show_provider",
+                "show_scheduled",
+                "show_events",
+                "show_todos",
+                "source_mode",
+                "anchor_date",
+                "calendar_item_id",
+                "name",
+                "description",
+                "color",
+                "timezone",
+                "calendar_id",
+                "kind",
+                "title",
+                "location",
+                "start_at",
+                "end_at",
+                "due_at",
+                "all_day",
+                "status",
+                "rrule",
+                "scope",
+                "occurrence_start",
+                "target_calendar_id",
+                "body",
+                "tags",
+                "target_type",
+                "target_id",
+                "label",
+                "link_id",
+                "schedule_kind",
+                "run_at",
+                "cron",
+                "sync_op",
+                "account_id",
+                "binding_id",
+                "remote_calendar_id",
+                "remote_display_name",
+                "enabled",
+            }
+        ),
+    ),
+    "calendar.command.response": (
+        frozenset({"action", "accepted", "revision", "status", "message", "severity"}),
+        frozenset({"snapshot", "navigation", "reason"}),
+    ),
+    "calendar.changed": (
+        frozenset(
+            {
+                "revision",
+                "view_mode",
+                "source_mode",
+                "visible_item_count",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -627,6 +730,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "kanban.changed",
         "schedules.changed",
         "workflows.changed",
+        "calendar.changed",
         "shell.handoff.returned",
     }
 )
@@ -644,6 +748,7 @@ _COALESCABLE_EVENT_TYPES = frozenset(
         "kanban.changed",
         "schedules.changed",
         "workflows.changed",
+        "calendar.changed",
     }
 )
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
@@ -1979,6 +2084,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "workflows.changed",
                 f"workflows-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_calendar_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``calendar.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "calendar.changed",
+                f"calendar-{uuid4().hex}",
                 None,
                 payload,
             ),

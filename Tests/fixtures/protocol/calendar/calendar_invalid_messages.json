@@ -1,0 +1,496 @@
+[
+  {
+    "case": "wrong_protocol_version",
+    "expected_code": "unsupported_version",
+    "message": {
+      "version": 2,
+      "type": "calendar.snapshot.request",
+      "request_id": "bad-001",
+      "deadline_ms": 5000,
+      "payload": { "refresh": true }
+    }
+  },
+  {
+    "case": "unknown_command_action",
+    "expected_code": "invalid_calendar_action",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-002",
+      "deadline_ms": 5000,
+      "payload": { "action": "drop_calendars" }
+    }
+  },
+  {
+    "case": "unexpected_field_on_snapshot_request",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.snapshot.request",
+      "request_id": "bad-003",
+      "deadline_ms": 5000,
+      "payload": { "refresh": true, "extra": 1 }
+    }
+  },
+  {
+    "case": "invalid_view_mode",
+    "expected_code": "invalid_calendar_view",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-004",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_view", "view_mode": "year" }
+    }
+  },
+  {
+    "case": "non_string_view_mode",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-005",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_view", "view_mode": 9 }
+    }
+  },
+  {
+    "case": "invalid_source_mode",
+    "expected_code": "invalid_calendar_source",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-006",
+      "deadline_ms": 5000,
+      "payload": { "action": "switch_source", "source_mode": "icloud" }
+    }
+  },
+  {
+    "case": "invalid_iso_date_on_drill_into_day",
+    "expected_code": "invalid_calendar_date",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-007",
+      "deadline_ms": 5000,
+      "payload": { "action": "drill_into_day", "day": "2026-02-30" }
+    }
+  },
+  {
+    "case": "control_chars_in_filter_query",
+    "expected_code": "invalid_calendar_query",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-008",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_filter", "query": "bad\u001b[31m" }
+    }
+  },
+  {
+    "case": "empty_set_filter_missing_fields",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-009",
+      "deadline_ms": 5000,
+      "payload": { "action": "set_filter" }
+    }
+  },
+  {
+    "case": "explicit_null_optional_field",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-010",
+      "deadline_ms": 5000,
+      "payload": { "action": "open_linked", "item_id": null }
+    }
+  },
+  {
+    "case": "create_calendar_blank_name",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-011",
+      "deadline_ms": 5000,
+      "payload": { "action": "create_calendar", "name": "   " }
+    }
+  },
+  {
+    "case": "update_item_single_missing_occurrence_start",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-012",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "update_item",
+        "calendar_item_id": 101,
+        "scope": "single",
+        "title": "Moved"
+      }
+    }
+  },
+  {
+    "case": "update_item_missing_patch_fields",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-013",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "update_item",
+        "calendar_item_id": 101,
+        "scope": "series"
+      }
+    }
+  },
+  {
+    "case": "delete_item_single_missing_occurrence_start",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-014",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "delete_item",
+        "calendar_item_id": 101,
+        "scope": "single"
+      }
+    }
+  },
+  {
+    "case": "create_link_disallowed_target_type",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-015",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "create_link",
+        "calendar_item_id": 101,
+        "target_type": "external_url",
+        "target_id": "https://example.com"
+      }
+    }
+  },
+  {
+    "case": "create_reminder_one_time_missing_run_at",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-016",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "create_reminder",
+        "calendar_item_id": 101,
+        "title": "Ping me",
+        "schedule_kind": "one_time"
+      }
+    }
+  },
+  {
+    "case": "create_reminder_recurring_missing_cron",
+    "expected_code": "missing_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-017",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "create_reminder",
+        "calendar_item_id": 101,
+        "title": "Daily standup",
+        "schedule_kind": "recurring",
+        "timezone": "UTC"
+      }
+    }
+  },
+  {
+    "case": "sync_action_extra_credential_field_rejected",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-018",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "sync_action",
+        "sync_op": "verify_account",
+        "account_id": 1,
+        "password": "secret"
+      }
+    }
+  },
+  {
+    "case": "sync_action_toggle_auto_sync_non_bool",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.request",
+      "request_id": "bad-019",
+      "deadline_ms": 5000,
+      "payload": {
+        "action": "sync_action",
+        "sync_op": "toggle_auto_sync",
+        "enabled": 1
+      }
+    }
+  },
+  {
+    "case": "changed_event_extra_content_field",
+    "expected_code": "unknown_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.changed",
+      "request_id": "bad-020",
+      "deadline_ms": null,
+      "payload": {
+        "revision": 2,
+        "view_mode": "agenda",
+        "source_mode": "local",
+        "visible_item_count": 1,
+        "title": "leaked-content"
+      }
+    }
+  },
+  {
+    "case": "changed_event_negative_revision",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.changed",
+      "request_id": "bad-021",
+      "deadline_ms": null,
+      "payload": {
+        "revision": -1,
+        "view_mode": "agenda",
+        "source_mode": "local",
+        "visible_item_count": 0
+      }
+    }
+  },
+  {
+    "case": "command_response_accepted_with_error_status",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.response",
+      "request_id": "bad-022",
+      "deadline_ms": null,
+      "payload": {
+        "action": "refresh",
+        "accepted": true,
+        "revision": 2,
+        "status": "error",
+        "message": "inconsistent",
+        "severity": "error"
+      }
+    }
+  },
+  {
+    "case": "command_response_disallowed_nav_route",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.command.response",
+      "request_id": "bad-023",
+      "deadline_ms": null,
+      "payload": {
+        "action": "open_linked",
+        "accepted": true,
+        "revision": 2,
+        "status": "ok",
+        "message": "Opening",
+        "severity": "information",
+        "navigation": {
+          "target_route": "settings",
+          "screen_context": { "category": "tools" }
+        }
+      }
+    }
+  },
+  {
+    "case": "snapshot_response_unsupported_schema_version",
+    "expected_code": "unsupported_calendar_schema_version",
+    "message": {
+      "version": 3,
+      "type": "calendar.snapshot.response",
+      "request_id": "bad-024",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 99,
+        "revision": 1,
+        "source_mode": "local",
+        "view_mode": "agenda",
+        "anchor_date": "2026-12-30",
+        "window_start": "2026-12-28",
+        "window_end": "2027-01-10",
+        "timezone": "UTC",
+        "header_line": "Calendar",
+        "status_line": "ok",
+        "route_disabled": false,
+        "partial": false,
+        "error_message": "",
+        "warnings": [],
+        "filters": {
+          "calendar_ids": [],
+          "show_local": true,
+          "show_provider": true,
+          "show_scheduled": true,
+          "show_events": true,
+          "show_todos": true,
+          "query": ""
+        },
+        "capabilities": {
+          "local_available": true,
+          "server_available": false,
+          "server_configured": false,
+          "supports_occurrence_exceptions": true,
+          "occurrence_exception_notice": "",
+          "can_switch_source": false,
+          "auto_sync_on_open": false,
+          "notices": []
+        },
+        "calendars": [],
+        "items": [],
+        "selected_item_id": "",
+        "day_buckets": [],
+        "sync": {
+          "accounts": [],
+          "bindings": [],
+          "sync_events": [],
+          "discovered_calendars": []
+        },
+        "total_items_in_window": 0,
+        "visible_item_count": 0,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "case": "snapshot_response_selected_item_not_in_items",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.snapshot.response",
+      "request_id": "bad-025",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "source_mode": "local",
+        "view_mode": "agenda",
+        "anchor_date": "2026-12-30",
+        "window_start": "2026-12-28",
+        "window_end": "2027-01-10",
+        "timezone": "UTC",
+        "header_line": "Calendar",
+        "status_line": "ok",
+        "route_disabled": false,
+        "partial": false,
+        "error_message": "",
+        "warnings": [],
+        "filters": {
+          "calendar_ids": [],
+          "show_local": true,
+          "show_provider": true,
+          "show_scheduled": true,
+          "show_events": true,
+          "show_todos": true,
+          "query": ""
+        },
+        "capabilities": {
+          "local_available": true,
+          "server_available": false,
+          "server_configured": false,
+          "supports_occurrence_exceptions": true,
+          "occurrence_exception_notice": "",
+          "can_switch_source": false,
+          "auto_sync_on_open": false,
+          "notices": []
+        },
+        "calendars": [],
+        "items": [],
+        "selected_item_id": "calendar_item:999",
+        "day_buckets": [],
+        "sync": {
+          "accounts": [],
+          "bindings": [],
+          "sync_events": [],
+          "discovered_calendars": []
+        },
+        "total_items_in_window": 0,
+        "visible_item_count": 0,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "case": "snapshot_response_visible_count_mismatch",
+    "expected_code": "invalid_payload_field",
+    "message": {
+      "version": 3,
+      "type": "calendar.snapshot.response",
+      "request_id": "bad-026",
+      "deadline_ms": null,
+      "payload": {
+        "schema_version": 1,
+        "revision": 1,
+        "source_mode": "local",
+        "view_mode": "agenda",
+        "anchor_date": "2026-12-30",
+        "window_start": "2026-12-28",
+        "window_end": "2027-01-10",
+        "timezone": "UTC",
+        "header_line": "Calendar",
+        "status_line": "ok",
+        "route_disabled": false,
+        "partial": false,
+        "error_message": "",
+        "warnings": [],
+        "filters": {
+          "calendar_ids": [],
+          "show_local": true,
+          "show_provider": true,
+          "show_scheduled": true,
+          "show_events": true,
+          "show_todos": true,
+          "query": ""
+        },
+        "capabilities": {
+          "local_available": true,
+          "server_available": false,
+          "server_configured": false,
+          "supports_occurrence_exceptions": true,
+          "occurrence_exception_notice": "",
+          "can_switch_source": false,
+          "auto_sync_on_open": false,
+          "notices": []
+        },
+        "calendars": [],
+        "items": [],
+        "selected_item_id": "",
+        "day_buckets": [],
+        "sync": {
+          "accounts": [],
+          "bindings": [],
+          "sync_events": [],
+          "discovered_calendars": []
+        },
+        "total_items_in_window": 5,
+        "visible_item_count": 1,
+        "truncated": false
+      }
+    }
+  }
+]
