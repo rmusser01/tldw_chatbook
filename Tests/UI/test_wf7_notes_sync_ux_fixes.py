@@ -665,3 +665,20 @@ def test_a_pane_that_repaints_keeps_its_callback(pane_repaints) -> None:
     assert sync_mounted_notes_subcanvas(pane, "#child", object, "snapshot")
     assert given == ([] if pane_repaints else [restore])
     assert pane._post_recompose_callback is (restore if pane_repaints else None)
+
+
+def test_the_helpers_can_be_imported_before_the_library() -> None:
+    """The app imports them for a search indexing notice, maybe first (TASK-49587)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    module = "tldw_chatbook.UI.Library_Modules.library_ux_helpers"
+    done = subprocess.run(
+        [sys.executable, "-c", f"import {module}"],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]

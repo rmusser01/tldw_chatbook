@@ -91,6 +91,9 @@ def sync_mounted_notes_subcanvas(
     repaint keeps its callback: it replaces the child, and the callback with it
     (TASK-49587).
     """
+    # Here, not at the top: the Library's widgets import this module.
+    from ...Widgets.Library.library_canvas_sync import repaints
+
     children = canvas.query(selector)
     if snapshot is None or not children:
         return False
