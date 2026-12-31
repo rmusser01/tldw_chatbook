@@ -83,6 +83,8 @@ _REQUEST_REPLY = {
     "calendar.command.request": "calendar.command.response",
     "watchlists.snapshot.request": "watchlists.snapshot.response",
     "watchlists.command.request": "watchlists.command.response",
+    "writing.snapshot.request": "writing.snapshot.response",
+    "writing.command.request": "writing.command.response",
     "shell.handoff.request": "shell.handoff.response",
     "health.request": "health.response",
     "shutdown.request": "shutdown.response",
@@ -789,6 +791,94 @@ _MESSAGE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset(),
     ),
+    "writing.snapshot.request": (frozenset(), frozenset({"refresh"})),
+    "writing.snapshot.response": (
+        frozenset(
+            {
+                "schema_version",
+                "revision",
+                "backend",
+                "mode",
+                "section",
+                "filter_query",
+                "status_filter",
+                "selected_project_id",
+                "selected_scene_id",
+                "selected_outline_row_id",
+                "selected_trash_id",
+                "selected_bible_kind",
+                "selected_bible_id",
+                "projects",
+                "outline",
+                "versions",
+                "trash",
+                "bible_entries",
+                "overview",
+                "capabilities",
+                "header_line",
+                "status_line",
+                "warnings",
+                "error_message",
+            }
+        ),
+        frozenset({"selected_version_number", "active_scene"}),
+    ),
+    "writing.command.request": (
+        frozenset({"action"}),
+        frozenset(
+            {
+                "section",
+                "mode",
+                "backend",
+                "query",
+                "status_filter",
+                "project_id",
+                "row_id",
+                "delta",
+                "version_number",
+                "trash_id",
+                "bible_kind",
+                "entry_id",
+                "scene_id",
+                "manuscript_id",
+                "chapter_id",
+                "entity_kind",
+                "entity_id",
+                "title",
+                "subtitle",
+                "author",
+                "genre",
+                "target_word_count",
+                "body_markdown",
+                "synopsis",
+                "status",
+                "label",
+                "name",
+                "summary",
+                "world_kind",
+                "expected_version",
+            }
+        ),
+    ),
+    "writing.command.response": (
+        frozenset({"action", "accepted", "revision"}),
+        frozenset({"snapshot", "reason"}),
+    ),
+    "writing.changed": (
+        frozenset(
+            {
+                "revision",
+                "backend",
+                "mode",
+                "section",
+                "selected_project_id",
+                "selected_scene_id",
+                "scene_count",
+                "total_words",
+            }
+        ),
+        frozenset(),
+    ),
     "shell.handoff.request": (
         frozenset({"handoff_id", "destination"}),
         frozenset({"late_keys"}),
@@ -826,6 +916,7 @@ _CHILD_EVENT_TYPES = frozenset(
         "workflows.changed",
         "calendar.changed",
         "watchlists.changed",
+        "writing.changed",
         "shell.handoff.returned",
     }
 )
@@ -845,6 +936,7 @@ _COALESCABLE_EVENT_TYPES = frozenset(
         "workflows.changed",
         "calendar.changed",
         "watchlists.changed",
+        "writing.changed",
     }
 )
 # The relay subset a child may push through `CanvasControlClient.send_relay_event`
@@ -2226,6 +2318,29 @@ class CanvasControlClient:
                 CONTROL_PROTOCOL_VERSION,
                 "watchlists.changed",
                 f"watchlists-{uuid4().hex}",
+                None,
+                payload,
+            ),
+        )
+
+    async def send_writing_changed_event(self, payload: Mapping[str, Any]) -> None:
+        """Push one content-free ``writing.changed`` notification over this connection."""
+
+        writer = self._writer
+        if (
+            writer is None
+            or self._reader_task is None
+            or self._reader_task.done()
+            or self._disconnected.is_set()
+        ):
+            raise ControlProtocolError("client_not_connected")
+        await _write_message(
+            writer,
+            self._write_lock,
+            ControlMessage(
+                CONTROL_PROTOCOL_VERSION,
+                "writing.changed",
+                f"writing-{uuid4().hex}",
                 None,
                 payload,
             ),

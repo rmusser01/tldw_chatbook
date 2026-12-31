@@ -1,0 +1,97 @@
+{
+  "version": 3,
+  "type": "writing.command.response",
+  "request_id": "req-writing-cmd-1",
+  "deadline_ms": null,
+  "payload": {
+    "action": "save_scene",
+    "accepted": true,
+    "revision": 5,
+    "snapshot": {
+      "schema_version": 1,
+      "revision": 5,
+      "backend": "local",
+      "mode": "workbench",
+      "section": "outline",
+      "filter_query": "",
+      "status_filter": "all",
+      "selected_project_id": "proj-1",
+      "selected_scene_id": "sc-1",
+      "selected_outline_row_id": "scene:sc-1",
+      "selected_version_number": 2,
+      "selected_trash_id": "",
+      "selected_bible_kind": "character",
+      "selected_bible_id": "",
+      "projects": [
+        {
+          "project_id": "proj-1",
+          "title": "The Glass Meridian",
+          "subtitle": "",
+          "author": "",
+          "genre": "",
+          "status": "writing",
+          "word_count": 15,
+          "target_word_count": 80000,
+          "version": 1,
+          "source": "local"
+        }
+      ],
+      "outline": [
+        {
+          "row_id": "scene:sc-1",
+          "kind": "scene",
+          "entity_id": "sc-1",
+          "parent_id": "ch-1",
+          "title": "Opening Watch",
+          "status": "revising",
+          "word_count": 15,
+          "depth": 2,
+          "version": 3,
+          "is_active": true
+        }
+      ],
+      "active_scene": {
+        "scene_id": "sc-1",
+        "project_id": "proj-1",
+        "chapter_id": "ch-1",
+        "manuscript_id": "",
+        "title": "Opening Watch",
+        "synopsis": "",
+        "status": "revising",
+        "body_markdown": "# Opening Watch\n\nSalt clung to the brass lantern as the harbor bells tolled twice.",
+        "word_count": 15,
+        "version": 3,
+        "content_markdown_fidelity": "exact",
+        "updated_at": "2026-12-31T12:01:00Z"
+      },
+      "versions": [],
+      "trash": [],
+      "bible_entries": [],
+      "overview": {
+        "project_count": 1,
+        "manuscript_count": 1,
+        "chapter_count": 1,
+        "scene_count": 1,
+        "total_words": 15,
+        "target_words": 80000,
+        "version_count": 0,
+        "trash_count": 0,
+        "bible_count": 0
+      },
+      "capabilities": {
+        "backend": "local",
+        "can_switch_backend": false,
+        "server_configured": false,
+        "supports_direct_manuscript_scenes": true,
+        "supports_versions": true,
+        "supports_trash_restore": true,
+        "supports_story_bible": true,
+        "notices": []
+      },
+      "header_line": "Writing [local · workbench] — The Glass Meridian (15 words)",
+      "status_line": "Section: outline · Opening Watch (v3, 15w) · 1 scenes",
+      "warnings": [],
+      "error_message": ""
+    }
+  }
+}

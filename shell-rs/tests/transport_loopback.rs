@@ -1431,3 +1431,124 @@ fn broker_roundtrips_watchlists_snapshot_command_and_coalesces_watchlists_change
     drop(session);
     child.join().expect("child join");
 }
+
+#[test]
+fn broker_roundtrips_writing_snapshot_command_and_coalesces_writing_changed_highest_revision() {
+    use tldw_shell::writing_protocol::WritingCommandRequest;
+
+    const WR_SNAP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/writing/writing_snapshot_response.json");
+    const WR_CMD_RESP_JSON: &str =
+        include_str!("../../Tests/fixtures/protocol/writing/writing_command_response.json");
+
+    let secret = "7".repeat(48);
+    let broker =
+        ShellControlBroker::bind("writing-loopback-child", secret.clone(), None).expect("bind");
+    let env_map = broker.launch_env();
+    let host = env_map.host.clone();
+    let port = env_map.port;
+    let child_id = env_map.child_id.clone();
+
+    let child = thread::spawn(move || {
+        let mut stream = TcpStream::connect((host.as_str(), port)).expect("connect");
+        let auth = ControlMessage::new(
+            "auth.request",
+            "auth-wr-1",
+            None,
+            json!({
+                "child_id": child_id,
+                "secret": secret,
+                "runtime_snapshot_id": "4".repeat(64),
+            }),
+        )
+        .expect("auth msg");
+        write_control_frame(&mut stream, &auth).expect("write auth");
+        let auth_rep = read_control_frame(&mut stream).expect("read auth reply");
+        assert_eq!(auth_rep.message_type, "auth.response");
+
+        let snap_req = read_control_frame(&mut stream).expect("read snap req");
+        assert_eq!(snap_req.message_type, "writing.snapshot.request");
+        let mut snap_msg: ControlMessage =
+            serde_json::from_str(WR_SNAP_JSON).expect("fixture snap");
+        snap_msg.request_id = snap_req.request_id;
+        write_control_frame(&mut stream, &snap_msg).expect("write snap");
+
+        let cmd_req = read_control_frame(&mut stream).expect("read cmd req");
+        assert_eq!(cmd_req.message_type, "writing.command.request");
+        let mut cmd_msg: ControlMessage =
+            serde_json::from_str(WR_CMD_RESP_JSON).expect("fixture cmd resp");
+        cmd_msg.request_id = cmd_req.request_id;
+        write_control_frame(&mut stream, &cmd_msg).expect("write cmd resp");
+
+        // Out-of-order burst: rev 11, rev 29, rev 17 -> highest rev 29 must win.
+        for rev in [11u64, 29, 17] {
+            let evt = ControlMessage::new(
+                "writing.changed",
+                format!("wr-evt-{rev}"),
+                None,
+                json!({
+                    "revision": rev,
+                    "backend": "local",
+                    "mode": "quiet",
+                    "section": "outline",
+                    "selected_project_id": "proj-1",
+                    "selected_scene_id": "sc-1",
+                    "scene_count": 3,
+                    "total_words": 512,
+                }),
+            )
+            .expect("evt");
+            write_control_frame(&mut stream, &evt).expect("write evt");
+        }
+        let barrier = read_control_frame(&mut stream).expect("read barrier");
+        assert_eq!(barrier.message_type, "health.request");
+        let barrier_rep = ControlMessage::new(
+            "health.response",
+            barrier.request_id,
+            None,
+            json!({"status": "ok"}),
+        )
+        .expect("barrier reply");
+        write_control_frame(&mut stream, &barrier_rep).expect("write barrier reply");
+        let _ = read_control_frame(&mut stream);
+    });
+
+    let session = broker
+        .accept_authenticated(Duration::from_secs(5))
+        .expect("accept");
+    let snap = session
+        .request_writing_snapshot(true, Duration::from_secs(5))
+        .expect("request_writing_snapshot");
+    assert_eq!(snap.section, "outline");
+    assert_eq!(snap.projects.len(), 1);
+    assert_eq!(snap.outline.len(), 3);
+
+    let cmd = session
+        .send_writing_command(
+            &WritingCommandRequest {
+                action: "save_scene".into(),
+                scene_id: Some("sc-1".into()),
+                body_markdown: Some("Updated prose.".into()),
+                expected_version: Some(2),
+                ..WritingCommandRequest::default()
+            },
+            Duration::from_secs(5),
+        )
+        .expect("send_writing_command");
+    assert!(cmd.accepted);
+    assert_eq!(cmd.revision, 5);
+
+    session
+        .send_health_check(Duration::from_secs(2))
+        .expect("fifo barrier");
+    let evt = session
+        .wait_writing_changed(Duration::from_secs(2))
+        .expect("coalesced writing.changed");
+    assert_eq!(evt.revision, 29);
+    assert_eq!(evt.mode, "quiet");
+    assert_eq!(evt.total_words, 512);
+    assert!(session.take_writing_changed().is_none());
+
+    drop(session);
+    child.join().expect("child join");
+}

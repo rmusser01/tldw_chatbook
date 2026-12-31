@@ -1,0 +1,153 @@
+{
+  "version": 3,
+  "type": "writing.snapshot.response",
+  "request_id": "req-writing-snap-1",
+  "deadline_ms": null,
+  "payload": {
+    "schema_version": 1,
+    "revision": 4,
+    "backend": "local",
+    "mode": "workbench",
+    "section": "outline",
+    "filter_query": "",
+    "status_filter": "all",
+    "selected_project_id": "proj-1",
+    "selected_scene_id": "sc-1",
+    "selected_outline_row_id": "scene:sc-1",
+    "selected_version_number": 2,
+    "selected_trash_id": "scene:sc-deleted",
+    "selected_bible_kind": "character",
+    "selected_bible_id": "char-1",
+    "projects": [
+      {
+        "project_id": "proj-1",
+        "title": "The Glass Meridian",
+        "subtitle": "Book One",
+        "author": "A. Vance",
+        "genre": "Speculative Fiction",
+        "status": "writing",
+        "word_count": 420,
+        "target_word_count": 80000,
+        "version": 1,
+        "source": "local"
+      }
+    ],
+    "outline": [
+      {
+        "row_id": "manuscript:ms-1",
+        "kind": "manuscript",
+        "entity_id": "ms-1",
+        "parent_id": "proj-1",
+        "title": "Part I — Harbor Lights",
+        "status": "draft",
+        "word_count": 420,
+        "depth": 0,
+        "version": 1,
+        "is_active": false
+      },
+      {
+        "row_id": "chapter:ch-1",
+        "kind": "chapter",
+        "entity_id": "ch-1",
+        "parent_id": "ms-1",
+        "title": "Chapter 1: Low Tide",
+        "status": "draft",
+        "word_count": 420,
+        "depth": 1,
+        "version": 1,
+        "is_active": false
+      },
+      {
+        "row_id": "scene:sc-1",
+        "kind": "scene",
+        "entity_id": "sc-1",
+        "parent_id": "ch-1",
+        "title": "Opening Watch",
+        "status": "revising",
+        "word_count": 14,
+        "depth": 2,
+        "version": 2,
+        "is_active": true
+      }
+    ],
+    "active_scene": {
+      "scene_id": "sc-1",
+      "project_id": "proj-1",
+      "chapter_id": "ch-1",
+      "manuscript_id": "",
+      "title": "Opening Watch",
+      "synopsis": "The foghorn wakes the watchtower.",
+      "status": "revising",
+      "body_markdown": "# Opening Watch\n\nSalt clung to the brass lantern as the harbor bells tolled.",
+      "word_count": 14,
+      "version": 2,
+      "content_markdown_fidelity": "exact",
+      "updated_at": "2026-12-31T12:00:00Z"
+    },
+    "versions": [
+      {
+        "version_id": "ver-2",
+        "entity_kind": "scene",
+        "entity_id": "sc-1",
+        "version_number": 2,
+        "label": "Tightened opening beat",
+        "word_count": 14,
+        "created_at": "2026-12-31T11:55:00Z"
+      },
+      {
+        "version_id": "ver-1",
+        "entity_kind": "scene",
+        "entity_id": "sc-1",
+        "version_number": 1,
+        "label": "First draft",
+        "word_count": 10,
+        "created_at": "2026-12-31T11:00:00Z"
+      }
+    ],
+    "trash": [
+      {
+        "trash_id": "scene:sc-deleted",
+        "entity_kind": "scene",
+        "entity_id": "sc-deleted",
+        "project_id": "proj-1",
+        "title": "Cut Prologue",
+        "deleted_at": "2026-12-31T10:30:00Z"
+      }
+    ],
+    "bible_entries": [
+      {
+        "entry_id": "char-1",
+        "kind": "character",
+        "name": "Capt. Mara Kestrel",
+        "summary": "Harbor master who never sleeps before slack tide.",
+        "status": "protagonist",
+        "version": 1
+      }
+    ],
+    "overview": {
+      "project_count": 1,
+      "manuscript_count": 1,
+      "chapter_count": 1,
+      "scene_count": 1,
+      "total_words": 14,
+      "target_words": 80000,
+      "version_count": 2,
+      "trash_count": 1,
+      "bible_count": 1
+    },
+    "capabilities": {
+      "backend": "local",
+      "can_switch_backend": false,
+      "server_configured": false,
+      "supports_direct_manuscript_scenes": true,
+      "supports_versions": true,
+      "supports_trash_restore": true,
+      "supports_story_bible": true,
+      "notices": []
+    },
+    "header_line": "Writing [local · workbench] — The Glass Meridian (14 words)",
+    "status_line": "Section: outline · Opening Watch (v2, 14w) · 1 scenes",
+    "warnings": [],
+    "error_message": ""
+  }
+}
