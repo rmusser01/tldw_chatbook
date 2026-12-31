@@ -68,8 +68,8 @@ def reviewed_instance_lock(tmp_path, monkeypatch):
     regular = archive_reader._regular
 
     @contextmanager
-    def locked_read(path):
-        with regular(path) as stream:
+    def locked_read(path, **kwargs):
+        with regular(path, **kwargs) as stream:
             if path != lock:
                 yield stream
             else:

@@ -232,6 +232,9 @@ async def test_actual_child_joins_original_claim_before_its_row(
         )
         assert result.accepted
         await until(lambda: not h.runtime.execution_capacity.snapshot().executions)
+        if write_mode != "failed":
+            # The claim outlives the executions; after a failed write it is kept.
+            await until(lambda: not h.runtime._ordinary_turns)
         rows = h.database.list_runs(h.session.persisted_conversation_id)
         assert len(gateway.payloads) == 3, rows
         assert observations == [True], (
@@ -358,7 +361,9 @@ async def test_personal_context_deadline_retains_original_preparation_worker(
         await until(lambda: not host._PERSONAL_CONTEXT_BOOTSTRAP_IN_FLIGHT.is_set())
         if disposal is not None:
             await disposal
-    await until(lambda: not h.runtime.execution_capacity.snapshot().executions)
+    # The claim outlives the execution: the getter's thread first ends its
+    # operation, then releases the claim, and only then retires the turn.
+    await until(lambda: not h.runtime._ordinary_turns)
     with h.runtime.worktree_activity.prelaunch(
         footprint=WorktreeFootprint(opaque=True)
     ) as claim:
