@@ -102,13 +102,20 @@ def sync_mounted_notes_subcanvas(
         child.compact = compact
     callback = canvas._post_recompose_callback
     canvas._post_recompose_callback = None
-    if callback is not None:
-        child.queue_after_recompose(callback)
+    if callback is None:
+        child.sync_state(snapshot)
+        return True
+    pending = child._post_recompose_callback
+    child.queue_after_recompose(callback)
+    if pending is not None:
+        # The child is waiting for a rebuild or in the middle of one. Its own
+        # follow-up still has to run then, before this one: dropping it left
+        # focus on the pane grip after an activation.
+        child.queue_default_after_recompose(pending)
     child.sync_state(snapshot)
-    if not getattr(child, "_recompose_required", False):
-        if callback is not None:
-            child.queue_after_recompose(None)
-            canvas.call_after_refresh(callback)
+    if pending is None and not getattr(child, "_recompose_required", False):
+        child.queue_after_recompose(None)
+        canvas.call_after_refresh(callback)
     return True
 
 

@@ -762,7 +762,7 @@ action: Import once." under it.
   folder, direction, and local Library destination, then choose **Check
   changes**. Checking is mutation-free. Review safe actions, attention items,
   skips, filesystem effects, and deletion-like effects before **Activate
-  reviewed root** is enabled. Each row reads the same way an Import once row
+  sync folder** is enabled. Each row reads the same way an Import once row
   does — the file's path, what will happen to it, and the Library folder it
   lands in ("Daily/2026-09-06.md · Create a Library note · PowerVault") —
   under a heading per effect carrying its count ("Create a Library note
@@ -1081,8 +1081,8 @@ Tab moves through the root controls; the footer names the one you are on
 ("enter check changes", "enter pause") instead of a generic "run action", and
 disabled controls keep the generic chip because Enter does nothing there
 (task-32545). Tab stays inside the Keep a folder synced pane, as it does in
-Import once: from the review it reaches **Activate reviewed root**, where
-Enter activates the root, and **F6** and **Esc** are the ways out.
+Import once: from the review it reaches **Activate sync folder**, where
+Enter activates the folder, and **F6** and **Esc** are the ways out.
 
 ### Import once
 
@@ -1431,7 +1431,7 @@ The receipt is then on screen. Tab stays inside Import once throughout —
    deletion-like effects. If the folder cannot be used, the status line under
    the pane's "Add files to Library notes" heading says which rule it broke
    and what to do; choose **Choose folder…** again and check the new one.
-5. Choose **Activate reviewed root**. If the review is stale, choose **Check
+5. Choose **Activate sync folder**. If the review is stale, choose **Check
    again** instead. **Manage sync folders** appears in the notes toolbar once
    a root is active. The receipt reads "N applied · listed under Receipts" and
    names where to see them (task-32545). The receipt's bar offers **Manage sync folders** and

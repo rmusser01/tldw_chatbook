@@ -315,6 +315,122 @@ async def test_wf7_01_external_focus_is_not_stolen_on_phase_transition() -> None
         assert app.focused is external
 
 
+class _NotesSyncPageHost(App[None]):
+    """The Add from files page inside the Notes canvas that syncs it."""
+
+    CSS_PATH: ClassVar[list[str]] = [*TldwCli.CSS_PATH, *LibraryScreen.CSS_PATH]
+
+    def __init__(self, snapshot) -> None:
+        super().__init__()
+        self.snapshot = snapshot
+
+    def compose(self) -> ComposeResult:
+        yield Button("Elsewhere", id="external-control")
+        yield LibraryAdaptiveReaderPaneGrip(
+            "items",
+            open=False,
+            pane_label="Notes",
+            id="library-browse-items-grip",
+        )
+        yield LibraryNotesCanvas(
+            None,
+            mode="lasting_add",
+            lasting_sync_snapshot=self.snapshot,
+            id="library-notes-canvas",
+        )
+
+    def sync_page(self, snapshot, follow_up) -> None:
+        """Sync as ``_sync_library_canvas`` does: a follow-up, then the state."""
+        canvas = self.query_one(LibraryNotesCanvas)
+        canvas.queue_default_after_recompose(follow_up)
+        canvas.sync_state(
+            list_state=None,
+            sort_mode="newest",
+            filter_value="",
+            mode="lasting_add",
+            presentation_state=None,
+            lasting_sync_snapshot=snapshot,
+            tree_projection=None,
+            tree_selected_placement_id="",
+            tree_deleted_folder_available=False,
+            title_placeholder_only=False,
+            compact=False,
+            create_running=False,
+            create_status="",
+            load_state="loaded",
+            load_message="",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("focus_moved_off_the_page", (False, True))
+@pytest.mark.parametrize("second_sync", ("before the rebuild", "during the rebuild"))
+async def test_receipt_takes_focus_when_the_same_page_is_synced_twice(
+    monkeypatch: pytest.MonkeyPatch,
+    second_sync: str,
+    focus_moved_off_the_page: bool,
+) -> None:
+    """TASK-34000.127: a list reload that lands on the receipt's rebuild.
+
+    An activation reloads the Notes tree, and each reload syncs this page with
+    the snapshot it already has. Landing before or during the receipt's rebuild,
+    that sync dropped the page's own "focus the first control", and focus
+    stayed on the pane grip.
+    """
+    activating = replace(
+        initial_lasting_sync_snapshot(lasting_available=True), phase="activating"
+    )
+    receipt = replace(
+        activating,
+        phase="receipt",
+        status_line="Sync folder activated.",
+        receipt_line="1 applied · listed under Receipts",
+    )
+    app = _NotesSyncPageHost(activating)
+    ran: list[str] = []
+    reloads: list[str] = []
+
+    def reload() -> None:
+        reloads.append(second_sync)
+        app.sync_page(receipt, lambda: ran.append("reload"))
+
+    compose_phase = LibraryNotesAddFromFilesCanvas._compose_phase
+
+    def compose_phase_then_reload(self):
+        yield from compose_phase(self)
+        if self.snapshot.phase == "receipt" and not reloads:
+            reload()
+
+    monkeypatch.setattr(
+        LibraryNotesAddFromFilesCanvas, "_compose_phase", compose_phase_then_reload
+    )
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        # The running step offers no control, so focus is parked on the grip.
+        app.query_one("#library-browse-items-grip").focus()
+        await pilot.pause()
+
+        app.sync_page(receipt, lambda: ran.append("receipt"))
+        if focus_moved_off_the_page:
+            # After the page has queued its own focus step, which must notice.
+            app.screen.set_focus(app.query_one("#external-control"))
+        if second_sync == "before the rebuild":
+            reload()
+        await pilot.pause()
+        await pilot.pause()
+
+        assert reloads == [second_sync]
+        assert app.query("#notes-sync-manage-roots")
+        assert app.focused is not None
+        assert app.focused.id == (
+            "external-control"
+            if focus_moved_off_the_page
+            else "notes-sync-manage-roots"
+        )
+        # Both syncs keep their own follow-up, the later one last.
+        assert ran == ["receipt", "reload"]
+
+
 @pytest.mark.asyncio
 async def test_wf7_01_sync_roots_canvas_focuses_primary_action_not_grip() -> None:
     """Manage sync folders focuses first root action and survives snapshot sync."""

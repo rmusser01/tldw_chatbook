@@ -39,7 +39,7 @@ any source is read:
   after its receipt.
 - **Keep a folder synced** opens lasting-sync setup. The user chooses a folder,
   direction, and local destination, then checks and reviews the exact effects
-  before **Activate reviewed root** becomes available.
+  before **Activate sync folder** becomes available.
 
 When roots or migrated candidates exist, **Manage sync folders** opens their
 status and contextual controls. Manual **Sync now** runs the same complete
