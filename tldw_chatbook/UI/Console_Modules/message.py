@@ -1727,31 +1727,31 @@ class ConsoleMessageController:
                 )
                 return True
             from ...Canvas.compiler import CanvasCompileError
-            from ...Canvas.limits import CanvasLimitError
             from ...Canvas.service import CanvasServiceError
 
             try:
-                opened = self._open_canvas_block_fn(reference, block.html)
-                if inspect.isawaitable(opened):
-                    await opened
-            except CanvasCompileError as exc:
-                result = canvas_compile_repair_result(
-                    action_id, message, reference, exc
-                )
-                repair = result.target_content
-                if repair is None or self._prefill_canvas_repair_fn is None:
-                    self.app_instance.notify(
-                        "Canvas repair is unavailable in this Console.",
-                        severity="warning",
+                try:
+                    opened = self._open_canvas_block_fn(reference, block.html)
+                    if inspect.isawaitable(opened):
+                        await opened
+                except CanvasCompileError as exc:
+                    result = canvas_compile_repair_result(
+                        action_id, message, reference, exc
                     )
-                    return True
-                applied = self._prefill_canvas_repair_fn(repair)
-                if inspect.isawaitable(applied):
-                    await applied
-                result = replace(result, target_content=None)
-            except (CanvasServiceError, CanvasLimitError, RuntimeError) as exc:
-                # TASK-74633: an error that leaves this handler ends the app. Only
-                # the service's own messages are written to be shown.
+                    repair = result.target_content
+                    if repair is None or self._prefill_canvas_repair_fn is None:
+                        self.app_instance.notify(
+                            "Canvas repair is unavailable in this Console.",
+                            severity="warning",
+                        )
+                        return True
+                    applied = self._prefill_canvas_repair_fn(repair)
+                    if inspect.isawaitable(applied):
+                        await applied
+                    result = replace(result, target_content=None)
+            except Exception as exc:  # noqa: BLE001 - leaving this handler ends the app
+                # TASK-74633: only the service's messages are written to be shown;
+                # any other may quote Canvas source.
                 logger.warning(
                     "Canvas block open failed: {} at {}",
                     type(exc).__name__,
@@ -1760,8 +1760,8 @@ class ConsoleMessageController:
                 self.app_instance.notify(
                     str(exc)
                     if isinstance(exc, CanvasServiceError)
-                    else "Canvas could not open that block. "
-                    "Check the chat and try again.",
+                    else "Canvas could not open that block. The chat may have "
+                    "changed, or Canvas may be turned off.",
                     severity="warning",
                     markup=False,
                 )

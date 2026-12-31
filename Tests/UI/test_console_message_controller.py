@@ -28,6 +28,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from loguru import logger
 from textual.widgets import Button
 
 from Tests.UI.test_console_native_chat_flow import (
@@ -580,6 +581,12 @@ async def test_production_message_controller_prefills_canvas_repair_without_sour
     assert screen._message._last_console_action.target_content is None
 
 
+_CANVAS_OPEN_FAILED = (
+    "Canvas could not open that block. The chat may have changed, or Canvas may "
+    "be turned off."
+)
+
+
 def _canvas_import_chat(tmp_path, *, ephemeral, html="<p>captured</p>"):
     """A Console chat whose reply holds one HTML block, on real Canvas storage."""
 
@@ -626,6 +633,7 @@ def _canvas_open(message):
     [
         (True, "disable"),
         (True, "session-owner"),
+        (True, "session-switch"),
         (True, "source"),
         (False, "disable"),
         (False, "session-switch"),
@@ -686,7 +694,11 @@ async def test_late_canvas_compile_refusal_cannot_replace_stale_draft(
     result = (await asyncio.gather(action, return_exceptions=True))[0]
 
     assert result is True
-    app.notify.assert_called_once()
+    # The text tells this path from an unmapped service refusal, which would
+    # leave the draft alone as well.
+    app.notify.assert_called_once_with(
+        _CANVAS_OPEN_FAILED, severity="warning", markup=False
+    )
     assert store.session_draft(session_id) == "unchanged draft"
     composer.load_draft.assert_not_called()
 
@@ -724,8 +736,10 @@ async def test_refused_canvas_block_puts_a_repair_request_in_the_composer(
             "compiler",
             "Canvas document is incompatible with the canvas-v1 runtime.",
         ),
-        ("limit", "Canvas could not open that block. Check the chat and try again."),
+        ("limit", _CANVAS_OPEN_FAILED),
+        ("composer", _CANVAS_OPEN_FAILED),
     ],
+    ids=["repository", "compiler", "limit", "composer"],
 )
 async def test_canvas_open_failure_without_repair_guidance_is_a_notice(
     monkeypatch, tmp_path, failure, notice
@@ -737,7 +751,19 @@ async def test_canvas_open_failure_without_repair_guidance_is_a_notice(
     )
     store.set_session_draft(store.active_session_id, "unchanged draft")
     controller = screen._console_runtime().canvas_controller
-    if failure == "limit":
+    if failure == "composer":  # gone when the repair request arrives
+        target, name = screen._message, "_prefill_canvas_repair_fn"
+        error = RuntimeError("<p>captured</p>")
+        monkeypatch.setattr(
+            canvas_service,
+            "prepare_canvas_document",
+            Mock(
+                side_effect=CanvasCompileError(
+                    (CanvasCompatibilityIssue(code="script-source", message="x"),)
+                )
+            ),
+        )
+    elif failure == "limit":
         target, name = controller, "_admit_candidate"
         error = CanvasLimitError("canvas_count_limit")
     elif failure == "repository":
@@ -747,10 +773,18 @@ async def test_canvas_open_failure_without_repair_guidance_is_a_notice(
         target, name = canvas_service, "prepare_canvas_document"
         error = ValueError("<p>captured</p>")
     monkeypatch.setattr(target, name, Mock(side_effect=error))
+    logged = []
+    sink = logger.add(logged.append, level="WARNING", format="{message}")
 
-    assert await screen.handle_console_message_action(_canvas_open(message)) is True
+    try:
+        opened = await screen.handle_console_message_action(_canvas_open(message))
+    finally:
+        logger.remove(sink)
 
+    assert opened is True
     app.notify.assert_called_once_with(notice, severity="warning", markup=False)
+    assert any("Canvas block open failed" in str(line) for line in logged)
+    assert "captured" not in "".join(map(str, logged))
     assert store.session_draft(store.active_session_id) == "unchanged draft"
     composer.load_draft.assert_not_called()
 

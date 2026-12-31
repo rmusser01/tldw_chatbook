@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from threading import RLock
@@ -63,7 +64,10 @@ class _TitleParser(HTMLParser):
 
 def _document_title(source: str) -> str:
     parser = _TitleParser()
-    parser.feed(source)
+    # TASK-74633: ``<![name`` in text is valid to the compiler, but HTMLParser
+    # raises on it and quotes the source. Keep the title read so far.
+    with suppress(AssertionError):
+        parser.feed(source)
     title = " ".join("".join(parser.parts).split())
     return title[:200] or "Canvas"
 
