@@ -1551,3 +1551,254 @@ fn real_python_host_and_rust_shell_router_drive_live_workflows() {
         status.code()
     );
 }
+
+#[test]
+fn real_python_host_and_rust_shell_router_drive_live_calendar() {
+    let python = match std::env::var("CHATBOOK_LOOPBACK_PYTHON") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => {
+            eprintln!(
+                "skipping python_rust_shell_router_loopback: CHATBOOK_LOOPBACK_PYTHON not set"
+            );
+            return;
+        }
+    };
+
+    let secret = "d".repeat(48);
+    let broker = ShellControlBroker::bind("rust-py-calendar-router-loopback-1", secret, None)
+        .expect("bind loopback broker");
+
+    let probe_dir = make_isolated_probe_dir("calendar-router");
+    let mut cmd = Command::new(&python);
+    cmd.current_dir(repo_root())
+        .args([
+            "-m",
+            "tldw_chatbook.Chat.console_shell_host",
+            "--seed-demo",
+            "--emit-calendar-after-ms",
+            "250",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    for (k, v) in broker.launch_env().as_env_map() {
+        cmd.env(k, v);
+    }
+    cmd.env(
+        "CHATBOOK_SHELL_FLIPPED_ROUTES",
+        "home,acp,plugins,kanban,schedules,workflows,calendar,chat,logs",
+    );
+    configure_isolated_python_env(&mut cmd, &probe_dir);
+
+    let mut child_guard = LoopbackChildGuard::new(
+        cmd.spawn().expect("spawn standalone console_shell_host"),
+        probe_dir,
+    );
+    let session = broker
+        .accept_authenticated(Duration::from_secs(20))
+        .expect("authenticate real Python host");
+
+    let contract = ShellContract::load_embedded().expect("contract");
+    let palette = contract.resolved_palette().expect("palette");
+    let mut app = ShellAppState::new(NativeDestination::Console);
+
+    // 1. Switch Console -> Calendar via F11 and hydrate live snapshot.
+    let f11_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::F(11), KeyModifiers::NONE), &contract);
+    assert_eq!(app.active, NativeDestination::Calendar);
+    assert_eq!(
+        f11_intent,
+        ShellUiIntent::CalendarSnapshot { refresh: true }
+    );
+
+    let init_snap = session
+        .request_calendar_snapshot(true, Duration::from_secs(10))
+        .expect("initial calendar snapshot");
+    assert_eq!(init_snap.view_mode, "agenda");
+    assert!(init_snap.items.iter().any(|r| r.title == "Daily Standup"));
+    let init_rev = init_snap.revision;
+    app.apply_calendar_snapshot_with_refresh(init_snap, true);
+
+    // 2. Receive live pushed calendar.changed from --emit-calendar-after-ms BEFORE local
+    // mutations so no client command can overtake the emitter's revision under load.
+    let pushed = session
+        .wait_calendar_changed(Duration::from_secs(10))
+        .expect("live calendar.changed");
+    if pushed.revision > init_rev {
+        assert!(app.note_calendar_changed(&pushed));
+        assert!(app.has_runnable_calendar_work());
+        let live_snap = session
+            .request_calendar_snapshot(false, Duration::from_secs(10))
+            .expect("reconcile calendar snapshot");
+        app.apply_calendar_snapshot(live_snap);
+    }
+    assert!(app.calendar.snapshot.as_ref().is_some_and(|s| s
+        .items
+        .iter()
+        .any(|r| r.title == "Live pushed Calendar check")));
+
+    // 3. Switch to Month view ('4'), drill into anchor day with Enter -> Day view, back to Agenda ('1').
+    let month_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::CalendarCommand(month_cmd) = month_intent else {
+        panic!("expected CalendarCommand(set_view month), got {month_intent:?}");
+    };
+    let month_resp = session
+        .send_calendar_command(&month_cmd, Duration::from_secs(10))
+        .expect("set_view month response");
+    assert!(month_resp.accepted);
+    app.apply_calendar_command_response(month_resp, &contract);
+    assert!(app
+        .calendar
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.view_mode == "month"));
+
+    let drill_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
+    let ShellUiIntent::CalendarCommand(drill_cmd) = drill_intent else {
+        panic!("expected CalendarCommand(drill_into_day), got {drill_intent:?}");
+    };
+    let drill_resp = session
+        .send_calendar_command(&drill_cmd, Duration::from_secs(10))
+        .expect("drill_into_day response");
+    assert!(drill_resp.accepted);
+    app.apply_calendar_command_response(drill_resp, &contract);
+    assert!(app
+        .calendar
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.view_mode == "day"));
+
+    let agenda_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::CalendarCommand(agenda_cmd) = agenda_intent else {
+        panic!("expected CalendarCommand(set_view agenda), got {agenda_intent:?}");
+    };
+    let agenda_resp = session
+        .send_calendar_command(&agenda_cmd, Duration::from_secs(10))
+        .expect("set_view agenda response");
+    assert!(agenda_resp.accepted);
+    app.apply_calendar_command_response(agenda_resp, &contract);
+
+    // 4. Create a new event via 'n' modal and verify it appears in rendered frame.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        &contract,
+    );
+    for ch in "Rust Shell Sync".chars() {
+        let _ = app.handle_key_event(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &contract,
+        );
+    }
+    let create_intent =
+        app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &contract);
+    let ShellUiIntent::CalendarCommand(create_cmd) = create_intent else {
+        panic!("expected CalendarCommand(create_item), got {create_intent:?}");
+    };
+    let create_resp = session
+        .send_calendar_command(&create_cmd, Duration::from_secs(10))
+        .expect("create_item response");
+    assert!(create_resp.accepted);
+    app.apply_calendar_command_response(create_resp, &contract);
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 32)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_app(&mut app, &contract, &palette, frame))
+        .expect("render calendar");
+    let rendered: String = (0..terminal.backend().buffer().area.height)
+        .map(|y| {
+            (0..terminal.backend().buffer().area.width)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Daily Standup"),
+        "expected seeded event in rendered buffer:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Live pushed Calendar check"),
+        "expected pushed event in rendered buffer:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Rust Shell Sync"),
+        "expected created event in rendered buffer:\n{rendered}"
+    );
+
+    // 5. Select "Daily Standup" (which has a scheduled_task link) and trigger open_linked ('o')
+    //    -> verify native routing to Schedules with apply_nav_context!
+    let standup_id = app
+        .calendar
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.items.iter().find(|i| i.title == "Daily Standup"))
+        .map(|i| i.item_id.clone())
+        .expect("Daily Standup item_id");
+    let sel_cmd = tldw_shell::calendar_protocol::CalendarCommandRequest {
+        action: "select_item".into(),
+        item_id: Some(standup_id),
+        ..tldw_shell::calendar_protocol::CalendarCommandRequest::default()
+    };
+    let sel_resp = session
+        .send_calendar_command(&sel_cmd, Duration::from_secs(10))
+        .expect("select_item response");
+    assert!(sel_resp.accepted);
+    app.apply_calendar_command_response(sel_resp, &contract);
+
+    let open_intent = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
+        &contract,
+    );
+    let ShellUiIntent::CalendarCommand(open_cmd) = open_intent else {
+        panic!("expected CalendarCommand(open_linked), got {open_intent:?}");
+    };
+    let open_resp = session
+        .send_calendar_command(&open_cmd, Duration::from_secs(10))
+        .expect("open_linked response");
+    assert!(open_resp.accepted);
+    let follow_intent = app.apply_calendar_command_response(open_resp, &contract);
+    assert_eq!(app.active, NativeDestination::Schedules);
+    assert!(
+        matches!(follow_intent, ShellUiIntent::SchedulesCommand(_)),
+        "expected native Schedules follow-up intent, got {follow_intent:?}"
+    );
+
+    // 6. Switch back to Console (Ctrl+2) cleanly and shut down.
+    let _ = app.handle_key_event(
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::CONTROL),
+        &contract,
+    );
+    assert_eq!(app.active, NativeDestination::Console);
+    assert_eq!(
+        session
+            .send_shutdown(Duration::from_secs(5))
+            .expect("shutdown"),
+        "shutting_down"
+    );
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child_guard.child.try_wait().expect("try_wait") {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host child did not exit within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = child_guard.take_stderr();
+    assert!(
+        status.success(),
+        "expected host exit 0, got {:?}; stderr:\n{stderr}",
+        status.code()
+    );
+}
