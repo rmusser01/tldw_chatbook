@@ -426,9 +426,9 @@ ROUTE_CLASSIFICATIONS = {
     # an admitted app or recovery process spawns; its inputs are argv, pipes
     # or paths the parent staged, and it neither loads config nor enrolls.
     # config_fenced_worker: an app-spawned child whose imports load
-    # tldw_chatbook.config (lab_runner: Chunking/__init__ -> Chunk_Lib ->
-    # config, which writes config.toml under a fresh HOME), so it reaches
-    # config's import-time recovery fence (review r10a-rev1).
+    # tldw_chatbook.config (lab_runner: through lab_preflight), which writes
+    # config.toml under a fresh HOME, so it reaches config's import-time
+    # recovery fence (review r10a-rev1).
     # remote_host_worker: the generated bundle runs on the SSH host, not here.
     "Backup_Recovery/__main__.py": "recovery_host",
     "Audio/diarizer_worker.py": "app_spawned_pipe_worker",
