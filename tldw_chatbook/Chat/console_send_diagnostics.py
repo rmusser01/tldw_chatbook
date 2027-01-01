@@ -20,6 +20,7 @@ from tldw_chatbook.Chat.console_trace_errors import (
 from tldw_chatbook.Utils.ui_responsiveness import UIResponsivenessMonitor
 
 _SEND_DIAGNOSTIC_EVENT_LIMIT = 64
+_PREPARATION_PENDING_SECONDS = 10.0
 # Rolled-back refusals carry their code, so the cause walk stops at them.
 _TRACE_REFUSAL_TYPES = (TraceReservationRefused, TraceSurfaceChangeRefused)
 
@@ -261,7 +262,15 @@ class SendDiagnostic:
     outcome_category: str | None = None
     count: int = 0
     submission_started: bool = False
+    preparation_status: str | None = None
+    preparation_timer: asyncio.TimerHandle | None = field(default=None, repr=False)
     metadata: dict[str, object] = field(default_factory=dict)
+
+    def stop_preparation_timer(self) -> None:
+        """Disarm the one-shot reminder on review, settlement or controller handoff."""
+        if self.preparation_timer is not None:
+            self.preparation_timer.cancel()
+            self.preparation_timer = None
 
     def record(self, phase: str, status: str = "entered", **fields: object) -> None:
         """Record bounded metadata for this attempt in its submitting context.
@@ -388,6 +397,55 @@ def record_send_stage(
         current.record(phase, status, **fields)
 
 
+def record_preparation(status: str, *, error: BaseException | None = None) -> None:
+    """Record a received Send before submission and pause reminders during review.
+
+    A single delayed observation per uninterrupted preparation interval keeps
+    a long wait visible without polling or spending the attempt's event budget.
+    """
+    current = _CURRENT.get()
+    if current is None or current.submission_started:
+        return
+    current.stop_preparation_timer()
+    current.preparation_status = status
+    if status in {"entered", "resumed"}:
+        current.preparation_timer = asyncio.get_running_loop().call_later(
+            _PREPARATION_PENDING_SECONDS, record_send_stage, "preparation", "pending"
+        )
+    record_send_stage("preparation", status, error=error)
+
+
+def observe_received_send(task: asyncio.Task) -> None:
+    """Track the original attempt even if the lazy task never takes a step."""
+    current = _CURRENT.get()
+    if current is None or current.submission_started:
+        return
+
+    def finished(done: asyncio.Task) -> None:
+        # The controller owns its own outcome. A declined hook review already
+        # recorded cancellation before raising the ordinary draft-kept error.
+        if current.submission_started or current.preparation_status == "cancelled":
+            return
+        if done.cancelled():
+            record_preparation("cancelled")
+        elif (error := done.exception()) is not None:
+            if isinstance(error, (RuntimeError, ValueError)):
+                record_preparation("refused")
+            else:
+                record_preparation("failed", error=error)
+        else:
+            result = done.result()
+            if getattr(result, "applied", False):
+                record_preparation("queued")
+            else:
+                record_preparation(
+                    "accepted" if getattr(result, "accepted", False) else "refused"
+                )
+
+    task.add_done_callback(finished)
+    record_preparation("entered")
+
+
 @contextlib.asynccontextmanager
 async def send_diagnostic_scope(
     phase: str, monitor: UIResponsivenessMonitor | None = None
@@ -430,7 +488,9 @@ async def send_diagnostic_scope(
     else:
         record_send_stage(phase)
     if phase == "controller_submit":
+        current.stop_preparation_timer()
         current.submission_started = True
+        current.outcome = "completed"
     try:
         yield current
     except BaseException as error:

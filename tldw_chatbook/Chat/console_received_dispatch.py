@@ -490,6 +490,9 @@ async def _run_received_intent_bound(runtime, record, source):
 
     review, authority = await read_snapshot()
     if not review.ready:
+        from .console_send_diagnostics import record_preparation
+
+        record_preparation("awaiting_review")
         result = await runtime.request_initial_hook_review(
             record.session_id,
             record.turn_id,
@@ -500,7 +503,9 @@ async def _run_received_intent_bound(runtime, record, source):
         )
         require_received_source(runtime, record, source)
         if result.kind != "ready":
+            record_preparation("cancelled")
             raise RuntimeError("Send cancelled; draft kept.")
+        record_preparation("resumed")
         # The review answer is no authority: re-read, and share only this read.
         review, authority = await read_snapshot()
     if not review.ready:
@@ -719,6 +724,8 @@ def accept_received_intent(
 ) -> str:
     """Reserve bounded authored input before any hook or configuration read."""
     from .console_received_intent import ConsoleReceivedTurnIntent
+    # This module is imported during startup. Keep diagnostics in the idle warm-up.
+    from .console_send_diagnostics import observe_received_send
 
     if type(intent) is not ConsoleReceivedTurnIntent:
         raise TypeError("intent must be ConsoleReceivedTurnIntent")
@@ -796,6 +803,7 @@ def accept_received_intent(
         )
         coroutine = run_received_intent(self, record, source)
         record.task = self._create_custody_task(coroutine)
+        observe_received_send(record.task)
         record.task.add_done_callback(
             functools.partial(
                 self._finish_custodied_turn,

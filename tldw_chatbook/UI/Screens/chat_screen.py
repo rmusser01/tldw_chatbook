@@ -18302,7 +18302,9 @@ class ChatScreen(BaseAppScreen):
             sent = await self._send_console_message_from_visible_action_observed(
                 session_id=session_id, pending_send_token=pending_send_token
             )
-            if sent or diagnostic.outcome != "awaiting_review":  # TASK-33621.28
+            # The native receipt and the legacy review handoff both continue
+            # after the visible action returns (TASK-76482, TASK-33621.28).
+            if sent or diagnostic.outcome not in {"preparing", "awaiting_review"}:
                 diagnostic.outcome = "dispatched" if sent else "not_dispatched"
             return sent
 

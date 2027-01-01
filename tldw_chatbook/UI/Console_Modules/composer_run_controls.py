@@ -1120,14 +1120,13 @@ async def _dispatch_console_draft_send(
                 return False
             from ..Console_Modules.hooks import in_worker_task
 
-            diagnostic.outcome = "awaiting_review"
             if in_worker_task():
                 from tldw_chatbook.Chat.console_received_dispatch import received_send_outcome
 
                 sent = await received_send_outcome(self._console_runtime(), received)
-                if not sent:
-                    diagnostic.outcome = "refused"
+                diagnostic.outcome = "sent" if sent else "refused"
                 return sent
+            diagnostic.outcome = "preparing"
             return False
         from tldw_chatbook.Chat.console_received_dispatch import own_methods
 

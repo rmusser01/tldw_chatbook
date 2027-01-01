@@ -468,12 +468,22 @@ async def test_received_queue_success_projects_committed_draft_through_owner_set
     runtime.attach_view(view)
     intent = _stock_intent(case, queue_revision=before.revision)
     intent = replace(intent, _pressed_inputs=intent.inputs)
-    runtime.accept_received_intent(intent)
-    record = runtime._turn_custody[intent.turn_id]
+    from tldw_chatbook.Chat.console_send_diagnostics import send_diagnostic_scope
+
+    stages = []
+    monitor = SimpleNamespace(
+        record_diagnostic=lambda component, event, **fields: stages.append(fields)
+    )
+    async with send_diagnostic_scope("ui_action", monitor) as attempt:
+        runtime.accept_received_intent(intent)
+        record = runtime._turn_custody[intent.turn_id]
     result = await _outcome(record)
 
     assert not isinstance(result, BaseException), result
     assert result.applied
+    assert stages[-1]["phase"] == "preparation"
+    assert stages[-1]["status"] == "queued"
+    assert stages[-1]["attempt_id"] == attempt.attempt_id
     assert registry.snapshot(session.id).total_count == 1
     assert store.session_draft(session.id) == ""
     assert projections == [("settled", session.id)]
