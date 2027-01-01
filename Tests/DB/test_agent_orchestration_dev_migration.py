@@ -40,6 +40,19 @@ db.close()
 
 
 def _drop_workflow_schema(conn):
+    # Both the v15 and v17 fixtures must undo v34 queued delegation (ADR-137).
+    conn.execute("DROP INDEX idx_agent_runs_queued_entry")
+    for column in (
+        "launch_origin",
+        "queued_entry_id",
+        "queued_runtime_owner_id",
+        "queued_definition_id",
+        "queued_owner_message_id",
+        "queued_source_parent_message_id",
+        "queued_settled_at",
+    ):
+        conn.execute(f"ALTER TABLE agent_runs DROP COLUMN {column}")
+
     # Remove only empty v32/v33 additions before reconstructing older storage.
     for table in (
         "console_command_receipts",
@@ -55,7 +68,7 @@ def _drop_workflow_schema(conn):
         "AND type IN ('trigger','table') ORDER BY type DESC"
     ).fetchall()
     for kind, name in objects:
-        conn.execute('DROP ' + kind.upper() + ' "' + name.replace('"', '""') + '"')
+        conn.execute("DROP " + kind.upper() + ' "' + name.replace('"', '""') + '"')
 
 
 def _upstream_v15_database(path):
@@ -126,18 +139,6 @@ def _upstream_v15_database(path):
         conn.execute("ALTER TABLE agent_runs DROP COLUMN resolved_model")
         conn.execute("ALTER TABLE agent_runs DROP COLUMN resolved_base_url")
         conn.execute("ALTER TABLE agent_runs DROP COLUMN resolved_params_json")
-        # v32 (queued delegation, ADR-137) columns.
-        conn.execute("DROP INDEX idx_agent_runs_queued_entry")
-        for column in (
-            "launch_origin",
-            "queued_entry_id",
-            "queued_runtime_owner_id",
-            "queued_definition_id",
-            "queued_owner_message_id",
-            "queued_source_parent_message_id",
-            "queued_settled_at",
-        ):
-            conn.execute(f"ALTER TABLE agent_runs DROP COLUMN {column}")
         conn.execute("DROP TABLE automatic_work_chains")
         conn.execute("DELETE FROM schema_version WHERE version > 15")
     db.close()
