@@ -649,7 +649,7 @@ async def save_stopped_replies(
     waited for. Stop cancels a send that waits here, but not a tab close. A
     cancelled Retry of a prepared send gets its card back.
 
-    A deleted reply stays queued, because Undo may bring it back. One that was
+    A deleted reply stays queued while Undo may bring it back. One that was
     changed or deleted elsewhere is given up, and the chat says so.
     """
     store = controller.store

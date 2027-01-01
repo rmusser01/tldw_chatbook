@@ -321,4 +321,5 @@ def test_real_processes_that_start_together_on_a_new_profile_all_start(
     finally:
         for start in starts:
             start.kill()
+            start.communicate()  # reap it and close its pipes
     assert [start.returncode for start in starts] == [0, 0, 0], outcomes

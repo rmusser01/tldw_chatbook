@@ -21,7 +21,7 @@ A temporary chat is saved on a background thread, and the chat stays usable mean
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 A question sent while the save is writing is there after a restart with its reply, each under the row before it, also when its send was started before the save
+- [x] #1 A question sent while the save is writing is there after a restart with its reply, each under the row before it, also when its send was started before the save (one short gap is left open, see Limits)
 - [x] #2 The same holds for Continue and Regenerate started while the save is writing, and for a slow reply that ends long after the save
 - [x] #3 The restored reply can be continued, and its mix-in attempt is recorded
 - [x] #4 A message sent from the composer during the save leaves the composer and is stored once
@@ -53,7 +53,7 @@ A send cancelled during the wait was not sent: its question leaves the chat and 
 
 - Continue, Retry or Regenerate that is already streaming when the save starts, and ends while it writes, is still not saved. The same holds for a message that starts with `$` or `/`, an automatic follow-up, and voice, image and video rows added during the write. All were so before.
 - If the app stops before the reply of a turn that waited is finished, **Retry** on its recovery card can be refused after the restart ("Library authority changed"), because the turn began with the temporary chat's permissions. This holds for Continue, Regenerate and Edit & resend, and for a send that waited at the second place. The question stays saved.
-- A save that takes its snapshot in the moment between the check and the turn's first row still misses the turn (`ponytail:` comment).
+- **A turn can still be lost in one small gap.** If the save takes its snapshot after the turn's last check and before the turn has added its rows, the turn is on screen but not in the saved chat: after a restart its reply is gone, or its question and its reply. The turn does not wait for anything in that gap, so it is short (not measured), and the save has to take its snapshot in exactly that moment. Forcing the save into the gap in a throwaway test showed both losses; the next message is then saved as usual. Closing the gap needs one lock around the turn's check and first rows, and a second look for a running turn once the save holds its reservation. That lock would be held on the UI thread while the store takes its other locks, so it is a task of its own, TASK-83903 (`ponytail:` comment in `wait_for_temporary_save`).
 - There is no time limit: a write that hangs holds the send as well.
 - A send waiting at the second place has passed the check that its question is on the branch shown (TASK-59129). A branch changed during that wait is not noticed; before, the same held for the prompt history write alone.
 

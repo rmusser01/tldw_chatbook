@@ -116,6 +116,25 @@ async def _open_switcher(chat, host):
     return host.screen
 
 
+async def _settle_reloads(owner, host, modal, pilot):
+    """Wait for the reloads that opening the switcher leaves behind."""
+    hydration = owner.console_runtime.ensure_activity_hydration()
+    if hydration is not None:
+        await hydration
+    await pilot.pause()
+    modal._poll_active_projection()
+    await _until(
+        lambda: (
+            not modal._query_pending
+            and all(
+                worker.is_finished
+                for worker in host.workers
+                if worker.group == "console-session-switcher-reconcile"
+            )
+        )
+    )
+
+
 @pytest.mark.asyncio
 async def test_installed_owner_opens_cold_reuses_warm_and_keeps_composer_focus(
     activation_library,
@@ -564,6 +583,8 @@ async def test_retry_after_failed_open_uses_the_current_search_revision(
         chat = host.screen
         await _until(lambda: chat.query("#console-native-composer"))
         modal = await _open_switcher(chat, host)
+        # One that lands after the write below would already show the new revision.
+        await _settle_reloads(owner, host, modal, pilot)
         selected = modal._entries[modal._candidate_index].target
         loaded = modal._character_data_revision
         assert loaded == revision()
@@ -628,6 +649,7 @@ async def test_retry_after_failed_open_uses_the_current_search_revision(
         "mode",
         "overlay",
         "close",
+        "open-agents",
     ],
 )
 async def test_failed_retry_refreshes_only_the_same_live_target(change, interrupted):
@@ -707,17 +729,24 @@ async def test_failed_retry_refreshes_only_the_same_live_target(change, interrup
                 await host.push_screen(Screen())
             elif change == "close":
                 modal.dismiss_safe_once(None)
+            elif change == "open-agents":
+                # The live list moved on; no poll has seen it yet.
+                now = (modal._profile_authority, modal._authority_token, 1)
+                modal._authority_snapshot = lambda: now
+                modal._active_projection_loader = lambda: ((), *now, "ready")
             release.set()
             await asyncio.wait_for(retry, WAIT_SECONDS)
             await asyncio.wait_for(refresh_attempt, WAIT_SECONDS)
             if submitted is not None:
                 await asyncio.wait_for(submitted, WAIT_SECONDS)
             await pilot.pause()
-            if change is None:
+            if change in (None, "open-agents"):
+                # With "open-agents" the poll's reload takes the retry over.
+                await _until(lambda: opened)
                 await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
                 assert len(opened) == 1
                 assert opened[0].target == exact.target
-                assert opened[0].data_revision == 2
+                assert opened[0].data_revision == calls == (2 if change is None else 3)
             else:
                 assert not opened
             # Only a toast or the divider is on screen; the status line is hidden.
@@ -834,21 +863,7 @@ async def test_ordinary_caller_cannot_claim_underlay_and_source_consumes_once(
         # The refused open can reload the list and change the database. Wait for
         # those reloads, because an Enter whose own refresh is overtaken is
         # dropped (TASK-50118). Then refresh: a stale revision is refused.
-        hydration = owner.console_runtime.ensure_activity_hydration()
-        if hydration is not None:
-            await hydration
-        await pilot.pause()
-        modal._poll_active_projection()
-        await _until(
-            lambda: (
-                not modal._query_pending
-                and all(
-                    worker.is_finished
-                    for worker in host.workers
-                    if worker.group == "console-session-switcher-reconcile"
-                )
-            )
-        )
+        await _settle_reloads(owner, host, modal, pilot)
         assert await modal._refresh_results("Exact")
         await pilot.press("enter")
         await _until(

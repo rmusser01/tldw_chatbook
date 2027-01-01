@@ -1595,13 +1595,21 @@ class RecoveryService:
                 )
                 outcome = "committed"
             else:
-                outcome = recover_replacement(
-                    operation_id,
-                    control_root=self.control_root,
-                    action=action,
-                    rollback_password=rollback_password,
-                    cancel=cancel,
-                )
+                try:
+                    outcome = recover_replacement(
+                        operation_id,
+                        control_root=self.control_root,
+                        action=action,
+                        rollback_password=rollback_password,
+                        cancel=cancel,
+                    )
+                except ValueError as error:
+                    if str(error) in {
+                        "replacement_check_timeout",
+                        "replacement_rolled_back",
+                    }:  # raised once the previous data is back: nothing to recover
+                        self._update(operation, phase="rolled_back")
+                    raise
             if outcome == "committed" and state["mode"] != "isolated":
                 from .plan_records import load_plan
                 from .recovery_copies import _journal

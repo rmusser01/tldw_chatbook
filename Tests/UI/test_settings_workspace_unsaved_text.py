@@ -243,6 +243,78 @@ async def test_opening_another_workspace_asks_before_dropping_text(request):
 
 
 @private_profile_test
+async def test_spaces_that_save_drops_are_no_unsaved_text(request, monkeypatch):
+    from tldw_chatbook.UI.Settings_Modules.workspace_details import has_unsaved_text
+
+    host, registry = _host()
+    async with host.run_test(size=(120, 44)) as pilot:
+        screen = await _open(host, pilot)
+        with monkeypatch.context() as held:  # the fields Save leaves on screen
+            held.setattr(screen, "_refresh_settings_workspaces_pane", lambda: None)
+            await _type(pilot, screen, {"description": "  Mine\n"})
+            assert has_unsaved_text(screen)
+            await _press(host, pilot, "#settings-workspace-rename-apply")
+            assert registry.get_workspace("one").description == "Mine"
+            assert not has_unsaved_text(screen)
+        await _press(host, pilot, "#settings-workspace-row-two")
+        assert host.screen is screen
+        assert _field(screen, "rename-input").value == "Two"
+
+
+@pytest.mark.parametrize("typed", (False, True))
+@private_profile_test
+async def test_a_row_pressed_while_the_card_is_rebuilt_asks_only_for_text(
+    request, monkeypatch, typed
+):
+    """The fields cannot tell then: they are new, the values to compare with are
+    the old card's, and typed text is not back in them yet."""
+    from textual.widget import Widget
+
+    host, registry = _host()
+    real_compose, pressed = Widget._compose, []
+    rebuilding = False
+
+    async def compose_as_the_row_is_pressed(widget):
+        await real_compose(widget)
+        if (
+            rebuilding
+            and not pressed
+            and widget.has_class("settings-workspace-ssh-actions")
+        ):
+            screen = host.screen
+            pressed.append(screen._category_pane_swap_pending)
+            row = Button(
+                id="settings-workspace-row-two", classes="settings-workspace-row"
+            )
+            screen.post_message(Button.Pressed(row))
+            async with asyncio.timeout(20):
+                while screen.message_queue_size:
+                    await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(Widget, "_compose", compose_as_the_row_is_pressed)
+    async with host.run_test(size=(120, 44)) as pilot:
+        screen = await _open(host, pilot)
+        if typed:
+            await _type(pilot, screen)
+        else:  # a stored value the fields have not shown yet is no typed text
+            registry.rename_workspace("one", "Renamed elsewhere")
+        rebuilding = True
+        screen._refresh_settings_workspaces_pane()
+        await _until(pilot, lambda: pressed)
+        assert pressed == [True]
+        if typed:
+            await _asked(host, pilot, screen)
+            await pilot.press("escape")
+            await _until(pilot, lambda: host.screen is screen)
+            await _settle(host, pilot)
+            assert _shown(screen) == TYPED
+        else:
+            await _settle(host, pilot)
+            assert host.screen is screen
+            assert _field(screen, "rename-input").value == "Two"
+
+
+@private_profile_test
 async def test_text_typed_while_an_ssh_folder_is_added_stays(request, monkeypatch):
     from types import SimpleNamespace
 
@@ -299,7 +371,7 @@ async def test_text_typed_while_an_ssh_folder_is_added_stays(request, monkeypatc
         release.set()
 
 
-@pytest.mark.parametrize("outcome", ("failed", "added"))
+@pytest.mark.parametrize("outcome", ("failed", "added", "next_add_runs"))
 @private_profile_test
 async def test_an_ssh_add_that_ends_while_its_card_is_rebuilt_frees_the_button(
     request, monkeypatch, outcome
@@ -335,6 +407,8 @@ async def test_an_ssh_add_that_ends_while_its_card_is_rebuilt_frees_the_button(
             async with asyncio.timeout(20):
                 while screen._settings_workspace_ssh_adding is not None:
                     await asyncio.sleep(0.01)
+            if outcome == "next_add_runs":  # Add pressed again, another target
+                screen._settings_workspace_ssh_adding = ("me@next", "/srv/x", "")
         await real_compose(widget)
 
     monkeypatch.setattr(remote_workspace_transport, "ssh_available", lambda: True)
@@ -353,7 +427,7 @@ async def test_an_ssh_add_that_ends_while_its_card_is_rebuilt_frees_the_button(
             await _until(pilot, lambda: composed_over)
             await _settle(host, pilot)
             assert composed_over == [True]
-            assert not _field(screen, "ssh-add").disabled
+            assert _field(screen, "ssh-add").disabled is (outcome == "next_add_runs")
             added = {"ssh-target": "", "ssh-path": "", "ssh-python": ""}
             assert _shown(screen) == TYPED | (added if outcome == "added" else {})
     finally:

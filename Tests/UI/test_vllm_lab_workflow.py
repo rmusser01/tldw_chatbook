@@ -2619,7 +2619,7 @@ async def test_fresh_screen_initial_hydration_preserves_exact_live_ready_target(
 
     async with app.run_test(size=(235, 52)) as pilot:
         screen, _, view = await _mount_vllm_screen(app, pilot)
-
+        await _wait_for_profile_mutation_idle(screen, pilot)
         assert screen._vllm_profiles_loaded
         snapshot = owner.snapshot()
         assert snapshot.current_token == token
@@ -2789,7 +2789,9 @@ async def test_navigation_to_fresh_models_screen_preserves_exact_ready_handoff(
             # before querying it.
             for _ in range(_LAZY_MOUNT_POLL_ITERATIONS):
                 await pilot.pause()
-                if second_load_entered.is_set() and list(fresh_screen.query(VllmSetupView)):
+                if second_load_entered.is_set() and list(
+                    fresh_screen.query(VllmSetupView)
+                ):
                     break
             assert second_load_entered.is_set()
             assert not fresh_screen._vllm_profiles_loaded
@@ -2835,7 +2837,9 @@ async def test_navigation_to_fresh_models_screen_preserves_exact_ready_handoff(
             assert not fresh_view.query_one("#vllm-recovery-primary", Button).display
             assert not fresh_view.query_one("#vllm-stop", Button).disabled
             assert "Next: Stop vLLM" in str(
-                fresh_screen.query_one("#lab-status-chip-model-install", Static).renderable
+                fresh_screen.query_one(
+                    "#lab-status-chip-model-install", Static
+                ).renderable
             )
 
             from tldw_chatbook.UI.Navigation.vllm_handoff import VllmConsoleIntent
@@ -2889,18 +2893,26 @@ async def test_navigation_to_fresh_models_screen_preserves_exact_ready_handoff(
             release_second_load.set()
 
 
+@pytest.fixture
+def release_load():
+    """Free a held load's thread however the test ends: the loop waits for it."""
+    event = threading.Event()
+    yield event
+    event.set()
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_delayed_profile_hydration_interaction_fence_preserves_exact_ready(
     request,
     monkeypatch,
     tmp_path: Path,
+    release_load,
 ):
     """Pending profile reconciliation rejects mounted and forged draft actions."""
 
     repository = VllmProfileRepository(tmp_path / "profiles.json")
     load_entered = threading.Event()
-    release_load = threading.Event()
 
     class _DelayedRepository:
         def load(self):
@@ -3063,6 +3075,7 @@ async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
     monkeypatch,
     tmp_path: Path,
     removal,
+    release_load,
 ):
     """TASK-47106: a removal drops the setup view's controls before Textual
     unmounts it. The screen's profile load that finished in between passed the
@@ -3071,7 +3084,7 @@ async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
     from textual.worker import WorkerState
 
     repository = VllmProfileRepository(tmp_path / "profiles.json")
-    load_entered, release_load = threading.Event(), threading.Event()
+    load_entered = threading.Event()
 
     class _DelayedRepository:
         def load(self):
@@ -3137,11 +3150,11 @@ async def test_profile_change_refused_while_the_view_leaves_shows_nothing(
 async def test_fresh_screen_profile_load_failure_invalidates_ready_with_recovery(
     request,
     monkeypatch,
+    release_load,
 ):
     """An unreadable profile store cannot leave inherited READY actions usable."""
 
     load_entered = threading.Event()
-    release_load = threading.Event()
 
     class _FailingRepository:
         def load(self):
@@ -3950,6 +3963,8 @@ async def test_mounted_profile_validation_error_is_field_adjacent(
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
         screen, _, view = await _mount_vllm_screen(app, pilot)
+        # Create is ignored until the saved profiles are loaded.
+        await _wait_for_profile_mutation_idle(screen, pilot)
         screen._on_vllm_create_profile(
             VllmSetupView.CreateProfileRequested("", screen._vllm_draft)
         )

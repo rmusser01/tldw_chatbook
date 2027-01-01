@@ -112,23 +112,20 @@ the same verdict from the other side.
 fields are referenced from another subsystem's already-moved bodies. The two
 above are WRITTEN there and are BLOCKED. The other three --
 ``_library_notes_compact``, ``_library_notes_source`` and
-``_library_notes_focus_intent_generation`` -- are only READ there (media binds
-all three getter-only; ``library_conversation_reader_controller.py`` binds
+``_library_notes_focus_intent_generation`` -- are only READ there (Media's
+controller binds all three getter-only; ``library_conversation_reader_controller.py`` binds
 ``focus_intent_generation`` getter-only as well), and every WRITER of each is
 either Notes' own code or the shell (``__init__``, ``on_descendant_focus``,
 ``get_focusable_widget_at``, ``_transition_library_notes_presentation``,
-``_set_library_notes_source``,
-``_return_to_library_database_notes``). They MOVE, on the landed precedent of
+``_set_library_notes_source``, ``_return_to_library_database_notes``, and the
+focus functions named in the shell/plumbing list below). They MOVE, on the landed precedent of
 ``_library_prompts_mutation_in_flight`` -- moved by the prompts series into
 ``LibraryPromptsState`` and read to this day by three Notes-named screen
 methods (``_show_library_file_notes``, ``_show_library_database_notes``,
 ``_return_to_library_database_notes``) plus one ``__init__`` binding lambda --
 and of the media series' own ruling for ``view``, read by a Notes-named guard
 without being owned by it. A cross-subsystem READ is a route guard; a
-cross-subsystem WRITE is co-ownership. TASK-50412: ``count_trash_user_focus``
-(``library_media_focus_preservation.py``) also raises
-``focus_intent_generation``, on the shell's behalf, for a Trash focus move the
-shell has not counted yet.
+cross-subsystem WRITE is co-ownership.
 
 **Shell/plumbing readers and writers recorded rather than waved past** (the
 recipe's caveat that the census's tags are name-based, not body-based):
@@ -138,6 +135,10 @@ recipe's caveat that the census's tags are name-based, not body-based):
   fields directly. It is shell/plumbing (unavailable-destination navigation is
   not one of the recipe's eleven subsystems), so per §2 those references move
   with Notes and the cleanup PR retargets them.
+- ``library_media_focus_preservation.py`` is the same kind of module. Its
+  ``count_trash_user_focus`` and ``note_trash_focused_grip_click`` raise
+  ``focus_intent_generation`` for the shell: a Trash focus move the shell has
+  not counted yet (TASK-50412), or one that posts no focus event (TASK-49907).
 - ``canvas_sync.py``'s ``"notes"`` branch reads ``screen._library_note_session``
   (a WIRING attribute, so nothing changes for it) and hands
   ``partial(getattr, screen, "_library_notes_focus_intent_generation")`` to the

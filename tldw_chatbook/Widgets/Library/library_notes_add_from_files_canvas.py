@@ -763,10 +763,12 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
     def _review_row_line(row: LastingSyncReviewRow) -> str:
         path = row.relative_path or row.conflict_relative_path
         name = bounded_row_name(path) if path else ""
-        # `visible_sync_path` names an unusable character; a cut may hide it.
-        mark = re.search(r"<U\+[0-9A-F]{4,6}>", path or "")
-        if mark and mark[0] not in name:
-            name = f"{name} ({mark[0]})"
+        if row.reason == "nested_unsafe_name":
+            # `visible_sync_path` names the bad character; a cut may hide it.
+            mark = re.search(r"<U\+[0-9A-F]{4,6}>", path)
+            if mark and mark[0] not in name:
+                suffix = f" ({mark[0]})"
+                name = f"{bounded_row_name(path, reserve=len(suffix))}{suffix}"
         return review_row_line(
             name,
             row.effect,

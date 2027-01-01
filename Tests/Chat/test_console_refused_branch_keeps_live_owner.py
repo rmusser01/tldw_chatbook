@@ -26,7 +26,11 @@ from Tests.Chat.test_console_pending_reply_checkpoint import (
     window,
 )
 from Tests.Chat.test_console_turn_resend import REPLY
-from tldw_chatbook.Chat.console_dispatch_repository import DISPATCH_REFUSAL_OVER_COPY
+from tldw_chatbook.Chat.console_dispatch_repository import (
+    DISPATCH_REFUSAL_OVER_COPY,
+    branch_move_refused,
+)
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -130,8 +134,18 @@ async def test_the_warning_names_no_pending_response_once_it_has_ended(
 ) -> None:
     """The other window's reply can settle between the refusal and the re-read."""
     console = window(tmp_path, databases)
-    await first_turn(console)
-    assert checkpoints(databases[-1]) == []
+    question, _answer = await first_turn(console)
+    db = CharactersRAGDB(databases[-1].db_path, client_id="window-b")
+    databases.append(db)
+    other = await relaunch(db, conversation_of(console))
+    other_answer = other.store.active_path_message_ids(other.session_id)[-1]
+    task, _reply = await start_hanging(
+        other, lambda: other.controller.regenerate_message(other_answer)
+    )
+    move = console.store.set_active_leaf
+    assert branch_move_refused(move, console.session_id, question)
+    assert (await finish(other, task)).accepted
+    assert checkpoints(db) == []
 
     screen = _screen(console.controller)
     screen._warn_branch_move_refused(console.session_id)

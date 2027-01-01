@@ -94,7 +94,7 @@ The review found a second order with the same result: any paint threw away a rea
 - `test_console_archive_recovery_flow.py`: 42 of 43 passed. In `test_restore_as_requires_fresh_final_name_confirmation` the click on Save in the rename window missed once on a busy machine. It is not this change: with slow running forced, the test fails 3 of 6 times with the old product file and 1 of 6 with the new one.
 - One failure is not explained. During the review, `return_during_live_turn` once timed out at normal speed (1 of 26) before the first text arrived. It has not come back since, and the test now says why a turn ends early.
 
-**PR checks.** `scripts/ui_pr_gate_census.txt` names the whole file instead of one test. The number of entries stays 3490.
+**PR checks.** `scripts/ui_pr_gate_census.txt` names the whole file instead of one test. That leaves the number of entries as it was.
 
 **Still failing on `dev`, not part of this task:**
 - 4 of 6 tests in `test_console_store_continuity.py`, 3 in `test_console_headless_wake_fires.py` and 3 in `test_console_agent_fleet_sync_coalescing.py`, for the missing `bootstrap_profile` mark. No PR check runs them.

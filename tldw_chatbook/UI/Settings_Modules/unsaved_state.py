@@ -127,12 +127,10 @@ SAVE_WORKER_GROUPS = frozenset(
 
 
 def value_of(control: Widget) -> Any:
-    """What an editable control shows now."""
-    if isinstance(control, TextArea):
-        return control.text
+    """What an editable control shows now, without the outer spaces a save drops."""
     if isinstance(control, SelectionList):
         return tuple(control.selected)
-    value = control.value
+    value = control.text if isinstance(control, TextArea) else control.value
     return value.strip() if isinstance(value, str) else value
 
 

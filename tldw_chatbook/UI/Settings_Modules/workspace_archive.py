@@ -129,6 +129,8 @@ def undo_workspace_archive(screen: SettingsScreen, event: Button.Pressed) -> Non
 
             if (
                 screen._settings_selected_workspace_id == selected_id
+                # While the card is being rebuilt its fields cannot tell.
+                and not screen._category_pane_swap_pending
                 and not has_unsaved_text(screen)
             ):
                 screen._settings_selected_workspace_id = restored.workspace_id

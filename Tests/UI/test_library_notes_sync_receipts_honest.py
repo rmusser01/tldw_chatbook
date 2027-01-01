@@ -37,6 +37,7 @@ from Tests.UI.test_library_shell import (
     _wait_for_selector,
 )
 from tldw_chatbook.Library.library_notes_lasting_sync_state import (
+    project_write_receipt,
     LastingSyncRootRow,
     initial_lasting_sync_snapshot,
 )
@@ -230,6 +231,16 @@ async def test_retry_asks_for_a_receipts_reread() -> None:
         app.query_one("#notes-sync-receipts-retry", Button).press()
         await pilot.pause()
         assert app.retries == 1
+
+
+async def test_a_resolved_conflicts_receipt_says_which_side_got_the_text() -> None:
+    from tldw_chatbook.Notes.notes_sync_executor import _RESOLUTION_JOURNAL_ACTIONS
+
+    def effect(kind: str) -> str:
+        return project_write_receipt(replace(_sam(), kind=kind)).effect
+
+    for kind, action in _RESOLUTION_JOURNAL_ACTIONS.items():
+        assert effect(kind) == effect(action.value) != "Synced", kind
 
 
 async def test_receipts_cover_roots_beyond_the_first_page() -> None:

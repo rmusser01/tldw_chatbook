@@ -963,7 +963,12 @@ def test_a_long_name_sync_cannot_use_does_not_break_the_review(
     assert row.relative_path.startswith(start)
     assert row.relative_path.endswith(end)
     # The review's own, much shorter cut still says what is wrong.
-    assert "<U+" in LibraryNotesAddFromFilesCanvas._review_row_line(row)
+    line = LibraryNotesAddFromFilesCanvas._review_row_line(row)
+    label = line.partition(" · ")[0]
+    assert "<U+" in label and len(label) <= 56
+    # A name that merely contains such text is no such row.
+    other = replace(row, reason="", relative_path="<U+0041>" + "b" * 80 + ".md")
+    assert "<U+" not in LibraryNotesAddFromFilesCanvas._review_row_line(other)
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from threading import Event
 
 import pytest
@@ -318,6 +319,9 @@ async def test_mounted_review_discloses_aliases_and_retains_accepted_delete(
         release.set()
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows checks databases without the helper process"
+)
 @pytest.mark.asyncio
 async def test_a_slow_database_check_is_named_in_the_list_and_the_review(
     selected_media, monkeypatch

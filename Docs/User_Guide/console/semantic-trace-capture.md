@@ -63,7 +63,8 @@ yet. It is saved as soon as its send is accepted, and a notice after **Save chat
 says so. If you close the chat first, or the send is refused, it is not saved.
 Notes that appeared under it while it was waiting, such as a command's answer, are
 not saved. A message you send while the chat is being saved waits until the save is
-done, and is then saved with its reply.
+done. If the save succeeds, the message is saved with its reply; if it fails,
+the chat stays temporary and neither is saved.
 
 If you turn Capture On for a chat that is still temporary, a send pauses
 before the provider, because a Capture On call needs a durable owner: every

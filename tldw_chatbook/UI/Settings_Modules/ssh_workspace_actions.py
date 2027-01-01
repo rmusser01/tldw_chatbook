@@ -226,7 +226,9 @@ def handle_workspace_ssh_add_finished(
             or screen._settings_selected_workspace_id != workspace_id
         ):
             return
-        clear_added_ssh_fields(screen, added or ())
+        # Not while a later add runs: if it fails, its text must still be there.
+        if screen._settings_workspace_ssh_adding is None:
+            clear_added_ssh_fields(screen, added or ())
         screen._refresh_settings_workspaces_pane()
 
     if screen._category_pane_swap_pending:

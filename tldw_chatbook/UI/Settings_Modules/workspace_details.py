@@ -220,7 +220,17 @@ def has_unsaved_text(screen: SettingsScreen) -> bool:
 
 
 def _after_unsaved_text(screen: SettingsScreen, open_card: Callable[[], None]) -> None:
-    """Run ``open_card``, asking first when it would drop unsaved text."""
+    """Run ``open_card``, asking first when it would drop unsaved text.
+
+    While the panes are being rebuilt the fields cannot tell, so it waits.
+    """
+    if screen._category_pane_swap_pending:
+        screen._after_category_panes(_ask_or_open, screen, open_card)
+    else:
+        _ask_or_open(screen, open_card)
+
+
+def _ask_or_open(screen: SettingsScreen, open_card: Callable[[], None]) -> None:
     if not has_unsaved_text(screen):
         open_card()
         return

@@ -126,7 +126,7 @@ def _elide_name_middle(name: str, budget: int) -> str:
     return f"{name[:head]}…{name[len(name) - tail :] if tail else ''}"
 
 
-def bounded_row_name(name: str) -> str:
+def bounded_row_name(name: str, *, reserve: int = 0) -> str:
     """Keep a review row's path recognizable without spending the whole row.
 
     task-32622 AC#4 (B cap 23): ``elide_path_middle`` keeps the basename
@@ -138,16 +138,17 @@ def bounded_row_name(name: str) -> str:
     inside the name instead, where the information is least: the start of a
     file name and its extension both survive.
     """
+    budget = _ROW_NAME_BUDGET - reserve  # cells the caller puts after the name
     folder, separator, base = name.rpartition("/")
-    if len(name) <= _ROW_NAME_BUDGET or not separator:
-        return elide_path_middle(name, budget=_ROW_NAME_BUDGET)
-    if len(base) + len(separator) <= _ROW_NAME_BUDGET - len("…"):
+    if len(name) <= budget or not separator:
+        return elide_path_middle(name, budget=budget)
+    if len(base) + len(separator) <= budget - len("…"):
         # The FOLDER is what overflows; the existing head-truncate is right.
-        return elide_path_middle(name, budget=_ROW_NAME_BUDGET)
+        return elide_path_middle(name, budget=budget)
     prefix = f"{folder}{separator}"
     if len(prefix) > _ROW_FOLDER_BUDGET:
         prefix = f"…{prefix[len(prefix) - _ROW_FOLDER_BUDGET + 1 :]}"
-    return f"{prefix}{_elide_name_middle(base, _ROW_NAME_BUDGET - len(prefix))}"
+    return f"{prefix}{_elide_name_middle(base, budget - len(prefix))}"
 
 
 def review_row_line(*parts: str) -> str:

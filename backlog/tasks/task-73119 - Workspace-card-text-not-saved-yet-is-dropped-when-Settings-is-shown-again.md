@@ -53,14 +53,19 @@ Text typed on the workspace card now survives a rebuild of the same card, and op
 
 **Known limits**
 - Switching to another category or tab still drops the text (the leave question is PR 3974, TASK-43118). Archiving the open workspace drops it after its confirmation.
-- A row pressed in the instant the pane is being rebuilt can ask although nothing is unsaved. Nothing is lost.
+
+**Added with the review of PR #4713**
+- A row, or View archived, pressed while the pane is being rebuilt now waits until that is done (`_after_unsaved_text`). Before, the half-built fields could not tell: it could ask although nothing was unsaved, or open the other card and drop typed text without asking. Undo archive keeps the open card then.
+- Spaces around a text, which Save trims, no longer count as unsaved (`value_of`). Before, a description saved with such spaces could ask until the pane had been rebuilt.
+- An SSH add that ends behind a rebuild no longer clears fields a later add is using.
+- Regression tests: `Tests/UI/test_settings_workspace_unsaved_text.py` and, for Undo archive, `test_workspace_archive_review_regressions.py`.
 
 **Verified** (2026-12-30, on dev caee454485; the affected suites and the app check again on dev f56e9d40ee, whose #4457 moved the SSH editor into `ssh_workspace_actions.py`)
 - In the running app on a scratch profile. Before: a typed description was gone after Backup & Restore and after Set active, and another row opened without a question. After: it stays through Backup & Restore and Show archived; the row asks; Stay keeps it; Discard shows the stored text on reopening; no question after Save details.
 - `Tests/UI/test_settings_workspace_unsaved_text.py`: on the unfixed code 12 of its 14 cases fail; the other two call methods that are new here. All 14 pass with the change.
 - The Settings workspace, SSH, search and backup-check suites and the tests CI selects pass, except tests that are red on dev too: `test_every_rendered_setting_is_in_the_search_index` and `test_speech_provider_form_fields_match_the_panel_source` (same failure on both copies), and `test_settings_workspace_exclusions.py`, which lacks the `bootstrap_profile` marker and so cannot start locally. With the marker and longer pauses both of its tests pass.
 - `test_dirty_state_line_renders_without_a_new_row_at_211x44` (Console Behavior banner) is flaky under load: it reads the banner after one pause. Repeated alone it failed once in six runs here and once in six on unchanged dev, both times one edit behind.
-- Reviewed by an Opus subagent; its findings are fixed, except the unnecessary question named above. The later move of the SSH lines into `ssh_workspace_actions.py` was tested, not reviewed again.
+- Reviewed by an Opus subagent; its findings are fixed, the unnecessary question only with PR #4713. The later move of the SSH lines into `ssh_workspace_actions.py` was tested, not reviewed again.
 
 **Files**: `settings_screen.py`, `Settings_Modules/workspace_details.py`, `ssh_workspace_actions.py`, `unsaved_state.py`, `workspace_archive.py`, `Widgets/Settings_Widgets/project_index_binding_card.py`, the new test file, `Tests/UI/test_workspace_archive_review_regressions.py` (its fake screen needed `_active_category_id`, which Undo archive now reads), `Docs/User_Guide/settings.md`.
 <!-- SECTION:NOTES:END -->

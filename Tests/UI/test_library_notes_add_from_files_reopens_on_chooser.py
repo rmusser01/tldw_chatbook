@@ -906,6 +906,8 @@ async def test_a_sync_step_outlives_the_library_screen_it_was_started_from() -> 
         )
         assert ended == ["finished"]
 
+        # A check writes nothing. A step that did calls this itself, inside the
+        # step, so the cancelled worker above has no part in it.
         reread: list[str] = []
         first._refresh_local_source_snapshot = lambda: reread.append("first")
         second._refresh_local_source_snapshot = lambda: reread.append("second")

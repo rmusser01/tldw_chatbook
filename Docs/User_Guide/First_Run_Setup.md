@@ -740,7 +740,7 @@ just saved, in one chat tab, with no warning. The empty transcript says what
 setup connected, for example "Setup complete — OpenAI · gpt-4.1-mini. Ready —
 type a message to begin." If a workspace was open when you chose **Start
 chatting**, Console switches to Default, because the new chat belongs to no
-workspace. The workspace and its chats are unchanged. If the saved default
+workspace. The workspace you had open and its chats are unchanged. If the saved default
 changed between setup and Console opening, a single notice names the model
 Console is using instead.
 

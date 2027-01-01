@@ -52,7 +52,7 @@ Two more notes sync test files are red on dev and hide what they would catch: `t
 - `bootstrap.CreationWait` decides after a refusal whether another process may still be creating the control folder. `startup_permission` and `admission_authority` then look again, for at most ten seconds. The checks themselves are unchanged.
 - `control_records._ensure` tolerates that the folder appears between its check and its mkdir, and removes its own intent in that case. It looks for the folder before it walks the ancestors, so it never writes into a folder whose creation is still open.
 - An interrupted first creation is refused as before, with its evidence kept, after one wait per process. A damaged registry or a lost marker is refused at once.
-- The look at the registry holds the registry lock, because Windows cannot replace a file that another process has open. This was found in the review and checked only by simulation, not on Windows.
+- The look at the registry holds the registry lock, because Windows cannot replace a file that another process has open. This was found in the review and checked only by simulation: nobody has run this start-up path on Windows yet.
 
 **Tests:**
 - `Tests/Backup_Recovery/test_first_creation_race.py` is new. It stops the first creation before every directory flush in turn and lets a second start arrive, and it starts three real processes together. 14 versions of the fix, each broken in one place, are all caught.

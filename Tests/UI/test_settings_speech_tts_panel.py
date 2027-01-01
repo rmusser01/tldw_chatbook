@@ -3287,7 +3287,8 @@ async def test_an_edit_event_that_lands_before_the_rebuild_stays_out_of_the_draf
         async def late_edit() -> None:
             assert field.is_attached and field.value == "321"
             if replace_draft == "restore_defaults":
-                # The panel's own queue waits for its handler; the screen can ask.
+                # No Changed can arrive here: the panel handles it on the queue that
+                # waits for this very rebuild. The screen can ask meanwhile.
                 panel.has_unsaved_changes()
             else:
                 panel.handle_draft_field_changed(Input.Changed(field, "321"))
@@ -3939,6 +3940,14 @@ async def test_a_saved_realtime_model_openai_ends_is_named_and_kept(
 
         model.value = "gpt-realtime-2.1"
         await pilot.pause()
+        assert notice.display is False
+
+        # A rebuild replaced the field before its last event was handled.
+        await panel.recompose()
+        await _settle(pilot)
+        assert not model.is_attached
+        panel.handle_realtime_model_changed(Input.Changed(model, "gpt-realtime"))
+        notice = app.query_one("#settings-speech-realtime-model-notice", Static)
         assert notice.display is False
 
 

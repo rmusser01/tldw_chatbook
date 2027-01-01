@@ -840,7 +840,7 @@ either. The row shows each such character as its code, so you can see where it i
 `Icon<U+000D> · Its name has a character sync can't use, or a space at the start or
 end — rename it if it should sync`. `Icon<U+000D>` is the invisible file that Finder
 makes for a folder with a custom icon; you can leave it as it is. When the row
-shortens a long name, the code it would hide follows the name in brackets.
+shortens a long name, the code it would hide follows the name in parentheses.
 
 If a note already syncs and you give its file, or its subfolder, such a name,
 Chatbook does not treat the file as deleted: the note stays as it is, changes are

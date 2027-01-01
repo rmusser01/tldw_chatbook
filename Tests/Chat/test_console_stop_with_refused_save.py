@@ -406,6 +406,7 @@ async def test_a_cancelled_retry_of_a_refused_send_can_be_tried_again(
             assert _stop(app) is True
             release.set()
             await asyncio.wait({retrying}, timeout=20)
+        assert retrying.done()
         assert app.store.preparation_for_session(app.session.id).state is card.state
 
         sent = await retry(card.preparation_id)
@@ -490,6 +491,7 @@ async def test_a_deleted_stopped_reply_does_not_hold_up_the_next_send(
 
         assert sent.accepted, sent.visible_copy
         assert "Partial text" not in [row["content"] for row in app.wire()]
+        assert not app.controller._unsaved_stopped_replies
 
 
 async def test_undo_brings_an_unsaved_reply_back_and_it_is_still_saved(

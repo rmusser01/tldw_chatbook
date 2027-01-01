@@ -4562,6 +4562,8 @@ class SpeechTTSSettingsPanel(Vertical):
 
     @on(Input.Changed, "#settings-speech-realtime-model")
     def handle_realtime_model_changed(self, event: Input.Changed) -> None:
+        if self._is_late(event):
+            return
         copy = _realtime_model_end_notice(event.value)
         for notice in self.query("#settings-speech-realtime-model-notice"):
             notice.update(copy)
@@ -4571,9 +4573,7 @@ class SpeechTTSSettingsPanel(Vertical):
     def handle_realtime_turn_detection_changed(self, event: Select.Changed) -> None:
         """Enable the server_vad-only numbers only in server_vad mode.
 
-        Disabled rather than hidden: the values stay visible, so a user
-        who switches modes can see what they had configured instead of
-        wondering where it went.
+        Disabled rather than hidden, so the configured values stay visible.
         """
         if self._is_late(event):
             return

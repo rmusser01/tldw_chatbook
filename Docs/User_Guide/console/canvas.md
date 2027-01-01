@@ -73,9 +73,9 @@ separate identity. Successful assistant creates open automatically when
 create** is enabled. Updates hot-reload an already-open preview but do not force
 a closed preview to open.
 
-If Canvas refuses a code block, the Console replaces the composer's draft with
-an unsent request to rewrite that block. The request names the compatibility
-issues. This works alike in saved and temporary chats. Any other failure to open
+If Canvas refuses a code block because of compatibility issues, the Console
+replaces the composer's draft with an unsent request to rewrite that block, which
+names the issues. This works alike in saved and temporary chats. Any other failure to open
 a block, or a chat that changed in the meantime, shows a short notice and leaves
 the draft alone.
 
@@ -86,8 +86,9 @@ returns to the branch-resolved head. Choosing an older revision changes the base
 for the next edit: that edit creates a new branch instead of rewriting history.
 
 If a card, **Retry opening** or an automatic open cannot open its Canvas, for
-example because Canvas is turned off or that Canvas is not on this branch, the
-Console shows a short notice and the chat stays as it is.
+example because that Canvas is not on this branch, the Console shows a short
+notice and the chat stays as it is. With Canvas turned off, a card and **Retry
+opening** show the same kind of notice, and nothing opens automatically.
 
 ## Revise, rename, and undo
 

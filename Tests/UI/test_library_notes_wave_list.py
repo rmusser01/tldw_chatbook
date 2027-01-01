@@ -416,6 +416,7 @@ async def test_an_empty_list_keeps_its_transfer_actions_on_a_wide_screen() -> No
         await pilot.pause()
         assert app.query("#library-notes-action-rows"), "not merged at 137"
         assert app.query("#library-notes-export-disabled-reason")
+        assert app.query("#library-notes-add-from-files")
         assert_every_action_fits(app)
 
 

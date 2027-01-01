@@ -4,6 +4,7 @@ Each check starts the real helper process and gives it a limit it cannot meet, a
 very busy computer does.
 """
 
+import os
 import sqlite3
 import sys
 from contextlib import closing
@@ -29,7 +30,14 @@ from tldw_chatbook.DB import private_sqlite_process as process
 
 
 @pytest.fixture
-def slow_helper(monkeypatch):
+def _needs_the_helper():
+    """Windows checks databases in the app's own process: no helper to slow down."""
+    if os.name == "nt":
+        pytest.skip("Windows checks databases without the helper process")
+
+
+@pytest.fixture
+def slow_helper(_needs_the_helper, monkeypatch):
     """While ``slow`` is set, no helper has time to answer."""
     state = SimpleNamespace(slow=False, timeouts=0)
     start = process.HelperLease.start
@@ -142,7 +150,7 @@ def test_a_replace_stopped_by_a_slow_check_keeps_the_data_and_can_run_again(
     ("error", "code"),
     [
         (process.HelperTimeoutError, "replacement_check_timeout"),
-        (RuntimeError, "replacement_rolled_back"),
+        (RuntimeError, "backup_operation_failed"),
     ],
     ids=["check-timeout", "other-fault"],
 )
@@ -176,14 +184,18 @@ def test_finishing_a_replacement_later_names_a_slow_check(
         ((pending, *_), _) = bootstrap._records(tmp_path / "bootstrap")
 
         stop_with(error)
-        with pytest.raises(ValueError, match=f"^{code}$"):
-            replacement.recover_replacement(
-                pending["operation_id"],
-                control_root=tmp_path / "control",
-                action="finish",
-                rollback_password=b"rollback",
-                cancel=Event(),
+        service = RecoveryService(tmp_path / "control")
+        try:
+            finish = service.start_recovery(
+                pending["operation_id"], action="finish", rollback_password=b"rollback"
             )
+            state = service.wait(finish, timeout=120)
+            # The previous data is back: nothing is left to recover.
+            assert (state["state"], state["phase"]) == ("failed", "rolled_back")
+            assert state["issues"] == (code,)
+            assert not service.pending_operations()
+        finally:
+            service.close()
         assert all(path.read_bytes() == data for path, data in before.items())
         assert bootstrap.startup_permission(selector, tmp_path / "bootstrap")[0]
 
@@ -328,7 +340,7 @@ def test_a_slow_check_of_a_copied_store_is_not_a_damaged_copy(
 
 
 @pytest.fixture
-def one_slow_check(monkeypatch):
+def one_slow_check(_needs_the_helper, monkeypatch):
     """Record the code path of every check; ``at`` is the one that runs out of time."""
     state = SimpleNamespace(paths=[], at=None)
     start = process.HelperLease.start
@@ -366,7 +378,7 @@ def test_no_database_check_of_a_review_hides_that_it_ran_out_of_time(
     source = tmp_path / "source" / "config.toml"
     source.parent.mkdir(mode=0o700)
     source.write_text(
-        f'[general]\nusers_name="fixture"\n[paths]\ndata_dir="{tmp_path / "data"}"\n'
+        f'[general]\nusers_name="fixture"\n[paths]\ndata_dir="{(tmp_path / "data").as_posix()}"\n'
     )
     source.chmod(0o600)
     root = tmp_path / "bootstrap"

@@ -564,6 +564,7 @@ def finish_continuation_prefill(
 def retire_deleted_prefill_owners(
     self: ConsoleChatController, session_id: str, message_ids: tuple[str, ...]
 ) -> None:
+    self._unsaved_stopped_replies.difference_update(message_ids)  # no Undo left
     for message_id in message_ids:
         context = self._reasoning_prefill_retry_contexts.pop(message_id, None)
         if context is None or context.reasoning_prefill is None:

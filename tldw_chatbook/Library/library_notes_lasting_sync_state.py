@@ -747,6 +747,9 @@ _RECEIPT_EFFECTS = {
     "move_file": "Moved file",
     "create_note": "Created note from file",
     "update_note": "Updated note from file",
+    "resolve_keep_file": "Updated note from file",
+    "resolve_keep_note": "Wrote note to file",
+    "resolve_keep_both": "Updated note from file",
 }
 
 

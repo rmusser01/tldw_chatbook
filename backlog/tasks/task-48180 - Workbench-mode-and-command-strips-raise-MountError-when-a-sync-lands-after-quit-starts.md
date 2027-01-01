@@ -26,7 +26,7 @@ This is the shutdown window that TASK-41500 recorded in `backlog/docs/lessons-te
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A mode strip or command strip given a new chip or button while the app is exiting mounts nothing and raises nothing.
-- [x] #2 A strip or bar that skipped a sync this way records nothing as pushed, so a later sync of the same snapshot still applies it.
+- [x] #2 A strip or bar that skipped a sync this way records nothing as pushed, so a later sync of the same snapshot to that widget still applies it.
 - [x] #3 The Console control bar's top action row given a changed set of actions while the app is exiting mounts nothing, raises nothing and keeps its previous actions.
 - [x] #4 A regression test fails with the same MountError when any one of the guards is removed, and passes with all of them.
 <!-- AC:END -->

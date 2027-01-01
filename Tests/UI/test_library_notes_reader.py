@@ -283,6 +283,11 @@ async def test_database_notes_capability_inventory_and_modes(
         refresh_roots.assert_not_called()
         # TASK-34000.72: the Receipts are read in a worker, off the screen's pump.
         read_receipts.assert_called_once()
+        assert callable(read_receipts.call_args.args[0])
+        assert read_receipts.call_args.kwargs == {
+            "exclusive": True,
+            "group": "library_notes_sync_receipts",
+        }
         assert task_screen._notes_state.view == "lasting_roots"
         assert len(sync_calls) == 1
         await LibraryScreen.handle_library_notes_import_receipt(task_screen, event)

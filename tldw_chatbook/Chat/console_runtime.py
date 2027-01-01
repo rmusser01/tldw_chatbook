@@ -1274,7 +1274,7 @@ class ConsoleRuntime:
         # duplicate terminal toasts inside this app process.
         self._attention_lock = threading.RLock()
         self._attention_operation_lock = threading.RLock()
-        self._attention_revision = 0
+        self._attention_revision = self._attention_settled = 0  # Newest reserved; newest done.
         self._attention_refresh_task: asyncio.Task[None] | None = None
         self._attention_refresh_request: tuple | None = None
         self._attention_refresh_force = False
@@ -1947,6 +1947,7 @@ class ConsoleRuntime:
                     self._notified_terminal_receipts.intersection_update(
                         active_receipts
                     )
+                self._attention_settled = revision
                 previous = self._console_needs_attention
                 if marks_known or self._last_known_terminal_marks is not None:
                     needs_attention = bool(hidden_marks or hidden_decisions)
@@ -2025,8 +2026,8 @@ class ConsoleRuntime:
         rendered = tuple(p for p in rendered if all(p) and (known is None or p in known or p not in done))
         if not rendered:
             return ()  # All acknowledged before: a mark read under way stays valid.
-        voided = (t := self._attention_refresh_task) is not None and not t.done()
-        self._reserve_attention_revision()
+        revision = self._reserve_attention_revision()
+        voided = revision - 1 != self._attention_settled  # By this, on any thread.
         with self._attention_operation_lock:
             if self.host_presentation_hidden:
                 return ()
@@ -2058,10 +2059,9 @@ class ConsoleRuntime:
                     self._notified_terminal_receipts.difference_update(acknowledged)
                     if self._last_known_terminal_marks is not None:
                         self._last_known_terminal_marks = tuple(
-                            pair
-                            for pair in self._last_known_terminal_marks
-                            if pair not in removed_pairs
+                            p for p in self._last_known_terminal_marks if p not in removed_pairs
                         )
+            self._attention_settled = revision
             if acknowledged or voided:
                 self.request_console_attention_refresh()  # Any read under way is void.
             return tuple(acknowledged)
