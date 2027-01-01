@@ -20,6 +20,10 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     safe_provider_error_copy,
 )
 from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
+from tldw_chatbook.Chat.message_metadata import (
+    copied_metadata_json,
+    is_delegated_message_json,
+)
 from tldw_chatbook.Chat.rag_scope import EffectiveScope
 from tldw_chatbook.DB.assistant_generation_state import (
     assistant_state_allows_provider_history,
@@ -357,8 +361,8 @@ class LocalResearchChat:
                         sender=message["role"] or message["sender"],
                         parent_message_id=parent_id,
                         content=message["content"],
-                        metadata_json=_metadata_without_citations(
-                            message.get("metadata_json")
+                        metadata_json=copied_metadata_json(
+                            _metadata_without_citations(message.get("metadata_json"))
                         ),
                         assistant_generation_state=message.get(
                             "assistant_generation_state"
@@ -782,6 +786,8 @@ class LocalResearchChat:
                 continue
             if not row.get("is_selected_variant", True):
                 continue
+            if is_delegated_message_json(row.get("metadata_json")):
+                continue  # Sent to an agent, not to this model.
             if role == "assistant" and not assistant_state_allows_provider_history(
                 state=row.get("assistant_generation_state"),
                 has_valid_continuation=bool(row.get("provider_continuation_json")),

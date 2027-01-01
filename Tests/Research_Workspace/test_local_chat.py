@@ -15,6 +15,7 @@ from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_controller import resolve_console_selection_core
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
@@ -739,6 +740,35 @@ def test_an_answer_that_does_not_say_what_it_used_is_withheld(metadata):
     )
     assert [row["content"] for row in messages] == ["Mine"]
     assert not withheld and not included
+
+
+@pytest.mark.asyncio
+async def test_a_request_sent_to_an_agent_is_not_sent_as_a_question(local_chat):
+    """It holds the user's words, but they did not say them to this model."""
+    chat, _, _, provider, *_ = local_chat
+    without_sources = {"mode": "general", "source_snapshot": ()}
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    await ask(local_chat, session, "First", **without_sources)
+    rows = await chat.load_messages(LOCAL, session.conversation_id)
+    asked = MessageMetadata(origin="queued_delegation", delegated_run_id="run-1")
+    chat.persistence.create_message(
+        conversation_id=session.conversation_id,
+        sender="user",
+        parent_message_id=rows[-1]["id"],
+        content="For the agent",
+        metadata_json=asked.to_json(),
+    )
+    last = (await chat.load_messages(LOCAL, session.conversation_id))[-1]
+    branch = await chat.branch(LOCAL, session.conversation_id, last)
+    copied = (await chat.load_messages(LOCAL, branch.conversation_id))[-1]
+    metadata = json.loads(copied["metadata_json"])
+    assert metadata["origin"] == "queued_delegation"
+    assert "delegated_run_id" not in metadata, "the copy does not own the agent's run"
+
+    for conversation in (session, branch):
+        await ask(local_chat, conversation, "Second", **without_sources)
+        assert "First" in str(provider.messages[-1])
+        assert "For the agent" not in str(provider.messages[-1])
 
 
 SOURCES_OFF = {"mode": "general", "source_snapshot": ()}
