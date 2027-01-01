@@ -16,7 +16,6 @@ from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 
 from .console_chat_models import ConsoleSubmissionOrigin
 from .console_preparation_reads import run_preparation_read
-from .console_send_diagnostics import observe_received_send, record_preparation
 
 if TYPE_CHECKING:
     from . import console_runtime as native_host
@@ -491,6 +490,8 @@ async def _run_received_intent_bound(runtime, record, source):
 
     review, authority = await read_snapshot()
     if not review.ready:
+        from .console_send_diagnostics import record_preparation
+
         record_preparation("awaiting_review")
         result = await runtime.request_initial_hook_review(
             record.session_id,
@@ -723,6 +724,8 @@ def accept_received_intent(
 ) -> str:
     """Reserve bounded authored input before any hook or configuration read."""
     from .console_received_intent import ConsoleReceivedTurnIntent
+    # This module is imported during startup. Keep diagnostics in the idle warm-up.
+    from .console_send_diagnostics import observe_received_send
 
     if type(intent) is not ConsoleReceivedTurnIntent:
         raise TypeError("intent must be ConsoleReceivedTurnIntent")
