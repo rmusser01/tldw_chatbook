@@ -72,7 +72,7 @@ The two comparisons with a shared file get the full list of tables again. Only t
 **Wider than reported.** `SiteConfigManager` opens the chat schema on `subscriptions.db`, so on `dev` it is refused in default profiles too, at its first use. Nothing in the app uses it today. This change repairs that as well.
 
 **Seen, not changed here.**
-- `Tests/Subscriptions/test_site_config_manager.py` protects the shortened list. No pull request check and no nightly job runs it.
+- `Tests/Subscriptions/test_site_config_manager.py` protects the shortened list. No pull request check names it, so it runs only in a pull request that changes it or a module it samples. The nightly run that is on (`regression-nightly.yml`) does not name it either; `nightly-deep.yml` would run every test, but the owner switched it off on 2026-09-27 (`branch-protection-baseline.md`).
 - The plain comparison leaves out objects by name only. A view called `site_configs` in a chat file is accepted, before and after this change.
 - A `subscriptions.db` last opened before 2026-07-30 cannot be opened by today's code: the step from version 1 to 2 expects the table `briefing_items`, which came that day. Its site settings table also has other spacing, which the exact comparisons refuse, and so does the backup's check of the file.
 

@@ -16,7 +16,7 @@ from dataclasses import replace
 
 import pytest
 from textual.widget import Widget
-from textual.widgets import Input, Select
+from textual.widgets import Input, Select, TextArea
 
 from Tests.app_module_patches import set_app_global
 from Tests.UI.app_factory import _build_test_app
@@ -224,3 +224,33 @@ async def test_values_the_controls_announce_as_the_view_leaves_do_not_raise(
         finally:
             mounting.set()
             app._exit = False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typed", ("--seed 1", "--seed\x00"))
+async def test_a_raw_arguments_edit_read_after_the_view_left_is_dropped(
+    models_app, typed
+):
+    """The edit is queued while the view leaves; its help label is gone by then."""
+    app = models_app
+    async with app.run_test(size=(120, 40)):
+        screen = await _open_models(app)
+        screen.llm_window.active_view = "vllm"
+        await until(
+            lambda: (
+                (view := screen._vllm_view()) is not None
+                and view.is_mounted
+                and view._profiles_ready
+            ),
+            timeout=60,
+        )
+        view = screen._vllm_view()
+        arguments = view.query_one("#vllm-raw-arguments", TextArea)
+        with arguments.prevent(TextArea.Changed):
+            arguments.text = typed
+        edit = TextArea.Changed(arguments)
+        assert edit.time > view._mounted_at  # Else it is dropped for being early.
+        await view.remove()
+        saved = view.draft
+        view._on_raw_arguments_changed(edit)
+        assert view.draft == saved

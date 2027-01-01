@@ -200,9 +200,16 @@ async def test_a_chat_whose_choices_could_not_be_read_is_not_forked(
         # What opening the saved chat does.
         store.hydrate_session_capture_policy(_SESSION)
 
-    refused = store.fork_eligibility(boundary.id)
-    assert refused.eligible is False
-    assert "Open Trace Privacy" in refused.reason
+        refused = store.fork_eligibility(boundary.id)
+        assert refused.eligible is False
+        assert "Open Trace Privacy" in refused.reason
+        with pytest.raises(ValueError, match="Open Trace Privacy"):
+            store.issue_fork_fence(boundary.id)
+
+    assert [item.id for item in store.sessions()] == [_SESSION]
+    with db.transaction() as cursor:
+        count = cursor.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+    assert count == 1
 
     store.hydrate_session_capture_policy(_SESSION)
     _fork_and_commit(db, store, boundary)

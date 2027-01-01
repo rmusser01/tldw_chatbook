@@ -25,7 +25,7 @@ The same race makes `Tests/UI/test_library_media_actions_target_opened_item.py::
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 A control the user focuses while the Reader rebuilds after a Save keeps focus
+- [x] #1 A control the user focuses while the Reader rebuilds after a Save keeps focus. Not covered: a control chosen between pressing Next and the arrival of that page (see the notes)
 - [x] #2 With no such move, opening, cancelling, saving and Escape still land focus on the form's first field or its opener
 - [x] #3 The random CI failure is reproduced on purpose by delaying the rebuild's landing, and passes with the fix
 <!-- AC:END -->
@@ -66,7 +66,9 @@ ADR required: no. The existing rule (focus held on a live control stays there) n
 
 - `test_a_list_restore_waits_for_the_readers_rebuild` runs a list restore between the form's removal and the opener's mount. Both cases ended on the first Items row before that change.
 
-**Not covered.** A control without an id chosen while nothing held focus, and a click on the very pane grip focus was already parked on, can still lose focus to the landing. So can a control chosen between pressing Next and the page's arrival, because the pager takes focus then, as before.
+**Added in the review of the batch** (2026-12-31). Two choices still lost focus to the landing: a control without an id, taken while nothing held focus, and a click on the very pane grip that focus was already parked on. `asked_from` is now the control itself if it has no id, and nothing if focus was only parked when the landing was asked for. The cases `parked-grip` and `no-id` of `test_a_move_during_the_saves_own_rebuild_keeps_focus` cover them.
 
-**Files.** `library_media_controller.py`, `library_media_state.py`, `library_media_focus_preservation.py`, `canvas_sync.py`, the two test files named above, and stand-ins in `test_library_media_reader_flow.py` and `test_library_rail_switch_keeps_reader_and_note.py`.
+**Not covered.** A control chosen between pressing Next and the page's arrival can still lose focus, because the pager takes focus then, as before.
+
+**Files.** In `tldw_chatbook/UI/Library_Modules/`: `library_media_controller.py`, `library_media_state.py`, `library_media_focus_preservation.py` and `canvas_sync.py`. New tests in `Tests/UI/test_library_media_editor_dirty_escape.py`, the changed wait in `Tests/UI/test_library_media_actions_target_opened_item.py`, and stand-ins in `Tests/UI/test_library_media_reader_flow.py` and `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`.
 <!-- SECTION:NOTES:END -->

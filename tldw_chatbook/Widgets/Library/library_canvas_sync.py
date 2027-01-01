@@ -329,10 +329,10 @@ def repaints(canvas: Any) -> bool:
 def repainting_notes_canvas(note_work: Any, listing: Any) -> Any:
     """Return the canvas whose repaint a follow-up in the work pane has to wait for.
 
-    That is the pane, unless it keeps the import page. That page repaints by
-    itself, and only if it has something new to show. A focus restore queued on
-    the pane then ran one repaint late: after Enter on Import, focus went back to
-    Cancel (TASK-49587).
+    That is the pane, unless it keeps the import page or one of the folder sync
+    pages. Those repaint by themselves, and only if they have something new to
+    show. A focus restore queued on the pane then ran one repaint late: after
+    Enter on Import, focus went back to Cancel (TASK-49587).
 
     Args:
         note_work: The work pane, already synced.
@@ -346,9 +346,7 @@ def repainting_notes_canvas(note_work: Any, listing: Any) -> Any:
             break  # the pane replaces it
         if repaints(page):
             return page
-        if not repaints(note_work):
-            return listing
-    return note_work
+    return note_work if repaints(note_work) else listing
 
 
 class WaitingKeys:

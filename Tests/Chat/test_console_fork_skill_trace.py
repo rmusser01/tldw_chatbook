@@ -40,7 +40,13 @@ from Tests.Chat.test_console_project_instruction_traces import (
     _use_lane,
     _use_own_fork_skill,
 )
-from Tests.Chat.test_console_trace_action_calls import _console, _one_time_capture
+from Tests.Chat.test_console_trace_action_calls import (
+    _console,
+    _one_time_capture,
+    _settled,
+    _states,
+    _stopped_while_held,
+)
 from Tests.Chat.test_console_trace_rewritten_tail import (
     CONVERSATION,
     OWNER,
@@ -58,6 +64,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     request_route_provenance,
 )
+from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
 from tldw_chatbook.Chat.console_workflow_runs import native_workflow_qualified
 
 hook_file = _hook_file
@@ -194,6 +201,40 @@ async def test_a_fork_skill_is_captured_whatever_the_last_turn_was(
             await _assert_refused(app, "plain three")
         else:
             await _send(app, "plain three")
+
+
+@pytest.mark.parametrize("rerecorded", [False, True], ids=["planned", "re-recorded"])
+async def test_a_fork_skill_is_captured_after_a_stop_before_any_reply(
+    tmp_path, monkeypatch, rerecorded
+):
+    """The last call's delivery is unknown; the fork's own proof still holds.
+
+    Also when another proof refuses first and the turn is planned once more.
+    """
+    import threading
+
+    replies, done = [], threading.Event()
+    async with _console(tmp_path, monkeypatch, hosted=True, replies=replies) as app:
+        await _use_own_fork_skill(app, tmp_path / "skills")
+        await _send(app, "plain one")
+        replies.append(_stopped_while_held(app, done))
+        await app.controller.submit_draft("plain two", session_id=app.session.id)
+        await _settled(app, done)
+        assert _states(app)[-1] == "dispatch_unknown"
+        prepare, plans = ConsoleTraceService.prepare_current_surface_delta, []
+
+        def planned(self, *args, **kwargs):
+            plans.append(kwargs.get("after_action"))
+            if rerecorded and len(plans) == 1:
+                raise ValueError("completed_tool_turn_revision")
+            return prepare(self, *args, **kwargs)
+
+        monkeypatch.setattr(
+            ConsoleTraceService, "prepare_current_surface_delta", planned
+        )
+        await _send(app, "$own-fork a")
+        if rerecorded:
+            assert plans[0] is None and plans[1].rerecord
 
 
 @pytest.mark.skipif(

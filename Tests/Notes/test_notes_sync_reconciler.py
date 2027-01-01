@@ -576,6 +576,21 @@ def test_obsidian_mode_skips_config_trash_templates_and_empty_files_with_reasons
     assert plan_reconciliation(bound_blank).item_skips == ()
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["", "/etc/x\u200d.md", ".", "../x\u200d.md", "a/../x\u200d.md", "a//x ", "a\x00b"],
+)
+def test_an_unusable_name_is_still_a_path_below_the_folder(path: str) -> None:
+    """A skip keeps the name as it is on disk, and that is all it may keep."""
+    with pytest.raises(ValueError):
+        ReconciliationItemSkip(path, "nested_unsafe_name")
+
+
+@pytest.mark.parametrize("path", ["Icon\r", "sub/a\\b.md", "A:B.md", "  ", "..."])
+def test_an_unusable_name_is_kept_as_it_is_on_disk(path: str) -> None:
+    assert ReconciliationItemSkip(path, "nested_unsafe_name").relative_path == path
+
+
 def test_a_file_import_once_already_turned_into_a_note_is_skipped_not_recreated() -> (
     None
 ):

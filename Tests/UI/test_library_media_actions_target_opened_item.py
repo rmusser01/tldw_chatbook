@@ -171,11 +171,13 @@ def _edit_save_has_settled(screen) -> bool:
     """The save's last rebuild and focus landing have run (TASK-73519).
 
     The saved title and rows show before that: a later list rebuild replaces
-    the rows again, and the landing puts focus on "Edit metadata"."""
+    the rows again, and the landing puts focus on "Edit metadata". Only that
+    focus tells a landing that is done from one that was dropped."""
     browse = screen._library_media_browse_controller
     viewer = screen.query_one("#library-media-viewer")
     return (
         screen._media_state.form_focus_target is None
+        and getattr(screen.focused, "id", None) == "library-media-edit"
         and not browse.loading
         and not browse.facet_loading
         and not viewer.has_pending_recompose_callback

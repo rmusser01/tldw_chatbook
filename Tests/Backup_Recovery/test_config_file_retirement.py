@@ -377,7 +377,7 @@ def test_config_file_retirement_scope_requires_exact_local_receipt(
 
 
 @pytest.mark.parametrize("completed_config_file", ["ui.state"], indirect=True)
-@pytest.mark.parametrize("damage", ["foreign", "activation"])
+@pytest.mark.parametrize("damage", ["foreign", "activation", "association"])
 def test_created_config_file_live_witness_refuses_changed_authority(
     completed_config_file, monkeypatch, damage
 ):
@@ -399,9 +399,11 @@ def test_created_config_file_live_witness_refuses_changed_authority(
 
         def changed(root, **options):
             pending, profiles, associations = deepcopy(records(root, **options))
-            # Change both rows of the pair: a profile that differs from its
-            # association is refused with the same message.
-            for row in (*profiles, *associations):
+            # A profile that differs from its association is refused with the
+            # same message, so "activation" changes both rows of the pair.
+            # "association" changes one row, and only that check refuses it.
+            pair = associations if damage == "association" else (*profiles, *associations)
+            for row in pair:
                 if row["selector"] == str(case["selector"]):
                     row["activation"]["generation"] = "other-generation"
             return pending, profiles, associations

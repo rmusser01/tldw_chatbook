@@ -596,9 +596,8 @@ def test_known_recovery_refcount_and_cleanup() -> None:
 @pytest.mark.unit
 def test_batch5_trace_and_revision_defensive_guards() -> None:
     """Batch 5 (#4527, #4640, #4605): empty/malformed inputs return safe refusal values."""
-    from types import SimpleNamespace
     from tldw_chatbook.Chat.console_message_actions import held_question_is_next
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_semantic_revision import _join_file_data
     from tldw_chatbook.Chat.console_trace_rewritten_tail import (
         ForkSkillTurn,
@@ -622,9 +621,5 @@ def test_batch5_trace_and_revision_defensive_guards() -> None:
         policy_id="p1",
     ) is False
 
-    msg = SimpleNamespace(id="m1", role=ConsoleMessageRole.USER, status="complete")
-    store = SimpleNamespace(
-        iter_messages_newest_first=lambda _sid: [msg],
-        sessions=lambda: [],
-    )
-    assert held_question_is_next(store, "missing-session", "m1") is False
+    # The real store raises for a session it does not hold.
+    assert held_question_is_next(ConsoleChatStore(), "missing-session", "m1") is False

@@ -233,6 +233,31 @@ async def test_an_access_refresh_never_moves_clear_away_from_the_pointer(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_a_strip_opened_during_a_hold_lays_clear_out_in_its_final_place(
+    monkeypatch,
+):
+    """Access was docked by the first refresh, so the first layout had it in front."""
+    held = _state(emergency_stop_held=True)
+    monkeypatch.setitem(globals(), "_state", lambda: held)
+    first_layout = []
+    resized = ConsoleStatusChips.on_resize
+
+    def on_resize(strip, event):
+        line = strip.query_one("#console-status-text")
+        first_layout.append((strip.access_button.region.x, line.region.x))
+        resized(strip, event)
+
+    monkeypatch.setattr(ConsoleStatusChips, "on_resize", on_resize)
+    app = AccessApp()
+    async with app.run_test(size=(160, 24)) as pilot:
+        await wait_for(pilot, lambda: first_layout)
+        await pilot.pause()
+        access_x, line_x = first_layout[0]
+        assert access_x > line_x
+        assert app.query_one("#console-status-text").region.x == line_x
+
+
+@pytest.mark.asyncio
 async def test_switch_chat_and_live_warnings():
     app = AccessApp()
     async with app.run_test(size=(80, 24)) as pilot:

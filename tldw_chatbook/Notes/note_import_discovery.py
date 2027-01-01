@@ -1019,6 +1019,8 @@ def _files_behind(
             _reject(state.bounds, "max_depth_exceeded")
         directory_fd = os.open(entry.name, _directory_open_flags(), dir_fd=parent_fd)
         try:
+            if not _same_object(metadata, os.fstat(directory_fd)):
+                raise OSError("folder replaced during the scan")
             with os.scandir(directory_fd) as children:
                 for child in children:
                     _count_entry(state)

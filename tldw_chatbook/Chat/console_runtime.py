@@ -2494,7 +2494,7 @@ class ConsoleRuntime:
         finally:
             with self._project_decision_lock:
                 self._project_binding_decisions.pop(decision.decision_id, None)
-            self._project_pending_project_instruction_decisions()
+            self._project_pending_project_instruction_decisions(decision.decision_id)
 
     def _confirm_project_instruction_dispatch(self, notice: Any) -> str:
         """Retain a dispatch decision independently of its Console modal."""
@@ -2567,7 +2567,7 @@ class ConsoleRuntime:
         finally:
             with self._project_decision_lock:
                 self._project_dispatch_decisions.pop(decision.decision_id, None)
-            self._schedule_project_instruction_projection()
+            self._schedule_project_instruction_projection(decision.decision_id)
 
     def _session_exists(self, session_id: str) -> bool:
         store = self._chat_store
@@ -2748,8 +2748,9 @@ class ConsoleRuntime:
             decision.completed.set()
             return True
 
-    def _schedule_project_instruction_projection(self) -> None:
+    def _schedule_project_instruction_projection(self, settled_id: str = "") -> None:
         """Marshal retained decision projection onto the app loop."""
+        project = self._project_pending_project_instruction_decisions
         active_session_id = getattr(self._chat_store, "active_session_id", None)
         with self._project_decision_lock:
             for decision in (
@@ -2766,11 +2767,11 @@ class ConsoleRuntime:
             call_from_thread = getattr(self._app, "call_from_thread", None)
             if callable(call_from_thread):
                 try:
-                    call_from_thread(self._project_pending_project_instruction_decisions)
+                    call_from_thread(project, settled_id)
                     return
                 except RuntimeError:
                     return
-        self._project_pending_project_instruction_decisions()
+        project(settled_id)
 
     def _pause_project_dispatch_locked(self, decision: Any) -> None:
         """Stop one dispatch decision's answerable-time clock."""
@@ -2860,14 +2861,17 @@ class ConsoleRuntime:
                     decision.retry_generation = None
                     decision.retry_attempts = max(0, decision.retry_attempts - 1)
 
-    def _project_pending_project_instruction_decisions(self) -> None:
+    def _project_pending_project_instruction_decisions(self, settled_id="") -> None:
         """Project one ordered decision for the active Console session."""
         view = self.view
         generation = self._attached_generation
-        if not self.has_answerable_view() or generation is None:
-            return
         provider = getattr(view, "console_view_hooks", None)
         hooks = provider() if callable(provider) else {}
+        dismiss = hooks.get("dismiss_project_instruction_decision")
+        if settled_id and not self.has_answerable_view() and callable(dismiss):
+            dismiss(settled_id)  # its own modal can be what covers the view
+        if not self.has_answerable_view() or generation is None:
+            return
         with self._project_decision_lock:
             active_session_id = getattr(self._chat_store, "active_session_id", None)
             decisions = (
@@ -2890,8 +2894,6 @@ class ConsoleRuntime:
             for decision in stale:
                 self._pause_project_dispatch_locked(decision)
                 decision.projected_generation = None
-
-        dismiss = hooks.get("dismiss_project_instruction_decision")
         if callable(dismiss):
             for decision in stale:
                 try:

@@ -1,9 +1,11 @@
 ---
 id: TASK-62615
 title: 'Settings cannot say whether an open workspace card is saved, so a backup is refused'
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-30 08:45'
+updated_date: '2026-12-31 22:10'
 labels:
   - backup-recovery
   - dev-red
@@ -32,7 +34,31 @@ Found on 2026-12-30 by running every backup test file that no workflow names (ta
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With an unchanged workspace card open, the check for unsaved work finds nothing
-- [ ] #2 A changed description counts as unsaved until it is saved or put back
-- [ ] #3 The named test passes and covers the description field
+- [x] #1 With an unchanged workspace card open, the check for unsaved work finds nothing
+- [x] #2 A changed description counts as unsaved until it is saved or put back
+- [x] #3 The named test passes and covers the description field
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: one missing row in an existing table; no new rule.
+
+1. Add the description field to the `form` row of the Workspaces category.
+2. Cover the field in the named test: changed, put back and saved.
+3. Add a test that finds any Settings control without a row, because no sweep of the mounted panes selects a workspace.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Fixed in 4bf690e3c8 (2026-12-30). `PANES` in `UI/Settings_Modules/unsaved_state.py` now lists the description with the other form fields of the workspace card. It counts as unsaved while it differs from what the card opened with, and as clean once it is put back or saved.
+
+- `Tests/Backup_Recovery/test_unsaved_editors.py::test_workspace_card_forms_and_picks_count_until_applied` covers the unchanged card and the description.
+- `Tests/UI/test_settings_state_line_unsaved_count.py` has the new test that reads the source of the Settings modules and fails when a control id written there has no row.
+- `Docs/User_Guide/settings.md` is updated.
+
+Both were run on 2026-12-31 on the batch branch that carries the fix, and passed. The refusal message itself was not tried in the running app.
+<!-- SECTION:NOTES:END -->

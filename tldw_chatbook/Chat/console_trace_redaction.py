@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import re
@@ -117,6 +118,21 @@ _PICTURE_URL = re.compile(
     r"data:image/(?:png|jpe?g|gif|webp|bmp|tiff|hei[cf]);base64,"
     r"[A-Za-z0-9+/]+={0,2}"
 )
+#: How the file of each of those types starts. A file named ``.png`` may hold a
+#: JPEG, so any of them will do. ``_is_picture_url`` knows WebP, HEIC and BMP.
+_PICTURE_STARTS = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"II*\x00",
+    b"MM\x00*",
+    b"II+\x00",
+    b"MM\x00+",
+)
+#: The base64 length of the largest attachment (``MAX_ATTACHMENT_BYTES``) and
+#: its header: a longer string was not attached as a picture.
+_PICTURE_URL_MAX_CODEPOINTS = 139_810_200
 
 _BUILTIN_PII_RULES = (
     (
@@ -354,7 +370,7 @@ class BuiltInPIIDetector:
             unavailable result. Source text and matches are never retained.
         """
 
-        if type(value) is str and _PICTURE_URL.fullmatch(value):
+        if type(value) is str and _is_picture_url(value):
             # There is no text in it, only digits that can look like a number.
             return PIIDetectionResult(
                 available=True, spans=(), omission_reason_code=None
@@ -393,6 +409,25 @@ class BuiltInPIIDetector:
         )
 
 
+def _is_picture_url(value: str) -> bool:
+    """Whether ``value`` is the data URL of one picture and nothing else.
+
+    Any words fit the base64 alphabet, so the decoded start must be a picture's.
+    """
+    if len(value) > _PICTURE_URL_MAX_CODEPOINTS or not _PICTURE_URL.fullmatch(value):
+        return False
+    start = value.index(",") + 1
+    if (len(value) - start) % 4:
+        return False
+    head = base64.b64decode(value[start : start + 16])
+    return (
+        head.startswith(_PICTURE_STARTS)
+        or (head[:4] == b"RIFF" and head[8:] == b"WEBP")
+        or head[4:8] == b"ftyp"
+        or (head[:2] == b"BM" and head[6:10] == bytes(4))
+    )
+
+
 def without_pictures(value: object) -> object:
     """Return ``value`` with every base64 picture replaced by an empty string.
 
@@ -401,14 +436,26 @@ def without_pictures(value: object) -> object:
 
     Returns:
         A copy whose field paths are those of ``value``.
+
+    Raises:
+        ValueError: If ``value`` is cyclic, too deep or too large to copy.
     """
-    if type(value) is str:
-        return "" if _PICTURE_URL.fullmatch(value) else value
-    if isinstance(value, Mapping):
-        return {key: without_pictures(item) for key, item in value.items()}
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return [without_pictures(item) for item in value]
-    return value
+    nodes = 0
+
+    def visit(item: object, depth: int) -> object:
+        nonlocal nodes
+        nodes += 1
+        if nodes > DEFAULT_CREDENTIAL_MAX_NODES or depth > DEFAULT_CREDENTIAL_MAX_DEPTH:
+            raise ValueError("work_limit")
+        if type(item) is str:
+            return "" if _is_picture_url(item) else item
+        if isinstance(item, Mapping):
+            return {key: visit(child, depth + 1) for key, child in item.items()}
+        if isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
+            return [visit(child, depth + 1) for child in item]
+        return item
+
+    return visit(value, 0)
 
 
 def redact_pii_value(
@@ -1008,7 +1055,7 @@ class CredentialSanitizer:
             return value, False
         if type(value) is str:
             if len(value) > self._max_text_codepoints and not (
-                _PICTURE_URL.fullmatch(value)
+                _is_picture_url(value)
             ):
                 raise ValueError("work_limit")
             sanitized = self._sanitize_text(

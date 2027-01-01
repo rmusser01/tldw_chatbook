@@ -12,6 +12,7 @@ from typing import Any
 from loguru import logger
 
 from tldw_chatbook.app_services import (
+    close_after_fatal_error,
     format_plain_traceback_without_locals,
     read_console_runtime,
 )
@@ -127,25 +128,8 @@ class HostPresentationMixin:
         Textual's stock ``App._fatal_error`` renders Rich's ``Traceback(show_locals=True)``
         to stderr, which under the external shell is redirected into the host log on disk.
         """
-        import sys
-
-        import rich
-        from rich.segment import Segments
-        from rich.text import Text
-        from rich.traceback import Traceback
-
         self.__dict__["_fatal_ui_crash"] = True
-        self.bell()
-        exc = sys.exc_info()[1]
-        renderable: Any = (
-            Text(format_plain_traceback_without_locals(exc))
-            if exc is not None
-            else Traceback(show_locals=False, width=None, suppress=[rich])
-        )
-        self._exit_renderables.append(
-            Segments(self.console.render(renderable, self.console.options))
-        )
-        self._close_messages_no_wait()
+        close_after_fatal_error(self)
 
     def _refresh_console_hidden_state(self, *, now_hidden: bool) -> None:
         """Synchronize Console clocks, hidden announcements, deferred acks, and remounts."""
@@ -211,13 +195,20 @@ class HostPresentationMixin:
                     rendered, gen = deferred
                     ack_fn = getattr(runtime, "acknowledge_rendered_terminal_receipts", None)
                     if rendered and callable(ack_fn):
+                        acknowledged: tuple[str, ...] = ()
                         try:
-                            ack_fn(rendered, view=view, attachment_generation=gen)
+                            acknowledged = ack_fn(
+                                rendered, view=view, attachment_generation=gen
+                            )
                         except Exception as exc:  # noqa: BLE001 -- resume hook must never raise
                             logger.debug(
                                 "acknowledge_rendered_terminal_receipts failed on show: {}",
                                 type(exc).__name__,
                             )
+                        if len(acknowledged) < len(rendered):
+                            # Not all taken: the next poll must read them again.
+                            view._last_native_transcript_refresh_key = None
+                            view._console_transcript_sync_token = None
                 if resync_needed:
                     view._hidden_receipt_resync_needed = False
                 start_sync = getattr(view, "_start_console_transcript_sync_timer", None)

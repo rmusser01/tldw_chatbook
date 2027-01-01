@@ -393,6 +393,7 @@ async def test_a_fork_skill_is_captured_with_project_instructions(
                     assert [row["role"] for row in turns] == ["user", "user"]
                     assert "FORK_BODY" in str(turns[0])
                     assert "FORK_BODY" not in str(turns[1])
+                    assert "PROJECT_TRACE_GUIDANCE_31976" in str(turns[1])
                 else:
                     assert "FORK_BODY" not in str(messages)
         assert "plain one" in str(turns) and f"${name} a" in str(turns)

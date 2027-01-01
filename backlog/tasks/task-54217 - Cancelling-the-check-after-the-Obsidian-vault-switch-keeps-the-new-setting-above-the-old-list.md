@@ -1,7 +1,7 @@
 ---
 id: TASK-54217
 title: Cancelling the check after the Obsidian vault switch keeps the new setting above the old list
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-27 17:35'
 updated_date: '2026-12-27 17:35'
@@ -30,9 +30,19 @@ Found by a review of TASK-49587, which left it alone because it is older. Nobody
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After the check that the switch started is cancelled, with **Cancel check**, Enter or Escape, the switch shows the setting that the list below was read with
-- [ ] #2 The same holds if that check fails
-- [ ] #3 What Import selected items then does matches the setting shown
-- [ ] #4 A switch whose check completes keeps its new setting, as now
-- [ ] #5 Tests pin #1 to #3 and are red on the code before the fix
+- [x] #1 After the check that the switch started is cancelled, with **Cancel check**, Enter or Escape, the switch shows the setting that the list below was read with
+- [x] #2 The same holds if that check fails
+- [x] #3 What Import selected items then does matches the setting shown
+- [x] #4 A switch whose check completes keeps its new setting, as now
+- [x] #5 Tests pin #1 to #3 and are red on the code before the fix
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+`LibraryNoteImportController.check()` takes the new setting itself. It keeps the state from before the switch and puts that back if the check is cancelled or fails, so setting and list always belong together. `set_obsidian_mode` is gone: the switch was its only caller.
+
+Tests: `test_the_vault_setting_shown_is_the_one_the_list_was_read_with` in `Tests/UI/Library_Modules/test_library_note_import_controller.py` has a check that completes, one that fails and one that is cancelled. It also pins that the plan, which Import selected items uses, is the old one again. `test_the_import_review_keeps_the_keys_on_the_control_in_use` in `Tests/UI/test_library_notes_import_escape_keeps_running.py` cancels the check in the app, with Enter on Cancel check and with Escape. Both are red without the fix.
+
+Not run: an import after a cancelled check. #3 rests on the plan being the old one again.
+<!-- SECTION:NOTES:END -->

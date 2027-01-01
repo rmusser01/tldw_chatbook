@@ -58,7 +58,7 @@ With Enable Multi-voice on, every speaker is now read in the voice that Voice As
 - **A change of provider:** the widget shows and passes on Narrator for a voice that the provider lacks. It keeps the assignment, so going back brings the voice back.
 - **One search for speakers:** Detect uses the generator's `CharacterDetector`, which also learned `Anna: "Hello."` and `"Really?" Anna replied.` from the old Detect. Without this, the narrator rule would have left `"Hello," Anna said.` with no way to get a voice.
 - **Which quote belongs to whom:** a pattern now always needs a speaker, and only a listed one takes a quote. That fixes texts with an unclosed quote. After a line break, `Bob said, "Yes."` takes the quote that follows, unless a comma ends the one before. A split line goes to its speaker whole.
-- **Known limits:** a capitalised word before a colon, such as `Note: "..."`, is listed as a speaker. Only straight quotes count.
+- **Known limits:** a word before a colon is listed as a speaker, unless it is on a short English list of labels (`Note`, `Warning`, `Example`, `Quote` and the like, `_LABELS` in `audiobook_generator.py`), which the narrator reads. Only straight quotes count.
 - **Checked** with 24,000 random texts of six paragraphs each, half with an unclosed quote: no quote was read in a wrong voice. In the running app (scratch profile, HTTP replaced by a recorder, no sound), a WAV made after changing the provider to ElevenLabs and back used the voices shown.
 - **Not part of this:** OpenAI shuts down `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` on 2027-01-06 and names no replacement for `/v1/audio/speech`.
 

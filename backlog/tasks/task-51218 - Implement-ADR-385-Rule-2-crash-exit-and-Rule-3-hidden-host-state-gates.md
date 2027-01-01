@@ -17,7 +17,10 @@ priority: high
 references:
   - backlog/decisions/385-ratatui-terminal-client-host-process-and-terminal-handoff.md
   - tldw_chatbook/app_entry.py
+  - tldw_chatbook/app_host_presentation.py
+  - tldw_chatbook/app_services.py
   - tldw_chatbook/app_lifecycle.py
+  - tldw_chatbook/Backup_Recovery/launcher.py
   - tldw_chatbook/Chat/console_runtime.py
   - tldw_chatbook/Chat/console_interrupt_rounds.py
   - tldw_chatbook/Widgets/Console/console_background_effect.py
@@ -28,16 +31,18 @@ references:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Implements two of the ADR-385 Rule 6 host gates required before offering the ratatui shell:
+Implements the host side of two ADR-385 rules. Rule 6 lists five gates before the ratatui shell may be offered; only the hidden state below (item 2) is one of them, and the crash exit is a requirement of Rule 2 itself. The other gates are not part of this task.
 1. **ADR-385 Rule 2 (UI crash exit & plain traceback):** Entry points (`_run_module_main` and `main_cli_runner` in `app_entry.py`) must exit with a non-zero code after a UI crash (including when Textual catches a fatal error internally and sets `app.return_code`), and fatal crash logs must write a plain local-free traceback so secrets or messages in frame locals are never persisted to disk.
 2. **ADR-385 Rule 3 ("Hidden is not on screen"):** Expose `presentation_hidden` state on `TldwCli` (`LifecycleMixin`) so while Textual presentation is hidden behind an external shell, receipts are not acknowledged as rendered, local ADR-336 decision clocks pause immediately, and notices raised via `notify()` queue without expiring unseen until the host becomes visible again.
+
+**Not in this task:** the code that hides and shows the host. ADR-385 Rule 6 keeps the existing entry points free of shell and handoff code until the shell is opt-in, and neither the shell nor the handoff exists yet. So nothing in the application calls `set_presentation_hidden()` today, `presentation_hidden` is always False, and a user notices no change from item 2. Whoever builds the handoff must call it on both transitions; only the tests do so now.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 `app_entry._run_module_main` and `app_entry.main_cli_runner` return/exit non-zero whenever `app.run()` raises an unhandled exception, `app.return_code` is non-zero, or `LifecycleMixin._handle_exception` recorded a fatal UI crash, while preserving clean exit (`0`/`None`) and `RecoveryRestart` return values
-- [x] #2 Fatal crash logging in `app_entry.py` and `app_lifecycle.py` writes a plain traceback with zero frame local variables or exception message text
-- [x] #3 `LifecycleMixin` exposes `presentation_hidden`, `set_presentation_hidden(bool)`, `pending_hidden_notices`, hidden-notice listeners, and a `notify()` override that queues notices while hidden (without starting toast timers) and flushes them in FIFO order on resume
+- [x] #2 Fatal crash logging in `app_entry.py` and by the app's host mixin (`app_host_presentation.py`) writes a plain traceback with zero frame local variables or exception message text
+- [x] #3 `LifecycleMixin`, through its base `HostPresentationMixin`, exposes `presentation_hidden`, `set_presentation_hidden(bool)`, `pending_hidden_notices`, hidden-notice listeners, and a `notify()` override that queues notices while hidden (without starting toast timers) and flushes them in FIFO order on resume
 - [x] #4 `ConsoleRuntime.acknowledge_rendered_terminal_receipts` and `acknowledge_console_transcript` skip acknowledging receipts (and preserve sync markers) while `app.presentation_hidden` is True
 - [x] #5 `ConsoleInterruptRounds.refresh_decision_clocks` pauses local Textual ADR-336 decision clocks while `app.presentation_hidden` is True without disrupting independent remote `_decision_views`, and `set_presentation_hidden` refreshes clocks immediately on both transitions
 - [x] #6 Unit and UI tests verify all Rule 2/3 invariants and non-spinning behavior under `batch_update()` + `presentation_hidden=True`
@@ -62,8 +67,15 @@ Reason: Implements the host-side crash exit / local-free traceback contract and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-- Implemented Rule 2 crash exit propagation and local-free plain traceback formatting in `tldw_chatbook/app_entry.py` and `tldw_chatbook/app_lifecycle.py`.
-- Implemented Rule 3 `presentation_hidden` state and notice retention/flush on `LifecycleMixin` (`tldw_chatbook/app_lifecycle.py`), receipt gating in `Chat/console_runtime.py` + `Widgets/Console/console_background_effect.py`, and local decision-clock gating in `Chat/console_interrupt_rounds.py` (with zero new `getattr(app, ...)` lookup census entries and zero boot residency impact).
+**Where the code is now** (the review rounds below moved some of it):
+
+- `tldw_chatbook/app_services.py`: `resolve_app_exit_code`, `format_plain_traceback_without_locals`, `close_after_fatal_error` (the exit after a crash, one copy for the app and the recovery host) and `read_presentation_hidden`.
+- `tldw_chatbook/app_host_presentation.py`: `HostPresentationMixin` with the hidden state, the kept notices, `set_presentation_hidden` and the crash marker. `LifecycleMixin` in `app_lifecycle.py` inherits it.
+- `tldw_chatbook/app_entry.py` and `tldw_chatbook/Backup_Recovery/launcher.py`: the entry points that exit non-zero.
+
+- Implemented Rule 2 crash exit propagation in `tldw_chatbook/app_entry.py`, with the plain traceback that prints no local variables.
+- Implemented Rule 3 `presentation_hidden` state and notice retention/flush (`HostPresentationMixin`), receipt gating in `Chat/console_runtime.py` + `Widgets/Console/console_background_effect.py`, and local decision-clock gating in `Chat/console_interrupt_rounds.py` (with zero new `getattr(app, ...)` lookup census entries and zero boot residency impact).
+- When the host is shown again and a kept receipt cannot be acknowledged (a refused or failed write, or a Console view that was attached again), the transcript's two sync markers are cleared, so the next poll reads the receipts again.
 - Regenerated `Docs/security/production-diagnostic-inventory.json` after `--statements` review (`app_entry.py` 44→44, `app_lifecycle.py` 64→65; new error logs emit only exception class name and plain frame-local-free traceback, no user content/secrets).
 - Added `Tests/Architecture/test_host_hidden_and_crash_gates.py` and `Tests/UI/test_hidden_routes_no_spin.py`.
 - Verification: `ruff check --select F,E9` passed; targeted pytest (`test_host_hidden_and_crash_gates.py`, `test_hidden_routes_no_spin.py`, `test_app_extracted_patch_targets.py`, `test_console_bounded_section.py`, `test_ui_ready_module_census.py`) all passed; `./scripts/preflight.sh` exited 0 (including diagnostic inventory and mypy ratchet).

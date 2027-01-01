@@ -1008,6 +1008,32 @@ def format_plain_traceback_without_locals(exc: BaseException) -> str:
     return "".join(_format_traceback_exception_without_locals(tb_exc, set())).rstrip("\n")
 
 
+def close_after_fatal_error(app: Any) -> None:
+    """Close a crashed Textual host and print no frame locals or messages.
+
+    The app and the recovery host, which must not load the app, both end here
+    (ADR-385 Rule 2). Call it while the error is being handled.
+    """
+    import sys
+
+    import rich
+    from rich.segment import Segments
+    from rich.text import Text
+    from rich.traceback import Traceback
+
+    app.bell()
+    exc = sys.exc_info()[1]
+    renderable: Any = (
+        Text(format_plain_traceback_without_locals(exc))
+        if exc is not None
+        else Traceback(show_locals=False, width=None, suppress=[rich])
+    )
+    app._exit_renderables.append(
+        Segments(app.console.render(renderable, app.console.options))
+    )
+    app._close_messages_no_wait()
+
+
 def _clamp_nonzero_exit_code(code: int) -> int:
     """Clamp a non-zero exit code to POSIX 1..255 so multiples of 256 never wrap to 0."""
     return (code & 0xFF) or 1

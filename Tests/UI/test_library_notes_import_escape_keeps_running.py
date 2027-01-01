@@ -679,6 +679,14 @@ async def test_the_import_review_keeps_the_keys_on_the_control_in_use(
             await focus_reaches("note-import-obsidian-mode")
             await pilot.press("enter")
             await focus_reaches("note-import-cancel")
+            # TASK-54217: cancelled, the old list comes back with its setting.
+            for cancel in ("enter", "escape"):
+                await pilot.press(cancel)
+                await focus_reaches("note-import-obsidian-mode")
+                assert controller.snapshot.obsidian_mode is True
+                check.calls = 0  # hold the next one as well
+                await pilot.press("enter")
+                await focus_reaches("note-import-cancel")
             check.release.set()
             await focus_reaches("note-import-obsidian-mode")
             assert controller.snapshot.obsidian_mode is False

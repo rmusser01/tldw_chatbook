@@ -19024,14 +19024,14 @@ class ConsoleChatStore(
                     message.trace_turn_id,
                 )
                 if session.fork_projection and message.status != "discarded"
-                # Saved as in any chat: a discarded reply, and own facts unless copied.
+                # Saved as in any chat: a discarded reply, a video, and own facts
+                # unless copied.
+                and message.video_metadata is None
                 and (message.fork_copy or not has_own_metadata)
                 else None
             )
             if message.video_metadata is not None:
-                if fork_metadata_json is not None or (
-                    message.metadata is not None and not message.metadata.is_empty
-                ):
+                if message.metadata is not None and not message.metadata.is_empty:
                     raise ValueError("Console video metadata shape is invalid.")
                 create_kwargs["metadata_json"] = message.video_metadata.to_json()
             elif fork_metadata_json is not None:

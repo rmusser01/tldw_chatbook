@@ -1347,6 +1347,8 @@ stays on this device and does not grant permission to resume after a restart.
 If the folder you chose holds an `.obsidian/` directory, the selection line
 says so as soon as you pick it (see "Import once" above), and the review shows
 an **Obsidian vault** toggle, on by default, and one line saying what it does.
+Switching it checks the files again. If you cancel that check, or it fails, the
+toggle goes back with the old list.
 
 Windows works the same way: the Windows discovery adapter detects the vault and
 skips its own folders exactly as the POSIX one does.

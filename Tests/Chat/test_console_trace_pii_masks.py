@@ -32,6 +32,7 @@ from tldw_chatbook.Chat.console_trace_redaction import (
     redact_pii_value,
 )
 from tldw_chatbook.Chat.console_trace_regex_worker import (
+    CUSTOM_PII_WORKER_INVALID_BATCH,
     CUSTOM_PII_WORKER_TIMEOUT,
     CustomPIIWorkerLimits,
 )
@@ -42,6 +43,17 @@ from tldw_chatbook.Chat.console_semantic_revision import (
     project_semantic_revision_trace_message,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+
+#: A process keeps the rules of every revision it registered, so no other test
+#: module may use these.
+_RULESETS = (
+    "eba89e70-108c-4f63-9d51-08643343a4c1",
+    "59d1c83f-956c-483e-8012-225ebbb4112c",
+    "791395aa-0f86-419e-9d8b-b703a3e8fb19",
+    "dbfbf22c-fc19-4079-a1b5-56cf1eaf8cc0",
+    "2724b32c-f7fe-4f0f-b664-d798955fbaf3",
+)
 
 
 def _ruleset(revision_id: str, pattern: str):
@@ -127,7 +139,7 @@ def test_pii_detector_bounds_dense_work_and_fails_content_free() -> None:
 def test_a_picture_is_not_searched_for_pii() -> None:
     """TASK-63733: a run of digits in a picture was masked as a phone number."""
     # The digits stand between two slashes: the phone rule matches them.
-    picture = "data:image/png;base64," + "iVBORw0KGgo/" * 100_000 + "12345678/AA=="
+    picture = "data:image/png;base64," + "iVBORw0KGgo/" * 100_000 + "12345678/A=="
 
     not_only_a_picture = "data:image/png;base64,iVBORw0KGgo= 12345678"
     no_picture_type = "data:image/123-45-6789;base64,AAAA"
@@ -140,6 +152,61 @@ def test_a_picture_is_not_searched_for_pii() -> None:
     assert unchanged
     assert masked == "data:image/png;base64,iVBORw0KGgo= [PII omitted]"
     assert masked_type == "data:image/[PII omitted];base64,AAAA"
+
+
+@pytest.mark.parametrize(
+    "payload", ["call/5551234567/", "AAAAAAA/12345678/A==", "iVBORw0KGgo/12345678/"]
+)
+def test_digits_after_a_picture_header_are_still_masked(payload) -> None:
+    """Base64 letters alone make no picture: its decoded start, or its length, does."""
+    result = redact_pii_value("data:image/png;base64," + payload)
+
+    assert result.available and result.field_redactions
+    assert "5551234567" not in result.value and "12345678" not in result.value
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        b"\x89PNG\r\n\x1a\n",
+        b"\xff\xd8\xff\xe0",
+        b"GIF89a",
+        b"RIFF\x10\x00\x00\x00WEBP",
+        b"BM\x10\x00\x00\x00\x00\x00\x00\x00",
+        b"II*\x00",
+        b"MM\x00*",
+        b"\x00\x00\x00\x18ftypheic",
+    ],
+    ids=["png", "jpeg", "gif", "webp", "bmp", "tiff-le", "tiff-be", "heic"],
+)
+def test_a_picture_of_every_type_is_kept(start) -> None:
+    """Its digits stand between two slashes, where the phone rule matches them."""
+    head = base64.b64encode(start.ljust(18, b"\0")).decode()
+    picture = f"data:image/png;base64,{head}12//12345678/A=="
+
+    result = redact_pii_value(picture)
+
+    assert result.available and result.value == picture
+
+
+@pytest.mark.parametrize("shape", ["cycle", "branching cycle", "deep", "mapping"])
+def test_a_value_that_cannot_be_walked_is_left_out_under_custom_rules(shape) -> None:
+    """It fails as it does without pictures: no error, and nothing is stored."""
+    value: object = []
+    if shape == "mapping":
+        value = {}
+        value["self"] = value
+    elif shape == "deep":
+        for _ in range(5_000):
+            value = [value]
+    else:
+        value.extend([value] * (1 if shape == "cycle" else 2))
+
+    result = redact_pii_value_with_custom_rules(value, _ruleset(_RULESETS[0], "x{9}"))
+
+    assert not result.available
+    assert result.value is None and result.field_redactions == ()
+    assert result.omission_reason_code == CUSTOM_PII_WORKER_INVALID_BATCH
 
 
 def test_a_long_run_without_an_at_sign_is_quick_to_search() -> None:
@@ -157,7 +224,7 @@ def test_a_long_run_without_an_at_sign_is_quick_to_search() -> None:
 def test_a_picture_over_the_worker_limit_passes_custom_rules() -> None:
     """TASK-63733: the whole message, text included, was left out of the trace."""
     picture = "data:image/png;base64," + "iVBORw0KGgoAAAAN" * 70_000
-    ruleset = _ruleset("66666666-6666-4666-8666-666666666666", r"customer-[A-Z]{8}")
+    ruleset = _ruleset(_RULESETS[1], r"customer-[A-Z]{8}")
 
     result = redact_pii_value_with_custom_rules(
         ["Account customer-ABCDWXYZ", {"url": picture}],
@@ -175,10 +242,10 @@ def test_a_picture_over_the_worker_limit_passes_custom_rules() -> None:
 @pytest.mark.parametrize(
     ("revision_id", "pattern", "outcome"),
     [
-        ("77777777-7777-4777-8777-777777777777", "customer-[A-Z]{8}", "artifact"),
+        (_RULESETS[2], "customer-[A-Z]{8}", "artifact"),
         # Custom rules mask field names too: this one takes "attachments".
-        ("88888888-8888-4888-8888-888888888888", "[a-z]{11}", "omission"),
-        ("99999999-9999-4999-8999-999999999999", "data_base[0-9]{2}", "omission"),
+        (_RULESETS[3], "[a-z]{11}", "omission"),
+        (_RULESETS[4], "data_base[0-9]{2}", "omission"),
     ],
     ids=["text", "attachments", "data_base64"],
 )

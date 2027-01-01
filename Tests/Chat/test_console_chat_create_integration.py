@@ -299,7 +299,9 @@ def test_execute_fork_copy_failure_discards_created_conversation(
     assert _live_conversation_count(db) == before  # no orphan in the listing
 
 
-def _source_with_trace_choices(controller, db, *, capture=None, pii=None):
+def _source_with_trace_choices(
+    controller, db, *, capture=None, pii=None, hydrate=True
+):
     """A saved one-message chat with its own Capture and PII choices."""
     session = controller.store.create_session(title="Src")
     conv = controller.store.persistence.create_conversation(conversation_title="Src")
@@ -310,7 +312,8 @@ def _source_with_trace_choices(controller, db, *, capture=None, pii=None):
             conv, capture_enabled=capture, pii_redaction_enabled=pii
         )
         assert stored.status is CapturePolicyWriteStatus.STORED
-    controller.store.hydrate_session_capture_policy(session.id)
+    if hydrate:
+        controller.store.hydrate_session_capture_policy(session.id)
     return session
 
 
@@ -351,6 +354,21 @@ def test_execute_fork_keeps_the_sources_trace_choices(real_db_controller):
     # ... and the send policy agrees.
     assert _effective_trace_privacy(controller, fork.id) == (False, True)
     assert _effective_trace_privacy(controller, source.id) == (False, True)
+
+
+def test_execute_fork_reads_trace_choices_the_session_has_not_read(
+    real_db_controller,
+):
+    """As the send policy does: unread choices look like "no choice"."""
+    controller, db = real_db_controller
+    source = _source_with_trace_choices(
+        controller, db, capture=False, pii=True, hydrate=False
+    )
+    assert source.capture_enabled_override is None
+
+    fork = _forked_session(controller, _fork_with_tool(controller, source))
+
+    assert _effective_trace_privacy(controller, fork.id) == (False, True)
 
 
 def test_execute_fork_without_trace_choices_follows_the_global_default(
@@ -416,7 +434,7 @@ def test_execute_fork_is_refused_while_the_trace_choices_are_unread(
         )
         controller.store.hydrate_session_capture_policy(source.id)
 
-    outcome = _fork_with_tool(controller, source)
+        outcome = _fork_with_tool(controller, source)
 
     assert not outcome["ok"] and outcome["kind"] == "execution_failed"
     assert "Open Trace Privacy" in outcome["error"]

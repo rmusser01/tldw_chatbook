@@ -325,14 +325,16 @@ class LibraryMediaFormFocusTarget:
             capture finds another viewer, the one that queued the restore
             was torn down before its rebuild, so the target is dropped
             (review M1, fix round 1).
-        asked_from: Selector of what held focus when the target was asked
-            for. A control that holds focus at the landing instead was
-            chosen since, and keeps it (TASK-73519).
+        asked_from: What the user had chosen when the target was asked for:
+            its selector, the control itself if it has no id, or None if
+            focus was nowhere or parked on a pane grip. A control that holds
+            focus at the landing instead was chosen since, and keeps it
+            (TASK-73519).
     """
 
     item_id: str
     selector: str
-    asked_from: str
+    asked_from: str | Widget | None
     captured: bool = False
     fallback: str | None = None
     owner: Widget | None = None

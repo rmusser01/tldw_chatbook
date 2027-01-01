@@ -88,7 +88,10 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
 
     path = "/".join(shown(name) for name in skip.relative_path.split("/"))
     # "A:B.md" at the top of the folder reads as a Windows drive.
-    return path.replace(":", "<U+003A>", 1) if PureWindowsPath(path).drive else path
+    if PureWindowsPath(path).drive:
+        path = path.replace(":", "<U+003A>", 1)
+    # And the row takes 4096 characters in all; again the end is kept.
+    return path if len(path) <= 4096 else f"…/{path[-4094:]}"
 
 
 #: task-32535: DERIVED from Import once's own copy, not re-typed beside it —

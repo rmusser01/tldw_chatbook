@@ -312,13 +312,19 @@ class CharacterDetector:
     _GAP = r'(?:(?<=,")\s+|[^\S\n]+|[^\S\n]*\n[^\S\n]*(?!\w+\s+\w+,?\s*"))'
     # The rest of a line that its speaker cuts in two: `"No," said Ann, "never."`
     _REST = r'(?:,\s+"[^"]+")?'
+    # Words before a colon that label a quote and speak nothing: `Note: "..."`
+    # ponytail: a fixed English list, any other label still counts as a speaker.
+    _LABELS = (
+        "captions?|caution|epigraph|examples?|hints?|important|notes?"
+        "|quotes?|quotation|reminder|summary|tips?|titles?|warnings?"
+    )
     # The speaker may precede or follow the quoted passage.
     DIALOGUE_PATTERNS = [
         rf'"[^"]+"\s+said\s+(?P<speaker>\w+){_REST}',
         rf'"[^"]+"{_GAP}(?P<speaker>\w+)\s+(?:said|replied){_REST}',
         r'(?P<speaker>\w+)\s+(?:said|replied),?\s*"[^"]+"',
         r'"[^"]+,"\s+(?P<speaker>\w+)\s+\w+ed',
-        r'(?P<speaker>\w+):\s+"[^"]+"',
+        rf'\b(?!(?i:{_LABELS}):)(?P<speaker>\w+):\s+"[^"]+"',
     ]
 
     @classmethod

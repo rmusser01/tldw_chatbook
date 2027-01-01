@@ -7086,9 +7086,13 @@ class LibraryNotesController:
             self._library_note_import_controller.set_destination(event.destination)
         except (TypeError, ValueError):
             self._notify_library_note_import_failure()
-    async def _run_library_note_import_check(self) -> None:
+    async def _run_library_note_import_check(
+        self, *, obsidian_mode: bool | None = None
+    ) -> None:
         try:
-            await self._library_note_import_controller.check()
+            await self._library_note_import_controller.check(
+                obsidian_mode=obsidian_mode
+            )
         except Exception as exc:  # noqa: BLE001 - controller publishes safe recovery
             logger.warning(
                 "Notes import check failed; error_type={}", type(exc).__name__
@@ -7114,13 +7118,8 @@ class LibraryNotesController:
             event: The canvas toggle carrying the requested `enabled` mode.
         """
         event.stop()
-        try:
-            self._library_note_import_controller.set_obsidian_mode(event.enabled)
-        except (TypeError, ValueError):
-            self._notify_library_note_import_failure()
-            return
         self.run_worker(
-            self._run_library_note_import_check(),
+            self._run_library_note_import_check(obsidian_mode=event.enabled),
             exclusive=True,
             group="library_note_import_check",
         )

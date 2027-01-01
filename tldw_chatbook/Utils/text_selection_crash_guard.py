@@ -751,9 +751,9 @@ class EagerTaskFactoryRunTestGuard:
 class TextualAppGuards(
     EagerTaskFactoryRunTestGuard,
     CancelledRemovalGuard,
+    UserInputTap,  # ahead of the focus guard, which keeps some keys back
     DetachedFocusGuard,
     TextSelectionCrashGuard,
-    UserInputTap,
     ThreadWorkerContextGuard,
 ):
     """Every guard in this module; add BEFORE ``App`` in the base list."""

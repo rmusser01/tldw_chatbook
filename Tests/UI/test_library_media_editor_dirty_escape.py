@@ -920,7 +920,9 @@ async def test_a_save_that_lands_after_the_user_moved_leaves_their_focus(
             service.save_release.set()
 
 
-@pytest.mark.parametrize("destination", ["rail-search", "items-row", "pane-grip"])
+@pytest.mark.parametrize(
+    "destination", ["rail-search", "items-row", "pane-grip", "parked-grip", "no-id"]
+)
 async def test_a_move_during_the_saves_own_rebuild_keeps_focus(
     monkeypatch, destination
 ):
@@ -931,6 +933,10 @@ async def test_a_move_during_the_saves_own_rebuild_keeps_focus(
     [items-row] A further list rebuild (the type facets reload after every
     Save) then removes the chosen row. Restores queued before the move still
     named "Edit metadata" and took focus from the row's replacement.
+
+    [parked-grip] Focus is on that grip already as the Save ends, put there by
+    Textual and chosen by nobody; the user's click on it posts no focus event.
+    [no-id] Focus was nowhere, and the control the user takes has no id.
 
     Both rebuilds are held once their children exist, before a landing runs
     -- the gap a slow machine or a long document leaves. Both, because either
@@ -945,6 +951,9 @@ async def test_a_move_during_the_saves_own_rebuild_keeps_focus(
             host, screen, pilot, "#library-media-edit", "#library-media-edit-title"
         )
         await _type(pilot, "X")
+        grip = screen.query_one("#library-browse-library-grip")
+        no_id = Button("No id")
+        await screen.query_one("#library-search-input").parent.mount(no_id)
 
         held: set = set()
         release = asyncio.Event()
@@ -973,19 +982,29 @@ async def test_a_move_during_the_saves_own_rebuild_keeps_focus(
         unpumped = SimpleNamespace(pause=asyncio.sleep)
         try:
             save = screen.query_one("#library-media-edit-save", Button)
-            await _terminal_click(host, pilot, save)
+            if destination in ("parked-grip", "no-id"):
+                screen.set_focus(grip if destination == "parked-grip" else None)
+                await pilot.pause()
+                save.press()
+            else:
+                await _terminal_click(host, pilot, save)
             await _wait_for_condition(
                 unpumped,
                 lambda: len(held) == 2,
                 message=lambda: f"the save's two rebuilds were not held: {held!r}",
             )
             if destination != "items-row":
-                chosen = screen.query_one(
-                    "#library-search-input"
-                    if destination == "rail-search"
-                    else "#library-browse-library-grip"
-                )
+                chosen = {
+                    "rail-search": screen.query_one("#library-search-input"),
+                    "no-id": no_id,
+                }.get(destination, grip)
+                assert (screen.focused is chosen) is (destination == "parked-grip")
                 await _terminal_click(host, unpumped, chosen)
+                await _wait_for_condition(
+                    unpumped,
+                    lambda: screen._library_input_focus is chosen,
+                    message="the click never arrived",
+                )
             else:
                 # The held rows have no layout yet, so nothing to click on.
                 chosen = next(
@@ -1027,8 +1046,9 @@ async def test_a_list_restore_waits_for_the_readers_rebuild(monkeypatch, queued)
     removed the form and not yet composed its opener used to put focus on the
     first Items row. Nobody moved, so the opener must still get it.
 
-    [before-cancel] The list's restore was queued while the form was open and
-    names a field that is gone. [with-the-target] It names the opener."""
+    [before-cancel] The list's restore was asked for while the form was open
+    and names a field that is gone. [with-the-target] It was asked for after
+    Escape and names the opener."""
     host, _app, _service = _host()
     async with host.run_test(size=SIZE) as pilot:
         screen = _active_library_screen(host)
@@ -1039,22 +1059,31 @@ async def test_a_list_restore_waits_for_the_readers_rebuild(monkeypatch, queued)
             host, screen, pilot, "#library-media-edit", "#library-media-edit-title"
         )
         viewer = screen.query_one("#library-media-viewer")
-        restore = screen._media_controller._restore_library_media_focus
-        named = {
-            "before-cancel": "#library-media-edit-title",
-            "with-the-target": "#library-media-edit",
-        }[queued]
+        controller = screen._media_controller
+        # As a list sync does it: capture when it asks, restore when it is done.
+        capture = controller._capture_library_media_focus_identity
+        named = [capture()] if queued == "before-cancel" else []
+        native_sync = type(controller)._sync_library_media_viewer_focusing
+
+        def sync_then_capture(self, selector):
+            native_sync(self, selector)
+            if not named:
+                named.append(capture())
+
         native_mount = viewer.mount_all
         between: list = []
 
         def mount_after_a_list_restore(*args, **kwargs):
             # The form is pruned and its opener is not mounted yet.
             between.append(screen.focused)
-            restore(named)
+            controller._restore_library_media_focus(named[0])
             return native_mount(*args, **kwargs)
 
         writes = _record_focus_writes(monkeypatch, screen)
         monkeypatch.setattr(viewer, "mount_all", mount_after_a_list_restore)
+        monkeypatch.setattr(
+            type(controller), "_sync_library_media_viewer_focusing", sync_then_capture
+        )
         await pilot.press("escape")
         await _wait_for_condition(
             pilot,
@@ -1063,6 +1092,11 @@ async def test_a_list_restore_waits_for_the_readers_rebuild(monkeypatch, queued)
             and not viewer._recompose_required,
             message="the Reader never rebuilt",
         )
+        assert named == [
+            "#library-media-edit-title"
+            if queued == "before-cancel"
+            else "#library-media-edit"
+        ]
         assert getattr(screen.focused, "id", None) == "library-media-edit", writes
         rows = [w for w in writes if getattr(w, "media_id", None)]
         assert rows == [], "focus passed through an Items row"
@@ -1188,6 +1222,7 @@ async def test_a_form_target_no_rebuild_captured_never_outlives_the_sync():
         focused = None
         _library_media_focus_place = LibraryMediaController._library_media_focus_place
         _library_media_focus_moved = LibraryMediaController._library_media_focus_moved
+        _library_focus_is_held = staticmethod(lambda: False)
 
         def __init__(self, *, rebuilds: bool) -> None:
             self._media_state = LibraryMediaState()

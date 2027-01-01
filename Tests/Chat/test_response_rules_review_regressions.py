@@ -182,6 +182,30 @@ def test_enabled_rule_held_by_another_temporary_chat_is_saved_with_this_one(rule
         assert rules.repository.get_validation("rule", 1) is not None
 
 
+@pytest.mark.parametrize("state", ["excluded", "disabled"])
+def test_rule_turned_off_stays_off_when_another_temporary_chat_saves_it(
+    rule_store, state
+):
+    """The chat's own save dropped the pin, so the later save turned the rule on."""
+    rules, chats, holder, _answer, _scope = temporary(rule_store)
+    global_scope = RuleScope("global", "profile")
+    rules.promote("rule", 1, global_scope, expected_binding_revision=0)
+    session = chats.create_session(ephemeral=True)
+    chats.append_message(session.id, role=ConsoleMessageRole.USER, content="Question")
+    rules.set_binding(
+        RuleBinding(RuleScope("chat", session.id), "rule", 1, state, 1),
+        expected_binding_revision=0,
+    )
+    rules.delete_binding(global_scope, "rule", expected_binding_revision=1)
+
+    saved = RuleScope("chat", chats.promote_ephemeral_session(session.id))
+    assert [(b.revision, b.state) for b in rules.list_bindings(saved)] == [(1, state)]
+
+    chats.promote_ephemeral_session(holder.id)
+    rules.promote("rule", 1, global_scope, expected_binding_revision=0)
+    assert rules.effective_rules(saved, None, global_scope) == ()
+
+
 def test_promoted_temporary_rule_can_be_reenabled_after_close(rule_store):
     rules, chats, session, _answer, _scope = temporary(rule_store)
     destination = RuleScope("global", "profile")

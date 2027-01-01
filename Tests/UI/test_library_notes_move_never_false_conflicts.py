@@ -2226,7 +2226,8 @@ async def test_the_identity_a_notes_repaint_restores(
         ("still", "due", "pane"),
         ("still", "in flight", "pane"),  # it has just mounted that page
         ("going", "in flight", "pane"),
-        (None, "still", "pane"),
+        (None, "due", "pane"),
+        (None, "still", "list"),  # a folder sync page: it repaints by itself
     ],
 )
 async def test_a_notes_restore_waits_for_the_canvas_that_repaints(

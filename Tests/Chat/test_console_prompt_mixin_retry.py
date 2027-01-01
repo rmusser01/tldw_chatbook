@@ -1790,8 +1790,10 @@ async def test_a_committed_reply_knows_its_mixins_before_its_stream(
         return owners
 
     monkeypatch.setattr(h.store, "publish_durable_turn_owners", published)
+    h.adapter_error = True
     accepted = await h.controller.submit_draft("input", session_id="session-1")
     reply = h.store.get_message(accepted.assistant_message_id)
+    assert reply.status == "failed"
     assert known == [(1, "recorded", reply.metadata.mixin_attempt_id)]
 
 

@@ -573,15 +573,15 @@ class ResponseRuleStore:
         }
         if pin.revision in saved:
             return pin
-        if pin.state != "enabled":
-            # It covers the rule at every revision: point it at the newest in use.
-            newest = max(saved, key=lambda key: (saved[key], key), default=None)
-            return replace(pin, revision=newest) if newest else None
         try:
             # Another open temporary Chat may hold it, and it applies here too.
             rule = self.get_revision(pin.rule_id, pin.revision)
         except KeyError:
-            return None
+            if pin.state == "enabled":
+                return None
+            # It covers the rule at every revision: point it at the newest in use.
+            newest = max(saved, key=lambda key: (saved[key], key), default=None)
+            return replace(pin, revision=newest) if newest else None
         self.repository._put_revision(cursor, rule)
         if validation := self.get_validation(pin.rule_id, pin.revision):
             self.repository._retain_validation_provenance(cursor, rule, validation)

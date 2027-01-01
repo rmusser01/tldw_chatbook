@@ -46,6 +46,9 @@ from tldw_chatbook.Widgets.Library.library_file_notes_git_panel import (
     LibraryFileNotesGitPanel,
 )
 
+# `_build_test_app` reads config, so a run of this file alone needs it (TASK-41772).
+pytestmark = pytest.mark.bootstrap_profile
+
 # --- shared: the monochrome-visible half of a focus cue -------------------
 
 
@@ -341,7 +344,6 @@ async def test_g_jumps_to_the_folder_tree_from_the_notes_toolbar():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-39130: _build_test_app reads config
 async def test_e_runs_export_selected_only_once_something_is_selected():
     """task-32607 AC#5: "e export selected" appears with the live key.
 

@@ -53,7 +53,7 @@ Not copied: a one-time Next send choice, and the retired Safe/Full capture detai
 
 `_flush_staged_capture_policy` was shortened, with the same behaviour, to keep `console_chat_store.py` within its size limit.
 
-Not changed: the agent's `fork_chat` tool copies messages by another path (`console_chat_create.py`) and still drops both choices; the guide says so.
+Not changed here: the agent's `fork_chat` tool copies messages by another path (`console_chat_create.py`) and still dropped both choices. TASK-64733 fixed that separately; the tool now copies both, and the guide says so.
 
 Tests on the PR head: 361 fork, 197 capture policy, trace and promotion, 145 UI and 627 architecture and CI-selected tests passed. Two failed, both also on unfixed dev 084ae8e78a: `test_promotion_persists_sparse_context_policy_inside_the_bundle` every time, and `test_vllm_console_handoff_replaces_only_active_session_without_config_write` at random (it passed alone on this branch).
 

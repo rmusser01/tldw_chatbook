@@ -28,18 +28,22 @@ Three files that PR 3345 added to `Tests/Backup_Recovery/` are named like tests 
 - [x] #1 None of the three files is left as a script that only runs by hand
 - [x] #2 Every rule that the scripts checked has an ordinary pytest test in a scratch home, and the notes name the older tests that already covered parts of them
 - [x] #3 Each new test fails when the rule it protects is broken
-- [x] #4 The nightly run on dev runs the new tests. A pull request into dev runs them when it changes `Agents/` (scratch folder), `mobile_consolidation_recovery.py` (unfinished move) or `mobile_import_authority.py` (old work)
+- [x] #4 The nightly run on dev runs the new tests. A pull request into dev runs them when it changes `Agents/` or `console_scratch_space.py` (scratch folder), `mobile_consolidation_recovery.py` (unfinished move), or `mobile_import_authority.py` or `console_launch_wake.py` (old work)
 - [x] #5 No test code is left that only served the scripts
 <!-- AC:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: N/A
+Reason: only tests and the list of tests that a pull request runs change; ADR-366 already decides how those lanes work.
+
 1. For each script, list what it checks and find the ordinary tests that already check it.
 2. Delete `test_mobile_late_budget_recovery.py`. Add the one part no other test checks to `test_fresh_service_resumes_import_before_terminal_publication`: the move stops on a used-up allowance, and the stores stay closed until a second attempt is done.
 3. Rewrite `test_mobile_mounted_manual.py` as one pytest test, `test_app_on_moved_mobile_history.py`: move a history with data, then start the real app on it. Remove `test_mobile_mounted_manual_cleanup.py`, which only tests the script's own scaffolding.
 4. Turn `test_mobile_scratch_admission.py` into a pytest test in place.
-5. List them in `SUBSYSTEM_TESTS`. The quick one runs for every change below `Agents/`, the two slow ones only for one module each. The nightly run on `dev` starts all of them.
+5. List them in `SUBSYSTEM_TESTS`. The quick one runs for every change below `Agents/`, the two slow ones only for the modules that hold their rule. The nightly run on `dev` starts all of them.
 6. Break each rule in a scratch copy and see the test fail, then run the affected tests, preflight and the Ruff gate.
 <!-- SECTION:PLAN:END -->
 
@@ -59,7 +63,7 @@ None of the three files is a hand-started script any more. No application code c
 
 **Converted in place: `test_mobile_scratch_admission.py`.** Two checks were weak in the script and are repaired: one raced with the clean-up thread, and one was refused because of a `TypeError`, not because the swapped method was noticed.
 
-**Lanes** (`SUBSYSTEM_TESTS` in `scripts/ci/tier_policy.py`): the scratch test runs for `Agents/`, the resume test (`finish`) for `mobile_consolidation_recovery.py`, the app test for `mobile_import_authority.py`. The nightly run on `dev` starts all three. The other tests named above run in the release run, and in a PR that changes them. Parts of the rules also live in `console_scratch_space.py`, `participants.py`, `console_launch_wake.py`, `automatic_work.py` and `AgentRuns_DB.py`; there only the nightly run catches a break.
+**Lanes** (`SUBSYSTEM_TESTS` in `scripts/ci/tier_policy.py`): the scratch test runs for `Agents/` and `console_scratch_space.py`, the resume test (`finish` and `rollback`) for `mobile_consolidation_recovery.py`, the app test for `mobile_import_authority.py` and `console_launch_wake.py`. The two `Chat/` modules and the `rollback` case were added after a review; `test_owners_of_the_moved_mobile_rules_select_their_tests` in `Tests/CI/test_tiered_ci.py` pins all of them. The nightly run on `dev` starts all three. The other tests named above run in the release run, and in a PR that changes them. Parts of the rules also live in `participants.py`, `automatic_work.py` and `AgentRuns_DB.py`; there only the nightly run catches a break.
 
 **Evidence:** 24 breaks, each in a scratch copy, turn the tests red: 4 in the app test, 2 in the resume test, 18 in the scratch test. The app test also passes when it is started under `umask 002`, which the shared set-up alone does not survive.
 

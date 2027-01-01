@@ -1110,6 +1110,7 @@ class ConsoleTraceBoundaryFactory:
                     preparation_identity=preparation_identity,
                     provenance=provenance,
                     values=tuple(request.messages_payload) + continuation_values,
+                    fork=route_record.fork,
                 )
                 first = functools.partial(
                     plan,
@@ -1128,7 +1129,6 @@ class ConsoleTraceBoundaryFactory:
                     ),
                     after_action=after_action,
                     retry=(first_action_call and action is ConsoleRequestRoute.RETRY),
-                    fork=route_record.fork,
                 )
                 # ADR-337 amendment 2026-11-30 (owner decision): once the
                 # existing proofs refuse, a turn whose last call's delivery is

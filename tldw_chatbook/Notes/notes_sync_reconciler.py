@@ -270,8 +270,12 @@ class ReconciliationItemSkip:
                 "relative_path",
                 normalize_notes_sync_relative_path(self.relative_path),
             )
-        elif type(self.relative_path) is not str or not self.relative_path:
-            raise ValueError("relative_path is required.")
+        elif (
+            type(self.relative_path) is not str
+            or "\x00" in self.relative_path
+            or not {"", ".", ".."}.isdisjoint(self.relative_path.split("/"))
+        ):
+            raise ValueError("relative_path must be a root-relative path.")
         if self.reason_code is None:
             raise ValueError("reason_code is required.")
         validate_notes_sync_reason_code(self.reason_code)

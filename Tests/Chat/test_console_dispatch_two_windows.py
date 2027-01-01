@@ -449,6 +449,51 @@ async def test_a_window_opened_before_a_reply_recovers_it_when_its_writer_dies(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("writer", ["dies", "finishes"])
+async def test_a_dead_writers_reply_is_announced_when_its_chat_is_not_open(
+    tmp_path, databases, writer
+) -> None:
+    """TASK-49402: the poll read only the open chat, so a reply whose writer
+    died stayed unannounced in any other chat. A finished reply is not news.
+    """
+    from Tests.Chat.test_console_background_recovery_notice import _Notices
+    from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+    from tldw_chatbook.Chat.console_dispatch_repository import dispatch_locks_for
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        poll_dispatch_liveness,
+    )
+
+    console, other, task, reply = await stale_window(tmp_path, databases, "send")
+    other.store.create_session()  # the user looks at another chat
+    notices = _Notices(other.controller)
+    screen = polling_screen(other.store)
+    screen._console_chat_controller = other.controller
+    try:
+        assert poll_dispatch_liveness(screen) is False
+        assert notices.outcomes == []  # A still writes it
+
+        if writer == "finishes":
+            assert (await finish(console, task)).accepted
+        else:
+            dispatch_locks_for(console.store).release_all()  # A is killed
+        for _ in range(2):  # announced once, not on every poll
+            screen._dispatch_liveness_probed_at = 0.0
+            assert poll_dispatch_liveness(screen) is False
+        assert screen.repaints == []
+
+        announced = [] if writer == "finishes" else [other.session_id]
+        assert notices.outcomes == [(s, ConsoleRunStatus.BLOCKED) for s in announced]
+        assert notices.sounds == [("run_failed", s) for s in announced]
+        recovery = other.store.dispatch_recovery_for_session(other.session_id)
+        assert (recovery and recovery.assistant_message_id) == (
+            None if writer == "finishes" else reply
+        )
+    finally:
+        task.cancel()  # the killed window's coroutine never runs again
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_a_failed_read_while_adopting_the_rows_leaves_the_window_running(
     tmp_path, databases, monkeypatch
 ) -> None:

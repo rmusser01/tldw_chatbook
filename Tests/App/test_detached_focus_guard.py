@@ -24,7 +24,11 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import Button, Input
 
-from tldw_chatbook.Utils.text_selection_crash_guard import DetachedFocusGuard
+from tldw_chatbook.Utils import text_selection_crash_guard
+from tldw_chatbook.Utils.text_selection_crash_guard import (
+    DetachedFocusGuard,
+    TextualAppGuards,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -160,6 +164,32 @@ async def test_an_error_in_holds_key_is_logged_and_the_key_still_acts() -> None:
         assert app.hits == ["f1"]
     # The type, and never the key: this line persists.
     assert "ValueError" in "".join(lines) and "typed" not in "".join(lines)
+
+
+class _ShippedGuardsApp(TextualAppGuards, _Probe, App[None]):
+    """Every guard, in the order that the app has them."""
+
+
+async def test_a_key_that_a_screen_holds_back_still_counts_as_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Library key waits for a repaint and comes again without a post.
+
+    Each time it is handed out is input, also when it has to wait once more:
+    the idle heap re-freeze must stay away from it.
+    """
+    from textual import events
+
+    stamps: list[None] = []
+    monkeypatch.setattr(
+        text_selection_crash_guard, "note_user_input", lambda: stamps.append(None)
+    )
+    app = _ShippedGuardsApp()
+    async with app.run_test():
+        app.screen.holds_key = lambda event: True
+        stamps.clear()
+        await app.on_event(events.Key("f1", None))
+        assert stamps == [None]
 
 
 async def test_a_key_after_exit_logs_nothing() -> None:

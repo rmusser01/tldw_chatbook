@@ -945,6 +945,21 @@ def test_a_long_name_sync_cannot_use_does_not_break_the_review() -> None:
     assert row.relative_path.endswith("<U+200D>z.md")
 
 
+def test_a_long_path_to_a_name_sync_cannot_use_does_not_break_the_review() -> None:
+    """A row takes 4096 characters in all: the folders above the name count too."""
+    path = "/".join(["folder " * 30 + "x"] * 19) + "/" + "\u200d" * 60 + "z.md"
+    assert len(path) < 4096
+    row = build_reconciliation_review(
+        replace(
+            _plan_with_gate_skips(),
+            item_skips=(ReconciliationItemSkip(path, "nested_unsafe_name"),),
+        )
+    ).rows[0]
+    assert len(row.relative_path) <= 4096
+    assert row.relative_path.startswith("…/")
+    assert row.relative_path.endswith("<U+200D>z.md")
+
+
 def test_a_gate_code_root_refusal_row_never_shows_the_class_name() -> None:
     """TASK-34000.16 AC#4: the belt under the runtime's skip channel."""
     from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRootRefused

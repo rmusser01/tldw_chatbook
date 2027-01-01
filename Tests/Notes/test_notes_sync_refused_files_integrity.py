@@ -407,7 +407,7 @@ async def test_a_non_gate_filesystem_error_on_one_file_still_refuses_the_whole_r
 _UNUSABLE = pytest.mark.parametrize(
     "name", ["ideas\u200d.md", "old.md ", "Icon\r", "9:30.md"]
 )
-_POSIX_NAMES = pytest.mark.skipif(os.name == "nt", reason="POSIX file names")
+_POSIX_NAMES = pytest.mark.skipif(os.name != "posix", reason="POSIX file names")
 
 
 @_POSIX_NAMES
@@ -530,6 +530,41 @@ async def test_an_unusable_subfolder_that_cannot_be_listed_still_refuses_the_fol
             await owner.check_root(root_id)
     finally:
         locked.chmod(0o700)
+        await owner.shutdown()
+    assert refused.value.reason_code == "nested_unavailable"
+
+
+@_POSIX_NAMES
+async def test_an_unusable_subfolder_replaced_during_the_look_refuses_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder that is opened may not be the one that was there a moment ago.
+
+    The other one has no synced file, so the note of the real one read as deleted.
+    """
+
+    from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRootRefused
+
+    root, owner, _, _, root_id = await _activate_two_file_vault(tmp_path)
+    team = root / "Team "
+    team.mkdir()
+    (root / "old.md").rename(team / "old.md")
+    (tmp_path / "other").mkdir()
+    real_open = os.open
+
+    def replaced_first(path, *args, **kwargs):
+        if path == "Team " and not (tmp_path / "real").exists():
+            team.rename(tmp_path / "real")
+            (tmp_path / "other").rename(team)
+        return real_open(path, *args, **kwargs)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "open", replaced_first)
+            with pytest.raises(NotesSyncRootRefused) as refused:
+                await owner.check_root(root_id)
+        assert (tmp_path / "real").exists()
+    finally:
         await owner.shutdown()
     assert refused.value.reason_code == "nested_unavailable"
 

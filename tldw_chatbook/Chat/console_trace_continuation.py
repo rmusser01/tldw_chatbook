@@ -82,14 +82,11 @@ class LiveNativeContinuationWitness:
 CONTINUATION_ROUND_NORMALIZATION = "native-continuation-round-v1"
 CONTINUATION_DELTA_COMPONENT = "continuation_delta"
 
-#: Rows of a sequence range, each with the event that wrote it and its call.
+#: Surface rows, each with the event that wrote it and its call.
 #: CROSS JOIN keeps the order on a database without statistics: otherwise the call
 #: of every event in the segment is looked up for each row, which took seconds
 #: once one call had recorded a chat of 2,000 messages.
-_REMOVED_ROWS_SQL = """SELECT n.sequence, c.owner_id, c.segment_id, c.turn_id, c.run_id,
-       c.policy_id, c.route_identity, c.call_sequence, e.event_type,
-       n.component_kind, c.call_id
-  FROM console_trace_surface_nodes n
+ROWS_WITH_CALLS_SQL = """  FROM console_trace_surface_nodes n
   LEFT JOIN console_trace_surface_replacements r ON r.replacement_node_id = n.node_id
        AND r.segment_id = n.segment_id
   CROSS JOIN console_trace_events e ON e.segment_id = n.segment_id AND (
@@ -99,7 +96,13 @@ _REMOVED_ROWS_SQL = """SELECT n.sequence, c.owner_id, c.segment_id, c.turn_id, c
        SELECT b.call_id FROM console_trace_events b
         WHERE b.segment_id = e.segment_id AND b.event_type = 'call_boundary'
           AND b.sequence < e.sequence ORDER BY b.sequence DESC LIMIT 1)
- WHERE n.segment_id = ? AND n.sequence BETWEEN ? AND ?
+"""
+
+#: The rows of a sequence range.
+_REMOVED_ROWS_SQL = f"""SELECT n.sequence, c.owner_id, c.segment_id, c.turn_id, c.run_id,
+       c.policy_id, c.route_identity, c.call_sequence, e.event_type,
+       n.component_kind, c.call_id
+{ROWS_WITH_CALLS_SQL} WHERE n.segment_id = ? AND n.sequence BETWEEN ? AND ?
  ORDER BY n.sequence LIMIT 257"""
 
 

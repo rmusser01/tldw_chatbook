@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -13,7 +14,7 @@ from textual.app import App, ComposeResult
 from textual.notifications import Notification
 from textual.widgets import Static
 
-from tldw_chatbook import app_entry
+from tldw_chatbook import app_entry, app_host_presentation, app_services
 from tldw_chatbook.app_host_presentation import (
     _MAX_HIDDEN_NOTICES,
     HostPresentationMixin,
@@ -244,6 +245,46 @@ def test_real_textual_fatal_error_omits_frame_locals_and_survives_return_code_re
     # Even if exit() later clears return_code to 0, fatal_ui_crash keeps process exit non-zero.
     app._return_code = 0
     assert app_entry._resolve_app_exit_code(app, crashed=False) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["app", "recovery"])
+def test_the_app_and_the_recovery_host_share_one_fatal_error_exit(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """One copy of the exit, and it prints no locals or message from either host."""
+    secret_canary = "SHARED_EXIT_SECRET_CANARY_31"
+    closed: list[object] = []
+    shared = app_services.close_after_fatal_error
+
+    def _spy(app) -> None:
+        closed.append(app)
+        shared(app)
+
+    monkeypatch.setattr(app_services, "close_after_fatal_error", _spy)
+    monkeypatch.setattr(app_host_presentation, "close_after_fatal_error", _spy)
+
+    class _App(HostPresentationMixin, App[None]):
+        pass
+
+    host = _App() if kind == "app" else recovery_launcher.recovery_app("broken")
+    try:
+        try:
+            frame_secret = secret_canary  # noqa: F841
+            raise RuntimeError(f"boom {secret_canary}")
+        except RuntimeError:
+            host._fatal_error()
+    finally:
+        if kind == "recovery":
+            host.recovery_service.close()
+
+    assert closed == [host]
+    assert host.fatal_ui_crash is True
+    printed = "".join(
+        segment.text for part in host._exit_renderables for segment in part.segments
+    )
+    assert "RuntimeError" in printed
+    assert secret_canary not in printed
 
 
 def _patch_entry_deps(monkeypatch: pytest.MonkeyPatch, fake_app_cls: type) -> None:
@@ -493,31 +534,72 @@ def test_live_toasts_captured_on_hide_and_flushed_on_resume() -> None:
     ]
 
 
+class _PausingQueue(deque):
+    """A notice queue that stops a worker inside one notification or snapshot."""
+
+    def __init__(self, notices, step: str) -> None:
+        super().__init__(notices)
+        self.step = step
+        self.reached, self.release = threading.Event(), threading.Event()
+
+    def _pause(self) -> None:
+        self.reached.set()
+        assert self.release.wait(10)
+
+    def append(self, notice) -> None:
+        if self.step == "notification":
+            self._pause()
+        super().append(notice)
+
+    def __iter__(self):
+        for index, notice in enumerate(super().__iter__()):
+            if self.step == "snapshot" and index == 0:
+                self._pause()
+            yield notice
+
+
 @pytest.mark.unit
-def test_hidden_notice_queue_is_thread_safe_across_resume() -> None:
+@pytest.mark.parametrize("step", ["notification", "snapshot"])
+def test_hidden_notice_queue_is_thread_safe_across_resume(step: str) -> None:
+    """A show that arrives inside a notification or a snapshot waits for it."""
     app = _HostApp()
     app.set_presentation_hidden(True)
+    app.notify("first")
+    queue = _PausingQueue(app.__dict__["_hidden_notices"], step)
+    app.__dict__["_hidden_notices"] = queue
     errors: list[BaseException] = []
-    total = 40
 
     def _worker() -> None:
         try:
-            for idx in range(total):
-                app.notify(f"thread-msg-{idx}")
-                _ = app.pending_hidden_notices
+            app.notify("second")
+            _ = app.pending_hidden_notices
+            app.notify("third")
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
-    thread = threading.Thread(target=_worker)
-    thread.start()
-    time.sleep(0.002)
-    app.set_presentation_hidden(False)
-    thread.join(timeout=5.0)
+    worker = threading.Thread(target=_worker, daemon=True)
+    show = threading.Thread(
+        target=app.set_presentation_hidden, args=(False,), daemon=True
+    )
+    worker.start()
+    try:
+        assert queue.reached.wait(10)
+        show.start()
+        show.join(timeout=0.2)
+        assert show.is_alive(), "the show did not wait for the worker"
+    finally:
+        queue.release.set()
+    worker.join(timeout=10)
+    show.join(timeout=10)
 
+    assert not worker.is_alive() and not show.is_alive()
     assert not errors
     assert app.pending_hidden_notices == ()
-    delivered_msgs = {n["message"] for n in app.delivered_notices}
-    assert delivered_msgs == {f"thread-msg-{idx}" for idx in range(total)}
+    assert sorted(n["message"] for n in app.delivered_notices) == [
+        "first",
+        "second",
+        "third",
+    ]
 
 
 @pytest.mark.unit
@@ -590,6 +672,43 @@ def test_receipts_not_acked_while_hidden_without_freezing_poll_markers() -> None
     # Refresh key stayed intact (no unnecessary DOM rebuild after turn already painted).
     assert screen._last_native_transcript_refresh_key == ("new-refresh",)
     assert screen._console_transcript_sync_token == ("new-gate",)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("outcome", ["taken", "refused", "raised", "reattached"])
+def test_receipts_not_taken_on_show_are_read_again(outcome: str) -> None:
+    """A receipt the show could not acknowledge reopens the transcript's sync gates."""
+    app = _HostApp()
+    runtime = ConsoleRuntime(app)
+    app.console_runtime = runtime
+    view = SimpleNamespace(
+        app=app,
+        _hidden_receipt_resync_needed=True,
+        _hidden_deferred_receipts=((("conv-1", "receipt-1"),), 1),
+        _last_native_transcript_refresh_key=("painted",),
+        _console_transcript_sync_token=("painted-gate",),
+    )
+    app.screen = runtime.view = runtime._reconciled_view = view
+    runtime._attached_generation = 2 if outcome == "reattached" else 1
+    writes: list[tuple[str, str]] = []
+
+    def _write(conversation_id: str, receipt_id: str) -> bool:
+        writes.append((conversation_id, receipt_id))
+        if outcome == "raised":
+            raise OSError("database is locked")
+        return outcome == "taken"
+
+    runtime._console_local_marks_service = lambda: SimpleNamespace(
+        acknowledge_console_unseen=_write
+    )
+
+    app.set_presentation_hidden(True)
+    app.set_presentation_hidden(False)
+
+    assert writes == ([] if outcome == "reattached" else [("conv-1", "receipt-1")])
+    gates = (view._last_native_transcript_refresh_key, view._console_transcript_sync_token)
+    kept = (("painted",), ("painted-gate",))
+    assert gates == (kept if outcome == "taken" else (None, None))
 
 
 @pytest.mark.unit

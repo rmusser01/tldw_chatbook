@@ -34,6 +34,7 @@ from tldw_chatbook.Chat.console_conversation_hydration import (
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -239,3 +240,29 @@ async def test_a_reply_discarded_from_its_recovery_card_is_saved(
     ]
     assert rows[3].assistant_generation_state == "stopped"
     assert rows[5].assistant_generation_state == "discarded"
+
+
+@pytest.mark.parametrize("saved_source", [False, True])
+async def test_a_temporary_fork_holding_a_video_is_saved(app, saved_source):
+    """A copied video keeps its own facts; they leave no room for the fork record."""
+    app.session = app.store.create_session(
+        settings=ConsoleSessionSettings(provider="llama_cpp", model="test-model"),
+        ephemeral=not saved_source,
+    )
+    await _send(app, "first")
+    app.store.append_video_message(
+        app.session.id,
+        video_metadata=VideoGenerationMetadata(
+            name="clip", prompt="animate", backend="minimax"
+        ),
+        persist=True,
+    )
+    if saved_source:
+        await app.store.hydrate_session_library_policy(app.session.id)
+    _fork(app)
+    assert _reply(app).video_metadata.is_unavailable_tombstone
+
+    rows, facts = _save(app)
+
+    assert facts["video_generation"]["prompt"] == "animate"
+    assert rows[-1].video_metadata.is_unavailable_tombstone

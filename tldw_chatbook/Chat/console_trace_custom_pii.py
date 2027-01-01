@@ -384,10 +384,22 @@ def redact_pii_value_with_custom_rules(
         raise TypeError("ruleset")
     if not ruleset.runnable_rules:
         return redact_pii_value(value)
-    from tldw_chatbook.Chat.console_trace_regex_worker import run_custom_pii_batch
+    from tldw_chatbook.Chat.console_trace_regex_worker import (
+        CUSTOM_PII_WORKER_INVALID_BATCH,
+        run_custom_pii_batch,
+    )
 
+    try:
+        text = without_pictures(value)
+    except Exception:  # noqa: BLE001 - failures must not retain source content
+        return PIIValueRedactionResult(
+            available=False,
+            value=None,
+            field_redactions=(),
+            omission_reason_code=CUSTOM_PII_WORKER_INVALID_BATCH,
+        )
     custom = run_custom_pii_batch(
-        without_pictures(value),
+        text,
         ruleset.runnable_rules,
         limits=worker_limits,
     )

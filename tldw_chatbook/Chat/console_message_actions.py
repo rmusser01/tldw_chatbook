@@ -102,6 +102,9 @@ def held_question_is_next(
     Returns:
         True when it is the last question or reply shown, and no attempt names it.
     """
+    session = next((s for s in store.sessions() if s.id == session_id), None)
+    if session is None:
+        return False
     last = next(
         (
             row.id
@@ -112,9 +115,6 @@ def held_question_is_next(
         None,
     )
     if last is None or last != message_id:
-        return False
-    session = next((s for s in store.sessions() if s.id == session_id), None)
-    if session is None:
         return False
     return all(
         attempt.user_message_id != message_id

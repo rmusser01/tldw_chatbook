@@ -161,6 +161,11 @@ async def test_a_speaker_without_an_own_voice_is_read_by_the_narrator(character_
             {"One": "Ann", "Two": "Ann", "Three": None},
         ),
         ('"One," said someone. "Two," she said.', {"One": None, "Two": None}),
+        # A label before a colon speaks nothing; a name like one still does.
+        (
+            'Note: "One." NOTES: "Two." Warning: "Three." Tipper: "Four."',
+            {"One": None, "Two": None, "Three": None, "Four": "Tipper"},
+        ),
     ],
 )
 async def test_each_quote_is_read_by_the_speaker_named_beside_it(content, readers):

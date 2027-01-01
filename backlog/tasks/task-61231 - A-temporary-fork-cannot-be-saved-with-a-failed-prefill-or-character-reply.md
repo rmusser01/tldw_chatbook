@@ -55,5 +55,5 @@ Also checked in the running app (this branch, 2026-12-29) with a scratch profile
 Known and unchanged:
 
 - A failed or stopped reply that is saved with metadata of its own reopens without its label, as in ordinary temporary chats. `assistant_generation_state` is still stored.
-- By reading only: a reply that was discarded from its recovery card has the status `discarded`, which the fork record refuses, so it probably still stops a temporary fork from being saved.
+- A reply that was discarded from its recovery card has the status `discarded`, which the fork record refuses, so it still stopped a temporary fork from being saved. Fixed separately by TASK-63877: it is saved without a fork record, as in an ordinary temporary chat, with `assistant_generation_state` `discarded`.
 <!-- SECTION:NOTES:END -->

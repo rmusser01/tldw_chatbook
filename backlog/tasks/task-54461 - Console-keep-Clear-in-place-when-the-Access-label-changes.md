@@ -35,6 +35,10 @@ The same button makes two Console tests fail at random on unrelated pull request
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
+ADR required: no
+ADR path: none
+Reason: It docks an existing button while the emergency stop is on and makes two tests wait for the right thing; no storage, security or interface decision.
+
 1. Pin the jump with a failing test on the real status row: aim at "Clear", let the Access label change, then click.
 2. Dock the Access button at the right end of the row while the emergency stop is on, where the strip already tells it about the hold.
 3. Emergency stop tests: click "Clear" only once the hold's layout has landed.
@@ -46,6 +50,8 @@ The same button makes two Console tests fail at random on unrelated pull request
 
 <!-- SECTION:NOTES:BEGIN -->
 `ConsoleStatusChips._refresh_text` docks the Access button at the right end of the row while the emergency stop is on, and undocks it when the stop is cleared. Every change of the stop already passes through there. "Clear" then starts at a fixed column, whatever the Access label says. The room `fit_label` leaves for "Clear" is unchanged.
+
+Added after review: `compose` docks the button too, so a row opened while the stop is already on does not move "Clear" after its first layout (new test in `test_console_access.py`), and the bound workspace test waits only for the connections its three reads had open when they returned, not for every connection on those pool threads. With both cleanups removed it still fails. The checks below are from before this.
 
 Tests:
 

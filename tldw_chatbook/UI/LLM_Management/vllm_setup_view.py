@@ -1652,12 +1652,12 @@ class VllmSetupView(PruneSafeMountMixin, VerticalScroll):
             widget.value = value
 
     def _is_not_an_edit(self, event: Message) -> bool:
-        """Spot our own paint, or a value a control announced before we mounted."""
-        return self._rendering or event.time <= self._mounted_at
+        """Spot our own paint, or a value announced before we mounted or read as we leave."""
+        return self._rendering or event.time <= self._mounted_at or is_retired(self)
 
     @on(Input.Changed)
     def _on_input_changed(self, event: Input.Changed) -> None:
-        if self._is_not_an_edit(event) or is_retired(self):  # Also posted while mounting.
+        if self._is_not_an_edit(event):
             return
         input_contracts = {
             "vllm-profile-name": ("profile_name", None, "vllm-profile-name-help"),
@@ -1735,7 +1735,6 @@ class VllmSetupView(PruneSafeMountMixin, VerticalScroll):
     def _on_dtype_selected(self, event: Select.Changed) -> None:
         if (
             self._is_not_an_edit(event)
-            or is_retired(self)  # Also posted while mounting.
             or not self._profiles_ready
             or not isinstance(event.value, str)
         ):

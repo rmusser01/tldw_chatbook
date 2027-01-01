@@ -1212,8 +1212,11 @@ marker stays the durable pointer to what finished.
   open shows its recovery card and no toast. If you leave the chat and its
   Retry or Discard is then refused, the warning starts with the chat's name.
   A refused Retry can also show the toast above again.
-  If the run was a queued message whose trace record could not be saved, only
-  **Discard** works (see [Semantic trace capture](semantic-trace-capture.md)).
+  While Console is on screen, a chat whose response was being written in another
+  Console window raises the same toast if that window closes before it finishes.
+  A queued message whose trace record could not be saved waits like this only
+  if its failed reply could not be saved either; both buttons work there too
+  (see [Semantic trace capture](semantic-trace-capture.md)).
 - The left rail pins a fleet summary line whenever other tabs are busy:
   "N other agents running, M waiting for approval."
 - Open session tabs show `Qn`, and open conversation rows show `Queue n`,

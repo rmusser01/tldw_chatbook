@@ -896,6 +896,8 @@ class ConsoleStatusChips(Horizontal):
         chip_scroll.styles.max_height = 1
         chip_scroll.styles.scrollbar_size_horizontal = 0
         if self.access_button is not None:
+            if self.state.emergency_stop_held:  # before the first refresh, too
+                self.access_button.styles.dock = "right"
             yield self.access_button
         with chip_scroll:
             status_text = ConsoleStatusText(

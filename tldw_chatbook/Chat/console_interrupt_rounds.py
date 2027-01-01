@@ -921,6 +921,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
             )
             if active_session_id:
                 refresh_targets.add(active_session_id)
+            # A hide dropped these claims, so the map above no longer names them.
+            refresh_targets.update(view[0] for view in self._decision_views.values())
             now = time.monotonic()
             for kind, states in self.registries.items():
                 for state in states.values():

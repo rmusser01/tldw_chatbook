@@ -1468,6 +1468,7 @@ def _escape_fake(
         LibraryMediaController._sync_library_media_viewer_focusing, fake
     )
     fake._library_media_focus_place = lambda: "#focused"
+    fake._library_focus_is_held = lambda: True
     # PR H2: and every "sync, then focus this control" follow-up routes
     # through ONE seam, so the fake exercises the real ordering logic. No
     # viewer is mounted in these fakes, so it takes the screen fallback --

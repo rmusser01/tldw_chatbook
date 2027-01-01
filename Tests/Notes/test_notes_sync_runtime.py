@@ -4587,7 +4587,14 @@ def test_discovery_signature_tracks_syncable_entries_only(
     skipped = root / "Team\u200d"
     skipped.mkdir()
     (skipped / "bound.md").write_text("bound", encoding="utf-8")
-    before = signature(discover_import_sources((root,), bounds, for_sync=True))
+    found = discover_import_sources((root,), bounds, for_sync=True)
+    inode = (skipped / "bound.md").stat().st_ino
+    assert [
+        [file.inode for file in failure.identities]
+        for failure in found.failures
+        if failure.reason_code == "nested_unsafe_name"
+    ] == [[inode]]
+    before = signature(found)
     assert before == signature(discover_import_sources((root,), bounds, for_sync=True))
     (skipped / "bound.md").unlink()
     assert before != signature(discover_import_sources((root,), bounds, for_sync=True))

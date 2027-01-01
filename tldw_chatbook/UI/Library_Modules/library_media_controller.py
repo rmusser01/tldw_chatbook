@@ -5210,15 +5210,14 @@ class LibraryMediaController:
             except Exception as exc:  # noqa: BLE001 - nothing to tell after quit
                 logger.debug("Library original reveal notice: {}", type(exc).__name__)
 
-    def _library_media_focus_place(self) -> str:
-        """Selector of the focused control, or of the one it was parked off."""
+    def _library_media_focus_place(self) -> str | Widget | None:
+        """Name the focused control (itself if it has no id), or the one parked off."""
         focused = self.focused
-        return (
-            self._media_state.parked_focus_identity(focused)
-            or f"#{getattr(focused, 'id', None)}"
+        return self._media_state.parked_focus_identity(focused) or (
+            f"#{focused.id}" if getattr(focused, "id", None) else focused
         )
 
-    def _library_media_focus_moved(self, asked_from: str) -> bool:
+    def _library_media_focus_moved(self, asked_from: str | Widget | None) -> bool:
         """Whether a control has taken focus since ``asked_from`` held it."""
         return (
             self._library_media_focus_place() != asked_from
@@ -5334,13 +5333,12 @@ class LibraryMediaController:
     def _library_media_form_focus_selector(self, fallback: str | None) -> str | None:
         """The pending form target a capture should return, marked captured.
 
-        A target for another item (the Reader moved on) is dropped, and so is
-        any once the user moved focus (TASK-73519). So is one
-        an earlier capture took for a viewer that is no longer mounted (review
-        M1, fix round 1): that viewer was torn down before its rebuild, so the
-        restore it queued never ran, and an unrelated later rebuild must not
-        land it. A second capture from the same viewer (two syncs before one
-        rebuild, whose restore replaces the first) still gets it.
+        A target for another item (the Reader moved on) is dropped, and so is any
+        once the user moved focus (TASK-73519). So is one an earlier capture took
+        for a viewer no longer mounted (review M1, fix round 1): it was torn down
+        before its rebuild, so the restore it queued never ran, and an unrelated
+        later rebuild must not land it. A second capture from the same viewer (two
+        syncs before one rebuild, whose restore replaces the first) still gets it.
 
         Args:
             fallback: What the capture would return without the target;
@@ -5376,7 +5374,10 @@ class LibraryMediaController:
         self._media_state.form_focus_target = LibraryMediaFormFocusTarget(
             item_id=self._media_state.reader_session.loaded_id or "",
             selector=selector,
-            asked_from=self._library_media_focus_place(),
+            # A parked grip is nobody's choice; a click on it from here on is.
+            asked_from=self._library_media_focus_place()
+            if self._library_focus_is_held()
+            else None,
         )
         try:
             self._sync_library_media_viewer_or_recompose()
@@ -5445,22 +5446,21 @@ class LibraryMediaController:
         self._sync_library_media_viewer_focusing(self._library_media_form_opener(kind))
 
     def _land_library_media_form_focus(
-        self, selector: str, *, fallback: str | None, asked_from: str
+        self, selector: str, *, fallback: str | None, asked_from: str | Widget | None
     ) -> None:
         """Focus a form's named target after the Reader rebuild (L-07).
 
         The target wins over wherever Textual parked focus when the rebuild
         removed the control. It loses to a control that took focus while the
-        rebuild ran (TASK-73519: a click on the search box right after Save
-        lost focus to "Edit metadata"), and to the two one-shot channels (an
-        armed list entry, the Find token). A target the rebuild did not
-        compose falls back to the generic restore of what the capture
-        would otherwise have returned.
+        rebuild ran (TASK-73519: a click on the search box right after Save lost
+        focus to "Edit metadata"), and to the two one-shot channels (an armed
+        list entry, the Find token). A target the rebuild did not compose falls
+        back to the generic restore of what the capture would have returned.
 
         Args:
             selector: The control to focus.
             fallback: The identity the generic restore lands instead.
-            asked_from: Selector of what held focus when it was asked for.
+            asked_from: What the user had chosen when it was asked for.
         """
         if (
             self._library_pending_list_entry_focus

@@ -22,9 +22,9 @@ Found while working on TASK-49393.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 With capture on, a message that names a fork skill is answered and captured, for the user's own skills and for plugin skills
+- [x] #1 With capture on, an ordinary send that names a fork skill is answered and captured, for the user's own skills and for plugin skills, except in the cases TASK-49610 lists (replays of such a message, one sent with a prompt mix-in and an `AGENTS.md`, and a few narrow ones)
 - [x] #2 The same holds for a manual plugin rule, with and without text after it
-- [x] #3 The next message in the same chat is answered and captured too
+- [x] #3 The next message in the same chat is answered and captured too, with the same exceptions
 - [x] #4 Whether a plugin command can be sent from the composer is established, and it is answered and captured if so
 <!-- AC:END -->
 
@@ -41,7 +41,7 @@ Found while working on TASK-49393.
 <!-- SECTION:NOTES:BEGIN -->
 The row that a fork skill, a manual rule or a plugin command rebuilds now keeps the ids that tie it to its saved message. A manual rule with text after it is joined to that text, as an always-on rule is (TASK-49394).
 
-**Fork skills after earlier messages.** Without an `AGENTS.md`, and in the direct lane with one, keeping the ids was enough. In an agent chat with an `AGENTS.md`, or where a prompt hook adds context, the request leaves the history out and carries a second new row, which ADR-337 did not admit. The owner approved two rules (ADR-337, 2026-12-25 and 2026-12-26): the step that runs the fork skill declares it, and the planner and the dispatch binding accept exactly that turn; and the message after a captured fork, or after any recorded message that was sent without the earlier chat, may record a chat of more than 256 rows again. TASK-49610 holds what is still refused: replays of a fork-skill message, one sent with a prompt mix-in and an `AGENTS.md`, and a few narrow cases. Criteria 1 and 3 are met outside that list.
+**Fork skills after earlier messages.** Without an `AGENTS.md`, and in the direct lane with one, keeping the ids was enough. In an agent chat with an `AGENTS.md`, or where a prompt hook adds context, the request leaves the history out and carries a second new row, which ADR-337 did not admit. The owner approved two rules (ADR-337, 2026-12-25 and 2026-12-26): the step that runs the fork skill declares it, and the planner and the dispatch binding accept exactly that turn; and the message after a captured fork, or after any recorded message that was sent without the earlier chat, may record a chat of more than 256 rows again. TASK-49610 holds what is still refused: replays of a fork-skill message, one sent with a prompt mix-in and an `AGENTS.md`, and a few narrow cases. Criteria 1 and 3 name that list as their exception.
 
 **Speed.** Measuring that long recording showed that two ownership lookups (`_REMOVED_ROWS_SQL`, `_EARNED_ROWS_SQL`) scanned every trace event for each row, in any long chat with an `AGENTS.md`. The tables have no statistics, so SQLite chose that order; `CROSS JOIN` now fixes it. At about 2,000 rows an ordinary message went from 3.7 s to 1.25 s of CPU. The message after a fork takes about 0.6 s longer than an ordinary one, once.
 

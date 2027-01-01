@@ -56,8 +56,10 @@ The file has schema version 1. Tables were added in July 2026 and a column on 11
 Checked:
 
 - The three cases for old files and the two for the transaction are in `Tests/Subscriptions/test_local_watchlists_service.py`. On `dev` four of the five fail; the fifth guards against the fault that the first version of this change had, and fails without the shared transaction.
+- For two starts at the same moment, the test lets the second opener finish the whole upgrade between the first one's look at the version and its lock: the moment that broke the file, hit every time. The 400 pairs of real starts above were run by hand and are not in the suite.
 - `Tests/DB/fixtures/subscriptions_0_1_8_0.sql` is a dump of a file that 0.1.8.0's own code wrote.
-- For eleven files from five dates every row was compared before and after, also with a crash between the steps: only the version number and `url_provenance`, which the step from 3 to 4 sets on purpose, differ.
+- For eleven files from five dates every row was compared before and after, also with a crash between the steps. The differences noted then were the version number and `url_provenance`, which the step from 2 to 3 sets on purpose.
+- The step from 1 to 2 also changes rows on purpose, and that comparison did not list this apart. It copies the title, address, dates and source of each briefing's item into `briefing_items`. Of several unfinished checks of one source, or unfinished briefings of one watchlist, it marks all but the newest as failed. The file from 0.1.8.0 has two such checks: after the upgrade they are `failed` and `queued`.
 - App start in a scratch profile with a file from 0.1.8.0: 0.2.3 and `dev` end with exit code 1; with the repair the app starts and Watchlists shows the source.
 
 Not covered: the backup still refuses such an upgraded file (TASK-64894). Not run on Linux or Windows.
