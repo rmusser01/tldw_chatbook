@@ -531,9 +531,9 @@ def test_mcp_sibling_stamp_isolation_and_verdict_coercion() -> None:
 
 def test_mcp_provider_group_stamp_reaches_its_owner_once_without_a_second_card() -> None:
     """TASK-58139: with a plugin MCP component active, the review hooks stamp
-    through ``MCPProviderGroup``, and the row names the server's tool, not the
-    LLM name the group routes by. The owning member must still find the stamp
-    at dispatch, so the approved call runs without asking again, and only once.
+    through ``MCPProviderGroup`` under the LLM name the group routes by. The
+    owning member must find the stamp at dispatch, so the approved call runs
+    without asking again, and only once.
     """
     from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
 
@@ -581,7 +581,7 @@ def test_mcp_provider_group_stamp_reaches_its_owner_once_without_a_second_card()
     loop_thread.start()
     try:
         group.stamp_one_way_door_call(
-            RUN_ID, "call-g", "delete_release", {"tag": "v1"}, "approve_once"
+            RUN_ID, "call-g", "mcp__github__delete_release", {"tag": "v1"}, "approve_once"
         )
         with use_run_id(RUN_ID), use_tool_call_id("call-g"):
             first = group.invoke("mcp__github__delete_release", {"tag": "v1"})
