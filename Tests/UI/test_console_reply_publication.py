@@ -89,7 +89,9 @@ async def test_real_reply_paints_before_controls_recover(
         assert not button.disabled
         button.press()
         try:
-            await asyncio.wait_for(case.primary_entered.wait(), 60)
+            # Cold workspace and provider setup can exceed a minute on a
+            # busy runner. The display deadline starts after the store write.
+            await asyncio.wait_for(case.primary_entered.wait(), 150)
             assert screen._console_transcript_sync_timer is not None
             monkeypatch.setattr(
                 config_sync, "prepare_console_presentation_sync", unavailable
