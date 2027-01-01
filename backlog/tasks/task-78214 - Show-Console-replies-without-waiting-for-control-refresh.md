@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: 2027-01-01 04:04
-updated_date: '2027-01-01T08:14:00Z'
+updated_date: '2027-01-01T08:18:00Z'
 labels:
   - console
   - performance
@@ -53,5 +53,5 @@ Follow-up review covered four races. A pending chunk keeps both timers alive thr
 
 A separate review found a race between reply telemetry and worker phase changes. Display milestones now leave the send phase untouched. The combined publication and send diagnostics run passed all 25 cases. A repeat Windows run displayed all 76 and 120 lines in order, with 313 and 188 ms from storage to display. It also covered scrollback, Jump to latest and suspend/resume. The local responder did not exercise the reporter's model.
 
-Updated Docs/Architecture/console.md. Scheduling stays within [ADR-365](../decisions/365-console-transcript-viewport-ownership.md) and [ADR-230](../decisions/230-console-send-preparation-and-io-ownership.md). No new ADR was needed. Verification focused on the affected suites.
+Updated Docs/Architecture/console.md. Scheduling stays within [ADR-365](../decisions/365-console-transcript-viewport-ownership.md) and [ADR-230](../decisions/230-console-send-preparation-and-io-ownership.md). No new ADR was needed. Local verification covered the affected suites only. I did not run the full test suite. Repository-wide CI checks were pending when I wrote these notes.
 <!-- SECTION:NOTES:END -->
