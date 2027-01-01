@@ -26,11 +26,11 @@ from Tests.UI.background_signals import (
 )
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+from Tests.UI.test_console_prompt_queue_modal import _QueueFacade
 from tldw_chatbook.Agents.run_log_paging import RunLogPage, RunLogPageCursor
 from tldw_chatbook.Chat.console_chat_models import ConsoleContextSnapshot
 from tldw_chatbook.Chat.console_context_compaction import ManualSummaryPreview
 from tldw_chatbook.Chat.console_cost_tracker import ConsoleCostRowTotals
-from tldw_chatbook.Chat.console_prompt_queue import ConsolePromptQueueRegistry
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     ConsoleSettingsContextEstimate,
@@ -155,6 +155,9 @@ from tldw_chatbook.Widgets.Console.console_prompt_queue_modal import (
     ConsolePromptQueueModal,
 )
 from tldw_chatbook.Widgets.Console.console_prompts_modal import ConsolePromptsModal
+from tldw_chatbook.Widgets.Console.console_queue_agent_modal import (
+    ConsoleQueueAgentModal,
+)
 from tldw_chatbook.Widgets.Console.console_rag_settings_modal import (
     ConsoleRagSettingsModal,
     ConsoleRagSettingsResult,
@@ -420,12 +423,12 @@ def _image_factory() -> ConsoleImageViewerModal:
 
 
 def _queue_factory() -> ConsolePromptQueueModal:
-    registry = ConsolePromptQueueRegistry()
-    snapshot = registry.snapshot("contract-session")
+    controller = _QueueFacade()
+    snapshot = controller.snapshot("pinned-session")
     return ConsolePromptQueueModal(
-        session_id="contract-session",
+        session_id="pinned-session",
         revision=snapshot.revision,
-        queue_controller=registry,
+        queue_controller=controller,
     )
 
 
@@ -643,6 +646,16 @@ TASK2_MODAL_CONTRACTS = (
         "#console-prompt-queue-dialog",
         None,
         "Console prompt queue",
+        None,
+        "none",
+        _RESTORE_OPENER,
+    ),
+    _Task2ModalContract(
+        ConsoleQueueAgentModal,
+        lambda: ConsoleQueueAgentModal((("agent-1", "Researcher"),), current="agent-1"),
+        "#console-queue-agent",
+        None,
+        "Console composer or prompt queue agent selection",
         None,
         "none",
         _RESTORE_OPENER,
@@ -1316,7 +1329,7 @@ CONSOLE_MODAL_LAUNCH_EDGES = (
     ),
     _ModalLaunchEdge(
         ConsolePromptQueueModal,
-        (CancelConfirmationDialog,),
+        (CancelConfirmationDialog, ConsoleQueueAgentModal),
         ("tldw_chatbook/Widgets/Console/console_prompt_queue_modal.py",),
     ),
     _ModalLaunchEdge(
@@ -1738,7 +1751,8 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
     # TASK-38931 adds ConsoleSkillCostModal: 83 -> 84.
     # TASK-32529 adds the two-draft reasoning prefill editor.
     # TASK-659 adds ConsoleAccessModal: 85 -> 86.
-    assert len(reachable_modal_types) == 86
+    # TASK-41286 adds the agent picker shared by the composer and queue.
+    assert len(reachable_modal_types) == 87
     all_contract_types = (
         console_contract_types
         | {contract.modal_type for contract in TASK4_MODAL_CONTRACTS}
@@ -1884,7 +1898,7 @@ class _SyntheticDeclaredOwner:
 
 
 def test_task2_modal_contract_table_is_complete_and_adopted() -> None:
-    assert len(TASK2_MODAL_CONTRACTS) == 18
+    assert len(TASK2_MODAL_CONTRACTS) == 19
     assert {contract.modal_type.__name__ for contract in TASK2_MODAL_CONTRACTS} == {
         "ConsoleHeldToolSlotsModal",
         "ConsoleWorkspaceFilesModal",
@@ -1898,6 +1912,7 @@ def test_task2_modal_contract_table_is_complete_and_adopted() -> None:
         "ConsoleModelPopover",
         "ConsolePromptPickerModal",
         "ConsolePromptQueueModal",
+        "ConsoleQueueAgentModal",
         "ConsoleReviewNotesModal",
         "ConsoleRunLogModal",
         "ConsoleSkillCostModal",
