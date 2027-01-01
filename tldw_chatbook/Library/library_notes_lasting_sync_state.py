@@ -36,9 +36,13 @@ from tldw_chatbook.Notes.notes_sync_reconciler import (
     ReconciliationPlan,
     ReconciliationSkipKind,
 )
+from tldw_chatbook.Utils.Utils import elide_path_middle
 
 if TYPE_CHECKING:
-    from tldw_chatbook.Notes.notes_sync_runtime import RuntimeBindingLabel
+    from tldw_chatbook.Notes.notes_sync_runtime import (
+        RuntimeBindingLabel,
+        RuntimeWriteReceipt,
+    )
 
 def _row_effect(message: str) -> str:
     """Return one Import once reason as a review row's effect.
@@ -677,6 +681,38 @@ class LastingSyncWriteReceipt:
 
     def __repr__(self) -> str:
         return "LastingSyncWriteReceipt(<private>)"
+
+
+#: task-32534 AC#3: what one completed journal row did, in the user's terms.
+#: The journal names a direction ("update_file" = Notes -> disk); the row
+#: has to say which side ended up carrying the text.
+_RECEIPT_EFFECTS = {
+    "create_file": "Created file from note",
+    "update_file": "Wrote note to file",
+    "move_file": "Moved file",
+    "create_note": "Created note from file",
+    "update_note": "Updated note from file",
+}
+
+
+def project_write_receipt(receipt: RuntimeWriteReceipt) -> LastingSyncWriteReceipt:
+    """One runtime write as a Receipts row, its labels shortened to fit.
+
+    TASK-34000.30 fix round 1 (Critical 1): a synced file's relative path may
+    run to 4096 characters, a row label to ``ITEM_LABEL_MAX_CHARS``. The path
+    keeps its start and its file name around a middle ellipsis; the title
+    (already bounded by the runtime) keeps its start.
+    """
+
+    title = receipt.note_title
+    if len(title) > ITEM_LABEL_MAX_CHARS:
+        title = f"{title[: ITEM_LABEL_MAX_CHARS - 1]}…"
+    return LastingSyncWriteReceipt(
+        datetime.fromtimestamp(receipt.completed_at / 1e9).strftime("%Y-%m-%d %H:%M"),
+        _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
+        elide_path_middle(receipt.relative_path, ITEM_LABEL_MAX_CHARS),
+        title,
+    )
 
 
 #: TASK-34000.40 fix round 1 (review R0 I-1, M-1): the back control's words
@@ -1865,6 +1901,7 @@ __all__ = [
     "initial_lasting_sync_snapshot",
     "local_minute_label",
     "parse_sync_timestamp",
+    "project_write_receipt",
     "set_setup_value",
     "stopped_sync_row",
     "validate_lasting_sync_history_page",
