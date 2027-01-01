@@ -2366,7 +2366,8 @@ _BUDGETS: dict[str, int] = {
     # wiring (RP-04): 7222 -> 7264 (+42).
     # 2026-12-27, TASK-21509 (owner rule 2026-10-04: raise by the change's own
     # lines): 7,264 -> 7,280, measured; trace upkeep waits for the Console claim.
-    "tldw_chatbook/Chat/console_runtime.py": 7280,
+    # 2027-01-01, PR #3771 rebased onto dev 9e7e276319: dev's own three lines, 7,280 -> 7,283.
+    "tldw_chatbook/Chat/console_runtime.py": 7283,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
