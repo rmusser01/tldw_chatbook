@@ -181,6 +181,7 @@ from ..Console_Modules.transcript import (
     _ConsoleTranscriptReadingState,
     consume_console_mount_visit,
     note_console_conversation_painted,
+    pending_visible_reply,
     poll_console_reply,
     request_console_heap_refreeze,
     request_transcript_sync as _request_transcript_sync,
@@ -17108,7 +17109,7 @@ class ChatScreen(BaseAppScreen):
         store = self._console_chat_store
         # Capture before reading rows. A chunk arriving during the projection
         # must keep its own marker, even if it has the same message ID.
-        pending_reply = getattr(store, "pending_reply", None)
+        pending_reply = pending_visible_reply(self)
         gate = None
         memory_inputs = None
         effective_memory = None
@@ -18176,10 +18177,7 @@ class ChatScreen(BaseAppScreen):
             if (
                 not live_before_paint
                 and not getattr(self, "_console_reply_sync_in_progress", False)
-                and getattr(
-                    getattr(self, "_console_chat_store", None), "pending_reply", None
-                )
-                is None
+                and pending_visible_reply(self) is None
                 and not self._console_transcript_poll_asked
                 and not self._console_transcript_poll_needed()
             ):

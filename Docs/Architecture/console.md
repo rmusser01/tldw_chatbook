@@ -761,7 +761,7 @@ ADR-052 (memory and compaction policy), ADR-314 (indefinite approval waits), ADR
 
 ## Verified gotchas
 
-1. Both the full poll and the reply tick use `sync_console_transcript`, including Change Review and the serialized viewport checks. New chunks replace a single body-free marker for the active chat. The store serializes activation, marker updates and acknowledgement. Publication clears only the marker captured before reading rows. Both the surface and the fallback check that the visit still permits publication after a refresh. Both timers stop together once the final full refresh completes and no reply is pending. Session-switch composer binding is synchronous.
+1. Both the full poll and the reply tick use `sync_console_transcript`, including Change Review and the serialized viewport checks. New chunks replace a single body-free marker for the active chat. The store serializes activation, marker updates and acknowledgement. Publication clears only the marker captured before reading rows. Both the surface and the fallback check that the visit still permits publication after a refresh. Both timers stop together once the final full refresh completes and no visible reply is pending. A hidden host retains its marker without forcing repaints. Showing the host restarts polling for the attached view (ADR-385). Session-switch composer binding is synchronous.
 2. `asyncio.to_thread` survives task cancellation, so Stop is cooperative (cancel events), not a thread kill.
 3. Session-only TOOL-marker fields (`tool_output_full`, `tool_diff`, `raw_cli_presentation`, …) are never persisted or sent to providers.
 4. `request_mcp_approvals` is owner-agnostic — builtin tools ride the same approval card path as MCP tools.

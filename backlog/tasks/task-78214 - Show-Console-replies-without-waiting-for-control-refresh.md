@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: 2027-01-01 04:04
-updated_date: '2027-01-01T09:49:00Z'
+updated_date: '2027-01-01T12:15:00Z'
 labels:
   - console
   - performance
@@ -45,7 +45,7 @@ Reason: This fixes refresh scheduling within [ADR-365](../decisions/365-console-
 <!-- SECTION:NOTES:BEGIN -->
 Active replies now use a single pending marker and a 100 ms tick. The normal poll still owns controls and final reconciliation. Both paths share the Change Review projection and viewport lock. The reply tick verifies the active visit before projecting, participates in maintenance drain and stops on suspend. Empty Canvas settlements skip browser initialization. Send diagnostics record the first stored content and the corresponding transcript publication without message text.
 
-Tests/UI/test_console_reply_publication.py now has 12 cases. CI runs them on changes to the six owning modules in Chat, UI and Widgets, and nightly. Other UI and Widgets changes keep their original smoke tests and runner budget. Direct and agent sends must emit the reply in the mounted transcript while control preparation is deferred. Other cases cover burst updates, ownership changes, queued projection and Canvas settlement. The existing scroll, jump-to-latest and reuse tests now use the collection-time private profile to respect settings ownership. The reuse checks cover both timers and exercise the app's current quit guard with an unsent draft.
+Tests/UI/test_console_reply_publication.py now has 13 cases. CI runs them on changes to the six owning modules in Chat, UI and Widgets, and nightly. Other UI and Widgets changes keep their original smoke tests and runner budget. Direct and agent sends must emit the reply in the mounted transcript while control preparation is deferred. Other cases cover burst updates, ownership changes, queued projection and Canvas settlement. The existing scroll, jump-to-latest and reuse tests now use the collection-time private profile to respect settings ownership. The reuse checks cover both timers and exercise the app's current quit guard with an unsent draft.
 
 Verified 99 distinct targeted tests across the focused runs and reruns, including the six new cases. The original mounted-send cases failed on the unchanged dev implementation with the reply already in the store. In the Windows terminal with a successful loopback provider, four streaming and two non-streaming sends emitted the reply in the first frame after storage (125–234 ms). The non-streaming run included 190 seconds idle before sending. The first streaming request still took 16.2 s to reach the provider. That separate delay precedes storage.
 
@@ -54,6 +54,8 @@ Follow-up review covered four races. A pending chunk keeps both timers alive thr
 A separate review found a race between reply telemetry and worker phase changes. Display milestones now leave the send phase untouched. The combined publication and send diagnostics run passed all 25 cases. A repeat Windows run displayed all 76 and 120 lines in order, with 313 and 188 ms from storage to display. It also covered scrollback, Jump to latest and suspend/resume. The local responder did not exercise the reporter's model.
 
 CI caught an early diagnostics import and two transcript fixtures with unset mock reply markers. The store now imports the recorder on a nonempty chunk, preserving idle startup order. Turn attention and activity fixtures model an idle store, and a failed refresh must leave the pending reply unacknowledged. The affected startup, publication, diagnostics, attention and activity checks passed locally (70 plus 53 tests).
+
+Rebased on dev 75e8827813. Preserved the new fork rollback cleanup and the mobile and scratch CI checks. Under [ADR-385 Rule 3](../decisions/385-ratatui-terminal-client-host-process-and-terminal-handoff.md), a hidden host retains the pending reply for resume without forcing a repaint or keeping idle timers running. Both regressions failed before the visibility check.
 
 Updated Docs/Architecture/console.md. Scheduling stays within [ADR-365](../decisions/365-console-transcript-viewport-ownership.md) and [ADR-230](../decisions/230-console-send-preparation-and-io-ownership.md). No new ADR was needed. Local verification covered the affected suites only. I did not run the full test suite. Repository-wide CI checks were pending when I wrote these notes.
 <!-- SECTION:NOTES:END -->

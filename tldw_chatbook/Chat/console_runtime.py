@@ -3966,11 +3966,10 @@ class ConsoleRuntime:
 
     def _forward_canvas_settlement(self, publication: Any) -> None:
         """Forward real revisions, keeping the browser gateway cold for plain replies."""
-        if not publication.revisions:
-            return
-        authority = self._materialize_canvas_native_authority()
-        if authority is not None:
-            authority.on_settlement_publication(publication)
+        if publication.revisions:
+            authority = self._materialize_canvas_native_authority()
+            if authority is not None:
+                authority.on_settlement_publication(publication)
 
     def ensure_canvas_native_authority(
         self,

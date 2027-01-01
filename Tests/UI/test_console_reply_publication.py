@@ -215,6 +215,11 @@ async def test_reply_tick_rechecks_active_visit_after_review_read(monkeypatch):
     await transcript.poll_console_reply(screen)
     assert not entered.is_set()
     owner.view = screen
+    owner.host_presentation_hidden = True
+    await asyncio.wait_for(transcript.poll_console_reply(screen), 2)
+    assert not entered.is_set()
+    assert store.pending_reply is not None
+    owner.host_presentation_hidden = False
     tick = asyncio.create_task(transcript.poll_console_reply(screen))
     try:
         await asyncio.wait_for(entered.wait(), 2)
@@ -327,11 +332,13 @@ async def test_surface_rechecks_admission_after_refresh_but_keeps_input_visit(
 
 
 @pytest.mark.asyncio
-async def test_final_poll_keeps_timers_until_new_reply_is_acked(monkeypatch):
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_final_poll_keeps_timers_only_for_a_visible_pending_reply(monkeypatch, hidden):
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
     callbacks = {}
     store = SimpleNamespace(pending_reply=None)
+    runtime = SimpleNamespace(host_presentation_hidden=hidden)
 
     def interval(seconds, callback):
         callbacks[seconds] = callback
@@ -339,6 +346,7 @@ async def test_final_poll_keeps_timers_until_new_reply_is_acked(monkeypatch):
 
     screen = SimpleNamespace(
         _console_chat_store=store,
+        _console_runtime=lambda: runtime,
         _console_chat_controller=object(),
         _console_transcript_sync_timer=None,
         _console_transcript_poll_needed=lambda: False,
@@ -369,6 +377,13 @@ async def test_final_poll_keeps_timers_until_new_reply_is_acked(monkeypatch):
     )
     ChatScreen._start_console_transcript_sync_timer(screen)
     await callbacks[0.2]()
+    if hidden:
+        # ADR-385: the host restarts polling on show. Until then, don't spin.
+        assert screen._console_reply_sync_timer is None
+        assert screen._console_transcript_sync_timer is None
+        assert store.pending_reply is not None
+        runtime.host_presentation_hidden = False
+        ChatScreen._start_console_transcript_sync_timer(screen)
     assert screen._console_reply_sync_timer is not None
     assert screen._console_transcript_sync_timer is not None
     await callbacks[0.2]()
