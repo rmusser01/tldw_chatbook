@@ -3109,6 +3109,7 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
     from .tool_disclosure_diagnostics import model_record_text, workspace_tool_notice
 
     calls, turn = state.calls, state.turn
+    assert turn is not None, "Recording requires a received or restored model turn"
     if not state.restoring_batch:
         model_log_content, model_step_summary = model_record_text(
             turn, calls,
@@ -3132,8 +3133,7 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
             call_id="",
         )
     if not calls:
-        # Emptiness was already classified by `_phase_settle_text_turn`
-        # (review I2), so a turn reaching here has real text.
+        # _phase_settle_text_turn already handled empty replies.
         state.consecutive_empty_turns = 0
         return _loop_outcome(
             state,
