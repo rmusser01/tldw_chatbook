@@ -3,10 +3,11 @@ id: TASK-45867
 title: >-
   The stale-Media-deadline test read the Prompts entry's own filter landing as
   the deadline's disarm
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-11T01:47:00Z'
+updated_date: '2027-01-01T18:40:00Z'
 labels:
   - library
   - focus
@@ -64,7 +65,9 @@ Evidence (Windows, dev `ad87944714`, private-profile runner):
 
 Whole file on the changed tree, compared with unchanged dev: the only difference is this node passing. The other 31 failures are the local `RecoveryRequired: raw_source_selection_changed` profile trap on both trees. `ruff check` on the file and `Tests/lint/ruff_gate.py` (ruff 0.16.6) pass. Linux evidence comes from the PR's CI only.
 
-Lesson added to `backlog/docs/lessons-testing-evidence.md`.
+Lesson: one rule in `backlog/docs/lessons-testing-evidence.md` and the full entry at the top of `backlog/docs/lessons-archive/lessons-testing-evidence-archive.md` (ADR-421 split the lessons files after this was written).
 
 Files: `Tests/UI/test_library_media_return_settlement.py`, `backlog/docs/lessons-testing-evidence.md`.
+
+**Where the test change landed.** Commit `629bd8ba8c` ("Repair the annotation and Library fixtures that block required CI", 2026-12-12) carried this test change into `dev` byte for byte, through PR #4071; the test's docstring there names this task. On 2027-01-01 PR #4075 was rebased onto `dev` `9e7e276319` and cut down to this task file and the lesson. Merging its old head onto that `dev` left the test file identical to `dev`'s, so no test was rerun for the cut-down PR; the rounds above are the evidence.
 <!-- SECTION:NOTES:END -->
