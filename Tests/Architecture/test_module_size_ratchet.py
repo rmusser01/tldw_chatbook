@@ -2607,8 +2607,8 @@ _BUDGETS: dict[str, int] = {
     # raised from 5,253; the merged file measures 5,123 (sum of both changes 5,123).
     # 2026-12-30 (batch 5 review fix for #4649 _name_stored_failure cancellation/shutdown guard): 5,130, exact.
     # 2026-12-31 batch merge (PR #4670 with PR #4699): both shutdown guards of the
-    # startup reason pass are kept: 5,133, exact.
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5133,
+    # startup reason pass are kept: 5,127, exact.
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5127,
     # 2026-12-03, dev ratchet catch-up after 4d53af8742 (+6): 4,997 -> 5,003.
     "tldw_chatbook/Personal_Context/repository.py": 5003,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040

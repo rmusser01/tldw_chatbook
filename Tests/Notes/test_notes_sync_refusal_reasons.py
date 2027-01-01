@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -406,7 +407,8 @@ async def test_a_backup_during_the_startup_walk_does_not_lose_the_reason(
     await asyncio.wait_for(owner.start(), 60)
     try:
         await asyncio.wait_for(walking.wait(), 60)
-        assert await owner._maintenance_quiesce()
+        owner._maintenance_close_admission()
+        assert await owner._maintenance_drain(time.monotonic() + 10)
         go_on.set()
         await asyncio.wait_for(owner._reason_task, 60)
         owner._maintenance_resume()

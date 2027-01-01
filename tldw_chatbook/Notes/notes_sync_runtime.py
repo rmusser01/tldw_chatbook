@@ -2469,35 +2469,29 @@ class NotesSyncRuntimeOwner:
         more, read-only. Its own task: the folder's drive can hang, and neither
         start, a Check, a backup nor shutdown may wait for that.
         """
-        try:
-            walk = getattr(self._adapter, "walk_root", None)
-            if not callable(walk):
+        walk = getattr(self._adapter, "walk_root", None)
+        if not callable(walk):
+            return
+        for root_id, root in roots.items():
+            if self._closing:
                 return
-            for root_id, root in roots.items():
+            held = self._root_status.get(root_id)
+            if held is None or held.status != "failed" or held.reason_code:
+                continue
+            try:
+                await walk(root)
+            except Exception as error:
                 if self._closing:
                     return
-                held = self._root_status.get(root_id)
-                if held is None or held.status != "failed" or held.reason_code:
-                    continue
-                try:
-                    await walk(root)
-                except Exception as error:
-                    if self._closing:
-                        return
-                    if self._root_status.get(root_id) is held:
-                        _log_bounded_failure("startup pass", error)
-                        try:
-                            await self._publish(
-                                root_id, "failed", held.next_action,
-                                action_id=held.action_id, persist=False, error=error,
-                            )
-                        except Exception as publish_error:
-                            _log_bounded_failure("startup pass", publish_error)
-        except asyncio.CancelledError:
-            return
-        finally:
-            if self._reason_task is asyncio.current_task():
-                self._reason_task = None
+                if self._root_status.get(root_id) is held:
+                    _log_bounded_failure("startup pass", error)
+                    try:
+                        await self._publish(
+                            root_id, "failed", held.next_action,
+                            action_id=held.action_id, persist=False, error=error,
+                        )
+                    except Exception as publish_error:
+                        _log_bounded_failure("startup pass", publish_error)
 
     def _watch_lease(self, root_id: str, *, persisted: bool) -> None:
         """Start the watcher for a lease taken after start (TASK-34000.50).
