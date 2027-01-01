@@ -60,6 +60,8 @@ Import, clicked right behind the switch, still ran the old list: the check began
 
 Checked in the real app on 2027-01-01 with a scratch profile: three cancels with a vault of 904 notes, and Import right behind the switch in one of 300, with no pause and with 0.15 s.
 
+A local code review found that the new order could leave the page in checking for good: pick another path while a check still reads, check again, and the older check dropped what the newer one goes back to, so Cancel check did nothing. `check()` now lets go of the older one. `test_an_older_check_that_ends_late_leaves_the_newer_one_its_way_back` covers a cancel and a failure.
+
 Known limit: if the app is busy and both clicks are already waiting, Import can still run first, with the list and the setting that were shown. Its message has a shorter way up the page than the one of the switch. Seen only with both clicks sent in one write.
 
 `production-diagnostic-inventory.json`: one row, for a log call that only moved in by one level.

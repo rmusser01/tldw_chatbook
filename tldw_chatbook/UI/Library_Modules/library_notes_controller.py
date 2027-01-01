@@ -3353,6 +3353,7 @@ class LibraryNotesController:
         top until the notes had been read again. A newer move or scroll wins.
         """
         self._screen._restore_library_notes_focus_identity(identity)
+        self._install_library_notes_scroll_observers()  # so a wheel counts at once
         guard = _LibraryNotesRestoreGuard(
             scroll_generation=self._library_notes_scroll_intent_generation,
             focus_generation=self._library_notes_focus_intent_generation,
@@ -7119,7 +7120,7 @@ class LibraryNotesController:
         except (TypeError, ValueError):
             self._notify_library_note_import_failure()
             return
-        self.run_worker(settle(), exclusive=True, group="library_note_import_check")
+        self.run_worker(settle, exclusive=True, group="library_note_import_check")
     @on(LibraryNoteImportCanvas.CheckRequested)
     def handle_library_note_import_check(
         self, event: LibraryNoteImportCanvas.CheckRequested

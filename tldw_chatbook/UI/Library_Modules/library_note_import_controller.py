@@ -467,7 +467,7 @@ class LibraryNoteImportController:
         if obsidian_mode is not None:
             checking = replace(checking, obsidian_mode=obsidian_mode)
         self._error_message = ""
-        self._before_check = before
+        self._before_check, self._check_task = before, None  # an older one is done
         self._state = checking
         self.publish()
         return self._finish_check(self._view, checking)
