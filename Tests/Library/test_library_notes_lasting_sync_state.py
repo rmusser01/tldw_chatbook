@@ -945,9 +945,19 @@ def test_a_long_name_sync_cannot_use_does_not_break_the_review() -> None:
     assert row.relative_path.endswith("<U+200D>z.md")
 
 
-def test_a_long_path_to_a_name_sync_cannot_use_does_not_break_the_review() -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/".join(["folder " * 30 + "x"] * 19) + "/" + "\u200d" * 60 + "z.md",
+        # The last 4094 characters of this one, as shown, begin inside "a..".
+        "bb/a../" + ("x" * 200 + "/") * 19 + "y" * 107 + "/" + "\u200d" * 20 + "z.md",
+    ],
+    ids=["folders", "dots-at-the-cut"],
+)
+def test_a_long_path_to_a_name_sync_cannot_use_does_not_break_the_review(
+    path: str,
+) -> None:
     """A row takes 4096 characters in all: the folders above the name count too."""
-    path = "/".join(["folder " * 30 + "x"] * 19) + "/" + "\u200d" * 60 + "z.md"
     assert len(path) < 4096
     row = build_reconciliation_review(
         replace(

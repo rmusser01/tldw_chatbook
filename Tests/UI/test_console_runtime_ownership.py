@@ -1890,7 +1890,8 @@ async def test_a_project_decision_settled_elsewhere_closes_its_own_modal(hidden)
         assert app.screen is view
         assert session_controller._project_instruction_decision_modals == {}
 
-        # Another screen on top is not this decision's to close.
+        # Another screen on top is not this decision's to close. The modal
+        # under it goes as soon as that screen does.
         pending = ask()
         await pilot.pause()
         [decision_id] = session_controller._project_instruction_decision_modals
@@ -1900,6 +1901,10 @@ async def test_a_project_decision_settled_elsewhere_closes_its_own_modal(hidden)
         await asyncio.wait_for(pending, 30)
         await pilot.pause()
         assert app.screen is above
+        above.dismiss()
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen is view
 
 
 @pytest.mark.asyncio

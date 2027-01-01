@@ -6669,8 +6669,10 @@ class ConsoleSessionController:
                 if isinstance(modal, ProjectInstructionSetupModal)
                 else "cancel"
             )
-            if modal.is_active:  # dismiss() pops whatever screen is on top
+            if modal.is_active:
                 modal.dismiss(result)
+            else:  # covered: it closes once it is on top again
+                modal.dismiss_safe_once_when_on_top(result)
         except Exception:  # noqa: BLE001 -- view cleanup remains best-effort
             pass
         return True

@@ -90,8 +90,11 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
     # "A:B.md" at the top of the folder reads as a Windows drive.
     if PureWindowsPath(path).drive:
         path = path.replace(":", "<U+003A>", 1)
-    # And the row takes 4096 characters in all; again the end is kept.
-    return path if len(path) <= 4096 else f"…/{path[-4094:]}"
+    # And the row takes 4096 characters in all; again the end is kept, from a
+    # whole name on: a cut inside "a.." would leave a "..", which it refuses.
+    if len(path) <= 4096:
+        return path
+    return "…" + path[path.index("/", len(path) - 4095) :]
 
 
 #: task-32535: DERIVED from Import once's own copy, not re-typed beside it —

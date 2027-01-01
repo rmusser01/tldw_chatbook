@@ -1,7 +1,7 @@
 ---
 id: TASK-54217
 title: Cancelling the check after the Obsidian vault switch keeps the new setting above the old list
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-27 17:35'
 updated_date: '2026-12-27 17:35'
@@ -36,6 +36,14 @@ Found by a review of TASK-49587, which left it alone because it is older. Nobody
 - [x] #4 A switch whose check completes keeps its new setting, as now
 - [x] #5 Tests pin #1 to #3 and are red on the code before the fix
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Have `check()` take the new setting, so that the state it puts back is the one from before the switch.
+2. Remove `set_obsidian_mode`, which only the switch called.
+3. Test a check that completes, one that fails and one that is cancelled, and cancel one in the app with Enter and Escape.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 

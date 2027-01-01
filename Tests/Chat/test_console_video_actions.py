@@ -17,6 +17,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
 )
 from tldw_chatbook.Chat.console_message_actions import ConsoleMessageActionService
+from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
 from tldw_chatbook.UI.Console_Modules import video as video_controller_module
 from tldw_chatbook.UI.Console_Modules.wiring import build_console_controllers
 from tldw_chatbook.UI.Screens import chat_screen
@@ -82,6 +83,7 @@ def _video_action_screen(tmp_path, *, container="mp4"):
     screen.app_instance = SimpleNamespace(
         notify=lambda *args, **kwargs: notifications.append((args, kwargs)),
         push_screen=pushed.append,
+        audio_output=AudioOutputOwnership(),
     )
     # Precede the `_console_chat_store` assignment: that setter reaches
     # `ConsoleRuntime.attach_view` -> `ChatScreen.console_view_hooks`, which
@@ -207,7 +209,7 @@ async def test_handle_console_message_action_routes_video_play_with_persisted_st
     )
 
     class FakeVideoPlayerScreen:
-        def __init__(self, path, *, title):
+        def __init__(self, path, *, title, prepared_probe, audio_intent):
             self.path = path
             self.title = title
 
@@ -265,7 +267,7 @@ async def test_video_play_resolves_webm_from_metadata(tmp_path, monkeypatch):
     )
 
     class FakeVideoPlayerScreen:
-        def __init__(self, path, *, title):
+        def __init__(self, path, *, title, prepared_probe, audio_intent):
             self.path = path
             self.title = title
 
