@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: 2027-01-01 04:04
-updated_date: '2027-01-01T08:18:00Z'
+updated_date: '2027-01-01T09:49:00Z'
 labels:
   - console
   - performance
@@ -52,6 +52,8 @@ Verified 99 distinct targeted tests across the focused runs and reruns, includin
 Follow-up review covered four races. A pending chunk keeps both timers alive through final reconciliation. The surface and fallback recheck admission after awaited work, while the input visit outlives reply acknowledgement. A store lock serializes activation, marker replacement and acknowledgement. Added regression tests for these cases, including an incoming worker chunk during activation.
 
 A separate review found a race between reply telemetry and worker phase changes. Display milestones now leave the send phase untouched. The combined publication and send diagnostics run passed all 25 cases. A repeat Windows run displayed all 76 and 120 lines in order, with 313 and 188 ms from storage to display. It also covered scrollback, Jump to latest and suspend/resume. The local responder did not exercise the reporter's model.
+
+CI caught an early diagnostics import and two transcript fixtures with unset mock reply markers. The store now imports the recorder on a nonempty chunk, preserving idle startup order. Turn attention and activity fixtures model an idle store, and a failed refresh must leave the pending reply unacknowledged. The affected startup, publication, diagnostics, attention and activity checks passed locally (70 plus 53 tests).
 
 Updated Docs/Architecture/console.md. Scheduling stays within [ADR-365](../decisions/365-console-transcript-viewport-ownership.md) and [ADR-230](../decisions/230-console-send-preparation-and-io-ownership.md). No new ADR was needed. Local verification covered the affected suites only. I did not run the full test suite. Repository-wide CI checks were pending when I wrote these notes.
 <!-- SECTION:NOTES:END -->

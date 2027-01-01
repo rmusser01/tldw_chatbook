@@ -275,10 +275,6 @@ from tldw_chatbook.Chat.console_roleplay_metadata import (
     ConsoleRoleplayContext,
     merge_console_roleplay_context,
 )
-from tldw_chatbook.Chat.console_send_diagnostics import (
-    SendDiagnostic,
-    note_reply_stored,
-)
 from tldw_chatbook.Chat.console_session_endpoint_policy import (
     ConsoleEndpointAdoptionReceipt,
     ConsoleEndpointPolicyState,
@@ -302,6 +298,7 @@ from tldw_chatbook.Chat.console_speech_preferences import ConsoleSpeechPreferenc
 from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_send_diagnostics import SendDiagnostic
     from tldw_chatbook.Chat.console_voice_promotion import (
         CompletedVoicePairCommit,
         ConsoleSessionBindingOrigin,
@@ -14588,6 +14585,9 @@ class ConsoleChatStore(
             [message.content] if message.content else [],
         )
         if chunk:
+            # Send diagnostics warm after screen routes, once the UI is ready.
+            from tldw_chatbook.Chat.console_send_diagnostics import note_reply_stored
+
             buffer.append(chunk)
             with self._reply_lock:
                 if self._message_session_index[message.id] == self.active_session_id:
