@@ -28,6 +28,7 @@
   - After restacking or rebasing, verify code hunks survived alongside task-file hunks (a bad restack can keep the task file and drop code) and re-check repository-wide manifests/censuses.
   - Never hand-merge `tldw_chatbook/css/tldw_cli_modular.tcss` — edit source modules and regenerate with `python tldw_chatbook/css/build_css.py`.
   - Be wary of `--autosquash` with a shared `rerere` cache: it can silently replay another session's conflict resolution (TASK-33910.4).
+  - Never rewrite local commits with `git reset --soft origin/dev`: every worktree's fetch moves that ref. The next `git add` then commits the old text of each file that `dev` changed meanwhile and undoes merged work. TASK-56219 undid two task files of PR 4561 this way, and a "same content as before the rewrite" check still passed. Reset to `$(git merge-base HEAD origin/dev)`, then compare `git diff --cached --stat` with the files you meant to change before you commit. (`git diff origin/dev...HEAD` shows nothing at that point: `HEAD` is the merge base until the new commit.)
 - **`dev` has strict branch protection (`enforce-admins`).** A BEHIND PR cannot merge even with `--admin`; verify base and head SHAs directly.
 - **Read plan anchors from committed HEAD, not a dirty tree.** Uncommitted line numbers shift as soon as the working tree changes.
 - **Check `git diff --check` for trailing whitespace / Markdown hard breaks.** Two trailing spaces can survive review and fail diff checks, or change rendering if stripped carelessly.

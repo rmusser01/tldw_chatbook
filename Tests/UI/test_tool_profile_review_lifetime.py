@@ -13,6 +13,7 @@ from Tests.UI.test_settings_tool_profiles import (
     _build_test_app,
     _open_settings_category,
     _profile,
+    _settle_workers,
     _WorkflowService,
 )
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
@@ -35,7 +36,8 @@ async def _activate(pilot, selector):
     button = pilot.app.screen.query_one(selector, Button)
     button.focus()
     button.scroll_visible(animate=False, immediate=True)
-    await pilot.pause()
+    # Textual's button ignores a press for 0.2 s after the last one.
+    await _wait(pilot, lambda: not button.has_class("-active"))
     await pilot.press("enter")
 
 
@@ -78,7 +80,7 @@ async def test_delayed_review_cannot_outlive_its_initiating_visit(
     monkeypatch.setattr(host, "push_screen_wait", choose_archive)
     async with host.run_test(size=(80, 24)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         try:
             await _activate(
@@ -161,17 +163,10 @@ async def test_delayed_review_cannot_outlive_its_initiating_visit(
             assert host.focused is expected_focus
             assert not any(call[0] in {"import", "publish"} for call in service.calls)
         finally:
+            # Released alone, the review would open its dialog while the app closes.
+            # Not `cancel_all()`: that can cut off a redraw, with the same effect.
+            host.workers.cancel_group(settings, f"settings-tool-pack-{operation}")
             release.set()
-            if isinstance(
-                host.screen,
-                (
-                    ToolPackImportReviewModal,
-                    ToolPackExportReviewModal,
-                    ToolPackImportOptionsModal,
-                ),
-            ):
-                await pilot.press("escape")
-            await host.workers.wait_for_complete()
 
 
 @pytest.mark.asyncio
@@ -194,7 +189,7 @@ async def test_owned_import_dialogs_preserve_current_review_flow(
     monkeypatch.setattr(host, "push_screen_wait", choose_archive)
     async with host.run_test(size=(80, 24)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         await _activate(pilot, "#tool-profiles-import")
         await _wait(pilot, lambda: isinstance(host.screen, ToolPackImportOptionsModal))
@@ -215,7 +210,7 @@ async def test_owned_import_dialogs_preserve_current_review_flow(
             if decision == "cancel"
             else "#tool-pack-import-unbound",
         )
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         assert host.screen is settings
         calls = [call[0] for call in service.calls]
         if decision == "cancel":
@@ -264,7 +259,7 @@ async def test_delayed_destination_capture_cannot_publish_after_departure(
     monkeypatch.setattr(host, "push_screen_wait", choose_destination)
     async with host.run_test(size=(80, 24)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         try:
             await _activate(pilot, "#tool-profile-export-0")
@@ -282,7 +277,7 @@ async def test_delayed_destination_capture_cannot_publish_after_departure(
                 ),
             )
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             assert host.screen is settings
             assert [call[0] for call in service.calls] == ["capture"]
             assert settings._tool_profiles_result == ""
@@ -337,7 +332,7 @@ async def test_departure_suppresses_preparation_errors_but_keeps_admitted_outcom
     monkeypatch.setattr(host, "push_screen_wait", choose_file)
     async with host.run_test(size=(80, 24)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         settings._set_tool_profiles_result("Previous outcome")
         try:
@@ -383,7 +378,7 @@ async def test_departure_suppresses_preparation_errors_but_keeps_admitted_outcom
                 ),
             )
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             assert host.screen is settings
             assert settings._tool_profiles_result == (
                 "Previous outcome"

@@ -290,6 +290,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
     DerivedTraceProvenance,
+    ForkSkillTurn,
     ProviderArtifactTraceProvenance,
     SavedRevisionTraceProvenance,
     TraceProvenance,
@@ -299,7 +300,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     admit_message_provenance,
     compaction_transform_provenance,
-    mark_redispatch,
+    declare_fork_turn, mark_fork_turn, mark_redispatch,
     current_turn_source_revision_id as current_turn_source_revision_id,  # noqa: PLC0414 - retained live trace patch seam
     frozen_policy_from_provenance,
 )
@@ -434,7 +435,9 @@ from tldw_chatbook.Chat.console_prompt_queue import (
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     ConsolePromptQueueCoordinator,
     QueueGenerationAuthorization,
+    known_recovery,
     notify_terminal_audio_event,
+    publish_background_recovery,
     publish_queue_chain_terminal,
 )
 from tldw_chatbook.Chat.console_fleet_wake import (
@@ -3749,6 +3752,7 @@ class ConsoleChatController:
         self._trace_call_boundaries_by_preparation: dict[str, object] = {}
         #: TASK-33621.5: whether each trace-paused send reached the provider.
         self._trace_call_provider_contacts: dict[str, object] = {}
+        self._fork_skill_turns: dict[str, ForkSkillTurn] = {}
         self._provider_config = provider_config
         #: Task 4 (D2 fix wave, "bonus race"): screen-owned callable that
         #: builds a fresh default `ConsoleSessionSettings` snapshot (mirrors
@@ -13001,7 +13005,7 @@ class ConsoleChatController:
         for position, row in enumerate(provider_messages):
             if MIXIN_ATTEMPT_KEY in row:
                 visible_messages[position][MIXIN_ATTEMPT_KEY] = row[MIXIN_ATTEMPT_KEY]
-        return build_console_request_for_preparation(
+        request = build_console_request_for_preparation(
             preparation,
             visible_messages,
             route=route,
@@ -13015,6 +13019,8 @@ class ConsoleChatController:
             thinking_policy=thinking.saved_policy,
             effective_thinking_policy=thinking.effective_policy,
         )
+        users = echoed_user_id, committed_user_id
+        return mark_fork_turn(self, preparation, *users, request)
 
     _is_current_user_text_transform = staticmethod(_is_current_user_text_transform)
 
@@ -13379,12 +13385,13 @@ class ConsoleChatController:
                 # Publish the handoff as well as returning it: the trace pause
                 # has ended, so its card will hide. The dispatch-recovery UI
                 # must repaint the unknown-delivery explanation and actions.
-                self._set_run_state(
-                    ConsoleRunState.blocked(visible_copy), session_id=session_id
-                )
+                # The owner goes first: the blocked state announces it (TASK-49402).
                 self.store.mark_dispatch_recovery_needed(
                     session_id,
                     commit.assistant_message_id,
+                )
+                self._set_run_state(
+                    ConsoleRunState.blocked(visible_copy), session_id=session_id
                 )
                 self._hydrate_dispatch_recovery_queue(session_id, force=True)
                 return ConsoleSubmitResult(
@@ -14779,10 +14786,10 @@ class ConsoleChatController:
                     preparation_id = claimed.preparation_id
                     if preparation_id is None:  # pragma: no cover - authenticated above
                         raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                    prerequisite_result = await self.resume_durable_postcommit(
-                        preparation_id,
-                        continue_to_provider=False,
-                    )
+                    with known_recovery(self, session_id):
+                        prerequisite_result = await self.resume_durable_postcommit(
+                            preparation_id, continue_to_provider=False
+                        )
                     fingerprint = self.store.durable_acceptance_fingerprint_for(
                         preparation_id
                     )
@@ -22197,13 +22204,10 @@ class ConsoleChatController:
                         else ""
                     )
                     if execution_mode == "fork":
-                        leading = (
-                            [provider_messages[0]]
-                            if provider_messages
-                            and provider_messages[0].get("role")
-                            == ConsoleMessageRole.SYSTEM.value
-                            else []
-                        )
+                        first = provider_messages[0]
+                        leading = [first] if first.get("role") == "system" else []
+                        # The only writer (ADR-337 fork amendment, TASK-49610).
+                        declare_fork_turn(self, turn_context, rendered_message)
                         return leading + [rendered_message], None, (), bindings, block
 
                     new_messages = list(provider_messages)
@@ -26479,13 +26483,6 @@ class ConsoleChatController:
                     failed = self.store.get_message(assistant_message_id)
                 except KeyError:
                     return self._session_closed_result(session_id=owner_id)
-                self._set_run_state(
-                    ConsoleRunState(
-                        ConsoleRunStatus.FAILED,
-                        "Provider stream ended without content.",
-                    ),
-                    session_id=owner_id,
-                )
                 # Billed-but-contentless turn (refusal/empty stream after
                 # usage arrived): spec's "total = money actually spent" wins
                 # over "failed sends produce no usage row", which covers
@@ -26500,6 +26497,13 @@ class ConsoleChatController:
                         failed = self.store.mark_message_failed(assistant_message_id)
                     except KeyError:
                         return self._session_closed_result(session_id=owner_id)
+                self._set_run_state(
+                    ConsoleRunState(
+                        ConsoleRunStatus.FAILED,
+                        "Provider stream ended without content.",
+                    ),
+                    session_id=owner_id,
+                )
                 return ConsoleSubmitResult(True, True, failed.content)
             if citation_repair_session is not None:
                 try:
@@ -28671,14 +28675,11 @@ class ConsoleChatController:
             and self.notify_run_failure is not None
         ):
             self.notify_run_failure(run_state.visible_copy)
-        if (
-            terminal_notification_eligible
-            and self.notify_audio_event is not None
-            and run_state.status in (ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED)
-        ):
+        if terminal_notification_eligible:  # it reads the hook and the status itself
             notify_terminal_audio_event(
                 self.notify_audio_event, target, run_state.status, previous_status
             )
+        publish_background_recovery(self, target, run_state.status)
 
     def _publish_inactive_outcome(
         self,

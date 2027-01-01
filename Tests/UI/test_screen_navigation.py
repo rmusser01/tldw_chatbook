@@ -4155,7 +4155,7 @@ def test_on_key_disarms_a_pending_list_entry_focus_on_any_key():
     to row 0. ``on_key`` now disarms unconditionally the instant ANY key
     is pressed while a request is armed -- disarming an idle flag is a
     harmless no-op, so this needs no gate on which key."""
-    from types import SimpleNamespace
+    from textual.events import Key
 
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
@@ -4165,7 +4165,7 @@ def test_on_key_disarms_a_pending_list_entry_focus_on_any_key():
     screen.focused = None
 
     # An arbitrary key with no other special handling in on_key.
-    screen.on_key(SimpleNamespace(key="x", character="x"))
+    screen.on_key(Key("x", "x"))
 
     assert screen._library_pending_list_entry_focus is False
 
@@ -4173,7 +4173,7 @@ def test_on_key_disarms_a_pending_list_entry_focus_on_any_key():
 def test_on_key_disarm_is_a_harmless_noop_when_nothing_is_armed():
     """The unconditional on_key disarm must never raise or misbehave when
     there is nothing pending -- the overwhelmingly common case."""
-    from types import SimpleNamespace
+    from textual.events import Key
 
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
@@ -4182,7 +4182,7 @@ def test_on_key_disarm_is_a_harmless_noop_when_nothing_is_armed():
     assert screen._library_pending_list_entry_focus is False
     screen.focused = None
 
-    screen.on_key(SimpleNamespace(key="x", character="x"))
+    screen.on_key(Key("x", "x"))
 
     assert screen._library_pending_list_entry_focus is False
 

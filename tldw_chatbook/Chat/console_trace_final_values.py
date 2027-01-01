@@ -25,6 +25,7 @@ from tldw_chatbook.Chat.console_provider_endpoints import (
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
     DerivedTraceProvenance,
+    ForkSkillTurn,
     OmittedTraceProvenance,
     ProviderArtifactTraceProvenance,
     ProviderRequestProvenance,
@@ -567,6 +568,14 @@ class RewrittenTailWitness:
             nothing, the run's failed, empty reply between its restored user
             (the one history row) and the current user, which hangs off it;
             the request skips it (ADR-337 amendment 2026-11-26).
+        fork: The app's declaration that this turn's fork skill left the
+            history out: the user and the turn's own context rows replace the
+            whole message tail, and nothing says what the user hangs off
+            (ADR-337 fork amendment, TASK-49610).
+        after_fork: The recorded surface is a turn sent without its earlier
+            history (a captured fork skill's, above all), so this message
+            records the whole chat again: only it may carry more than
+            MAX_SURFACE_REPLACEMENT_SPAN rows (same amendment).
 
     Raises:
         ValueError: If an identity is not a canonical UUIDv4 string, a history
@@ -587,9 +596,32 @@ class RewrittenTailWitness:
     after_rerecord: bool = field(default=False, kw_only=True)
     kept_image_ids: tuple[str, ...] = field(default=(), kw_only=True)
     kept_anchor_id: str | None = field(default=None, kw_only=True)
+    fork: ForkSkillTurn | None = field(default=None, kw_only=True)
+    after_fork: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
         SemanticRevisionRef(self.user_revision_id)
+        if self.fork is not None and (
+            type(self.fork) is not ForkSkillTurn
+            or self.history
+            or self.reply
+            or self.anchor_message_id is not None
+            or self.after_call_id is not None
+            or self.skipped_reply_id is not None
+            or self.kept_image_ids
+            or not self.project_context_count
+        ):
+            raise ValueError("rewritten_tail_shape")
+        if type(self.after_fork) is not bool or (
+            self.after_fork
+            and (
+                self.fork is not None
+                or self.instruction is not None
+                or self.after_call_id is not None
+                or self.kept_image_ids
+            )
+        ):
+            raise ValueError("rewritten_tail_shape")
         if self.anchor_message_id is not None:
             SemanticRevisionRef(self.anchor_message_id)
         if self.skipped_reply_id is not None:
@@ -601,7 +633,10 @@ class RewrittenTailWitness:
             or type(self.reply) is not tuple
             or type(self.project_context_count) is not int
             or self.project_context_count < 0
-            or self.descriptor_count > MAX_SURFACE_REPLACEMENT_SPAN
+            or (
+                self.descriptor_count > MAX_SURFACE_REPLACEMENT_SPAN
+                and not self.after_fork
+            )
             or any(
                 rewritten_history_revision_id(row) is None
                 # A saved generated image's row (TASK-33621.215).
@@ -643,6 +678,17 @@ class RewrittenTailWitness:
             )
         ):
             raise ValueError("rewritten_tail_shape")
+
+    def kept_start(self, ordinal: int) -> int:
+        """Return the first kept row, before ``ordinal``, that binding rechecks.
+
+        The saved generated images' rows, or for a fork skill's turn, and a
+        long message after one, every kept row: it may keep only the leading
+        system row.
+        """
+        if self.fork or self.after_fork:
+            return 0
+        return max(ordinal - len(self.kept_image_ids), 0)
 
     @property
     def descriptor_count(self) -> int:

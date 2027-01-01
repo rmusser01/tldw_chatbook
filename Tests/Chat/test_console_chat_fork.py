@@ -932,6 +932,8 @@ def test_fork_records_are_frozen_slotted_contracts() -> None:
                 "thinking_history_policy",
                 "ephemeral_endpoint_policy",
                 "tool_overrides",
+                "capture_enabled",
+                "pii_redaction_enabled",
             ),
         ),
         (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import re
@@ -111,6 +112,27 @@ _SECRET_TEXT = re.compile(
 )
 _PRIVATE_KEY_TEXT = re.compile(r"-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----")
 _URL_TEXT = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+")
+#: A string that is one base64 picture and nothing else (TASK-63733). The types
+#: are listed because any other word there is text a person can read.
+_PICTURE_URL = re.compile(
+    r"data:image/(?:png|jpe?g|gif|webp|bmp|tiff|hei[cf]);base64,"
+    r"[A-Za-z0-9+/]+={0,2}"
+)
+#: How the file of each of those types starts. A file named ``.png`` may hold a
+#: JPEG, so any of them will do. ``_is_picture_url`` knows WebP, HEIC and BMP.
+_PICTURE_STARTS = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"II*\x00",
+    b"MM\x00*",
+    b"II+\x00",
+    b"MM\x00+",
+)
+#: The base64 length of the largest attachment (``MAX_ATTACHMENT_BYTES``) and
+#: its header: a longer string was not attached as a picture.
+_PICTURE_URL_MAX_CODEPOINTS = 139_810_200
 
 _BUILTIN_PII_RULES = (
     (
@@ -348,11 +370,20 @@ class BuiltInPIIDetector:
             unavailable result. Source text and matches are never retained.
         """
 
+        if type(value) is str and _is_picture_url(value):
+            # There is no text in it, only digits that can look like a number.
+            return PIIDetectionResult(
+                available=True, spans=(), omission_reason_code=None
+            )
         try:
             if type(value) is not str or len(value) > self._max_text_codepoints:
                 raise ValueError("work_limit")
             candidates: list[PIIRedactionSpan] = []
             for rule_id, category, pattern in _BUILTIN_PII_RULES:
+                if rule_id == "builtin-email" and "@" not in value:
+                    # Its time grows with the square of an unbroken run: three
+                    # minutes for 700 KB of base64 (TASK-63733).
+                    continue
                 for match in pattern.finditer(value):
                     candidates.append(
                         PIIRedactionSpan(
@@ -376,6 +407,55 @@ class BuiltInPIIDetector:
             spans=spans,
             omission_reason_code=None,
         )
+
+
+def _is_picture_url(value: str) -> bool:
+    """Whether ``value`` is the data URL of one picture and nothing else.
+
+    Any words fit the base64 alphabet, so the decoded start must be a picture's.
+    """
+    if len(value) > _PICTURE_URL_MAX_CODEPOINTS or not _PICTURE_URL.fullmatch(value):
+        return False
+    start = value.index(",") + 1
+    if (len(value) - start) % 4:
+        return False
+    head = base64.b64decode(value[start : start + 16])
+    return (
+        head.startswith(_PICTURE_STARTS)
+        or (head[:4] == b"RIFF" and head[8:] == b"WEBP")
+        or head[4:8] == b"ftyp"
+        or (head[:2] == b"BM" and head[6:10] == bytes(4))
+    )
+
+
+def without_pictures(value: object) -> object:
+    """Return ``value`` with every base64 picture replaced by an empty string.
+
+    Args:
+        value: JSON-like value to copy.
+
+    Returns:
+        A copy whose field paths are those of ``value``.
+
+    Raises:
+        ValueError: If ``value`` is cyclic, too deep or too large to copy.
+    """
+    nodes = 0
+
+    def visit(item: object, depth: int) -> object:
+        nonlocal nodes
+        nodes += 1
+        if nodes > DEFAULT_CREDENTIAL_MAX_NODES or depth > DEFAULT_CREDENTIAL_MAX_DEPTH:
+            raise ValueError("work_limit")
+        if type(item) is str:
+            return "" if _is_picture_url(item) else item
+        if isinstance(item, Mapping):
+            return {key: visit(child, depth + 1) for key, child in item.items()}
+        if isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
+            return [visit(child, depth + 1) for child in item]
+        return item
+
+    return visit(value, 0)
 
 
 def redact_pii_value(
@@ -864,6 +944,8 @@ class CredentialSanitizer:
             max_nodes: Maximum aggregate container, key, and scalar nodes inspected.
             max_depth: Maximum recursive JSON-like value depth inspected.
             max_text_codepoints: Maximum code points inspected in any one string.
+                Only a base64 picture may be longer; it is searched for the
+                known values alone, and omitted whole if it holds one.
             version: Credential projection to apply. Only readers that compare
                 with or index into a stored older policy's projection ask for
                 an older version, and they re-apply the current masks
@@ -972,7 +1054,10 @@ class CredentialSanitizer:
                 raise ValueError("unsupported")
             return value, False
         if type(value) is str:
-            self._check_text(value)
+            if len(value) > self._max_text_codepoints and not (
+                _is_picture_url(value)
+            ):
+                raise ValueError("work_limit")
             sanitized = self._sanitize_text(
                 value,
                 **({"_read_budget": _read_budget} if _read_budget is not None else {}),
@@ -1139,6 +1224,14 @@ class CredentialSanitizer:
     ) -> str:
         if projection is None:
             projection = _CREDENTIAL_PROJECTIONS[self._version]
+        if len(value) > self._max_text_codepoints:
+            # Only a base64 picture gets here (``_sanitize``). The patterns
+            # below read text, and take about a second per megabyte of it.
+            if _read_budget is not None:
+                _read_budget.value(value)
+            if include_known and self._known_credential_key(value):
+                return _OMITTED_TEXT
+            return value
         if _read_budget is not None:
             # Regex/URL intermediate copies and the fixed omission marker.
             _read_budget.value(value, text_copies=24)

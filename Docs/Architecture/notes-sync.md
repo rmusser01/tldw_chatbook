@@ -87,6 +87,7 @@ Restoring a File Note from a deletion or retained revision stages its exact byte
 | Stale review plan | Token mismatch; re-check required before apply |
 | Root not available / overlapping | PAUSE with reason code and next-action copy |
 | Oversized file / xattr bounds | Refused at the FS boundary |
+| Entry with a name sync cannot use (`nested_unsafe_name`) | A per-file skip that keeps the raw path; the review shows it through `visible_sync_path`. The walk hands over the identity of the file, or of every file below the folder, so a bound file renamed or moved there is held and never read as deleted. An entry it cannot list is `nested_unavailable`, which refuses the root |
 | Folder over a walk limit (1,000 files, 10,000 entries, 32 levels, `recovery_capacity_bytes` in total) | The walk raises `ImportSelectionError` with its `reason_code` and `limit`. Check shows both; a background pass blocks the root as `failed` and publishes them on the root snapshot. The state database keeps only the word `failed`, so a start lists such a folder once more to name the reason |
 | Second process claims a root | Lease refusal |
 

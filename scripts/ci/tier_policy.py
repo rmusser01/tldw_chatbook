@@ -75,15 +75,25 @@ BARE_STORE_OFFLOAD_CENSUS = "Tests/Architecture/test_bare_store_offload_census.p
 #: the recovery code they call; an eager import further away shows up in the
 #: nightly run. Three fresh processes; the file took 13 s on a busy laptop.
 COLD_OWNER_IMPORTS = "Tests/Backup_Recovery/test_cold_owner_imports.py"
+CHAT_TESTS = [
+    "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
+    "Tests/Chat/test_chat_functions.py::test_handler_projection_matches_actual_dispatch_for_every_registered_endpoint",
+    CONSOLE_MESSAGE_DOM_ID_GUARD,
+    "Tests/Architecture/test_console_store_sync_producer_unwired.py",  # TASK-33628.4 AC#3: AST only, ~1 s
+    CTRL_S_BINDING_CONTRACT,
+    BARE_STORE_OFFLOAD_CENSUS,
+]
+#: TASK-64853: who may write to a chat's scratch folder. Three fresh processes,
+#: about 7 s each.
+SCRATCH_ADMISSION = "Tests/Backup_Recovery/test_mobile_scratch_admission.py"
+#: TASK-64853: after a move of the old mobile history, it starts nothing by
+#: itself. Takes minutes, so only the modules that hold the rule start it.
+MOVED_HISTORY_APP = "Tests/Backup_Recovery/test_app_on_moved_mobile_history.py"
 SUBSYSTEM_TESTS = {
-    "tldw_chatbook/Chat/": [
-        "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
-        "Tests/Chat/test_chat_functions.py::test_handler_projection_matches_actual_dispatch_for_every_registered_endpoint",
-        CONSOLE_MESSAGE_DOM_ID_GUARD,
-        "Tests/Architecture/test_console_store_sync_producer_unwired.py",  # TASK-33628.4 AC#3: AST only, ~1 s
-        CTRL_S_BINDING_CONTRACT,
-        BARE_STORE_OFFLOAD_CENSUS,
-    ],
+    # The two modules before their folder: `select_changes` takes the first key.
+    "tldw_chatbook/Chat/console_launch_wake.py": [*CHAT_TESTS, MOVED_HISTORY_APP],
+    "tldw_chatbook/Chat/console_scratch_space.py": [*CHAT_TESTS, SCRATCH_ADMISSION],
+    "tldw_chatbook/Chat/": CHAT_TESTS,
     "tldw_chatbook/UI/": [
         "Tests/UI/test_screen_navigation.py::test_lazy_screen_registry_resolves_visible_shell_destinations",
         "Tests/UI/test_screen_navigation.py::test_main_navigation_route_ids_match_shell_destinations",
@@ -114,6 +124,27 @@ SUBSYSTEM_TESTS = {
             "Tests/Persona_Visual/test_server_video_fallback.py::"
             "test_server_video_fallback_activates_every_raster_state"
         ),
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    "tldw_chatbook/Agents/": [
+        SCRATCH_ADMISSION,
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    # TASK-64853: moved mobile stores stay closed until the move is complete or
+    # undone. Each case takes minutes, so only the module that holds the rule
+    # starts them.
+    "tldw_chatbook/Backup_Recovery/mobile_consolidation_recovery.py": [
+        "Tests/Backup_Recovery/test_mobile_public_cutover.py::test_fresh_service_resumes_import_before_terminal_publication[finish]",
+        "Tests/Backup_Recovery/test_mobile_public_cutover.py::test_fresh_service_resumes_import_before_terminal_publication[rollback]",
+        COLD_OWNER_IMPORTS,
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
+    "tldw_chatbook/DB/mobile_import_authority.py": [
+        MOVED_HISTORY_APP,
+        COLD_OWNER_IMPORTS,
         CTRL_S_BINDING_CONTRACT,
         BARE_STORE_OFFLOAD_CENSUS,
     ],

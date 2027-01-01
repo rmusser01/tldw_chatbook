@@ -397,6 +397,14 @@ class ConsoleTraceBoundaryFactory:
                         current_policy_id=reserved.policy_id,
                         reserved_call=reserved,
                         known_credentials=(getattr(resolution, "api_key", None) or "",),
+                        fork=next(
+                            (
+                                item.fork
+                                for item in provenance.metadata
+                                if type(item) is RequestRouteTraceProvenance
+                            ),
+                            None,
+                        ),
                     )
                 recovered = ConsoleTraceCallBoundary(
                     service=self.service, database=self.database, identity=boundary.identity,
@@ -1102,6 +1110,7 @@ class ConsoleTraceBoundaryFactory:
                     preparation_identity=preparation_identity,
                     provenance=provenance,
                     values=tuple(request.messages_payload) + continuation_values,
+                    fork=route_record.fork,
                 )
                 first = functools.partial(
                     plan,

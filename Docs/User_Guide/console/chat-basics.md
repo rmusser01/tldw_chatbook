@@ -166,6 +166,8 @@ Press it again once the cause is fixed, or **Discard**. The same holds when the
 retry fails before its request reaches the provider (a folder binding that no
 longer resolves, an internal error): the card stays and says why. A retry whose
 request was already sent and then failed ends as a failed reply, with no card.
+Pressing it again never helps a queued message whose trace record and reply
+could not be saved: see [Semantic trace capture](semantic-trace-capture.md).
 
 Under **Ask**, a turn with a recovery card can also stop at the chat's
 compaction threshold, because the **Send without compacting** you chose for
@@ -196,22 +198,28 @@ the way on is from the card:
   then press **Send without compacting** again.
 - **Discard** keeps your message; your next message meets the hold card.
 
-While Chatbook still holds a request that was accepted but never sent (until you
-close the chat or restart), **Retry response** stays enabled whatever the message
-carried and sends exactly that request, without a new search. If Chatbook cannot check how the message was sent, the retry says so and sends nothing; try it
-again. A retry that rebuilds the request is also refused, with a message, if the
-provider is not ready, the provider destination or the chat's Library access
-changed since the send, or the Automatic Library search it repeats fails. A retry
-streams the reply into the same pending response. Pressing **Retry anyway** or
-**Discard** disables both buttons at once and shows "Retrying…" (or
-"Discarding…") until the outcome arrives. **Discard** keeps your user message
-and settles the interrupted response without replaying the request. A failed
-recovery leaves the available controls usable so you can address the reported
-problem and try again or discard. The log names the type of error and where in
-Chatbook it happened, without your text. Once recovery settles, the composer clears
-this blocker. After **Discard**, your user message offers **Resend** to ask
-again without forking, including after you reopen the conversation — see
-[Resend a broken turn](#resend-a-broken-turn).
+While Chatbook still holds a request that was accepted but never sent (until
+you close the chat or restart), **Retry response** stays enabled whatever the
+message carried and sends exactly that request, without a new search. A queued
+message, or a message an agent sent to start a chat, that stopped because its
+trace record could not be saved is not held. Its reply is marked failed and
+offers **Retry**; **Retry response** appears only if that failed reply could
+not be saved either, and then rebuilds the request.
+If Chatbook cannot check how the message was sent, the retry says
+so and sends nothing; try it again. A retry that rebuilds the request is also
+refused, with a message, if the provider is not ready, the provider destination
+or the chat's Library access changed since the send, or the Automatic Library
+search it repeats fails. A retry streams the reply into the same pending
+response. Pressing **Retry anyway** or **Discard** disables both buttons at
+once and shows "Retrying…" (or "Discarding…") until the outcome arrives.
+**Discard** keeps your user message and settles the interrupted response
+without replaying the request. A failed recovery leaves the available controls
+usable so you can address the reported problem and try again or discard. The
+log names the type of error and where in Chatbook it happened, without your
+text. Once recovery settles, the composer clears this blocker. After
+**Discard**, your user message offers **Resend** to ask again without forking,
+including after you reopen the conversation — see [Resend a broken
+turn](#resend-a-broken-turn).
 
 ### When a message doesn't fit the model
 

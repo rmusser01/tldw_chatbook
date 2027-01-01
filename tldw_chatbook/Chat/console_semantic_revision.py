@@ -55,6 +55,51 @@ _TRACE_REDACTION_POLICY_UNSUPPORTED = "trace_redaction_policy_unsupported"
 TRACE_RESPONSE_PII_FIELD_PREFIX = "response:typed-thinking-v1:"
 
 
+def _split_file_data(
+    envelope: dict[str, object],
+) -> tuple[dict[str, object], list[object]]:
+    """Take the base64 file bytes out of a message envelope (TASK-63733).
+
+    ``_message_envelope`` encoded them, so there is no text in them to filter:
+    the filters refused over 1,000,000 characters, and the PII rules took half
+    a minute on a 300 KB picture.
+    """
+    attachments = cast("list[dict[str, object]]", envelope["attachments"])
+    return (
+        {
+            **envelope,
+            "image_data_base64": None,
+            "attachments": [{**item, "data_base64": None} for item in attachments],
+        },
+        [envelope["image_data_base64"], *(item["data_base64"] for item in attachments)],
+    )
+
+
+def _join_file_data(envelope: object, data: list[object]) -> dict[str, object] | None:
+    """Put back what ``_split_file_data`` took out.
+
+    None when a custom PII rule masked one of the field names, so that the
+    envelope can no longer be read.
+    """
+    if not data or not isinstance(envelope, dict) or "image_data_base64" not in envelope:
+        return None
+    attachments = envelope.get("attachments")
+    if (
+        not isinstance(attachments, list)
+        or len(attachments) != len(data) - 1
+        or any(not isinstance(item, dict) or "data_base64" not in item for item in attachments)
+    ):
+        return None
+    return {
+        **envelope,
+        "image_data_base64": data[0],
+        "attachments": [
+            {**item, "data_base64": value}
+            for item, value in zip(attachments, data[1:], strict=True)
+        ],
+    }
+
+
 def project_semantic_revision_provider_message(
     cursor: sqlite3.Cursor,
     *,
@@ -1185,13 +1230,19 @@ class SemanticRevisionCoordinator:
             )
         if not supported:
             return
-        provider_envelope = {
-            key: value
-            for key, value in envelope.items()
-            if key not in _INTERNAL_ENVELOPE_KEYS
-        }
+        provider_envelope, file_data = _split_file_data(
+            {
+                key: value
+                for key, value in envelope.items()
+                if key not in _INTERNAL_ENVELOPE_KEYS
+            }
+        )
         result = self._sanitizer.sanitize(provider_envelope)
         detector_matches = result.detector_version == CREDENTIAL_FILTER_VERSION
+        # Each turn has its own policy, but few differ in how they mask PII.
+        copies: dict[
+            str | None, tuple[str | None, dict[str, list[PIIRedactionSpan]], str | None]
+        ] = {}
         for policy in supported:
             if not result.available or not detector_matches:
                 omission_reason = (
@@ -1211,61 +1262,86 @@ class SemanticRevisionCoordinator:
                     ),
                 )
                 continue
-            projected = result.value
-            pii_redaction = None
-            if policy.pii_redaction_enabled:
-                assert policy.pii_ruleset_revision_id is not None
-                pii_redaction = redact_pii_value_for_ruleset_revision(
-                    projected,
-                    policy.pii_ruleset_revision_id,
-                )
-                if not pii_redaction.available:
-                    cursor.execute(
-                        """INSERT INTO console_trace_revision_bindings(
-                               revision_id, policy_id, binding_outcome,
-                               omission_reason_code)
-                             VALUES (?, ?, 'omission', ?)""",
-                        (
-                            revision_id,
-                            policy.policy_id,
-                            pii_redaction.omission_reason_code
-                            or PII_DETECTOR_UNAVAILABLE,
-                        ),
-                    )
-                    continue
-                projected = pii_redaction.value
-            sanitized_bytes = json.dumps(
-                projected,
-                allow_nan=False,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                sort_keys=True,
-            ).encode("utf-8")
-            artifact = self.repository.store_sanitized_artifact(
-                cursor,
-                sanitized_bytes=sanitized_bytes,
-                media_type="application/vnd.tldw.semantic-message+json",
-                normalization_version="semantic-envelope-v1",
+            ruleset_id = (
+                policy.pii_ruleset_revision_id if policy.pii_redaction_enabled else None
             )
-            if pii_redaction is not None:
-                by_path: dict[str, list[PIIRedactionSpan]] = {}
-                for item in pii_redaction.field_redactions:
-                    by_path.setdefault(item.field_path, []).append(item.span)
-                for field_path, spans in sorted(by_path.items()):
-                    self.repository.ensure_redaction_spans(
-                        cursor,
-                        policy_id=policy.policy_id,
-                        semantic_revision_id=None,
-                        artifact_id=artifact.artifact_id,
-                        field_path=field_path,
-                        spans=spans,
-                    )
+            if ruleset_id not in copies:
+                copies[ruleset_id] = self._store_message_copy(
+                    cursor, result.value, file_data, ruleset_id
+                )
+            artifact_id, spans_by_path, omission_reason = copies[ruleset_id]
+            if artifact_id is None:
+                cursor.execute(
+                    """INSERT INTO console_trace_revision_bindings(
+                           revision_id, policy_id, binding_outcome,
+                           omission_reason_code)
+                         VALUES (?, ?, 'omission', ?)""",
+                    (revision_id, policy.policy_id, omission_reason),
+                )
+                continue
+            for field_path, spans in sorted(spans_by_path.items()):
+                self.repository.ensure_redaction_spans(
+                    cursor,
+                    policy_id=policy.policy_id,
+                    semantic_revision_id=None,
+                    artifact_id=artifact_id,
+                    field_path=field_path,
+                    spans=spans,
+                )
             cursor.execute(
                 """INSERT INTO console_trace_revision_bindings(
                        revision_id, policy_id, binding_outcome, artifact_id)
                      VALUES (?, ?, 'artifact', ?)""",
-                (revision_id, policy.policy_id, artifact.artifact_id),
+                (revision_id, policy.policy_id, artifact_id),
             )
+
+    def _store_message_copy(
+        self,
+        cursor: sqlite3.Cursor,
+        projected: object,
+        file_data: list[object],
+        ruleset_id: str | None,
+    ) -> tuple[str | None, dict[str, list[PIIRedactionSpan]], str | None]:
+        """Store one filtered copy for every policy that masks PII alike.
+
+        Args:
+            cursor: Cursor in the caller-owned transaction.
+            projected: The envelope after the credential filter, without files.
+            file_data: The file bytes ``_split_file_data`` took out.
+            ruleset_id: The policies' PII ruleset, or None without redaction.
+
+        Returns:
+            The artifact id and its masks by field path, or None and the
+            reason the copy is omitted.
+        """
+        spans_by_path: dict[str, list[PIIRedactionSpan]] = {}
+        if ruleset_id is not None:
+            redaction = redact_pii_value_for_ruleset_revision(projected, ruleset_id)
+            if not redaction.available:
+                return (
+                    None,
+                    {},
+                    redaction.omission_reason_code or PII_DETECTOR_UNAVAILABLE,
+                )
+            projected = redaction.value
+            for item in redaction.field_redactions:
+                spans_by_path.setdefault(item.field_path, []).append(item.span)
+        joined = _join_file_data(projected, file_data)
+        if joined is None:
+            return None, {}, PII_DETECTOR_UNAVAILABLE
+        artifact = self.repository.store_sanitized_artifact(
+            cursor,
+            sanitized_bytes=json.dumps(
+                joined,
+                allow_nan=False,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8"),
+            media_type="application/vnd.tldw.semantic-message+json",
+            normalization_version="semantic-envelope-v1",
+        )
+        return artifact.artifact_id, spans_by_path, None
 
     @staticmethod
     def _retire_live_locator(cursor: sqlite3.Cursor, revision_id: str) -> str:

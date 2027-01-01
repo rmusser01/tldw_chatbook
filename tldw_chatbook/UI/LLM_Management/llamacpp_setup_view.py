@@ -34,6 +34,7 @@ from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
     RuntimeRegistryError,
     RuntimeRepository,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 from .llamacpp_fit_controls import FitSelection, LlamaCppFitControls
 from .llamacpp_runtime_controls import LlamaCppRuntimeControls
@@ -241,7 +242,7 @@ class LlamaCppSetupView(Vertical):
 
     def compose(self) -> ComposeResult:
         with Collapsible(title="Tuning and launch profiles", collapsed=True):
-            yield Select(
+            yield PruneSafeSelect(
                 [("Runtime defaults", "defaults")],
                 value="defaults",
                 allow_blank=False,
@@ -304,7 +305,7 @@ class LlamaCppSetupView(Vertical):
             placeholder="Existing server URL, e.g. http://127.0.0.1:8080",
             id="llamacpp-existing-url",
         )
-        yield Select(
+        yield PruneSafeSelect(
             [],
             prompt="Verified server model",
             id="llamacpp-connection-model",

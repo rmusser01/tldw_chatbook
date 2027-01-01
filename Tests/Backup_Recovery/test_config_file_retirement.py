@@ -377,7 +377,7 @@ def test_config_file_retirement_scope_requires_exact_local_receipt(
 
 
 @pytest.mark.parametrize("completed_config_file", ["ui.state"], indirect=True)
-@pytest.mark.parametrize("damage", ["foreign", "activation"])
+@pytest.mark.parametrize("damage", ["foreign", "activation", "association"])
 def test_created_config_file_live_witness_refuses_changed_authority(
     completed_config_file, monkeypatch, damage
 ):
@@ -397,15 +397,19 @@ def test_created_config_file_live_witness_refuses_changed_authority(
     else:
         records = bootstrap._control_records
 
-        def changed(root):
-            pending, profiles, associations = deepcopy(records(root))
-            for row in profiles:
+        def changed(root, **options):
+            pending, profiles, associations = deepcopy(records(root, **options))
+            # A profile that differs from its association is refused with the
+            # same message, so "activation" changes both rows of the pair.
+            # "association" changes one row, and only that check refuses it.
+            pair = associations if damage == "association" else (*profiles, *associations)
+            for row in pair:
                 if row["selector"] == str(case["selector"]):
                     row["activation"]["generation"] = "other-generation"
             return pending, profiles, associations
 
         monkeypatch.setattr(bootstrap, "_control_records", changed)
-    with pytest.raises((ValueError, bootstrap.RecoveryRequired)):
+    with pytest.raises(ValueError, match="local_snapshot_created_scope_unverified"):
         _created_config_file_targets(
             case["journal"],
             case["original"],

@@ -49,10 +49,10 @@ def _tool(name, **arguments):
 
 
 @asynccontextmanager
-async def _canvas_console(tmp_path, monkeypatch, *, temporary=False):
+async def _canvas_console(tmp_path, monkeypatch, *, temporary=False, capture=False):
     """A chat with Canvas on; ``app.replies`` scripts the provider's next replies."""
     async with _project_console(
-        tmp_path, monkeypatch, hosted=True, capture_enabled=False
+        tmp_path, monkeypatch, hosted=True, capture_enabled=capture
     ) as console:
         canvas = ConsoleCanvasController(durable_service=CanvasService(console.db))
         console.store.canvas_turn_controller = canvas

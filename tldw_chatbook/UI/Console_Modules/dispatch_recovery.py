@@ -14,7 +14,10 @@ from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from tldw_chatbook.Chat.console_chat_models import ConsoleDispatchRecoveryState
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleDispatchRecoveryState,
+    ConsoleRunStatus,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,18 +321,24 @@ def poll_dispatch_liveness(screen: Any) -> bool:
     """Re-probe a reply another Console window is writing (TASK-33621.195).
 
     Runs from the screen's existing send-controls poll. It does nothing unless
-    the active chat's card says the reply is being written elsewhere, and then
+    an open chat's card says the reply is being written elsewhere, and then
     probes at most once a second. When that window lets go -- the reply
-    settled, or the window died -- the owner is re-read from SQLite and the
-    chat repainted: the card clears and the row shows the saved reply, or the
-    crashed reply is offered for recovery.
+    settled, or the window died -- the owner is re-read from SQLite. The active
+    chat is repainted: the card clears and the row shows the saved reply, or the
+    crashed reply is offered for recovery. Any other chat announces such an
+    offer (TASK-49402).
 
     Returns:
-        Whether the owner changed and a repaint was scheduled.
+        Whether the active chat's owner changed and a repaint was scheduled.
     """
-    store = getattr(getattr(screen, "_console_chat_controller", None), "store", None)
-    session_id = getattr(store, "active_session_id", None)
-    if not session_id or not store.dispatch_recovery_held_elsewhere(session_id):
+    controller = getattr(screen, "_console_chat_controller", None)
+    store = getattr(controller, "store", None)
+    held = [
+        session.id
+        for session in (store.sessions() if store is not None else ())
+        if store.dispatch_recovery_held_elsewhere(session.id)
+    ]
+    if not held:
         return False
     now = time.monotonic()
     if now - getattr(screen, "_dispatch_liveness_probed_at", 0.0) < (
@@ -337,7 +346,21 @@ def poll_dispatch_liveness(screen: Any) -> bool:
     ):
         return False
     screen._dispatch_liveness_probed_at = now
-    if not store.refresh_dispatch_recovery_liveness(session_id):
+    repaint = False
+    for session_id in held:
+        if not store.refresh_dispatch_recovery_liveness(session_id):
+            continue
+        if session_id == store.active_session_id:
+            repaint = True
+        else:
+            from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
+                publish_background_recovery,
+            )
+
+            publish_background_recovery(
+                controller, session_id, ConsoleRunStatus.BLOCKED
+            )
+    if not repaint:
         return False
     screen.call_after_refresh(screen._sync_native_console_chat_ui)
     return True

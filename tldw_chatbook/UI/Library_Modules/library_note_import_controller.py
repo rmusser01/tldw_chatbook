@@ -387,21 +387,6 @@ class LibraryNoteImportController:
             already_synced=already_synced,
         )
 
-    def set_obsidian_mode(self, enabled: bool) -> None:
-        """Retain the vault-reading choice; the caller re-runs the read-only check.
-
-        Args:
-            enabled: True to read the selection as an Obsidian vault.
-        """
-        self._require_no_unresolved_import()
-        if type(enabled) is not bool:
-            raise TypeError("enabled must be a boolean.")
-        if enabled != self._state.obsidian_mode:
-            self._state = replace(
-                self._state, obsidian_mode=enabled, revision=self._state.revision + 1
-            )
-        self.publish()
-
     def clear_selection(self) -> None:
         """Drop the current selection without leaving the import workflow."""
         self._require_no_unresolved_import()
@@ -464,12 +449,20 @@ class LibraryNoteImportController:
         self._error_message = ""
         self.publish()
 
-    async def check(self) -> None:
-        """Build a read-only review in the exact approved planner sequence."""
+    async def check(self, *, obsidian_mode: bool | None = None) -> None:
+        """Build a read-only review in the exact approved planner sequence.
+
+        Args:
+            obsidian_mode: Whether to read the selection as an Obsidian vault
+                from now on; None keeps the setting. A check that is cancelled
+                or fails puts back the setting the old list was read with.
+        """
         self._require_no_unresolved_import()
-        before = self._state
+        before = selected = self._state
+        if obsidian_mode is not None:
+            selected = replace(before, obsidian_mode=obsidian_mode)
         view = self._view
-        checking = begin_checking(before)
+        checking = begin_checking(selected)
         self._error_message = ""
         self._before_check = before
         self._state = checking
@@ -482,7 +475,7 @@ class LibraryNoteImportController:
 
         try:
             plan, names, effects, vault_detected, binding = await asyncio.shield(
-                self._start_read(self._plan_selection, before)
+                self._start_read(self._plan_selection, selected)
             )
         except asyncio.CancelledError:
             if current():

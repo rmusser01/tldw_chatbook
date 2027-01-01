@@ -636,16 +636,28 @@ def recovery_app(reason: str, *, restart_request=None):
                     severity="error",
                 )
 
+        fatal_ui_crash: bool = False
+
         async def on_unmount(self):
             await settle(self.recovery_service.close)
+
+        def _fatal_error(self) -> None:
+            """Exit after an unhandled error without printing frame locals or message secrets (ADR-385 Rule 2)."""
+            from tldw_chatbook.app_services import close_after_fatal_error
+
+            self.fatal_ui_crash = True
+            close_after_fatal_error(self)
 
     return RecoveryApp()
 
 
 def minimal_recovery(reason: str, *, restart_request=None) -> int:
     """Run a recovery-only UI when ordinary startup cannot safely proceed."""
-    recovery_app(reason, restart_request=restart_request).run()
-    return 0
+    from tldw_chatbook.app_services import resolve_app_exit_code
+
+    app = recovery_app(reason, restart_request=restart_request)
+    app.run()
+    return resolve_app_exit_code(app, crashed=False)
 
 
 def _path(value: str) -> Path:

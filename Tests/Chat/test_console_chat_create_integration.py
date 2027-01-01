@@ -12,6 +12,7 @@ Task 7 of the agent-chat-fork-spawn plan (TASK-32482):
 """
 
 import json
+import sqlite3
 import threading
 
 import pytest
@@ -23,6 +24,12 @@ from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_agent_bridge import (
     ConsoleAgentBridge,
     build_chat_create_tool_closures,
+)
+from tldw_chatbook.Chat.console_capture_policy_repository import (
+    CapturePolicyReadResult,
+    CapturePolicyReadStatus,
+    CapturePolicyWriteStatus,
+    ConsoleCapturePolicyRepository,
 )
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
@@ -290,6 +297,148 @@ def test_execute_fork_copy_failure_discards_created_conversation(
     discarded = db.get_conversation_by_id(created[0], include_deleted=True)
     assert discarded is not None and discarded["deleted"] == 1
     assert _live_conversation_count(db) == before  # no orphan in the listing
+
+
+def _source_with_trace_choices(
+    controller, db, *, capture=None, pii=None, hydrate=True
+):
+    """A saved one-message chat with its own Capture and PII choices."""
+    session = controller.store.create_session(title="Src")
+    conv = controller.store.persistence.create_conversation(conversation_title="Src")
+    session.persisted_conversation_id = conv
+    db.add_message({"conversation_id": conv, "sender": "user", "content": "hi"})
+    if capture is not None or pii is not None:
+        stored = ConsoleCapturePolicyRepository(db).replace_privacy(
+            conv, capture_enabled=capture, pii_redaction_enabled=pii
+        )
+        assert stored.status is CapturePolicyWriteStatus.STORED
+    if hydrate:
+        controller.store.hydrate_session_capture_policy(session.id)
+    return session
+
+
+def _fork_with_tool(controller, session):
+    return controller.execute_agent_chat_create(
+        {"tool": "fork_chat", "session_id": session.id, "title": "F",
+         "opening_prompt": "", "instructions": ""}
+    )
+
+
+def _forked_session(controller, outcome):
+    assert outcome["ok"], outcome
+    return next(
+        item
+        for item in controller.store.sessions()
+        if item.persisted_conversation_id == outcome["conversation_id"]
+    )
+
+
+def _effective_trace_privacy(controller, session_id):
+    snapshot = controller.capture_policy_snapshot(session_id)
+    return snapshot.effective_capture_enabled, snapshot.pii_redaction_enabled
+
+
+def test_execute_fork_keeps_the_sources_trace_choices(real_db_controller):
+    """TASK-64733: the copy of a Capture Off, PII On chat recorded unmasked
+    traces under the global default (Capture On, PII Off)."""
+    controller, db = real_db_controller
+    source = _source_with_trace_choices(controller, db, capture=False, pii=True)
+
+    fork = _forked_session(controller, _fork_with_tool(controller, source))
+
+    # The restore already read the saved row, before any send ...
+    assert (fork.capture_enabled_override, fork.pii_redaction_enabled_override) == (
+        False,
+        True,
+    )
+    # ... and the send policy agrees.
+    assert _effective_trace_privacy(controller, fork.id) == (False, True)
+    assert _effective_trace_privacy(controller, source.id) == (False, True)
+
+
+def test_execute_fork_reads_trace_choices_the_session_has_not_read(
+    real_db_controller,
+):
+    """As the send policy does: unread choices look like "no choice"."""
+    controller, db = real_db_controller
+    source = _source_with_trace_choices(
+        controller, db, capture=False, pii=True, hydrate=False
+    )
+    assert source.capture_enabled_override is None
+
+    fork = _forked_session(controller, _fork_with_tool(controller, source))
+
+    assert _effective_trace_privacy(controller, fork.id) == (False, True)
+
+
+def test_execute_fork_without_trace_choices_follows_the_global_default(
+    real_db_controller,
+):
+    """A one-time Next send choice belongs to the source's next send only."""
+    controller, db = real_db_controller
+    source = _source_with_trace_choices(controller, db)
+    store = controller.store
+    store.set_session_next_trace_privacy(
+        source.id,
+        capture_enabled=False,
+        pii_redaction_enabled=True,
+        expected_policy_revision=store.capture_policy_state(source.id).policy_revision,
+    )
+
+    outcome = _fork_with_tool(controller, source)
+
+    fork = _forked_session(controller, outcome)
+    assert _effective_trace_privacy(controller, fork.id) == (True, False)
+    saved = ConsoleCapturePolicyRepository(db).read(outcome["conversation_id"])
+    assert saved.status is CapturePolicyReadStatus.ABSENT
+
+
+def test_execute_fork_whose_trace_choices_cannot_be_saved_leaves_no_row(
+    real_db_controller, monkeypatch
+):
+    """The fault that stops the write can stop the later discard as well, so
+    the chat's row must never be committed without its choices."""
+    controller, db = real_db_controller
+    source = _source_with_trace_choices(controller, db, capture=False, pii=True)
+    monkeypatch.setattr(
+        controller, "_discard_chat_create_orphan", lambda *_args: None
+    )
+
+    def _full_disk(*_args, **_kwargs):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(ConsoleCapturePolicyRepository, "_upsert", _full_disk)
+    outcome = _fork_with_tool(controller, source)
+
+    assert not outcome["ok"] and outcome["kind"] == "execution_failed"
+    assert "disk full" in outcome["error"]
+    rows = db.execute_query("SELECT id FROM conversations").fetchall()
+    assert [row["id"] for row in rows] == [source.persisted_conversation_id]
+    assert [item.id for item in controller.store.sessions()] == [source.id]
+
+
+def test_execute_fork_is_refused_while_the_trace_choices_are_unread(
+    real_db_controller, monkeypatch
+):
+    """A failed read looks like "no choice"; the fork would keep that for good."""
+    controller, db = real_db_controller
+    source = _source_with_trace_choices(controller, db, capture=False, pii=True)
+    before = _live_conversation_count(db)
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            controller.store.capture_policy_repository,
+            "read",
+            lambda _conversation_id: CapturePolicyReadResult(
+                CapturePolicyReadStatus.UNAVAILABLE_OR_CORRUPT, None
+            ),
+        )
+        controller.store.hydrate_session_capture_policy(source.id)
+
+        outcome = _fork_with_tool(controller, source)
+
+    assert not outcome["ok"] and outcome["kind"] == "execution_failed"
+    assert "Open Trace Privacy" in outcome["error"]
+    assert _live_conversation_count(db) == before
 
 
 def test_execute_fork_prefers_provided_enriched_title(real_db_controller):
@@ -640,6 +789,24 @@ def _prepared_execute(controller, payload):
         controller._last_routing_prepared = dict(prepared)
         assert controller.request_chat_create_confirm(prepared)["allow"]
         return controller.execute_agent_chat_create(prepared)
+
+
+def test_execute_new_chat_does_not_take_the_sources_trace_choices(
+    real_db_controller, monkeypatch
+):
+    controller, db = real_db_controller
+    _app_config(monkeypatch)
+    source = _source_with_trace_choices(controller, db, capture=False, pii=True)
+
+    outcome = _prepared_execute(
+        controller,
+        {"tool": "new_chat", "session_id": source.id, "title": "N",
+         "opening_prompt": "", "instructions": ""},
+    )
+
+    assert outcome["ok"], outcome
+    saved = ConsoleCapturePolicyRepository(db).read(outcome["conversation_id"])
+    assert saved.status is CapturePolicyReadStatus.ABSENT
 
 
 def test_execute_routing_override_disabled(real_db_controller, monkeypatch):

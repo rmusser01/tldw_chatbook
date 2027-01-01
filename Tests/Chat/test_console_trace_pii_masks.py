@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import time
 from dataclasses import FrozenInstanceError
+from functools import partial
 
 import pytest
 
+from tldw_chatbook.Chat import console_semantic_revision
 from tldw_chatbook.Chat.console_trace_models import FrozenTracePolicy, new_opaque_id
 from tldw_chatbook.Chat.console_trace_custom_pii import (
     CUSTOM_PII_RULESET_UNAVAILABLE,
@@ -27,6 +32,7 @@ from tldw_chatbook.Chat.console_trace_redaction import (
     redact_pii_value,
 )
 from tldw_chatbook.Chat.console_trace_regex_worker import (
+    CUSTOM_PII_WORKER_INVALID_BATCH,
     CUSTOM_PII_WORKER_TIMEOUT,
     CustomPIIWorkerLimits,
 )
@@ -37,6 +43,40 @@ from tldw_chatbook.Chat.console_semantic_revision import (
     project_semantic_revision_trace_message,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+
+#: A process keeps the rules of every revision it registered, so no other test
+#: module may use these.
+_RULESETS = (
+    "eba89e70-108c-4f63-9d51-08643343a4c1",
+    "59d1c83f-956c-483e-8012-225ebbb4112c",
+    "791395aa-0f86-419e-9d8b-b703a3e8fb19",
+    "dbfbf22c-fc19-4079-a1b5-56cf1eaf8cc0",
+    "2724b32c-f7fe-4f0f-b664-d798955fbaf3",
+)
+
+
+def _ruleset(revision_id: str, pattern: str):
+    """One custom rule, validated as the settings validate it."""
+    ruleset = validate_custom_pii_rules_config(
+        {
+            "version": 1,
+            "revision_id": revision_id,
+            "rules": [
+                {
+                    "id": "custom",
+                    "label": "Custom",
+                    "category": "custom",
+                    "pattern": pattern,
+                    "flags": [],
+                    "enabled": True,
+                    "priority": 10,
+                }
+            ],
+        }
+    ).ruleset
+    assert ruleset is not None
+    return ruleset
 
 
 def test_unicode_codepoint_spans_are_deterministic_and_mask_without_mutation() -> None:
@@ -94,6 +134,217 @@ def test_pii_detector_bounds_dense_work_and_fails_content_free() -> None:
         assert result.spans == ()
         assert result.omission_reason_code == PII_DETECTOR_UNAVAILABLE
         assert "example" not in repr(result)
+
+
+def test_a_picture_is_not_searched_for_pii() -> None:
+    """TASK-63733: a run of digits in a picture was masked as a phone number."""
+    # The digits stand between two slashes: the phone rule matches them.
+    picture = "data:image/png;base64," + "iVBORw0KGgo/" * 100_000 + "12345678/A=="
+
+    not_only_a_picture = "data:image/png;base64,iVBORw0KGgo= 12345678"
+    no_picture_type = "data:image/123-45-6789;base64,AAAA"
+
+    result = redact_pii_value([picture, not_only_a_picture, no_picture_type])
+
+    assert result.available
+    kept, masked, masked_type = result.value
+    unchanged = kept == picture
+    assert unchanged
+    assert masked == "data:image/png;base64,iVBORw0KGgo= [PII omitted]"
+    assert masked_type == "data:image/[PII omitted];base64,AAAA"
+
+
+@pytest.mark.parametrize(
+    "payload", ["call/5551234567/", "AAAAAAA/12345678/A==", "iVBORw0KGgo/12345678/"]
+)
+def test_digits_after_a_picture_header_are_still_masked(payload) -> None:
+    """Base64 letters alone make no picture: its decoded start, or its length, does."""
+    result = redact_pii_value("data:image/png;base64," + payload)
+
+    assert result.available and result.field_redactions
+    assert "5551234567" not in result.value and "12345678" not in result.value
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        b"\x89PNG\r\n\x1a\n",
+        b"\xff\xd8\xff\xe0",
+        b"GIF89a",
+        b"RIFF\x10\x00\x00\x00WEBP",
+        b"BM\x10\x00\x00\x00\x00\x00\x00\x00",
+        b"II*\x00",
+        b"MM\x00*",
+        b"\x00\x00\x00\x18ftypheic",
+    ],
+    ids=["png", "jpeg", "gif", "webp", "bmp", "tiff-le", "tiff-be", "heic"],
+)
+def test_a_picture_of_every_type_is_kept(start) -> None:
+    """Its digits stand between two slashes, where the phone rule matches them."""
+    head = base64.b64encode(start.ljust(18, b"\0")).decode()
+    picture = f"data:image/png;base64,{head}12//12345678/A=="
+
+    result = redact_pii_value(picture)
+
+    assert result.available and result.value == picture
+
+
+@pytest.mark.parametrize("shape", ["cycle", "branching cycle", "deep", "mapping"])
+def test_a_value_that_cannot_be_walked_is_left_out_under_custom_rules(shape) -> None:
+    """It fails as it does without pictures: no error, and nothing is stored."""
+    value: object = []
+    if shape == "mapping":
+        value = {}
+        value["self"] = value
+    elif shape == "deep":
+        for _ in range(5_000):
+            value = [value]
+    else:
+        value.extend([value] * (1 if shape == "cycle" else 2))
+
+    result = redact_pii_value_with_custom_rules(value, _ruleset(_RULESETS[0], "x{9}"))
+
+    assert not result.available
+    assert result.value is None and result.field_redactions == ()
+    assert result.omission_reason_code == CUSTOM_PII_WORKER_INVALID_BATCH
+
+
+def test_a_long_run_without_an_at_sign_is_quick_to_search() -> None:
+    """TASK-63733: the address rule's time grows with the square of an unbroken
+    run of address characters, such as base64 in a text: this took 40 s."""
+    text = "![x](data:image/png;base64," + "iVBORw0KGgoAAAAN" * 30_000 + ")"
+
+    started = time.process_time()
+    result = redact_pii_value(text)
+
+    assert result.available and not result.field_redactions
+    assert time.process_time() - started < 5
+
+
+def test_a_picture_over_the_worker_limit_passes_custom_rules() -> None:
+    """TASK-63733: the whole message, text included, was left out of the trace."""
+    picture = "data:image/png;base64," + "iVBORw0KGgoAAAAN" * 70_000
+    ruleset = _ruleset(_RULESETS[1], r"customer-[A-Z]{8}")
+
+    result = redact_pii_value_with_custom_rules(
+        ["Account customer-ABCDWXYZ", {"url": picture}],
+        ruleset,
+        worker_limits=CustomPIIWorkerLimits(deadline_ms=5_000),
+    )
+
+    assert result.available
+    text, part = result.value
+    assert text == "Account [PII omitted]"
+    kept = part == {"url": picture}
+    assert kept
+
+
+@pytest.mark.parametrize(
+    ("revision_id", "pattern", "outcome"),
+    [
+        (_RULESETS[2], "customer-[A-Z]{8}", "artifact"),
+        # Custom rules mask field names too: this one takes "attachments".
+        (_RULESETS[3], "[a-z]{11}", "omission"),
+        (_RULESETS[4], "data_base[0-9]{2}", "omission"),
+    ],
+    ids=["text", "attachments", "data_base64"],
+)
+def test_a_message_with_files_can_be_edited_under_custom_rules(
+    monkeypatch, revision_id, pattern, outcome
+) -> None:
+    """TASK-63733: the copy keeps every file, and a rule that masks a field name
+    leaves the copy out; it must not stop the edit."""
+    monkeypatch.setattr(
+        console_semantic_revision,
+        "redact_pii_value_for_ruleset_revision",
+        partial(
+            redact_pii_value_for_ruleset_revision,
+            worker_limits=CustomPIIWorkerLimits(deadline_ms=5_000),
+        ),
+    )
+    database = CharactersRAGDB(":memory:", "trace-custom-pii-files-test")
+    try:
+        repository = ConsoleTraceRepository()
+        coordinator = SemanticRevisionCoordinator(database, repository=repository)
+        conversation_id = database.add_conversation({"title": "Files"})
+        message_id = database.add_message(
+            {
+                "conversation_id": conversation_id,
+                "sender": "user",
+                "role": "user",
+                "content": "Account customer-ABCDWXYZ",
+                "image_data": b"first",
+                "image_mime_type": "image/png",
+            }
+        )
+        database.set_message_attachments(
+            message_id,
+            [
+                {
+                    "position": position,
+                    "data": data,
+                    "mime_type": mime_type,
+                    "display_name": name,
+                }
+                for position, data, mime_type, name in (
+                    (1, b"second" * 200_000, "image/png", "b.png"),
+                    (2, b"third", "application/pdf", "c.pdf"),
+                )
+            ],
+        )
+        assert register_custom_pii_ruleset(_ruleset(revision_id, pattern))
+        policies = [
+            FrozenTracePolicy(
+                policy_id=new_opaque_id(),
+                credential_filter_version=CREDENTIAL_FILTER_VERSION,
+                pii_redaction_enabled=True,
+                pii_ruleset_revision_id=revision_id,
+            )
+            for _ in range(2)
+        ]
+        with database.transaction(immediate=True) as cursor:
+            revision = coordinator.ensure_current_revision(
+                cursor, message_id=message_id
+            )
+            for policy in policies:
+                repository.ensure_policy(cursor, policy)
+            coordinator._materialize_policies(
+                cursor,
+                revision_id=revision.revision_id,
+                policy_ids=tuple(policy.policy_id for policy in policies),
+                envelope=coordinator._message_envelope(cursor, message_id),
+            )
+            bindings = cursor.execute(
+                "SELECT binding_outcome, artifact_id, omission_reason_code "
+                "FROM console_trace_revision_bindings"
+            ).fetchall()
+            assert [row[0] for row in bindings] == [outcome, outcome]
+            if outcome == "omission":
+                # Not the worker's own reasons: the rule did run.
+                assert {row[2] for row in bindings} == {PII_DETECTOR_UNAVAILABLE}
+                return
+            copy = json.loads(
+                repository.get_artifact(
+                    cursor, bindings[0]["artifact_id"]
+                ).sanitized_bytes
+            )
+            masked = cursor.execute(
+                "SELECT COUNT(DISTINCT policy_id) FROM console_trace_redaction_spans"
+            ).fetchone()[0]
+        assert masked == 2
+        assert copy["content"] == "Account [PII omitted]"
+        files = [
+            copy["image_data_base64"],
+            *(item["data_base64"] for item in copy["attachments"]),
+        ]
+        kept = [base64.b64decode(item) for item in files] == [
+            b"first",
+            b"second" * 200_000,
+            b"third",
+        ]
+        assert kept
+    finally:
+        database.close_connection()
 
 
 def test_pii_in_mapping_keys_is_masked_with_content_free_ordinal_path() -> None:

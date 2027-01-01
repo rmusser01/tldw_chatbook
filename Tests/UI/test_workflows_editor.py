@@ -3,10 +3,12 @@
 import asyncio
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
 from textual.binding import Binding
+from textual.screen import Screen
 from textual.widgets import Button, Collapsible, Input, OptionList, TextArea
 
 from Tests.private_profile import private_profile_test
@@ -1687,3 +1689,93 @@ async def test_reference_selection_inserts_at_consumer_selection_and_stays_visib
             )
             == field.text
         )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("leave", ["remove", "exit"])
+async def test_form_rebuild_stops_quietly_when_the_screen_goes_away(tmp_path, leave):
+    """TASK-48668: a rebuild awaits its mounts, so the screen can go halfway."""
+    harness = WorkflowEditorHarness(tmp_path)
+    async with harness.run_test(size=(160, 48)) as pilot:
+        await pilot.pause()
+        editor = await select_step(harness, pilot)
+        screen = harness.screen
+        form = editor.query_one("#workflow-step-form")
+        real_mount = form.mount
+        left = []
+
+        def mount(*widgets, **options):
+            mounted = real_mount(*widgets, **options)
+            if isinstance(widgets[0], Collapsible) and not left:
+                left.append(widgets[0])
+                if leave == "exit":
+                    harness._exit = True
+                else:
+                    screen.remove()
+            return mounted
+
+        form.mount = mount
+        try:
+            async with asyncio.timeout(30):
+                await screen._refresh_authoring(focus=True)
+        finally:
+            harness._exit = False
+        assert left, "the screen never left during the rebuild"
+
+
+@pytest.mark.bootstrap_profile
+async def test_choice_answered_after_leaving_touches_no_controls(tmp_path, monkeypatch):
+    """TASK-48668: a chooser opened by a worker answers on the app's own loop."""
+    harness = WorkflowEditorHarness(tmp_path)
+    async with harness.run_test(size=(160, 48)) as pilot:
+        await pilot.pause()
+        await wait_for_mounted_draft(harness, pilot)
+        answers, chosen = [], []
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                harness, "push_screen", lambda modal, answer: answers.append(answer)
+            )
+            harness.screen._open_choice(Screen(), chosen.append)
+        await harness.switch_screen(Screen())
+        answers[0]("picked")
+        assert not chosen
+
+
+@pytest.mark.bootstrap_profile
+async def test_run_prepared_after_leaving_asks_for_no_confirmation(
+    tmp_path, monkeypatch
+):
+    """TASK-48668: the confirmation must not open over the next screen."""
+    from tldw_chatbook.UI.Workflows_Modules import run_controls
+
+    harness = WorkflowEditorHarness(tmp_path)
+    async with harness.run_test(size=(160, 48)) as pilot:
+        await pilot.pause()
+        await wait_for_mounted_draft(harness, pilot)
+        screen = harness.screen
+        asked = []
+
+        async def answer_dialog(dialog):
+            asked.append(dialog)
+            return {"note_title": "Title"}, None
+
+        async def prepare(*_):
+            await harness.switch_screen(Screen())
+
+        async def attach(_):
+            pass
+
+        harness.notes_user_id = "user"
+        harness.ensure_workflow_session = lambda: SimpleNamespace(
+            prepare=prepare,
+            bindings=lambda ticket: None,
+            start=lambda ticket: None,
+            discard_setup=lambda: None,
+        )
+        monkeypatch.setattr(screen, "_attach_session", attach)
+        monkeypatch.setattr(harness, "push_screen_wait", answer_dialog)
+        monkeypatch.setattr(run_controls, "captured_models", lambda app: ())
+        monkeypatch.setattr(run_controls, "WorkflowRunSetup", lambda *_: "setup")
+        monkeypatch.setattr(run_controls, "WorkflowRunConfirmation", lambda *_: "ask")
+        await screen._run_saved()
+        assert asked == ["setup"]

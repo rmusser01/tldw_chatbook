@@ -20,6 +20,9 @@ from tldw_chatbook.Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
 )
 
+# `_build_test_app` reads config, so a run of this file alone needs it (TASK-41772).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _StyledConsoleHarness(ConsoleHarness):
     CSS_PATH = BUNDLED_STYLESHEET
@@ -88,7 +91,7 @@ async def test_historical_child_detail_elapsed_and_status_color_are_painted(
             variables = host.get_css_variables()
             from textual.color import Color
 
-            assert colors["stuck"] == Color.parse(variables["warning"])
+            assert colors["stuck"] == Color.parse(variables["text-warning"])
             assert colors["cancelled"] == secondary.styles.color
     finally:
         db.close()

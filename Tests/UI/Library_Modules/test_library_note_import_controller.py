@@ -610,6 +610,49 @@ async def test_planning_failure_returns_to_destination_with_actionable_copy(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["done", "failed", "cancelled"])
+async def test_the_vault_setting_shown_is_the_one_the_list_was_read_with(
+    tmp_path: Path, ends: str
+) -> None:
+    """TASK-54217: a check that did not finish left the new setting on the old list."""
+    source = tmp_path / "one.md"
+    plan, calls = _plan(source), []
+    controller = _controller(plan=plan, calls=calls, repository=_FolderRepository())
+    controller.begin_selection()
+    controller.accept_selected_path(source, is_folder=False)
+    controller.set_destination("Inbox")
+    await controller.check()
+    assert controller.snapshot.obsidian_mode is True
+    calls.clear()
+
+    read = controller._plan_selection  # noqa: SLF001 - end the check on purpose
+    release = threading.Event()
+
+    def read_then_end(selected):
+        result = read(selected)
+        if ends == "failed":
+            raise OSError
+        if ends == "cancelled":
+            release.wait(15)
+        return result
+
+    controller._plan_selection = read_then_end  # noqa: SLF001
+    check = asyncio.create_task(controller.check(obsidian_mode=False))
+    if ends == "cancelled":
+        await asyncio.sleep(0)
+        assert controller.snapshot.obsidian_mode is False  # while it runs
+        controller.cancel()
+        release.set()
+    await asyncio.gather(check, return_exceptions=True)
+
+    assert controller.snapshot.phase.value == "review"
+    assert controller.snapshot.plan is plan
+    assert controller.snapshot.obsidian_mode is (ends != "done")
+    if ends != "cancelled":  # there the read may still be on its way
+        assert [call[3] for call in calls if call[0] == "discover"] == [False]
+
+
+@pytest.mark.asyncio
 async def test_review_mutation_preserves_the_current_bounded_page(
     tmp_path: Path,
 ) -> None:

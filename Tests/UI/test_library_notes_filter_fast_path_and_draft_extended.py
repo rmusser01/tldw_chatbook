@@ -222,10 +222,8 @@ async def test_slash_right_after_back_keeps_the_filter_when_the_list_snapshot_la
     waits for the source snapshot its exit refetches. The user's own move in
     the meantime must win: when the held snapshot is released, focus stays in
     the filter and the next keys type there. Every focus write after ``/`` is
-    recorded, so "no row took focus" is a counted claim. Control, same boot:
-    with no move, the released hand-off still focuses the row (a recorded
-    write: a canvas sync already in flight can restore its own older capture
-    over it afterwards, a separate race measured on the base too -- 5 of 16).
+    recorded, so "no row took focus" is a counted claim. Same boot, with no
+    move: the row has focus before the snapshot lands (TASK-49587).
 
     Base (``ddb9693e3b``, and dev ``38623632e9``): the released snapshot's
     hand-off focused the note row over the filter -- the shard-9 red of
@@ -252,20 +250,16 @@ async def test_slash_right_after_back_keeps_the_filter_when_the_list_snapshot_la
                 if getattr(target, "has_class", lambda _c: False)("library-notes-row")
             ]
 
-        # Control: nothing moved, so the released hand-off focuses Thesis.
+        # Nothing moves, so Thesis gets focus, and at once.
         _row_titled(screen, THESIS).press()
         await _armed_editor(screen, pilot, seeded.thesis_id)
         held = await _back_with_the_snapshot_held(screen, pilot, monkeypatch, real)
-        focus_writes.clear()
-        await _after_the_snapshot_lands(screen, pilot, held)
         await _wait(
             pilot,
-            lambda: any(
-                getattr(row, "note_id", "") == seeded.thesis_id
-                for row in _note_rows_focused()
-            ),
-            lambda: f"Back's hand-off to the Thesis row (focus {_focused_id(screen)!r})",
+            lambda: getattr(screen.focused, "note_id", "") == seeded.thesis_id,
+            lambda: f"focus on the Thesis row (focus {_focused_id(screen)!r})",
         )
+        await _after_the_snapshot_lands(screen, pilot, held)
 
         # The user moves first: ``/`` before the snapshot lands.
         await _wait(

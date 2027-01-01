@@ -289,6 +289,22 @@ def _digest_payload(kind: str, *values: object, _read_budget=None) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def legacy_identity_digest(device: int, inode: int, *, _read_budget=None) -> str:
+    """Return the file fingerprint that a migrated binding keeps.
+
+    It is not the formula of ``NotesSyncExecutor.identity_digest``; the binding
+    gets that one with its first commit.
+
+    Args:
+        device: The device number of the file.
+        inode: The inode number of the file.
+
+    Returns:
+        The SHA-256 hex digest the migration records.
+    """
+    return _digest_payload("file-identity", device, inode, _read_budget=_read_budget)
+
+
 def _opaque_id(kind: str, *values: object, _read_budget=None) -> str:
     if _read_budget is not None:
         _read_budget.reserve(64 + 4 * (len(kind) + 8 + 40))
@@ -514,8 +530,8 @@ def _probe_note_file(
         return None, None, None, "file_missing"
     except OSError:
         return None, None, None, "file_unavailable"
-    identity = _digest_payload(
-        "file-identity", metadata.st_dev, metadata.st_ino, _read_budget=_read_budget
+    identity = legacy_identity_digest(
+        metadata.st_dev, metadata.st_ino, _read_budget=_read_budget
     )
     if (
         stat.S_ISLNK(metadata.st_mode)

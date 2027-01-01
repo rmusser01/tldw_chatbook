@@ -137,8 +137,8 @@ class NotesSyncRootRefused(RuntimeError):
 
     TASK-32243: the refusal a Check reaches (``root_lease_unavailable``,
     ``root_discovery_incomplete``) says only which gate closed. ``reason_code``
-    names *why* -- the coordinator's admission reason, or the dominant per-file
-    refusal -- so the UI can answer with a next action instead of "try again".
+    names *why* -- the coordinator's admission reason, or the first refusal that
+    is not one file's own (TASK-66389) -- so the UI can answer with a next action instead of "try again".
     Both are bounded machine codes: no path, note or user content.
     """
 

@@ -53,6 +53,24 @@ class TestDatabaseSmoke:
             assert os.path.exists(db_path)
             db.close()
 
+    def test_chat_database_reopens_in_a_file_shared_with_subscriptions(self, tmp_path):
+        """A profile may keep both in one file (ADR-401); each start opens it again."""
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+        from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
+
+        path = tmp_path / "shared.db"
+        db = CharactersRAGDB(path, "first start")
+        note_id = db.add_note(title="Kept", content="written before the second start")
+        db.close()
+        SubscriptionsDB(path).close()
+
+        db = CharactersRAGDB(path, "second start")
+        try:
+            note = db.get_note_by_id(note_id)
+        finally:
+            db.close()
+        assert note["content"] == "written before the second start"
+
 
 class TestCoreFeatures:
     """Smoke tests for core application features."""

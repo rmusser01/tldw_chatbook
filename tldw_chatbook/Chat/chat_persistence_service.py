@@ -2312,6 +2312,16 @@ class ChatPersistenceService:
             )
             from tldw_chatbook.Chat.console_tool_override_persistence import apply_fork_tool_overrides
             apply_fork_tool_overrides(cursor, snapshot, target_id)
+            from tldw_chatbook.Chat.console_capture_policy_repository import (
+                ConsoleCapturePolicyRepository,
+            )
+
+            ConsoleCapturePolicyRepository.insert_for_fork(
+                cursor,
+                target_id,
+                capture_enabled=snapshot.configuration.capture_enabled,
+                pii_redaction_enabled=snapshot.configuration.pii_redaction_enabled,
+            )
             active_leaf = snapshot.messages[-1].persisted_message_id
             self.db.set_conversation_active_leaf(target_id, active_leaf)
         return ConsoleForkCommitResult(

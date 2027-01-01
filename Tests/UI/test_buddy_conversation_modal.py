@@ -237,6 +237,50 @@ async def test_completed_buddy_release_fences_inflight_expiry_snapshot(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_buddy_decision_clock_resumes_after_the_host_was_hidden():
+    """ADR-385 Rule 3: the hide drops the claim, so the show must look for it."""
+    from Tests.UI.test_console_headless_approval import _DecisionClock
+    from tldw_chatbook.UI.Navigation.buddy_conversation import open_buddy_conversation
+
+    app = Harness()
+    controller = app.controller
+    clock = _DecisionClock()
+    controller.decision_monotonic_clock = clock
+    controller.mcp_approval_timeout_seconds = lambda: 5.0
+    async with app.run_test(size=(100, 36)) as pilot:
+        modal = open_buddy_conversation(
+            app, BuddyBinding.for_session(app.target), allow_voice=False
+        )
+        await pilot.pause()
+        pending = asyncio.create_task(
+            asyncio.to_thread(_request_retained_round, app, "approval", app.target.id)
+        )
+        try:
+            await until(lambda: controller.pending_decision_projection(app.target.id))
+            modal.refresh_projection()
+            head = controller.pending_decision_projection(app.target.id)
+            state = controller._pending_approval_rounds[head.decision_id]
+            clock.advance(1)
+
+            app.presentation_hidden = True
+            controller._interrupt_host.refresh_decision_clocks()
+            assert app.target.id not in controller._answerable_decision_by_session
+            clock.advance(600)
+            assert state["active_since"] is None
+            assert state["remaining_active_seconds"] == 4.0
+
+            app.presentation_hidden = False
+            controller._interrupt_host.refresh_decision_clocks()
+            assert app.target.id in controller._answerable_decision_by_session
+            clock.advance(1)
+            shown = controller.pending_decision_projection(app.target.id)
+            assert shown.remaining_active_seconds == 3.0
+        finally:
+            controller._cancel_pending_decisions_for_session(app.target.id)
+            await asyncio.wait_for(pending, 3)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("later_kind", ("skill_install", "skill_script"))
 async def test_buddy_typed_mixed_head_blocks_later_or_other_owner_resolution(
     later_kind,

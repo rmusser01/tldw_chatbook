@@ -15,6 +15,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from tldw_chatbook.TTS.legacy_catalogs import OPENAI_VOICES
 from tldw_chatbook.TTS.openai_compatible_config import (
     normalize_openai_authentication_mode,
     normalize_openai_compatible_endpoint,
@@ -388,7 +389,7 @@ _PRESET_CHOICES: Mapping[
     vs.VOICE_PRESET_POCKET_TTS: ((vs.POCKET_TTS_MODEL,), POCKET_TTS_VOICES, ("wav",)),
     vs.VOICE_PRESET_OFFICIAL_OPENAI: (
         ("tts-1", "tts-1-hd"),
-        vs.OFFICIAL_OPENAI_TTS_VOICES,
+        OPENAI_VOICES,
         vs.RESPONSE_FORMATS,
     ),
 }

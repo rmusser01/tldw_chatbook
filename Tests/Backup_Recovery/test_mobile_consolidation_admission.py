@@ -1,7 +1,5 @@
 """Native in-place consolidation owns exact stores and durable interruption fences."""
 
-import os
-import stat
 from contextlib import contextmanager
 
 import pytest
@@ -34,7 +32,6 @@ def prepared(
     run_mode=None,
     destination_mode=None,
     wal=False,
-    reuse_seeded_profile=False,
 ):
     from Tests.Backup_Recovery.mobile_consolidation_fixture import (
         seed_canonical_console,
@@ -45,15 +42,7 @@ def prepared(
     )
 
     profile = tmp_path / "profile"
-    if reuse_seeded_profile:
-        assert not fresh and not canonical_runs_absent and legacy_artifact_root is None
-        assert enrolled and not ordinary_execution and not wal
-        assert run_mode is None and destination_mode is None
-        info = profile.lstat()
-        assert stat.S_ISDIR(info.st_mode) and profile.resolve(strict=True) == profile
-        assert info.st_uid == os.getuid() and not info.st_mode & 0o077
-    else:
-        profile.mkdir(mode=448)
+    profile.mkdir(mode=448)
     config = profile / "config.toml"
     config.write_text(
         f'''[general]\nusers_name="shared"\n[paths]\ndata_dir="{profile / "data"}"\n[database]\nchachanotes_db_path="{profile / "new" / "nested" / "chat.db"}"\nworkspaces_db_path="{profile / "new" / "nested" / "workspaces.db"}"\n'''

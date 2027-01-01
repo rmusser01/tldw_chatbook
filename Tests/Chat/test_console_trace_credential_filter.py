@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import asdict, fields, is_dataclass
 import json
 
+import pytest
+
+from tldw_chatbook.Chat import attachment_core, console_trace_redaction
 from tldw_chatbook.Chat.console_trace_redaction import (
     CREDENTIAL_FILTER_VERSION,
     CREDENTIAL_SANITIZER_UNAVAILABLE,
@@ -308,3 +311,94 @@ def test_sanitizer_bounds_are_validated_without_retaining_input() -> None:
             assert "secret-canary" not in str(exc)
         else:  # pragma: no cover - the constructor must reject every case
             raise AssertionError("invalid sanitizer limit accepted")
+
+
+def _picture(size: int = 1_000_000, *, media: str = "image/png") -> str:
+    """A picture's data URL whose base64 text has ``size`` characters."""
+    return f"data:{media};base64,{'iVBORw0KGgoAAAAN' * (size // 16 + 1)}"[
+        : len(media) + 13 + size
+    ]
+
+
+def test_a_picture_over_the_text_limit_is_kept_as_it_is() -> None:
+    """TASK-63733: a picture over about 750 KB made the whole request
+    uncheckable, and the message after it was refused."""
+    row = [{"type": "image_url", "image_url": {"url": _picture()}}]
+
+    result = CredentialSanitizer().sanitize(row)
+
+    assert result.available and not result.redacted
+    # Not compared in the assert: pytest would diff a megabyte.
+    kept = result.value == row
+    assert kept
+
+
+def test_a_picture_over_the_text_limit_with_a_known_credential_is_omitted() -> None:
+    """Whole: with a marker inside it is no picture, so the next pass over the
+    filtered request would refuse it."""
+    picture = _picture()
+    middle = picture.index(",") + 1 + 400_000
+    planted = picture[:middle] + "PlantedKey12" + picture[middle + 12 :]
+    assert len(planted) == len(picture)
+
+    # Without the credential it is an ordinary picture, and kept.
+    kept = CredentialSanitizer().sanitize(planted)
+    assert kept.available and not kept.redacted
+
+    result = CredentialSanitizer(known_credentials=("PlantedKey12",)).sanitize(planted)
+
+    assert result.available and result.redacted
+    omitted = result.value == "[credential omitted]"
+    assert omitted
+
+
+def test_text_in_the_base64_alphabet_is_no_picture() -> None:
+    """Its decoded start is no picture's, or it is no whole base64 text."""
+    for payload in ("A" * 1_000_000, "password" * 125_000, _picture()[22:-1]):
+        result = CredentialSanitizer().sanitize("data:image/png;base64," + payload)
+
+        assert not result.available
+        assert result.value is None
+
+
+def test_a_picture_larger_than_any_attachment_is_refused(monkeypatch) -> None:
+    largest = len("data:image/jpeg;base64,") + 4 * (
+        (attachment_core.MAX_ATTACHMENT_BYTES + 2) // 3
+    )
+    assert console_trace_redaction._PICTURE_URL_MAX_CODEPOINTS >= largest
+
+    # A small limit in place of the real 140 million characters.
+    picture = _picture()
+    for limit, available in ((len(picture), True), (len(picture) - 1, False)):
+        monkeypatch.setattr(
+            console_trace_redaction, "_PICTURE_URL_MAX_CODEPOINTS", limit
+        )
+        assert CredentialSanitizer().sanitize(picture).available is available
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x" * 1_000_001,
+        _picture() + "\n",
+        _picture() + " password=hunter2",
+        "see " + _picture(),
+        _picture(media="image/svg+xml"),
+        _picture(media="image/sk-live-abcdefgh12345678"),
+        _picture(media="text/plain"),
+    ],
+    ids=[
+        "text",
+        "newline",
+        "text after",
+        "text before",
+        "svg",
+        "type",
+        "not a picture",
+    ],
+)
+def test_only_a_bare_picture_may_pass_the_text_limit(text) -> None:
+    result = CredentialSanitizer().sanitize(text)
+
+    assert not result.available
+    assert result.value is None

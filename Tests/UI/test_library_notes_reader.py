@@ -153,7 +153,7 @@ async def test_database_notes_capability_inventory_and_modes(
             assert not screen.query("#library-notes-delete-selected")
             filter_input = screen.query_one("#library-notes-filter", Input)
             filter_input.value = "alpha"
-            filter_input.focus()
+            screen.set_focus(filter_input)  # at once, as a click does
             await pilot.press("enter")
             await _wait_for_selector(screen, pilot, "#library-notes-filter-clear")
             screen.query_one("#library-notes-filter-clear", Button).press()
@@ -1071,7 +1071,7 @@ async def test_database_notes_work_session_activates_once_and_resets_exactly(
 async def test_notes_global_f6_cycles_only_visible_regions_when_library_collapsed(
     request,
 ) -> None:
-    """At 120 columns the hidden Library region is skipped by the F6 cycle."""
+    """At 120 columns F6 stops at the grip of the hidden Library region (#4023)."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
     host = LibraryGlobalKeyProductionCSSHarness(app)
@@ -1088,6 +1088,11 @@ async def test_notes_global_f6_cycles_only_visible_regions_when_library_collapse
         assert shell.effective_layout.library_open is False
         screen.query_one("#library-note-title", Input).focus()
         await pilot.pause()
+
+        await pilot.press("f6")
+        await pilot.pause()
+
+        assert shell.library_grip.has_focus
 
         await pilot.press("f6")
         await pilot.pause()
@@ -1580,7 +1585,9 @@ async def test_emergency_width_preserves_manual_collapse_and_notes_adaptive_owne
         assert screen._notes_state.stage == "notes"
         assert screen._library_rail_collapsed is True
         assert isinstance(shell, LibraryAdaptiveReaderShell)
-        assert shell.work.display is True
+        # The list has the stage: no note is open (TASK-38981).
+        assert shell.items.display is True
+        assert shell.work.display is False
 
 
 @pytest.mark.asyncio
@@ -1773,7 +1780,7 @@ async def test_leaving_select_mode_beside_an_open_note_restores_its_editor(
     async def _submit_filter(value: str) -> None:
         filter_input = screen.query_one("#library-notes-filter", Input)
         filter_input.value = value
-        filter_input.focus()
+        screen.set_focus(filter_input)  # at once, as a click does
         await pilot.press("enter")
         await _wait_for_selector(screen, pilot, "#library-notes-filter-clear")
 
@@ -1787,8 +1794,14 @@ async def test_leaving_select_mode_beside_an_open_note_restores_its_editor(
         screen.query_one("#library-notes-select-toggle", Button).press()
         await pilot.pause()
         assert screen._notes_state.select_mode is True
+        # The list and the note pane are in select mode.
+        await _wait_for_selector(screen, pilot, "#library-notes-export-selected")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.query_one("#library-note-save", Button).disabled is True,
+            message="Select mode never turned Save off",
+        )
         assert screen.query_one("#library-note-bulk-status", Static).display is True
-        assert screen.query_one("#library-note-save", Button).disabled is True
 
         if exit_route == "escape":
             await screen.action_library_notes_escape()

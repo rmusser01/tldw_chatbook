@@ -1830,6 +1830,84 @@ async def test_failed_modal_mount_retries_same_decision_after_consecutive_failur
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_a_project_decision_settled_elsewhere_closes_its_own_modal(hidden):
+    """Its modal covers the Console, so the normal stale cleanup never ran."""
+    from textual.app import App
+    from textual.screen import ModalScreen, Screen
+
+    class View(Screen):
+        _console_runtime_attachment_retired = False
+
+        def console_view_hooks(self):
+            return {
+                "project_project_instruction_binding": (
+                    session_controller._project_project_instruction_binding
+                ),
+                "dismiss_project_instruction_decision": (
+                    session_controller._dismiss_project_instruction_decision_projection
+                ),
+            }
+
+        def _console_runtime(self):
+            return runtime
+
+    app = App()
+    runtime = ConsoleRuntime(app)
+    runtime._chat_store = SimpleNamespace(
+        active_session_id="session-a",
+        sessions=lambda: [SimpleNamespace(id="session-a")],
+    )
+    view = View()
+    session_controller = ConsoleSessionController.__new__(ConsoleSessionController)
+    session_controller._screen = view
+    session_controller._project_instruction_decision_modals = {}
+
+    def ask():
+        return asyncio.create_task(
+            runtime._select_project_instruction_binding(
+                "session-a", _project_selection(), "binding_unavailable"
+            )
+        )
+
+    async with app.run_test() as pilot:
+        await app.push_screen(view)
+        generation = runtime.attach_view(view)
+        view._console_runtime_attachment_generation = generation
+        assert runtime.finish_view_reconciliation(view, generation)
+        pending = ask()
+        await pilot.pause()
+        [(decision_id, modal)] = (
+            session_controller._project_instruction_decision_modals.items()
+        )
+        assert app.screen is modal
+
+        app.presentation_hidden = hidden
+        assert runtime.resolve_project_instruction_binding(decision_id, "cancel", None)
+        assert await asyncio.wait_for(pending, 30) == ("cancel", None)
+        await pilot.pause()
+        app.presentation_hidden = False
+        assert app.screen is view
+        assert session_controller._project_instruction_decision_modals == {}
+
+        # Another screen on top is not this decision's to close. The modal
+        # under it goes as soon as that screen does.
+        pending = ask()
+        await pilot.pause()
+        [decision_id] = session_controller._project_instruction_decision_modals
+        above = ModalScreen()
+        await app.push_screen(above)
+        assert runtime.resolve_project_instruction_binding(decision_id, "cancel", None)
+        await asyncio.wait_for(pending, 30)
+        await pilot.pause()
+        assert app.screen is above
+        above.dismiss()
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen is view
+
+
+@pytest.mark.asyncio
 async def test_persistent_modal_mount_failure_exhausts_until_session_rederivation():
     scheduled: list[tuple[float, object]] = []
     mounted_callbacks: list[object] = []

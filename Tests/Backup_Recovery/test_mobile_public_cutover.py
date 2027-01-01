@@ -393,6 +393,9 @@ def test_fresh_service_resumes_import_before_terminal_publication(
 
     from Tests.Backup_Recovery import mobile_consolidation_fixture
     from tldw_chatbook.Backup_Recovery import recovery_service
+    from tldw_chatbook.Backup_Recovery.mobile_consolidation import (
+        require_mobile_cutover,
+    )
     from tldw_chatbook.Backup_Recovery.mobile_journal_frame import _Frame
     from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
 
@@ -473,7 +476,8 @@ def test_fresh_service_resumes_import_before_terminal_publication(
         def interrupted(actual, event, evidence, **kwargs):
             if event == "mobile_committed":
                 reached.append(actual.journal.operation_id)
-                raise OSError("injected before mobile terminal publication")
+                # Every store is written; nothing is left to read or record with.
+                actual.budget.reserve(actual.budget._remaining)
             return append(actual, event, evidence, **kwargs)
 
         try:
@@ -486,8 +490,11 @@ def test_fresh_service_resumes_import_before_terminal_publication(
                 )
                 assert service.wait(operation)["state"] == "recovery_required"
             assert reached == [operation]
+            assert {name for name, *_ in errors} == {"_TraceReadLimit"}, errors
         finally:
             service.close()
+        with pytest.raises(ValueError, match="mobile_cutover_required"):
+            require_mobile_cutover(preview.source_dir, stores)
         fresh = RecoveryService(journal.root.parent)
         try:
             assert action in fresh.status(operation)["actions"]
@@ -503,10 +510,6 @@ def test_fresh_service_resumes_import_before_terminal_publication(
                 assert final["result"]["rolled_back"]
         finally:
             fresh.close()
-        from tldw_chatbook.Backup_Recovery.mobile_consolidation import (
-            require_mobile_cutover,
-        )
-
         if action == "finish":
             assert require_mobile_cutover(preview.source_dir, stores) is None
         else:

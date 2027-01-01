@@ -34,6 +34,9 @@ from tldw_chatbook.Chat.console_context_policy import (
     ContextCompactionMode,
     ContextCompactionRepresentation,
 )
+from tldw_chatbook.Chat.console_generation_settings_metadata import (
+    snapshot_from_session_settings,
+)
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -62,6 +65,10 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Chat.console_prompt_mixins import MixinForkState
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_chat_store import (
+        CapturePolicyState,
+        ConsoleChatSession,
+    )
     from tldw_chatbook.Chat.console_trace_repository import TraceForkBoundary
     from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
@@ -341,6 +348,9 @@ class ConsoleForkConfigurationSnapshot:
     tool_overrides: ConsoleSessionToolOverrides = field(
         default_factory=ConsoleSessionToolOverrides
     )
+    # The chat's own trace choices; None follows the global default (ADR-337 §11).
+    capture_enabled: bool | None = None
+    pii_redaction_enabled: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,6 +381,38 @@ class ConsoleChatForkSnapshot:
     citation_links: tuple[ConsoleForkCitationLink, ...]
     trace_boundary: TraceForkBoundary | None = None
     prompt_mixin_history: MixinForkState | None = field(default=None, repr=False)
+
+
+def require_fork_trace_choices(
+    session_or_state: ConsoleChatSession | CapturePolicyState,
+) -> None:
+    """Refuse to fork while the source's saved trace choices are unread.
+
+    A failed read leaves both choices empty and the save pending. Copying that
+    would give the fork the global default for good, even over a saved Capture
+    Off. After a failed save the live choices are set, and are safe to copy.
+
+    Args:
+        session_or_state: The live source session or an immutable
+            ``CapturePolicyState`` snapshot.
+
+    Raises:
+        ValueError: User-facing wording when the choices are unknown.
+    """
+
+    if hasattr(session_or_state, "save_pending"):
+        save_pending = bool(session_or_state.save_pending)
+        capture_enabled = session_or_state.conversation_capture_enabled
+        pii_enabled = session_or_state.conversation_pii_redaction_enabled
+    else:
+        save_pending = bool(session_or_state.capture_policy_save_pending)
+        capture_enabled = session_or_state.capture_enabled_override
+        pii_enabled = session_or_state.pii_redaction_enabled_override
+    if save_pending and capture_enabled is None and pii_enabled is None:
+        raise ValueError(
+            "This chat's Capture and PII choices could not be read. "
+            "Open Trace Privacy to read them again, then fork."
+        )
 
 
 def normalize_fork_title(title: str) -> str:
@@ -773,6 +815,8 @@ def fingerprint_console_fork_configuration(
             "user_display_name_override": (str, type(None)),
             "character_system_template": (str, type(None)),
             "thinking_history_policy": (str,),
+            "capture_enabled": (bool, type(None)),
+            "pii_redaction_enabled": (bool, type(None)),
         },
     )
     if (
@@ -1008,6 +1052,8 @@ def fingerprint_console_fork_configuration(
             "revision": tool_overrides.revision,
             "read_status": tool_overrides.read_status.value,
         },
+        "capture_enabled": configuration.capture_enabled,
+        "pii_redaction_enabled": configuration.pii_redaction_enabled,
     }
     return _fingerprint_console_fork_payload("configuration", payload)
 
@@ -1691,6 +1737,27 @@ def _fork_conversation_kwargs(
         )
     prepared["metadata"] = metadata or None
     return prepared
+
+
+def fork_saved_settings_kwargs(
+    snapshot: ConsoleChatForkSnapshot,
+) -> dict[str, object]:
+    """Return the settings a durable fork's commit wrote, as session fields.
+
+    The next settings save compares these with the database and is refused when
+    they differ. A temporary fork has saved nothing yet.
+    """
+    if not snapshot.durable:
+        return {}
+    configuration = snapshot.configuration
+    return {
+        "generation_durable_snapshot": snapshot_from_session_settings(
+            configuration.settings
+        ),
+        "context_policy_durable_revision": (
+            None if configuration.context_policy_overrides.is_empty else 1
+        ),
+    }
 
 
 def _validate_console_fork_persistence_input(

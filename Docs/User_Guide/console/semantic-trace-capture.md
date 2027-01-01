@@ -114,12 +114,17 @@ applies when you choose it again once the provider is ready. If you press Stop
 while the record is still being saved, the turn ends as stopped and no callout
 appears.
 
-A queued message has no callout to wait on. If its trace record fails after the
-message was saved, its reply is marked failed ("Accepted turn failed before
-provider dispatch.") and the queue stops. You can then send the next message in
-the same chat; if other messages are still queued, press **Resume** first. If
+A queued message, or a message an agent sends to start a chat, has no callout
+to wait on. If its trace record fails after the message was saved, its reply is
+marked failed ("Accepted turn failed before provider dispatch.") and, for a
+queued message, the queue stops. You can then send the next message in the same
+chat; if the queue stopped with messages still in it, press **Resume** first. If
 the failed reply cannot be saved either, the chat shows response recovery
-instead: choose **Retry response** or **Discard** to go on.
+instead: choose **Retry response** or **Discard** to go on. **Retry response** is
+disabled, with the reason, when the request [cannot be rebuilt
+exactly](chat-basics.md#recovering-an-interrupted-response). If you are in
+another chat by then, a toast names the chat that needs you (see
+[Background & parked runs](agent-runs-and-tools.md#background--parked-runs)).
 
 When the provider answers with an error such as HTTP 429 (rate limited), 500
 or 504, Console retries the call automatically. If that retry's trace record
@@ -206,6 +211,27 @@ that cannot be verified still require recovery rather than automatic dispatch.
 
 Models may include planning text before a tool call. That text stays in the
 captured request alongside the tool call.
+
+### What a fork inherits
+
+A chat made with **Fork chat** starts with the **This conversation** choices of
+the chat it was forked from, for both Capture and **Mask detected PII in
+traces**. Fork a chat with Capture Off, and the fork records no traces either,
+even when the global default is On. A temporary fork has the same choices and
+keeps them when you save it.
+
+A chat that has no choice of its own gives its fork none. A saved fork then
+follows the global default; a temporary one records no traces until you save it,
+like any temporary chat.
+
+The choices are copied once: changing them later in one chat does not change
+the other. A one-time **Next send** choice stays with the original chat. If the
+original chat's choices cannot be read, **Fork chat** is unavailable and says
+so; open Trace Privacy to read them again.
+
+A chat the agent creates with the `fork_chat` tool copies these choices the same
+way. If they cannot be read or saved, no chat is created. A chat made with
+`new_chat` is not a fork: it follows the global default until you set its own.
 
 ## Safe and Full are views of one trace
 
@@ -296,6 +322,9 @@ resource exhaustion, or catastrophic backtracking omits the affected component
 with a content-free reason code. The rest of the saved trace remains viewable,
 copyable, and exportable.
 
+Pictures are not searched for PII, by the built-in or by custom rules, and do
+not count toward the 1 MiB input cap.
+
 Pattern text remains only in the user's settings and bounded process memory.
 Durable traces store the opaque ruleset revision, irreversibly masked artifacts,
 and content-free codepoint spans. Once those masks exist, later viewing and
@@ -379,9 +408,9 @@ transcript:
   start**, and **Send without capture** sends it. **Resend** of a broken turn
   that starts again from your message is captured the same way, also when the
   turn's last request may have been answered (you discarded it after a crash, or
-  stopped it), but not for a skill with `context: fork` (see below). An action that
-  follows the chat's Capture setting, captured or not, uses up the one-time
-  **Next send** choice as a send does. After a Regenerate sent with Capture off
+  stopped it), but not for a skill with `context: fork` in a chat with earlier
+  messages, once anything in it was captured (see below). An action that follows the chat's Capture setting,
+  captured or not, uses up the one-time **Next send** choice as a send does. After a Regenerate sent with Capture off
   (a one-time **Next send** choice, or the chat's Capture turned off for it),
   in a chat with project instructions on the agent path, your next message may
   stop at **Trace capture could not start**; **Send without capture** sends it.
@@ -444,8 +473,9 @@ transcript:
   could not start. Choose Capture off for the next send, or turn Capture off
   for this chat." The failed reply keeps its text and its Retry, and a
   recovery card stays as it was (a **Retry response** still offers **Retry
-  response**, whether it rebuilds its request after you reopen the chat or
-  sends the request Chatbook still holds: see [Recovering an interrupted
+  response**, whether it rebuilds its request, after you reopen the chat or for
+  a queued or agent-sent message whose trace record failed, or sends the request
+  Chatbook still holds: see [Recovering an interrupted
   response](chat-basics.md#recovering-an-interrupted-response)). That holds for
   a failed reply with later messages after it (yours, or an answered reply,
   such as a Continue of it or a generated image), in a chat
@@ -453,6 +483,7 @@ transcript:
   request is sent), when a plugin's hook adds its own input to the request (a
   run hook's context is sent and captured; see [Run
   hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)),
+  when it retries a skill with `context: fork` in a chat with earlier messages,
   when the Retry would replace more than 256 recorded trace rows (those of
   history that Compact now or another branch changed count too), and in a chat
   whose provider replays its own reasoning checkpoints (Kimi) unless the
@@ -478,12 +509,20 @@ transcript:
   and a skill are recorded as the text they stand for. The transcript still
   shows what you typed.
 - A skill that runs on its own text (`context: fork` in its file) leaves the
-  earlier messages out of the request. It is captured, but not yet in every
-  case. In a chat that has earlier messages it still stops at **Trace capture
-  could not start** when the agent sends it with project instructions
-  (AGENTS.md), or when a run hook adds context, and so may the message after
-  it. Regenerate, Edit & resend and Resend of such a message are not sent
-  either. **Send without capture**, or Capture Off for that send, sends it.
+  chat's earlier messages out of the request on purpose. It is captured that
+  way, with project instructions (AGENTS.md) or a prompt hook's context too, and
+  so is the message after it. These are still not sent with capture on, so
+  choose **Send without capture** or turn Capture off for that send (TASK-49610):
+  - Regenerate, Edit & resend, Resend and Retry of such a message in a chat with
+    earlier messages, once anything in it was captured, that message included;
+  - one sent with a prompt mix-in *and* project instructions or a hook's
+    context;
+  - one without either, once the chat holds more than 256 recorded rows;
+  - the message after it, when the turn before the skill failed;
+  - right after it, a Regenerate or Edit & resend of an *earlier* message in a
+    chat of more than 256 recorded rows. Send a message first, and it works;
+  - probably one with project instructions or a hook's context in a chat whose
+    provider replays its own reasoning checkpoints (Kimi).
 - **Impersonate** sends with capture off, so the trace has no call for it. A
   citation repair ("Citations repaired") is sent with capture off too; the
   reply it repairs keeps its own trace call. Your next send in the chat is
@@ -502,7 +541,13 @@ transcript:
   as usual, and its trace still shows exactly what the provider received
   (TASK-38298). A chain covers at most about 65,000 recorded rows (about
   32,000 exchanges). A longer history, or more than 255 rows kept after the
-  rewrite point, still stops at **Trace capture blocked**.
+  rewrite point, still stops at **Trace capture blocked**. The message right
+  after a captured fork skill is the exception: it records the whole chat again,
+  past those 255 rows too, unless the skill was sent with a prompt mix-in or the
+  turn before it failed (TASK-49610). So is the message after one whose own
+  text, changed by a skill, plugin, dictionary or world info, left no room for
+  the earlier chat. Both also hold for the first message of a chat you fork
+  right after such a message.
 - A fork shares the immutable trace prefix visible at its boundary and adds only
   its own suffix. The complete inherited history remains coherent in the fork
   without copying the prefix. The fork's first message is captured with project

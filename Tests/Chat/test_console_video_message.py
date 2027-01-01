@@ -33,6 +33,9 @@ from tldw_chatbook.Widgets.Console.console_video_card import (
 
 from Tests.UI.app_factory import _build_test_app
 
+# `_build_test_app` reads config, so a run of this file alone needs it (TASK-41772).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _video_meta(**overrides):
     base = {

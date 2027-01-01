@@ -762,6 +762,9 @@ class ConsoleStatusChips(Horizontal):
             # Keep Clear reachable during a hold. Otherwise leave up to a
             # page for the active run, even after a long profile loads.
             held = self.state.emergency_stop_held
+            # In front of the line, each new Access label moved Clear out from
+            # under a click already on its way (TASK-54461).
+            self.access_button.styles.dock = "right" if held else "none"
             target = "estop-clear" if held else "run"
             end = next(
                 (end for name, _, end in text_widget.segment_spans if name == target),
@@ -893,6 +896,8 @@ class ConsoleStatusChips(Horizontal):
         chip_scroll.styles.max_height = 1
         chip_scroll.styles.scrollbar_size_horizontal = 0
         if self.access_button is not None:
+            if self.state.emergency_stop_held:  # before the first refresh, too
+                self.access_button.styles.dock = "right"
             yield self.access_button
         with chip_scroll:
             status_text = ConsoleStatusText(

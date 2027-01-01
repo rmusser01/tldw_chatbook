@@ -609,6 +609,31 @@ _REDISPATCH_ROUTES = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
+class ForkSkillTurn:
+    """The app's own statement that a turn leaves the history out on purpose.
+
+    ADR-337 fork amendment (TASK-49610). Only the step that runs a
+    ``context: fork`` skill makes one, for the user message and the attempt it
+    is running for; nothing infers a fork from the rows of a request.
+
+    Args:
+        attempt_id: The attempt whose request the skill rendered.
+        user_message_id: The user message that named the skill; on a request's
+            route, that message's saved id.
+    """
+
+    attempt_id: str = field(repr=False)
+    user_message_id: str
+
+    def __post_init__(self) -> None:
+        if any(
+            type(value) is not str or not value
+            for value in (self.attempt_id, self.user_message_id)
+        ):
+            raise ValueError("a fork skill's turn needs its attempt and message")
+
+
+@dataclass(frozen=True, slots=True)
 class RequestRouteTraceProvenance:
     """Content-free logical route annotation outside value-parallel slots."""
 
@@ -632,10 +657,21 @@ class RequestRouteTraceProvenance:
     # A held Retry response: the user's press sends the accepted request again
     # (ADR-337 amendment 2026-11-30, owner decision 11). Not identity either.
     held: bool = field(default=False, repr=False, compare=False)
+    # A send whose fork skill left the history out (TASK-49610). Not identity
+    # either: it only says which proof the call's surface change must pass.
+    fork: ForkSkillTurn | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.route) is not ConsoleRequestRoute:
             raise ValueError("route must be a ConsoleRequestRoute")
+        if self.fork is not None and (
+            type(self.fork) is not ForkSkillTurn
+            or self.route
+            not in {ConsoleRequestRoute.FRESH, ConsoleRequestRoute.AGENT_FIRST}
+            or self.action is not None
+            or self.parent_revision_id is not None
+        ):
+            raise TraceProvenanceAlignmentError("fork does not match route")
         if type(self.redispatch) is not bool or (
             self.redispatch and self.route not in _REDISPATCH_ROUTES
         ):
@@ -687,6 +723,7 @@ def request_route_provenance(
     action: ConsoleRequestRoute | None = None,
     redispatch: bool = False,
     held: bool = False,
+    fork: ForkSkillTurn | None = None,
 ) -> RequestRouteTraceProvenance:
     """Build the structural route descriptor from the closed route census."""
 
@@ -702,6 +739,7 @@ def request_route_provenance(
         action=action,
         redispatch=redispatch,
         held=held,
+        fork=fork,
     )
 
 
@@ -745,6 +783,69 @@ def mark_redispatch(request: Any, *, held: bool = False) -> Any:
     )
 
 
+def declare_fork_turn(controller: Any, turn_context: Any, row: Mapping) -> None:
+    """Record that the turn being prepared leaves the history out on purpose.
+
+    Only the step that has just rendered a ``context: fork`` skill may call
+    this (ADR-337 fork amendment, TASK-49610).
+
+    Args:
+        controller: The Console controller, which keeps each session's latest.
+        turn_context: The turn's frozen context; None (a preview) records none.
+        row: The rendered row, which names the user message it stands for.
+    """
+    message_id = row.get("_native_message_id")
+    if turn_context is not None and message_id:
+        turns = controller._fork_skill_turns
+        for closed in turns.keys() - {item.id for item in controller.store.sessions()}:
+            del turns[closed]
+        turns[turn_context.session_id] = ForkSkillTurn(
+            turn_context.library_authority.attempt_id, message_id
+        )
+
+
+def mark_fork_turn(
+    controller: Any,
+    preparation: Any,
+    user_message_id: str,
+    saved_message_id: str,
+    request: Any,
+) -> Any:
+    """Mark a frozen send whose own fork skill left the history out.
+
+    A declaration of another message or an earlier attempt marks nothing, and
+    neither does an action's request: only an ordinary send's is ``FRESH``.
+
+    Args:
+        controller: The Console controller holding the declarations.
+        preparation: The preparation the request was frozen for.
+        user_message_id: The Console's id of the request's user message.
+        saved_message_id: That message's saved id.
+        request: The frozen ``PreparedConsoleRequest``.
+
+    Returns:
+        The request, with the declaration on its route when it is this turn's.
+    """
+    attempt_id = preparation.attempt_id
+    if controller._fork_skill_turns.get(preparation.session_id) != ForkSkillTurn(
+        attempt_id, user_message_id
+    ):
+        return request
+    return replace(
+        request,
+        provenance=replace(
+            request.provenance,
+            metadata=tuple(
+                replace(item, fork=ForkSkillTurn(attempt_id, saved_message_id))
+                if type(item) is RequestRouteTraceProvenance
+                and item.route is ConsoleRequestRoute.FRESH
+                else item
+                for item in request.provenance.metadata
+            ),
+        ),
+    )
+
+
 def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
     """Whether a call dispatches its turn again in a new run (TASK-33621.181).
 
@@ -757,18 +858,24 @@ def route_redispatches(record: RequestRouteTraceProvenance) -> bool:
     )
 
 
-def carries_redispatch(
-    metadata: Iterable[object], route: ConsoleRequestRoute, mark: str = "redispatch"
-) -> bool:
-    """Whether a run's call on ``route`` carries its request's redispatch mark.
+def carried_marks(
+    metadata: Iterable[object], route: ConsoleRequestRoute
+) -> dict[str, Any]:
+    """Return the marks a run's call on ``route`` carries from its request.
 
-    ``mark="held"``: a held Retry response's, whose agent-path start now runs
-    at provider entry, so a press that did not send can leave its call
-    unresolved for the next press (TASK-33621.223).
+    Only the run's first call carries any: ``redispatch``; ``held``, a held
+    Retry response's, whose agent-path start now runs at provider entry, so a
+    press that did not send can leave its call unresolved for the next press
+    (TASK-33621.223); and ``fork``, a fork skill's turn (TASK-49610).
     """
-    return route is ConsoleRequestRoute.AGENT_FIRST and any(
-        type(item) is RequestRouteTraceProvenance and getattr(item, mark)
-        for item in metadata
+    return next(
+        (
+            {"redispatch": item.redispatch, "held": item.held, "fork": item.fork}
+            for item in metadata
+            if type(item) is RequestRouteTraceProvenance
+            and route is ConsoleRequestRoute.AGENT_FIRST
+        ),
+        {},
     )
 
 

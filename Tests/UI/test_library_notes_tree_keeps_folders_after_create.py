@@ -18,6 +18,7 @@ repeat live in the ``_extended`` sibling, which is not in the PR lane.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button, Input, TextArea
@@ -45,6 +46,9 @@ from tldw_chatbook.Constants import LIBRARY_NAV_CONTEXT_NOTES_CREATE
 from tldw_chatbook.Library.library_notes_tree_paging import NotesBranchKey
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+from tldw_chatbook.Widgets.Library.library_canvas_sync import (
+    repaint_if_notes_tree_moved,
+)
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderTargetDialog,
 )
@@ -420,3 +424,83 @@ async def test_loading_row_paints_while_the_root_slice_loads_and_g_is_not_advert
         assert focused.has_class("library-notes-folder-row"), focused
         assert not focused.has_class("library-notes-unfiled-row"), str(focused.label)
         assert "Journal" in str(focused.label), str(focused.label)
+
+
+async def test_folders_read_before_the_list_is_mounted_are_painted(
+    tmp_path, monkeypatch
+) -> None:
+    """TASK-59871: opening Notes reads the tree while the list is being built.
+
+    A list built before the read ended, and mounted after it, kept painting
+    "Loading folders…" for good. The Recently deleted read fails here because
+    its own repaint would hide that.
+    """
+    host, profile = _mounted(tmp_path)
+
+    async def unavailable(**_kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(profile.scope_service, "list_deleted_notes", unavailable)
+    list_built = asyncio.Event()
+    for name in ("page_note_folder_children", "page_note_placements"):
+        real_page = getattr(profile.scope_service, name)
+
+        async def after_the_list_is_built(_real_page=real_page, **kwargs):
+            await list_built.wait()
+            return await _real_page(**kwargs)
+
+        monkeypatch.setattr(profile.scope_service, name, after_the_list_is_built)
+    async with host.run_test(size=SIZE) as pilot:
+        screen = await _shell(host, pilot)
+        mount_all = screen.mount_all
+        landed_before_the_mount: list[bool] = []
+
+        def read() -> bool:
+            branches = screen._notes_state.tree_branches
+            return all(
+                key in branches and branches[key].freshness == "fresh"
+                for key in (ROOT_FOLDERS, ROOT_PLACEMENTS)
+            )
+
+        async def mount_once_read(widgets, **kwargs):
+            if (
+                screen._library_selected_row_id == "browse-notes"
+                and not list_built.is_set()
+            ):
+                list_built.set()
+                for _ in range(1000):
+                    if read():
+                        break
+                    await asyncio.sleep(0.01)
+                landed_before_the_mount.append(read())
+            await mount_all(widgets, **kwargs)
+
+        monkeypatch.setattr(screen, "mount_all", mount_once_read)
+        screen.query_one("#library-row-browse-notes", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-notes-list")
+        await _until(
+            pilot,
+            lambda: len(_folder_rows(screen)) == len(FOLDERS),
+            "the folder rows to replace Loading folders…",
+            timeout=10.0,
+        )
+        assert landed_before_the_mount == [True]
+        assert "Loading" not in _painted_list(host, screen)
+
+
+@pytest.mark.parametrize("moved", [True, False])
+async def test_a_mounted_list_is_repainted_only_if_the_tree_moved(moved) -> None:
+    """TASK-59871: a list built from the current tree is not painted twice."""
+    repaints: list[bool] = []
+    canvas = SimpleNamespace(
+        id="library-notes-canvas",
+        tree_projection="built",
+        screen=SimpleNamespace(
+            _build_library_notes_tree_projection=lambda: (
+                "newer" if moved else "built"
+            ),
+            _sync_library_notes_tree_canvas_if_present=lambda: repaints.append(True),
+        ),
+    )
+    repaint_if_notes_tree_moved(canvas)
+    assert repaints == [True] * moved

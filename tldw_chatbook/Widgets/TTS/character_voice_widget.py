@@ -5,7 +5,6 @@
 from typing import List, Dict, Optional, Any
 from dataclasses import dataclass
 from loguru import logger
-import re
 
 #
 # Third-party imports
@@ -32,7 +31,11 @@ from textual.message import Message
 
 #
 # Local imports
-from tldw_chatbook.TTS.audiobook_generator import Character
+from tldw_chatbook.TTS.audiobook_generator import (
+    NARRATOR,
+    Character,
+    CharacterDetector,
+)
 from tldw_chatbook.TTS.legacy_catalogs import legacy_voice_options
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 #
@@ -332,42 +335,17 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
             logger.debug(f"Voice select widgets not ready: {e}")
             return
 
-        if self.provider == "openai":
-            self.voice_options = [
-                ("Alloy", "alloy"),
-                ("Ash", "ash"),
-                ("Ballad", "ballad"),
-                ("Coral", "coral"),
-                ("Echo", "echo"),
-                ("Fable", "fable"),
-                ("Onyx", "onyx"),
-                ("Nova", "nova"),
-                ("Sage", "sage"),
-                ("Shimmer", "shimmer"),
-                ("Verse", "verse"),
-            ]
-        elif self.provider == "elevenlabs":
-            self.voice_options = [
-                ("Rachel", "21m00Tcm4TlvDq8ikWAM"),
-                ("Domi", "AZnzlk1XvdvUeBnXmlld"),
-                ("Bella", "EXAVITQu4vr4xnSDxMaL"),
-                ("Antoni", "ErXwobaYiN019PkySvjV"),
-                ("Elli", "MF3mGyEYCl7XYWbV9V6O"),
-                ("Josh", "TxGEqnHWrfWFTfGW9XjX"),
-                ("Arnold", "VR6AewLTigWG4xSOukaG"),
-                ("Adam", "pNInz6obpgDQGcFmaJgB"),
-                ("Sam", "yoZ06aMxZJJ28mfd3POQ"),
-            ]
-        elif self.provider == "kokoro":
-            self.voice_options = legacy_voice_options("kokoro")
+        if self.provider in ("openai", "elevenlabs", "kokoro"):
+            self.voice_options = legacy_voice_options(self.provider)
         else:
             self.voice_options = [("Default Voice", "default")]
 
         # Add narrator option
-        self.voice_options.insert(0, ("Use Narrator Voice", "narrator"))
+        self.voice_options.insert(0, ("Use Narrator Voice", NARRATOR))
 
         voice_select.set_options(self.voice_options)
         bulk_select.set_options(self.voice_options)
+        self._refresh_voices()
 
     def _refresh_character_table(self) -> None:
         """Refresh the character table"""
@@ -380,8 +358,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
 
         for i, character in enumerate(self.characters):
             # Get assigned voice
-            assigned_voice = self.voice_assignments.get(character.name, "narrator")
-            voice_label = self._get_voice_label(assigned_voice)
+            voice_label = self._get_voice_label(self._voice_of(character.name))
 
             # Count dialogue lines (simplified)
             line_count = "N/A"  # Would need actual dialogue detection
@@ -407,9 +384,17 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         self._update_assignment_ui()
         self._update_assignment_summary()
 
+    def _voice_of(self, name: str) -> str:
+        """A speaker's voice; the narrator when this provider lacks theirs.
+
+        The assignment itself stays, for a change back to its provider.
+        """
+        voice = self.voice_assignments.get(name, NARRATOR)
+        return voice if voice in (v for _, v in self.voice_options) else NARRATOR
+
     def _get_voice_label(self, voice_id: str) -> str:
         """Get display label for voice ID"""
-        if voice_id == "narrator":
+        if voice_id == NARRATOR:
             return "📖 Narrator"
 
         for label, vid in self.voice_options:
@@ -438,8 +423,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
             try:
                 # Update voice selection
                 voice_select = self.query_one("#character-voice-select", Select)
-                assigned_voice = self.voice_assignments.get(character.name, "narrator")
-                voice_select.value = assigned_voice
+                voice_select.value = self._voice_of(character.name)
             except Exception as e:
                 logger.debug(f"Some UI elements not ready: {e}")
         else:
@@ -489,7 +473,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         # For now, add a placeholder
         new_character = Character(
             name=f"Character {len(self.characters) + 1}",
-            voice="narrator",
+            voice=NARRATOR,
             description="Manually added character",
         )
         self.characters.append(new_character)
@@ -659,7 +643,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
             return
 
         lines = []
-        for char_name, voice_id in self.voice_assignments.items():
+        for char_name, voice_id in self.get_voice_assignments().items():
             voice_label = self._get_voice_label(voice_id)
             lines.append(f"• {char_name}: {voice_label}")
 
@@ -669,31 +653,15 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         self, text: str, auto_assign: bool = False
     ) -> List[Character]:
         """Detect characters from text content"""
-        # Simple implementation - would be more sophisticated in practice
-        characters = []
-        detected_names = set()
-
-        # Look for dialogue patterns
-        dialogue_patterns = [
-            r'"[^"]+"\s+said\s+(\w+)',  # "Hello," said John
-            r'(\w+)\s+said,?\s+"[^"]+"',  # John said, "Hello"
-            r'"[^"]+"\s+(\w+)\s+replied',  # "Hello," John replied
-            r'(\w+):\s+"[^"]+"',  # John: "Hello"
+        names = CharacterDetector.detect_characters(text)
+        characters = [
+            Character(
+                name=name,
+                voice=NARRATOR,
+                description="Character detected from dialogue",
+            )
+            for name in names
         ]
-
-        for pattern in dialogue_patterns:
-            matches = re.findall(pattern, text, re.IGNORECASE)
-            for match in matches:
-                name = match.strip()
-                if name and name not in detected_names:
-                    detected_names.add(name)
-                    characters.append(
-                        Character(
-                            name=name,
-                            voice="narrator",
-                            description="Character detected from dialogue",
-                        )
-                    )
 
         # Auto-assign voices if requested
         if auto_assign and characters:
@@ -709,7 +677,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         self.voice_assignments = {
             name: voice
             for name, voice in self.voice_assignments.items()
-            if name in detected_names
+            if name in names
         }
         self.characters = characters
         self.selected_character_index = 0 if characters else -1
@@ -717,8 +685,8 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         return characters
 
     def get_voice_assignments(self) -> Dict[str, str]:
-        """Get all voice assignments"""
-        return self.voice_assignments.copy()
+        """Get the voices the pane shows for the speakers that were given one"""
+        return {name: self._voice_of(name) for name in self.voice_assignments}
 
     def get_character_voices(self) -> List[Character]:
         """Get all characters with their voice assignments"""

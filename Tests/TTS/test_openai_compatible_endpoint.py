@@ -13,6 +13,7 @@ import pytest
 
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.openai import OpenAITTSBackend
+from tldw_chatbook.TTS.legacy_catalogs import legacy_catalog
 from tldw_chatbook.TTS.openai_compatible_config import (
     OpenAIAuthenticationMode,
     normalize_openai_authentication_mode,
@@ -531,6 +532,24 @@ async def test_none_auth_does_not_read_or_send_any_credentials(monkeypatch) -> N
         "response_format": "flac",
         "speed": 1.0,
     }
+
+
+@pytest.mark.asyncio
+async def test_official_endpoint_reads_every_voice_the_app_offers() -> None:
+    """The backend knew six voices, and Alloy read for every other one offered."""
+    offered = [
+        (model.model_id, voice)
+        for model in legacy_catalog("openai").models
+        for voice in model.voices
+    ]
+    requests: list[httpx.Request] = []
+    for model, voice in offered:
+        backend = _backend_with_transport({"OPENAI_API_KEY": "test-key"}, requests)
+        await _close_replaced_client(backend)
+        await _generate(backend, model=model, voice=voice)
+
+    sent = [json.loads(request.content) for request in requests]
+    assert [(payload["model"], payload["voice"]) for payload in sent] == offered
 
 
 @pytest.mark.asyncio

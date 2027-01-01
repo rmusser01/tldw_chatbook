@@ -93,7 +93,14 @@ async def test_native_plugin_reaches_actual_console_provider_payload(
 
 @asynccontextmanager
 async def _captured_plugin_console(
-    tmp_path, monkeypatch, package, selection, *, agent_lane, pii=False
+    tmp_path,
+    monkeypatch,
+    package,
+    selection,
+    *,
+    agent_lane,
+    pii=False,
+    source_name="NOTES.md",
 ):
     """A Console with one enabled plugin, whose ``say`` sends and checks a message.
 
@@ -111,7 +118,9 @@ async def _captured_plugin_console(
     from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
 
     # NOTES.md: no project instructions, so the user's row is the request's last.
-    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+    async with _project_console(
+        tmp_path, monkeypatch, source_name=source_name
+    ) as app:
         service = PluginService(
             tmp_path / "profile",
             workspace_lookup=app.registry.get_workspace,
@@ -353,6 +362,41 @@ async def test_a_fork_skill_is_sent_and_captured(
                 else:
                     assert len(turns) == 2 * number + 1
                     assert "FORK_BODY" not in str(messages)
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pii", [False, True], ids=["plain", "redacted"])
+async def test_a_fork_skill_is_captured_with_project_instructions(
+    tmp_path, monkeypatch, native_package, pii
+):
+    """TASK-49610: the project's AGENTS.md is a second row after the skill's text."""
+    package = native_package()
+    (package / "skills/review/SKILL.md").write_text(
+        '---\nname: review\ndescription: Review\nmetadata:\n  context: "fork"\n'
+        "---\nFORK_BODY"
+    )
+    async with _captured_plugin_console(
+        tmp_path,
+        monkeypatch,
+        package,
+        ("skill:review",),
+        agent_lane=True,
+        pii=pii,
+        source_name="AGENTS.md",
+    ) as app:
+        name = f"{app.alias}:review"
+        for draft in ("plain one", f"${name} a", f"${name} b", "plain two"):
+            for messages in await app.say(draft):
+                turns = [row for row in messages if row["role"] != "system"]
+                if draft.startswith("$"):
+                    assert [row["role"] for row in turns] == ["user", "user"]
+                    assert "FORK_BODY" in str(turns[0])
+                    assert "FORK_BODY" not in str(turns[1])
+                    assert "PROJECT_TRACE_GUIDANCE_31976" in str(turns[1])
+                else:
+                    assert "FORK_BODY" not in str(messages)
+        assert "plain one" in str(turns) and f"${name} a" in str(turns)
 
 
 @managed_runtime

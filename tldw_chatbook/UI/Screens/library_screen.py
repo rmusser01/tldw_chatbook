@@ -461,7 +461,7 @@ from ...Widgets.Library.library_file_notes_events import (
     FileNotesRootChanged,
     FileNotesSaveStateChanged,
 )
-from ...Widgets.Library.library_canvas_sync import key_waits_for_notes_repaint
+from ...Widgets.Library.library_canvas_sync import WaitingKeys, follow_notes_focus
 from ...Widgets.Library.library_media_content import LibraryMediaContentBody
 from ...Widgets.Library.library_media_canvas import (
     LibraryMediaRowGeometry,
@@ -4024,6 +4024,8 @@ class LibraryScreen(BaseAppScreen):
         #: TASK-41600: the control a click or Tab last put focus on, cleared
         #: when focus moves elsewhere; a Notes canvas sync leaves it alone.
         self._library_input_focus: Widget | None = None
+        self._waiting_keys = WaitingKeys(self)  # TASK-49587
+        self.holds_key = self._waiting_keys.hold  # the app asks it for each key
         # task-2856 review (PR #1410, Qodo): the settle-window timer
         # ``_arm_library_list_entry_focus`` schedules used to be fire-and-
         # forget -- the ``Timer`` ``set_timer`` returns was never kept, so
@@ -5222,7 +5224,7 @@ class LibraryScreen(BaseAppScreen):
             "notes-sync-roots-back",
         }:
             return f"region-back:{self._library_notes_focus_region()}"
-        if widget_id.startswith("library-note-context-"):
+        if widget_id.startswith(("library-note-context-", "note-import-")):
             return f"context-action:{widget_id}"
         direction = "notes-sync-direction-"
         if widget_id.startswith(direction):
@@ -7810,6 +7812,7 @@ class LibraryScreen(BaseAppScreen):
         # write: ``on_mouse_down`` reaches the screen some hops after it.
         self._media_state.first_row_landing_owed = False
         self._library_input_focus = super().get_focusable_widget_at(x, y)
+        self._waiting_keys.drop(self._library_input_focus)
         if self._media_state.view == "trash":
             from ..Library_Modules.library_media_focus_preservation import note_trash_focused_grip_click
             note_trash_focused_grip_click(self, browse_media_id=LIBRARY_ROW_BROWSE_MEDIA, grip_class=LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
@@ -8724,10 +8727,9 @@ class LibraryScreen(BaseAppScreen):
         gate. Complements ``on_descendant_focus`` (which also catches
         mouse clicks -- see its docstring); together the two mean the
         settle-window timer is only ever the LAST resort for a
-        still-armed, still-idle request. A key that waits for a Notes repaint
-        (TASK-49587) disarms it when it comes again.
+        still-armed, still-idle request. A waiting key does it when sent again.
         """
-        if key_waits_for_notes_repaint(self, event):
+        if self.holds_key(event):
             return
         # TASK-34000.11: an open follow-mode link picker over the focused
         # Preview claims Up/Down/Enter/Escape before any binding sees them
@@ -9159,13 +9161,8 @@ class LibraryScreen(BaseAppScreen):
 
         Returns the newly focused widget, which the emergency-stage Tab path
         in ``on_key`` hands to
-        ``_advance_library_ordinary_emergency_user_interaction``; ``None``
-        while the key waits for a Notes repaint.
+        ``_advance_library_ordinary_emergency_user_interaction``.
         """
-        # Again after ``on_key``: focus can be parked in between.
-        key = Key("tab" if direction >= 0 else "shift+tab", None)
-        if key_waits_for_notes_repaint(self, key):
-            return None
         focused = self.focused
         if self._library_note_work_pane_owns_tab(focused):
             selector = self._LIBRARY_NOTE_WORK_PANE_TAB_REGION
@@ -17067,7 +17064,7 @@ class LibraryScreen(BaseAppScreen):
             self._library_notes_tree_pager_parked = parking
             if parking is not None:
                 self._library_notes_programmatic_focus_target = parking
-                self.set_focus(parking, scroll_visible=False)
+                self.park_focus(parking)
         else:
             self._sync_library_notes_tree_canvas_if_present()
         return self.run_worker(
@@ -29709,7 +29706,7 @@ class LibraryScreen(BaseAppScreen):
             return False
         return bool(control.display and control.visible)
 
-    async def _exit_library_note_editor_guarded(self) -> bool:
+    async def _exit_library_note_editor_guarded(self, asked_on: Any = None) -> bool:
         """Shared Back exit: veto while dirty, else reset to list.
 
         Shared by the "‹ Back to list" button and the editor's Escape
@@ -29732,11 +29729,16 @@ class LibraryScreen(BaseAppScreen):
         snapshot")`` worker, so this second call simply supersedes
         (cancels-and-restarts) the first rather than running both.
 
+        Args:
+            asked_on: The button that was pressed; without it, what had focus
+                when Escape was typed. A click after that keeps the focus.
+
         Returns:
             ``True`` when the editor was exited; ``False`` on a dirty veto.
         """
         if self._notes_state.select_mode:
             return False
+        follow = follow_notes_focus(self, asked_on or self._waiting_keys.typed_on)
         note_id = self._notes_state.selected_note_id
         note_flush = await self._flush_library_note_save()
         if note_flush.kind is not NoteFlushOutcomeKind.PERMITTED:
@@ -29788,22 +29790,20 @@ class LibraryScreen(BaseAppScreen):
         self._notes_state.pending_focus_generation = navigation_generation
         self._dispatch_database_note_identity_cleared()
         self._reset_library_note_editor_state()
-        if receipt is None:
-            restore_after_projection = partial(
-                self._restore_library_notes_focus_identity, identity
-            )
-        else:
-            restore_after_projection = partial(
-                self._restore_library_notes_browse_return_receipt,
-                receipt,
-                _LibraryNotesRestoreGuard(
-                    scroll_generation=self._notes_state.scroll_intent_generation,
-                    focus_generation=self._notes_state.focus_intent_generation,
-                ),
-            )
+        guard = _LibraryNotesRestoreGuard(
+            scroll_generation=self._notes_state.scroll_intent_generation,
+            focus_generation=self._notes_state.focus_intent_generation,
+        )
 
         def finish_list_projection() -> None:
-            restore_after_projection()
+            newer = follow(identity)
+            if self._notes_state.pending_focus_identity is identity:
+                self._notes_state.pending_focus_identity = newer
+            if receipt is not None and newer is identity:
+                self._restore_library_notes_browse_return_receipt(receipt, guard)
+            # Textual's reset made the guard stale: right for folders, not for focus.
+            if receipt is None or self.focused is not self.focus_place:
+                self._restore_library_notes_focus_identity(newer)
             self._refresh_local_source_snapshot()
             # TASK-34000.14: every editor-to-list return (a create, a deep
             # link, a media "Note" action) shows a list that owes its root
@@ -29815,7 +29815,9 @@ class LibraryScreen(BaseAppScreen):
                 return
             self.call_later(LibraryScreen._ensure_library_notes_tree_root_loaded, self)
 
+        place = self.focus_place
         _sync_library_canvas(self, "notes", then=finish_list_projection)
+        self.focus_place = place  # not the user: a small window's layout moves focus
         return True
 
     async def action_library_note_editor_back(self) -> None:

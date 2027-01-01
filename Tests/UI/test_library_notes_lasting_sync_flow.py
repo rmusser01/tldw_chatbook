@@ -71,7 +71,11 @@ def test_production_notes_canvas_replaces_legacy_entry_points_at_cutover() -> No
         encoding="utf-8"
     )
 
-    assert '("Add from files…", "library-notes-add-from-files")' in source
+    helpers = Path(
+        "tldw_chatbook/UI/Library_Modules/library_ux_helpers.py"
+    ).read_text(encoding="utf-8")
+
+    assert '("Add from files…", "library-notes-add-from-files")' in helpers
     assert "library-notes-manage-sync-folders" in source
     assert '"library-notes-sync-open"' not in source
     assert "lasting_sync_snapshot" in source

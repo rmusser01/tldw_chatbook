@@ -13,6 +13,7 @@ from Tests.UI.test_settings_tool_profiles import (
     _build_test_app,
     _open_settings_category,
     _profile,
+    _settle_workers,
     _WorkflowService,
 )
 from Tests.UI.test_tool_profile_review_lifetime import _activate, _wait
@@ -142,7 +143,7 @@ async def test_repeat_action_keeps_admitted_write_and_truthful_outcome(
     monkeypatch.setattr(host, "push_screen_wait", choose_file)
     async with host.run_test(size=(80, 24)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         selector = (
             "#tool-profiles-import"
@@ -197,7 +198,7 @@ async def test_repeat_action_keeps_admitted_write_and_truthful_outcome(
                 settings = SettingsScreen(app)
                 await host.push_screen(settings)
                 await _open_settings_category(pilot, "#settings-category-tool-profiles")
-                await host.workers.wait_for_complete()
+                await _settle_workers(host)
                 assert ("in progress" in settings._tool_profiles_result) == (
                     followup == "recreate"
                 )
@@ -285,9 +286,6 @@ async def test_repeat_action_keeps_admitted_write_and_truthful_outcome(
                 await _wait(pilot, lambda: isinstance(host.screen, ModalScreen))
         finally:
             release.set()
-            if isinstance(host.screen, ModalScreen):
-                await pilot.press("escape")
-            await host.workers.wait_for_complete()
             owner = getattr(app, "_tool_profile_operations", None)
             if owner is not None:
                 await owner.close_and_drain()
@@ -304,7 +302,7 @@ async def test_newer_progress_does_not_hide_a_completion_from_listing_refresh(re
     host = StyledSettingsDestinationHarness(app, "settings")
     async with host.run_test(size=(80, 24)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         settings = host.screen
         settings._subscription_readiness_timer.pause()
         owner = app._get_tool_profile_operations()
@@ -324,7 +322,7 @@ async def test_newer_progress_does_not_hide_a_completion_from_listing_refresh(re
             await owner.start("remove", "research", remove)
             task = owner.start("export", "research", export)
             settings._poll_subscription_readiness()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
             assert settings._tool_profiles_result.startswith("Export in progress")
             assert settings.query_one(ToolProfilesPanel).profile_ids == ()

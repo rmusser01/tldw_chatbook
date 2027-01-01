@@ -101,14 +101,19 @@ async def test_a_bound_workspace_lands_through_the_real_consent_service(
 
     main = threading.main_thread().ident
     reads: list[tuple[str, tuple]] = []
-    worker_threads: list[threading.Thread] = []
+    read_leases: set[storage.StorageLease] = set()
 
     def recording_admit_turn(name, workspace_id, admission, worker):
         if name == "admit_turn" and _environment_entry() is not None:
             thread = "ui" if worker.ident == main else "worker"
             reads.append((thread, tuple(admission.ready_roots)))
             if thread == "worker":
-                worker_threads.append(worker)
+                with storage._lock:
+                    read_leases.update(
+                        lease
+                        for lease in storage._live_leases
+                        if lease.resource_thread is worker
+                    )
 
     host = ConsoleHarness(app)
     async with host.run_test(size=(160, 45)) as pilot:
@@ -127,6 +132,9 @@ async def test_a_bound_workspace_lands_through_the_real_consent_service(
             "the consent service to admit the bound folder",
         )
         controller = screen._console_environment
+        # The 10-second poll reads the root too. On a slow machine a tick lands
+        # among the reads counted below, or holds a connection at the last check.
+        screen._console_environment_poll_timer.pause()
         reads.clear()
 
         with _original_consent_reads(consent, recording_admit_turn):
@@ -151,13 +159,13 @@ async def test_a_bound_workspace_lands_through_the_real_consent_service(
         assert controller.snapshot.git.availability is EnvSourceAvailability.OK
 
         # Each worker read opened that thread's own registry connection; as a
-        # finite local worker operation it is retired again, so no live lease
-        # is left on a thread that has nothing more to do with it.
-        with storage._lock:
-            leaked = [
-                lease
-                for lease in storage._live_leases
-                if lease.resource_thread in worker_threads
-            ]
-        assert len(worker_threads) == 3
-        assert leaked == [], "a worker root read left its registry connection open"
+        # finite local worker operation it is retired again, so a connection
+        # still open when the read returned closes soon after; a leaked one
+        # stays. Only the reads' own connections count: the shared pool threads
+        # also run other short reads, such as the Access row's twice a second
+        # (TASK-54461).
+        def retired() -> bool:
+            with storage._lock:
+                return read_leases.isdisjoint(storage._live_leases)
+
+        await _until(pilot, retired, "the root reads to close their connections")

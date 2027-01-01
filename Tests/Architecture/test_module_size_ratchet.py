@@ -639,7 +639,8 @@ _BUDGETS: dict[str, int] = {
     # shown: 28,980, exact.
     # 2026-12-30 (TASK-59129): +135, a held send is not sent or compacted while its
     # question is off the branch shown, and its refused retry ends: 29,115, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29115,
+    # 2026-12-30 batch 5 merge (#4490 + #4527 + #4658): 29,116, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29116,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -773,7 +774,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-30 (TASK-58463): the excluded-question argument is gone: 22,411, exact.
     # 2026-12-30, TASK-75683 (owner rule: raise by the change's own lines): +20, a
     # temporary chat's edits and ratings are kept, and wait for its save: 22,431, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22431,
+    # 2026-12-31 batch merge (PR #4670 re-anchored after PR #4699): the merged file measures 22,427, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22427,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2603,7 +2605,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, TASK-41605 (PR #3610 extracts notes_sync_models.py): 5,253 -> 5,119.
     # 2026-12-23 batch merge (PR #3610 joined after the rows above): 5,257 and 5,119 were each
     # raised from 5,253; the merged file measures 5,123 (sum of both changes 5,123).
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5123,
+    # 2026-12-30 (batch 5 review fix for #4649 _name_stored_failure cancellation/shutdown guard): 5,130, exact.
+    # 2026-12-31 batch merge (PR #4670 with PR #4699): both shutdown guards of the
+    # startup reason pass are kept: 5,127, exact.
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5127,
     # 2026-12-03, dev ratchet catch-up after 4d53af8742 (+6): 4,997 -> 5,003.
     "tldw_chatbook/Personal_Context/repository.py": 5003,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040

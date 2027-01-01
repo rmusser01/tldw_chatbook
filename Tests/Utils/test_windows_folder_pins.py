@@ -237,7 +237,7 @@ def test_backup_preview_sees_a_control_record_written_while_it_reads(
     windows_files.set_pinned_roots([root])
     assert len(windows_files.pinned_roots()) == 1
 
-    def records_written_during_the_read(folder):
+    def records_written_during_the_read(folder, **kwargs):
         time.sleep(0.05)  # past the NTFS timestamp granularity
         (folder / "pending-x.json").write_bytes(b"{}")
         return ((), ())
@@ -247,14 +247,18 @@ def test_backup_preview_sees_a_control_record_written_while_it_reads(
     monkeypatch.setattr(
         bootstrap,
         "_registry",
-        lambda folder: {UNBOUND_NAMESPACE: {"roots": [str(folder / "unbound-owner")]}},
+        lambda folder, **kwargs: {
+            UNBOUND_NAMESPACE: {"roots": [str(folder / "unbound-owner")]}
+        },
     )
 
     (item,) = inventory._fixed_control_exclusion()
     assert item.status == "unavailable"
 
     # Negative control: an undisturbed read is excluded as intended.
-    monkeypatch.setattr(bootstrap, "_control_records", lambda folder: ((), ()))
+    monkeypatch.setattr(
+        bootstrap, "_control_records", lambda folder, **kwargs: ((), ())
+    )
     (item,) = inventory._fixed_control_exclusion()
     assert item.status == "intentionally_excluded"
 

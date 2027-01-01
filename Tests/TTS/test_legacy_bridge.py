@@ -151,7 +151,6 @@ EXPECTED_VOICES = {
     "openai": (
         "alloy",
         "ash",
-        "ballad",
         "coral",
         "echo",
         "fable",
@@ -159,7 +158,6 @@ EXPECTED_VOICES = {
         "nova",
         "sage",
         "shimmer",
-        "verse",
     ),
     "elevenlabs": (
         "21m00Tcm4TlvDq8ikWAM",

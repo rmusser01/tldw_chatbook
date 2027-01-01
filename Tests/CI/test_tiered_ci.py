@@ -135,8 +135,10 @@ def test_other_changes_run_sanity_checks_only(path):
 @pytest.mark.parametrize(
     "path",
     [
+        "tldw_chatbook/Backup_Recovery/mobile_consolidation_recovery.py",
         "tldw_chatbook/Backup_Recovery/new.py",
         "tldw_chatbook/Chunking/new.py",
+        "tldw_chatbook/DB/mobile_import_authority.py",
         "tldw_chatbook/DB/new.py",
         "tldw_chatbook/Notes/new.py",
     ],
@@ -145,6 +147,29 @@ def test_store_owner_packages_select_cold_owner_imports(path):
     """TASK-62387: store-owner packages always run the cold-import gate."""
     plan = policy.select_changes([("M", path)], ROOT)
     assert policy.COLD_OWNER_IMPORTS in plan["targets"]
+
+
+@pytest.mark.parametrize(
+    "module, tests",
+    [
+        ("Agents/new.py", [policy.SCRATCH_ADMISSION]),
+        ("Chat/console_scratch_space.py", [policy.SCRATCH_ADMISSION, *policy.CHAT_TESTS]),
+        ("Chat/console_launch_wake.py", [policy.MOVED_HISTORY_APP, *policy.CHAT_TESTS]),
+        ("DB/mobile_import_authority.py", [policy.MOVED_HISTORY_APP]),
+        (
+            "Backup_Recovery/mobile_consolidation_recovery.py",
+            [
+                "Tests/Backup_Recovery/test_mobile_public_cutover.py::"
+                f"test_fresh_service_resumes_import_before_terminal_publication[{end}]"
+                for end in ("finish", "rollback")
+            ],
+        ),
+    ],
+)
+def test_owners_of_the_moved_mobile_rules_select_their_tests(module, tests):
+    """TASK-64853: a PR that changes an owner of a rule runs the test for it."""
+    plan = policy.select_changes([("M", f"tldw_chatbook/{module}")], ROOT)
+    assert set(tests) <= set(plan["targets"])
 
 
 def test_every_product_key_lists_the_ctrl_s_contract_and_the_catch_all_is_last():
