@@ -18,6 +18,30 @@ _PRESERVED_FRAGMENT_EXTRAS = frozenset(
 )
 
 
+def decode_stream_item(item: Any) -> Any:
+    """Best-effort payload decode for accumulator teeing: mappings pass
+    through; SSE ``data: {...}`` strings/bytes are JSON-decoded; anything
+    else (comments, [DONE], junk) yields None."""
+    if isinstance(item, Mapping):
+        return item
+    if isinstance(item, bytes):
+        try:
+            item = item.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if not isinstance(item, str):
+        return None
+    data = item.strip()
+    if data.startswith("data:"):
+        data = data.removeprefix("data:").strip()
+    if not data or data == "[DONE]":
+        return None
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError:
+        return None
+
+
 class ToolCallAccumulator:
     """Merges OpenAI streaming ``delta.tool_calls`` fragments (and
     non-streaming ``message.tool_calls`` entries) into complete calls."""

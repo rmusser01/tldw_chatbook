@@ -42,10 +42,6 @@ from tldw_chatbook.Provider_Contract import (
     safe_finish_reason,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
-from tldw_chatbook.Chat.console_tool_calls import (
-    ToolCallAccumulator as _ToolCallAccumulator,
-    check_tool_format_error as _check_tool_format_error,
-)
 from tldw_chatbook.Chat.console_dispatch_checkpoint import ConsoleResolvedDestination
 from tldw_chatbook.Chat.console_endpoint_provenance import (
     ConsoleEndpointProvenance,
@@ -207,6 +203,7 @@ from tldw_chatbook.Utils.sensitive_llm_logging import (
 )
 from tldw_chatbook.Utils.tls_trust import build_httpx_async_client
 if TYPE_CHECKING:
+    from .console_tool_calls import ToolCallAccumulator
     from .reasoning_prefill import PrefillCapability, PrefillSnapshot, PrefillTarget
     from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationOwnerGroup
     from tldw_chatbook.Chat.response_rules.resources import RuleHelperLease
@@ -2765,31 +2762,20 @@ def _provider_turn_metadata(response: Any) -> ProviderTurnMetadata | None:
     )
 
 
+def _ToolCallAccumulator(*, strict_vllm: bool = False) -> ToolCallAccumulator:
+    """Keep tool assembly off the UI-ready import path (ADR-097)."""
+    from .console_tool_calls import ToolCallAccumulator
+
+    return ToolCallAccumulator(strict_vllm=strict_vllm)
+
+
 def _decode_stream_item(item: Any) -> Any:
-    """Best-effort payload decode for accumulator teeing: mappings pass
-    through; SSE ``data: {...}`` strings/bytes are JSON-decoded; anything
-    else (comments, [DONE], junk) yields None."""
-    if isinstance(item, Mapping):
-        return item
-    if isinstance(item, bytes):
-        try:
-            item = item.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-    if not isinstance(item, str):
-        return None
-    data = item.strip()
-    if data.startswith("data:"):
-        data = data.removeprefix("data:").strip()
-    if not data or data == "[DONE]":
-        return None
-    try:
-        return json.loads(data)
-    except json.JSONDecodeError:
-        return None
+    from .console_tool_calls import decode_stream_item
+
+    return decode_stream_item(item)
 
 
-def _tee_tool_calls(response: Any, accumulator: _ToolCallAccumulator) -> Any:
+def _tee_tool_calls(response: Any, accumulator: ToolCallAccumulator) -> Any:
     """Feed every provider item through ``accumulator``, unchanged, for the
     three shapes ``chat_api_call`` returns: a full mapping (non-streaming),
     an iterator of mappings, or an iterator of SSE strings."""
@@ -7988,7 +7974,9 @@ class ConsoleProviderGateway:
         except json.JSONDecodeError:
             return
         if isinstance(payload, Mapping) and "error" in payload:
-            _check_tool_format_error(payload)
+            from .console_tool_calls import check_tool_format_error
+
+            check_tool_format_error(payload)
             raise RuntimeError("Provider stream error.")
 
     @staticmethod
@@ -8262,7 +8250,10 @@ def _content_from_provider_item(
             return _content_from_sse_data(decoded, signals=signals)
         return decoded
     if isinstance(item, Mapping):
-        _check_tool_format_error(item)
+        if "error" in item:
+            from .console_tool_calls import check_tool_format_error
+
+            check_tool_format_error(item)
         _maybe_record_usage(item, signals)
         return _content_from_provider_mapping(item)
     return _UNSUPPORTED_RESPONSE

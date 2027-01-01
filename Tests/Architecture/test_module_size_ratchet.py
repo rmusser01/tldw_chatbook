@@ -2120,7 +2120,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-49707 (owner rule 2026-10-04: raise by the change's own
     # lines): 8451 -> 8458 (+7), exact. A failed provider call logs its error's
     # type and raise site before the queue drops the error.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8407,
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8398,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
