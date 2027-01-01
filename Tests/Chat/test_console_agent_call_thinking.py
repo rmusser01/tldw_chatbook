@@ -698,10 +698,16 @@ def test_resumed_child_retains_its_final_call_thinking_only(
         _, second = run_fleet(service, config=config)
         assert second.status == "done"
         assert len(configs) == 2
-        assert all(
-            cfg.reasoning_replay is (policy if child_model == "reasoner" else None)
-            for cfg in configs
-        )
+        for cfg in configs:
+            assert cfg.model == child_model
+            if child_model == config.model:
+                assert cfg.reasoning_replay is policy
+            else:
+                # A different local model resolves its own defaults on spawn
+                # and resume, without the parent's native-tool approval.
+                assert cfg.reasoning_replay == ReasoningReplayPolicy(
+                    "server_default", "Auto"
+                )
         # Retention deep-copies the transcript (827b622638), so the envelope
         # comes back equal, not the same object.
         assert retained.messages[-1].get("_tldw_call_thinking") == envelope
