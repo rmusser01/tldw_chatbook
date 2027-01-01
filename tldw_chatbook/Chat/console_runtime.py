@@ -2019,12 +2019,10 @@ class ConsoleRuntime:
         acknowledge = getattr(service, "acknowledge_console_unseen", None)
         if not callable(acknowledge):
             return ()
-        rendered = tuple(p for p in rendered if p[0] and p[1])
         with self._attention_lock:
             known = frozenset(self._last_known_terminal_marks) if self._last_known_terminal_marks is not None else None
             done = frozenset(self._acknowledged_receipt_pairs)
-        if known is not None:
-            rendered = tuple(p for p in rendered if p in known or p not in done)
+        rendered = tuple(p for p in rendered if all(p) and (known is None or p in known or p not in done))
         if not rendered:
             return ()  # All acknowledged before: a mark read under way stays valid.
         voided = (t := self._attention_refresh_task) is not None and not t.done()

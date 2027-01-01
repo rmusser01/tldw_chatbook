@@ -330,7 +330,7 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         )
 
 
-@pytest.mark.parametrize("draft", ["Held question", "see @missing.txt"])
+@pytest.mark.parametrize("draft", ["Held question", "see @../outside.txt"])
 async def test_save_and_send_works_with_a_note_under_the_held_question(
     monkeypatch, draft
 ):
@@ -344,7 +344,7 @@ async def test_save_and_send_works_with_a_note_under_the_held_question(
         assert await _until(lambda: _paused_for_capture(case, session_id), 15)
         save = case.console.query_one("#console-trace-save-send", Button)
         assert await _until(lambda: save.display and not save.disabled, 10)
-        if "@" not in draft:  # an "@" draft brings its own note
+        if "@" not in draft:  # a refused "@" path brings its own note
             store.append_message(
                 session_id, role=ConsoleMessageRole.SYSTEM, content="Command answer"
             )

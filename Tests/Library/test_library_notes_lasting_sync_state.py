@@ -932,17 +932,26 @@ def test_a_name_sync_cannot_use_is_shown_in_a_safe_form(name: str, shown: str) -
     )
 
 
-def test_a_long_name_sync_cannot_use_does_not_break_the_review() -> None:
+@pytest.mark.parametrize(
+    ("name", "start", "end"),
+    [
+        ("a" + "\u200d" * 80 + "z.md", "a<U+200D>", "<U+200D>z.md"),
+        ("A:" + "b" * 248 + "z.md", "A<U+003A>b", "bz.md"),
+    ],
+    ids=["joiners", "drive"],
+)
+def test_a_long_name_sync_cannot_use_does_not_break_the_review(
+    name: str, start: str, end: str
+) -> None:
     """TASK-66389: a code point takes eight characters, and a row name 255."""
-    name = "a" + "\u200d" * 80 + "z.md"
     row = build_reconciliation_review(
         replace(
             _plan_with_gate_skips(),
             item_skips=(ReconciliationItemSkip(name, "nested_unsafe_name"),),
         )
     ).rows[0]
-    assert row.relative_path.startswith("a<U+200D>")
-    assert row.relative_path.endswith("<U+200D>z.md")
+    assert row.relative_path.startswith(start)
+    assert row.relative_path.endswith(end)
 
 
 @pytest.mark.parametrize(

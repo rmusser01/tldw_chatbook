@@ -543,6 +543,12 @@ async def test_retry_after_failed_open_uses_the_current_search_revision(
         ConsoleActivationCommit,
     )
 
+    # Its 0.2 s poll may reload the list first, and then the open succeeds.
+    monkeypatch.setattr(
+        "tldw_chatbook.Widgets.Console.console_session_switcher_modal"
+        ".ACTIVE_PROJECTION_POLL_SECONDS",
+        3600,
+    )
     owner, _, db = activation_library
     _seed(owner, db)
 

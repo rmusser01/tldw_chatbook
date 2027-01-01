@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from math import ceil
-from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 from unicodedata import normalize
 
@@ -82,6 +81,8 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
             character
             if first <= index < last
             and character.isprintable()
+            # "A:B.md" at the top of the folder reads as a Windows drive.
+            and not (index == 1 and character == ":")
             # Notes also reads a full-width slash as a slash.
             and not {"/", "\\"} & set(normalize("NFKC", character))
             else f"<U+{ord(character):04X}>"
@@ -91,9 +92,6 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
         return text if len(text) <= 255 else f"{text[:120]}…{text[-120:]}"
 
     path = "/".join(shown(name) for name in skip.relative_path.split("/"))
-    # "A:B.md" at the top of the folder reads as a Windows drive.
-    if PureWindowsPath(path).drive:
-        path = path.replace(":", "<U+003A>", 1)
     # And the row takes 4096 characters in all; again the end is kept, from a
     # whole name on: a cut inside "a.." would leave a "..", which it refuses.
     if len(path) <= 4096:
