@@ -959,3 +959,64 @@ async def test_a_choice_counts_when_the_record_stays_in_use(store: Store) -> Non
         dependency_repair.forget_unfinished(store.core, f32.artifact_id)
 
     assert not dependency_repair.install_unfinished(store.core, f32)
+
+
+# -- thirteenth review of TASK-45163 -----------------------------------------------
+
+
+async def test_a_stopped_reinstall_does_not_answer_an_older_install(
+    store: Store, monkeypatch
+) -> None:
+    """V2 was in use, its files were deleted by hand, and storing it again stopped."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    v2, real = artifact.parakeet_v2_reference(), ModelArtifactService._promote
+    await store.install(V2)
+    shutil.rmtree(store.core.artifact_path(v2))
+    f32 = _unfinished_f32(store)
+
+    def stop_after(self, staging: Path, destination: Path) -> None:
+        real(self, staging, destination)
+        raise OSError("the app stops here")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ModelArtifactService, "_promote", stop_after)
+        with pytest.raises(TransferError):
+            await store.install(V2)
+    assert store.core.artifact_path(v2).is_dir()
+
+    assert install_unfinished(store.core, f32)
+    assert install_unfinished(store.core, v2)
+
+    await store.install(V2)  # finished now, which does answer the other one
+    assert store.usable() == {V2: (True, True)}
+    assert not install_unfinished(store.core, f32)
+
+
+async def test_a_reinstall_stops_while_the_old_selection_cannot_be_removed(
+    store: Store, monkeypatch
+) -> None:
+    """Storing the model would make the old selection count as a finished install."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    v2 = artifact.parakeet_v2_reference()
+    await store.install(V2)
+    shutil.rmtree(store.core.artifact_path(v2))
+    f32 = _unfinished_f32(store)
+    selector, real = store.core.active_path(v2.artifact_id), Path.unlink
+
+    def refused(path: Path, *args, **kwargs) -> None:
+        if path == selector:
+            raise PermissionError(13, "in use by another program")
+        real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", refused)
+        with pytest.raises(TransferError) as stopped:
+            await store.install(V2)
+    assert stopped.value.retryable
+    assert not store.core.artifact_path(v2).exists()
+    assert install_unfinished(store.core, f32)
+
+    await store.install(V2)
+    assert store.usable() == {V2: (True, True)}

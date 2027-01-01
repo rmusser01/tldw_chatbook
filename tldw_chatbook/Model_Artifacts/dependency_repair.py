@@ -297,13 +297,17 @@ def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
     before the model is stored: a retry skips a stored model, so nothing would
     record it later. An entry for a model that is not stored means nothing.
 
+    This model can be selected already, when its files were deleted outside the
+    app. That selection goes: once the files are back it would say that their
+    install is finished (``_open_roots``).
+
     Args:
         core: The managed store, which calls this under its writer leases.
         root: The model about to be stored.
 
     Raises:
-        ArtifactStateError: The record could not be read or written. The
-            download is kept, so the user can retry.
+        ArtifactStateError: The record could not be read or written, or the old
+            selection not removed. The download is kept, so the user can retry.
     """
     from .service import ArtifactError, ArtifactStateError
 
@@ -319,6 +323,11 @@ def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
                 if isinstance(item, dict) and item not in left_out
             ]
             atomic_write_json(path, {"schema_version": 1, "roots": [*others, chosen]})
+        if selected == root:
+            core._remove_state_path(
+                core.active_path(root.artifact_id),
+                "failed to remove the selector of a model that is gone",
+            )
     except (ArtifactError, ArtifactLeaseError, OSError) as error:
         raise ArtifactStateError("failed to record an unfinished install") from error
 
