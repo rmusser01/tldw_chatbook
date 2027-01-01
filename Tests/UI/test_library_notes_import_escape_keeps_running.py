@@ -54,6 +54,10 @@ from Tests.UI.test_library_shell import (
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Library import library_note_import_state
 from tldw_chatbook.Library.library_note_import_state import NoteImportPhase
+from tldw_chatbook.Library.library_shell_state import (
+    LIBRARY_GLYPH_SELECTED,
+    LIBRARY_GLYPH_UNSELECTED,
+)
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 from tldw_chatbook.Notes.note_import_execution_models import ImportSessionState
 from tldw_chatbook.Notes.note_import_executor import (
@@ -692,6 +696,134 @@ async def test_the_import_review_keeps_the_keys_on_the_control_in_use(
             assert controller.snapshot.obsidian_mode is False
     finally:
         check.release.set()
+        profile.close()
+
+
+@pytest.mark.parametrize("read_as_vault", [True, False], ids=["vault", "plain"])
+async def test_a_vault_check_that_does_not_finish_keeps_the_switch_with_its_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_as_vault: bool
+) -> None:
+    """TASK-54217: after Cancel check the switch said one thing and the list another.
+
+    Every way out of the check, then the import: its note is the one that the
+    switch and the list describe. An import pressed right behind the switch, while
+    the screen is busy, does not run: its list is on its way out.
+    """
+    profile = _Profile(tmp_path, monkeypatch)
+    (profile.folder / ".obsidian").mkdir()
+    (profile.folder / "linked.md").write_text(
+        "---\ntags: [red]\nmood: calm\n---\n# Linked\n\nSee [[note-1]].\n",
+        encoding="utf-8",
+    )
+    host = profile.host()
+    gates: list[_Gate] = []
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            controller = screen._library_note_import_controller
+            focus_reaches = partial(_focus_reaches, screen, pilot)
+
+            def review() -> tuple[str, str, str]:
+                """What is painted: the switch, its explanation, the note's row."""
+                reason = _painted_of(host, screen, "#note-import-obsidian-reason")
+                body = _painted_of(host, screen, "#note-import-body")
+                return (
+                    _label_of(host, screen, "#note-import-obsidian-mode"),
+                    reason.partition(":")[0],
+                    body.partition("Create 1 new note: Linked · ")[2][:21],
+                )
+
+            async def switch() -> None:
+                screen.query_one("#note-import-obsidian-mode").focus()
+                await focus_reaches("note-import-obsidian-mode")
+                await pilot.press("enter")
+
+            async def settles_as(vault: bool) -> None:
+                glyph = LIBRARY_GLYPH_SELECTED if vault else LIBRARY_GLYPH_UNSELECTED
+                read = (
+                    f"{glyph} Obsidian vault",
+                    "Obsidian vault" if vault else "Obsidian vault off",
+                    "keywords red · 1 link" if vault else "Create in Field notes",
+                )
+                await _until(
+                    pilot,
+                    lambda: review() == read,
+                    lambda: f"the review {read}, painted {review()}",
+                )
+                await focus_reaches("note-import-obsidian-mode")
+
+            await _open_import_once_on_the_folder(host, screen, pilot, profile.folder)
+            await _review_the_folder(host, screen, pilot)
+            if not read_as_vault:
+                await switch()  # this check completes, and the setting stays
+                await settles_as(False)
+
+            plan_selection = controller._plan_selection  # noqa: SLF001
+
+            def fail(_selected: object) -> object:
+                raise OSError("gone")
+
+            for way in ("Cancel check", "enter", "escape", "failure"):
+                if way == "failure":
+                    controller._plan_selection = fail  # noqa: SLF001
+                    await switch()
+                    await _until(
+                        pilot,
+                        lambda: "Could not check these sources"
+                        in _painted_of(host, screen, "#library-note-import-canvas"),
+                        "the failed check to be reported",
+                    )
+                else:
+                    gates.append(_Gate())
+                    controller._plan_selection = gates[-1].wrap(  # noqa: SLF001
+                        plan_selection
+                    )
+                    await switch()
+                    await focus_reaches("note-import-cancel")
+                    if way == "Cancel check":
+                        await _press(host, screen, pilot, "#note-import-cancel")
+                    else:
+                        await pilot.press(way)
+                await settles_as(read_as_vault)
+                if gates:
+                    gates[-1].release.set()
+
+            gates.append(_Gate())
+            controller._plan_selection = gates[-1].wrap(plan_selection)  # noqa: SLF001
+            page = screen.query_one(LibraryNoteImportCanvas)
+            pressed = page.snapshot.command_revision
+            screen.post_message(page.ObsidianModeToggled(not read_as_vault))
+            screen.post_message(page.ImportRequested(pressed))
+            # A click a moment later finds the button with the next revision.
+            screen.post_message(page.ImportRequested(pressed + 1))
+            await focus_reaches("note-import-cancel")
+            assert controller.snapshot.phase is NoteImportPhase.CHECKING
+            await pilot.press("escape")
+            await settles_as(read_as_vault)
+            gates[-1].release.set()
+
+            await _press(host, screen, pilot, "#note-import-import")
+            await _until(
+                pilot,
+                lambda: controller.snapshot.phase is NoteImportPhase.RECEIPT,
+                lambda: f"the import to settle, phase={controller.snapshot.phase}",
+            )
+            notes = {note["title"]: note for note in profile.database.list_notes()}
+            linked, target = notes["Linked"], notes["Field note 1"]
+            keywords = profile.database.get_keywords_for_note(linked["id"])
+            linking = profile.database.get_notes_linking_to(target["id"])
+            if read_as_vault:
+                assert "mood: calm" not in linked["content"]
+                assert [row["keyword"] for row in keywords] == ["red"]
+                assert [row["id"] for row in linking] == [linked["id"]]
+            else:
+                assert "mood: calm" in linked["content"]
+                assert "[[note-1]]" in linked["content"]
+                assert (keywords, linking) == ([], [])
+    finally:
+        for gate in gates:
+            gate.release.set()
         profile.close()
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -449,47 +449,56 @@ class LibraryNoteImportController:
         self._error_message = ""
         self.publish()
 
-    async def check(self, *, obsidian_mode: bool | None = None) -> None:
-        """Build a read-only review in the exact approved planner sequence.
+    def check(self, *, obsidian_mode: bool | None = None) -> Coroutine[Any, Any, None]:
+        """Leave the review at once, so that no Import pressed next can run it.
 
         Args:
-            obsidian_mode: Whether to read the selection as an Obsidian vault
-                from now on; None keeps the setting. A check that is cancelled
-                or fails puts back the setting the old list was read with.
+            obsidian_mode: Whether to read the selection as an Obsidian vault,
+                None to keep the setting. A check that does not complete puts
+                back the old review with the setting it was read with.
+
+        Returns:
+            The rest of the check, to be awaited.
         """
         self._require_no_unresolved_import()
-        before = selected = self._state
+        self.cancel_check()
+        before = self._state
+        checking = begin_checking(before)
         if obsidian_mode is not None:
-            selected = replace(before, obsidian_mode=obsidian_mode)
-        view = self._view
-        checking = begin_checking(selected)
+            checking = replace(checking, obsidian_mode=obsidian_mode)
         self._error_message = ""
         self._before_check = before
         self._state = checking
         self.publish()
-        waiter = asyncio.current_task()
-        self._check_task = waiter
+        return self._finish_check(self._view, checking)
+
+    async def _finish_check(
+        self, view: object, checking: NoteImportWorkflowSnapshot
+    ) -> None:
+        """Build a read-only review in the exact approved planner sequence."""
 
         def current() -> bool:
             return self.is_current_view(view) and self._state is checking
 
+        if not current():
+            return
+        waiter = asyncio.current_task()
+        self._check_task = waiter
         try:
             plan, names, effects, vault_detected, binding = await asyncio.shield(
-                self._start_read(self._plan_selection, selected)
+                self._start_read(self._plan_selection, checking)
             )
         except asyncio.CancelledError:
             if current():
-                self._state = replace(before, revision=checking.revision + 1)
-                self.publish()
+                self.cancel_check()
             raise
         except Exception:
             if not current():
                 return
-            self._state = replace(before, revision=checking.revision + 1)
             self._error_message = (
                 "Could not check these sources. Review the selection and try again."
             )
-            self.publish()
+            self.cancel_check()
             raise
         finally:
             if self._check_task is waiter:

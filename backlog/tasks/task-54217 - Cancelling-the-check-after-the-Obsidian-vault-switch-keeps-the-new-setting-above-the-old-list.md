@@ -52,5 +52,15 @@ Found by a review of TASK-49587, which left it alone because it is older. Nobody
 
 Tests: `test_the_vault_setting_shown_is_the_one_the_list_was_read_with` in `Tests/UI/Library_Modules/test_library_note_import_controller.py` has a check that completes, one that fails and one that is cancelled. It also pins that the plan, which Import selected items uses, is the old one again. `test_the_import_review_keeps_the_keys_on_the_control_in_use` in `Tests/UI/test_library_notes_import_escape_keeps_running.py` cancels the check in the app, with Enter on Cancel check and with Escape. Both are red without the fix.
 
-Not run: an import after a cancelled check. #3 rests on the plan being the old one again.
+### Follow-up (PR #4575)
+
+Import, clicked right behind the switch, still ran the old list: the check began only when its worker did. `check()` now leaves the review when it is called and returns the rest to await, so the check begins at the press.
+
+`test_a_vault_check_that_does_not_finish_keeps_the_switch_with_its_list` goes through the three cancels, a failure, an import behind the switch and the import after it, with a real database, for a list read with the switch on and off. This covers #3 directly. `test_a_second_press_of_the_vault_switch_keeps_the_reviewed_list` presses the switch a second time before and during the read. Both are red on `dev` at 75e8827813.
+
+Checked in the real app on 2027-01-01 with a scratch profile: three cancels with a vault of 904 notes, and Import right behind the switch in one of 300, with no pause and with 0.15 s.
+
+Known limit: if the app is busy and both clicks are already waiting, Import can still run first, with the list and the setting that were shown. Its message has a shorter way up the page than the one of the switch. Seen only with both clicks sent in one write.
+
+`production-diagnostic-inventory.json`: one row, for a log call that only moved in by one level.
 <!-- SECTION:NOTES:END -->
