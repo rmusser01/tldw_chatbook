@@ -1019,9 +1019,9 @@ def _sync_stub(activity: str, effective: str | None = None):
     screen._console_chat_controller = None
     screen._last_native_transcript_refresh_key = None
     screen._native_console_transcript_fingerprint = Mock(return_value=("stable",))
-    screen._ensure_console_chat_store = Mock(
-        return_value=SimpleNamespace(active_session_id=None)
-    )
+    store = SimpleNamespace(active_session_id=None, pending_reply=None)
+    screen._console_chat_store = store
+    screen._ensure_console_chat_store = Mock(return_value=store)
     screen._current_console_run_status_value = Mock(return_value="streaming")
     screen._image._build_console_image_specs = Mock(return_value={})
     screen._image._build_generation_card_specs = Mock(return_value={})

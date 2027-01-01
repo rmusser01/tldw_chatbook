@@ -12,6 +12,10 @@ from Tests.UI.test_console_transcript_tail_follow import TailFollowHarness, _mes
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 
 
+# TailFollowHarness renders rows using the settings source bound at collection.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 async def _seed_and_detach(pilot, transcript: ConsoleTranscript) -> None:
     """Fill the transcript past the viewport and scroll the reader up."""
     transcript.set_messages(_messages(12))

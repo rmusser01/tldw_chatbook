@@ -897,7 +897,7 @@ def _sync_harness(*, refresh_raises: bool = False):
     transcript.refresh_messages.side_effect = refresh_messages
     transcript.apply_turn_activity.return_value = ""
 
-    store = MagicMock()
+    store = MagicMock(pending_reply=None)
     store.active_session_id = "session-a"
     store._sessions = {
         "session-a": SimpleNamespace(persisted_conversation_id="conv-a")
@@ -983,6 +983,7 @@ async def test_successful_full_row_refresh_acknowledges_after_exact_mount() -> N
     await ChatScreen._sync_native_console_transcript(screen)
 
     assert events == ["refresh", "ack"]
+    screen._console_chat_store.acknowledge_reply.assert_not_called()
     runtime.acknowledge_rendered_terminal_receipts.assert_called_once_with(
         (("conv-a", RECEIPT_A),),
         view=screen,
@@ -993,12 +994,14 @@ async def test_successful_full_row_refresh_acknowledges_after_exact_mount() -> N
 
 @pytest.mark.asyncio
 async def test_failed_full_row_refresh_acknowledges_nothing() -> None:
-    screen, runtime, events, _message = _sync_harness(refresh_raises=True)
+    screen, runtime, events, message = _sync_harness(refresh_raises=True)
+    screen._console_chat_store.pending_reply = (message.id, None)
 
     with pytest.raises(RuntimeError, match="render failed"):
         await ChatScreen._sync_native_console_transcript(screen)
 
     assert events == ["refresh"]
+    screen._console_chat_store.acknowledge_reply.assert_not_called()
     runtime.acknowledge_rendered_terminal_receipts.assert_not_called()
 
 

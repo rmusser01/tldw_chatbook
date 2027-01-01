@@ -181,6 +181,8 @@ from ..Console_Modules.transcript import (
     _ConsoleTranscriptReadingState,
     consume_console_mount_visit,
     note_console_conversation_painted,
+    pending_visible_reply,
+    poll_console_reply,
     request_console_heap_refreeze,
     request_transcript_sync as _request_transcript_sync,
     sync_console_transcript,
@@ -776,6 +778,7 @@ NATIVE_CONSOLE_STATE_VERSION = "1.0"
 _CONSOLE_RAIL_PREFERENCE_WRITE_LOCK = threading.Lock()
 _RESUME_LOCAL_CONVERSATION_ID_MAX_LENGTH = 256
 _CONSOLE_SYNC_PHASE_YIELD_SECONDS = 0.001
+_CONSOLE_REPLY_SYNC_INTERVAL_SECONDS = 0.1
 # Statuses during which the 0.2s transcript poll is actively ticking
 # (see `_start_console_transcript_sync_timer`) -- also used by the
 # sub-agent badge-count cache (Finding A) to decide whether a live run
@@ -7248,6 +7251,8 @@ class ChatScreen(BaseAppScreen):
         # Message action, preview, speaking, and swipe state lives on
         # `self._message`; compatibility properties below proxy that owner.
         self._console_transcript_sync_timer: Any | None = None
+        self._console_reply_sync_timer = None
+        self._console_reply_sync_in_progress = False
         # TASK-34958: skip-gate state for the 0.2s transcript tick -- the
         # store's constant-time display token plus projection inputs, with a
         # forced full pass every 15th tick (~3s) bounding staleness from any
@@ -17102,6 +17107,9 @@ class ChatScreen(BaseAppScreen):
         # gap, and the refresh-key reconcile inside the pipeline remains
         # the final arbiter of DOM writes.
         store = self._console_chat_store
+        # Capture before reading rows. A chunk arriving during the projection
+        # must keep its own marker, even if it has the same message ID.
+        pending_reply = pending_visible_reply(self)
         gate = None
         memory_inputs = None
         effective_memory = None
@@ -17212,6 +17220,7 @@ class ChatScreen(BaseAppScreen):
             if (
                 not force
                 and not forced
+                and pending_reply is None
                 and gate
                 == getattr(self, "_console_transcript_sync_token", None)
             ):
@@ -17403,7 +17412,10 @@ class ChatScreen(BaseAppScreen):
                 tuple(sorted(self._console_annotation_previews.items())),
                 tuple(sorted(self._console_speech_states.items())),
             )
-            if refresh_key != self._last_native_transcript_refresh_key:
+            if (
+                pending_reply is not None
+                or refresh_key != self._last_native_transcript_refresh_key
+            ):
                 await transcript.refresh_messages()
                 if current is not None and not current():
                     return
@@ -17418,6 +17430,7 @@ class ChatScreen(BaseAppScreen):
                     getattr(active_session, "persisted_conversation_id", None),
                     refresh_key,
                     gate,
+                    pending_reply=pending_reply,
                 )
         if gate is not None:
             self._console_transcript_sync_token = gate
@@ -17660,7 +17673,11 @@ class ChatScreen(BaseAppScreen):
         """Observe actual sync completion without cancelling its publication."""
         if not getattr(self, "_console_sync_maintenance_paused", False):
             raise RuntimeError("console_sync_maintenance_not_paused")
-        while self._console_sync_in_progress or self._console_session_tabs_sync_calls:
+        while (
+            self._console_sync_in_progress
+            or self._console_session_tabs_sync_calls
+            or getattr(self, "_console_reply_sync_in_progress", False)
+        ):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
@@ -18159,6 +18176,8 @@ class ChatScreen(BaseAppScreen):
             # freeze exactly as before the delivery hook existed.
             if (
                 not live_before_paint
+                and not getattr(self, "_console_reply_sync_in_progress", False)
+                and pending_visible_reply(self) is None
                 and not self._console_transcript_poll_asked
                 and not self._console_transcript_poll_needed()
             ):
@@ -18179,6 +18198,15 @@ class ChatScreen(BaseAppScreen):
                 # final paint.
                 self._fleet._maybe_start_console_fleet_survivor_tick()
 
+        # Keep the narrow reply tick independent: the full poll can be
+        # awaiting config or replaying it while the provider is streaming.
+        async def _poll_reply() -> None:
+            await poll_console_reply(self)
+
+        self._console_reply_sync_timer = self.set_interval(
+            _CONSOLE_REPLY_SYNC_INTERVAL_SECONDS, _poll_reply
+        )
+        self._record_ui_timer_created("console-reply-sync")
         self._console_transcript_sync_timer = self.set_interval(0.2, _poll_transcript)
         self._record_ui_timer_created("console-transcript-sync")
         config_sync.warm_run_presentation(self)  # TASK-33620.15.4
@@ -18187,6 +18215,11 @@ class ChatScreen(BaseAppScreen):
         if self._console_transcript_sync_timer is None:
             return
         try:
+            reply_timer = getattr(self, "_console_reply_sync_timer", None)
+            if reply_timer is not None:
+                reply_timer.stop()
+                self._console_reply_sync_timer = None
+                self._record_ui_timer_stopped("console-reply-sync")
             self._console_transcript_sync_timer.stop()
         finally:
             self._record_ui_timer_stopped("console-transcript-sync")

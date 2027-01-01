@@ -3965,11 +3965,11 @@ class ConsoleRuntime:
             return self._canvas_native_authority
 
     def _forward_canvas_settlement(self, publication: Any) -> None:
-        """Materialize and synchronously forward the first settled mutation."""
-
-        authority = self._materialize_canvas_native_authority()
-        if authority is not None:
-            authority.on_settlement_publication(publication)
+        """Forward real revisions, keeping the browser gateway cold for plain replies."""
+        if publication.revisions:
+            authority = self._materialize_canvas_native_authority()
+            if authority is not None:
+                authority.on_settlement_publication(publication)
 
     def ensure_canvas_native_authority(
         self,

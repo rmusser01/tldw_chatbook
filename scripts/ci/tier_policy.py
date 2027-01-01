@@ -89,24 +89,35 @@ SCRATCH_ADMISSION = "Tests/Backup_Recovery/test_mobile_scratch_admission.py"
 #: TASK-64853: after a move of the old mobile history, it starts nothing by
 #: itself. Takes minutes, so only the modules that hold the rule start it.
 MOVED_HISTORY_APP = "Tests/Backup_Recovery/test_app_on_moved_mobile_history.py"
+UI_TESTS = [
+    "Tests/UI/test_screen_navigation.py::test_lazy_screen_registry_resolves_visible_shell_destinations",
+    "Tests/UI/test_screen_navigation.py::test_main_navigation_route_ids_match_shell_destinations",
+    CONSOLE_MESSAGE_DOM_ID_GUARD,
+    CTRL_S_BINDING_CONTRACT,
+    BARE_STORE_OFFLOAD_CENSUS,
+]
+WIDGET_TESTS = [
+    "Tests/Widgets/test_detach_safe_text_area.py",
+    CONSOLE_MESSAGE_DOM_ID_GUARD,
+    CTRL_S_BINDING_CONTRACT,
+    BARE_STORE_OFFLOAD_CENSUS,
+]
+# TASK-78214: the mounted reply tests run for their owners and nightly.
+# A generic UI or Widgets change already fills a nine-file smoke shard.
+CONSOLE_REPLY_PUBLICATION = "Tests/UI/test_console_reply_publication.py"
 SUBSYSTEM_TESTS = {
-    # The two modules before their folder: `select_changes` takes the first key.
+    # List modules before their folder: `select_changes` takes the first key.
     "tldw_chatbook/Chat/console_launch_wake.py": [*CHAT_TESTS, MOVED_HISTORY_APP],
     "tldw_chatbook/Chat/console_scratch_space.py": [*CHAT_TESTS, SCRATCH_ADMISSION],
+    "tldw_chatbook/Chat/console_chat_store.py": [*CHAT_TESTS, CONSOLE_REPLY_PUBLICATION],
+    "tldw_chatbook/Chat/console_runtime.py": [*CHAT_TESTS, CONSOLE_REPLY_PUBLICATION],
+    "tldw_chatbook/Chat/console_send_diagnostics.py": [*CHAT_TESTS, CONSOLE_REPLY_PUBLICATION],
     "tldw_chatbook/Chat/": CHAT_TESTS,
-    "tldw_chatbook/UI/": [
-        "Tests/UI/test_screen_navigation.py::test_lazy_screen_registry_resolves_visible_shell_destinations",
-        "Tests/UI/test_screen_navigation.py::test_main_navigation_route_ids_match_shell_destinations",
-        CONSOLE_MESSAGE_DOM_ID_GUARD,
-        CTRL_S_BINDING_CONTRACT,
-        BARE_STORE_OFFLOAD_CENSUS,
-    ],
-    "tldw_chatbook/Widgets/": [
-        "Tests/Widgets/test_detach_safe_text_area.py",
-        CONSOLE_MESSAGE_DOM_ID_GUARD,
-        CTRL_S_BINDING_CONTRACT,
-        BARE_STORE_OFFLOAD_CENSUS,
-    ],
+    "tldw_chatbook/UI/Console_Modules/transcript.py": [*UI_TESTS, CONSOLE_REPLY_PUBLICATION],
+    "tldw_chatbook/UI/Screens/chat_screen.py": [*UI_TESTS, CONSOLE_REPLY_PUBLICATION],
+    "tldw_chatbook/UI/": UI_TESTS,
+    "tldw_chatbook/Widgets/Console/console_background_effect.py": [*WIDGET_TESTS, CONSOLE_REPLY_PUBLICATION],
+    "tldw_chatbook/Widgets/": WIDGET_TESTS,
     "tldw_chatbook/Notes/": [
         "Tests/Notes/test_notes_library_unit.py",
         "Tests/Notes/test_notes_sync_models.py",
