@@ -1022,3 +1022,25 @@ The cap is 55 minutes on GitHub-hosted runners. The self-hosted pool's controlle
 45 minutes, so routing this job to that pool (`CI_TEST_RUNNER`) brings back a 45-minute limit. That pool needs either
 fewer minutes a shard or a longer controller deadline first. The 17 shards, `max-parallel: 17`, serial execution in
 census order, the 180-second test timeout and fail-closed aggregation are unchanged.
+
+## Amendment (2027-01-01, TASK-74219): the durations are re-recorded with a serial run and re-dealt
+
+Serial shard 3 was cancelled at the 55-minute cap with all 740 tests passed (PR 4645, run 53146061606). After ten
+days 169 entries had no time (166 of them new) and were charged 6 s each. One of them,
+`test_settings_speech_category_ownership.py`, takes 349-447 s and sat on shard 3, which held 44-53 test-minutes in
+four runs of two pull requests against about 34.5 expected. No nightly could time it: it was on hybrid runner 1, which
+was stopped at its deadline every night from 2026-12-25, and only a green job supplies times.
+
+So a serial run on dev was dispatched ("To refresh the serial times", above): run 53183427309, with all 17 serial
+shards green. `scripts/ui_lane_durations.json` takes it together with the nightlies of 2026-12-29, 12-31 and
+2027-01-01 (52505579859, 52944216323, 53122669509), whose contention is measured against the fresh serial times (c =
+1.19, 1.14 and 1.19). All 3,504 entries have a measured serial time, none estimated; 555 stream times stay
+from the earlier recordings. The file is re-dealt, because keeping the stored places would put five hybrid streams (up
+to 34.6) and two serial shards (43.8 and 42.6) over their limits.
+
+- Each serial shard records 37.1 test-minutes, 77% of its budget (the limit is 85%, 41.0). Replayed with the actual
+  times of those four pull request runs, the slowest serial shard drops from 47.5-52.6 to 37.5-41.3 test-minutes. (One
+  shard of run 53142198214 has no green log; its entries are charged their median over the other runs.)
+- The fullest hybrid stream records 31.8 minutes against a limit of about 32.4, so the hybrid lane is nearly full. A
+  recording keeps each entry's slowest time over its runs: adding the 2026-12-24 nightly (51557189234) as well puts
+  every stream at 32.6, over the limit, so it is left out. Further growth needs a seventh hybrid runner.
