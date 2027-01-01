@@ -45,6 +45,7 @@ from typing import Optional
 # in ~40 submodules (~21ms) that most imports of this module never need.
 import unicodedata
 from loguru import logger
+from rich.cells import cell_len, split_graphemes
 
 #: Disclosure glyphs for expandable rows and rail sections, defined once here
 #: (ADR-034, amended 2026-11-28): the Widgets rail that draws them and the
@@ -212,6 +213,63 @@ def truncate(text: Optional[str], limit: int, *, marker: str = "\u2026") -> Opti
     return text[: limit - len(marker)] + marker
 
 
+def grapheme_spans(text: str) -> list[tuple[int, int, int]]:
+    """Return Rich spans with regional-indicator pairs kept together."""
+    spans, _cells = split_graphemes(text)
+    grouped: list[tuple[int, int, int]] = []
+    index = 0
+    while index < len(spans):
+        start, end, width = spans[index]
+        if index + 1 < len(spans):
+            next_start, next_end, next_width = spans[index + 1]
+            current_is_indicator = (
+                end == start + 1 and 0x1F1E6 <= ord(text[start]) <= 0x1F1FF
+            )
+            next_is_indicator = (
+                next_end == next_start + 1
+                and 0x1F1E6 <= ord(text[next_start]) <= 0x1F1FF
+            )
+            if current_is_indicator and next_is_indicator:
+                grouped.append((start, next_end, width + next_width))
+                index += 2
+                continue
+        grouped.append((start, end, width))
+        index += 1
+    return grouped
+
+
+def text_size(text: str) -> int:
+    """Return what ``text`` spends of a budget: its cells or its length.
+
+    Whichever is more. A Japanese character or an emoji is one code point in
+    two cells; macOS stores "é" as two code points in one cell, and some
+    budgets bound a stored string rather than a row (TASK-56387).
+    """
+    return max(len(text), cell_len(text))
+
+
+def cut_to_size(text: str, budget: int, *, from_end: bool = False) -> str:
+    """Keep as much of one end of ``text`` as ``budget`` allows.
+
+    Args:
+        text: The text to cut.
+        budget: Most the result may spend, as ``text_size`` counts it.
+        from_end: Keep the end instead of the start.
+
+    Returns:
+        The kept part, without a half character at the cut.
+    """
+    spans = grapheme_spans(text)
+    kept = 0
+    for start, end, cells in reversed(spans) if from_end else spans:
+        size = max(end - start, cells)
+        if size > budget:
+            break
+        budget -= size
+        kept += end - start
+    return text[len(text) - kept :] if from_end else text[:kept]
+
+
 def elide_path_middle(path: str, budget: int = 48) -> str:
     """Middle-elide a filesystem path, keeping the basename intact.
 
@@ -230,26 +288,26 @@ def elide_path_middle(path: str, budget: int = 48) -> str:
             review round 4: a Windows folder path has no "/" at all, so a
             "/"-only split previously mistook the whole string for a
             basename with no separator to elide around).
-        budget: Maximum character length; falls back to a bare basename
-            (further tail-truncated if needed) when even that overflows.
+        budget: Most cells and most characters to use; falls back to a bare
+            basename (further tail-truncated if needed) when even that
+            overflows.
 
     Returns:
         ``path`` unchanged when it already fits, else an elided string of
-        at most ``budget`` characters.
+        at most ``budget`` cells and ``budget`` characters.
     """
-    if len(path) <= budget:
+    if text_size(path) <= budget:
         return path
     ellipsis = "…"
     sep_index = max(path.rfind("/"), path.rfind("\\"))
     basename = path[sep_index + 1 :] if sep_index >= 0 else path
-    head_budget = budget - len(ellipsis) - len(basename)
+    head_budget = budget - len(ellipsis) - text_size(basename)
     if head_budget > 0:
-        return f"{path[:head_budget]}{ellipsis}{basename}"
+        return f"{cut_to_size(path, head_budget)}{ellipsis}{basename}"
     # Even the basename alone doesn't fit the budget; keep its own tail
     # (extensions/distinguishing suffixes live at the end) instead of an
     # unreadable head fragment.
-    tail_budget = max(budget - len(ellipsis), 0)
-    return f"{ellipsis}{basename[-tail_budget:]}" if tail_budget else ellipsis
+    return f"{ellipsis}{cut_to_size(basename, budget - len(ellipsis), from_end=True)}"
 
 
 def fold_path_lines(path: str, width: int) -> str:
@@ -273,7 +331,7 @@ def fold_path_lines(path: str, width: int) -> str:
         ``path`` with newlines inserted at separator boundaries, unchanged
         when it already fits or when ``width`` is not positive.
     """
-    if width <= 0 or len(path) <= width:
+    if width <= 0 or cell_len(path) <= width:
         return path
     segments: list[str] = []
     current = ""
@@ -287,7 +345,7 @@ def fold_path_lines(path: str, width: int) -> str:
     lines: list[str] = []
     line = ""
     for segment in segments:
-        if line and len(line) + len(segment) > width:
+        if line and cell_len(line) + cell_len(segment) > width:
             lines.append(line)
             line = segment
         else:

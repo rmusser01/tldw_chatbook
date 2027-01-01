@@ -327,13 +327,16 @@ def _project_write_receipt(receipt: RuntimeWriteReceipt) -> LastingSyncWriteRece
     (already bounded by the runtime) keeps its start.
     """
 
+    path = receipt.relative_path
+    if len(path) > ITEM_LABEL_MAX_CHARS:
+        path = elide_path_middle(path, ITEM_LABEL_MAX_CHARS)
     title = receipt.note_title
     if len(title) > ITEM_LABEL_MAX_CHARS:
         title = f"{title[: ITEM_LABEL_MAX_CHARS - 1]}…"
     return LastingSyncWriteReceipt(
         datetime.fromtimestamp(receipt.completed_at / 1e9).strftime("%Y-%m-%d %H:%M"),
         _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
-        elide_path_middle(receipt.relative_path, ITEM_LABEL_MAX_CHARS),
+        path,
         title,
     )
 
