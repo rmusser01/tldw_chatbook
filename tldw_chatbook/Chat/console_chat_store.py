@@ -127,7 +127,6 @@ from tldw_chatbook.Agents.agent_models import (
     ToolBatchReady,
 )
 from tldw_chatbook.Agents.session_todo_store import SessionTodoStore
-from tldw_chatbook.Character_Chat.character_mood import detect_character_mood
 from tldw_chatbook.Character_Chat.emote_directives import (
     CharacterEmoteEvent,
     CharacterEmoteRunSnapshot,
@@ -15472,6 +15471,8 @@ class ConsoleChatStore(
         if capture.events:
             mood_label = capture.events[-1].state
         elif successful and not capture.fail_closed:
+            from tldw_chatbook.Character_Chat.character_mood import detect_character_mood
+
             try:
                 # Runs at most once per completed character turn; measured
                 # ~2.3 ms at 16k chars (TASK-22227) -- bounded, kept on-loop.
