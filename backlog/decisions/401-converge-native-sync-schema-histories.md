@@ -19,3 +19,15 @@ An existing home keeps the behavior of its original enrollment. For a new enroll
 ## Alternatives and evidence
 
 Renumbering an old migration changes the meaning of a database already held by a user. Blindly replaying all SQL can replace valid triggers or cascade deletes. Rebuilding from an export cannot recover pending operations or established replica identities. Populated native opens, detached restores, interrupted upgrades and ordinary paired exchanges qualify this migration. [Migration file ownership](208-migration-sql-files-are-the-executed-source.md) · [Restore ownership](126-complete-local-backup-and-recovery.md) · [Integration plan](../../Docs/superpowers/plans/2026-12-10-sync-history-integration.md)
+
+## Amendment, 2026-12-29 (TASK-69217): earlier table layouts
+
+The stored catalogs all came from databases made in December. A file created before 20 August 2026 got some columns by `ALTER TABLE ... ADD COLUMN`, and SQLite writes such a column at the end of the stored text. The table is the same and the text is not, so these files were refused.
+
+The comparison stays exact. Four complete table layouts are stored beside the current one (`CHACHANOTES_OLD_LAYOUTS`): three for periods of creation dates and one for the build of 8 July 2025. The tables keep their layout; no user row is rewritten. A mixture of layouts stays unknown. Before the first step, `repair_early_objects` replaces six exact old trigger texts with the current ones, drops two that no longer exist, and adds the empty tables that three known builds left out.
+
+Three of the old texts took a deleted row out of the search index again at every later change. SQLite keeps a row total for each index, and once that total would fall below zero every write reports "database disk image is malformed", so a step fails or a chat can no longer be deleted. Newer builds replaced some of the triggers and left the wrong totals. `repair_early_objects` therefore compares the total with the rows in the index on every start. It fills the index again from its table when they differ, or when it replaced a trigger of that table. Search indexes hold no data of their own.
+
+A file up to version 97 that lost one of the three added tables in another way now opens with that table empty; it was refused before. Nothing in the file tells the two cases apart.
+
+Rebuilding the tables into the current text was rejected: it copies every conversation on first start only to change column order. Comparing columns instead of text was rejected: it would also accept constraints, defaults and triggers that nobody has checked.

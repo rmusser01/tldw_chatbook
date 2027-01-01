@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from Tests.DB.fixtures import chachanotes_old_files as old_files
 from Tests.DB.fixtures.chachanotes_histories import CHAT, NOTE, copy_history
 from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns
 from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
@@ -92,6 +93,46 @@ def test_detached_upgrade_preserves_populated_original_history(
     finally:
         reopened.close()
     assert before == source.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("name", "version"),
+    [(name, version) for name in old_files.OLD_FILES for version in (76, 101)]
+    + [("release-0.1.8.0-v17", version) for version in (84, 92, 97)],
+)
+def test_upgraded_earlier_file_can_be_backed_up_and_restored(
+    tmp_path, monkeypatch, name, version
+):
+    """Tables that keep their earlier layout pass the checks of a backup and a restore."""
+    from tldw_chatbook.Backup_Recovery.detached_layout import _normalize_sqlite
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    source = old_files.copy_old_file(tmp_path / "chats.db", name)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(CharactersRAGDB, "_CURRENT_SCHEMA_VERSION", version)
+        CharactersRAGDB(source, old_files.CLIENT).close()
+    before = source.read_bytes()
+    assert _owner().validate(source) == ()
+    candidate = tmp_path / "staged.db"
+    _normalize_sqlite(_owner(), source, candidate, Event())
+    assert validation.validated_schema_version(_owner(), candidate, Event()) == version
+    assert (
+        validation.validate_candidate(_owner(), candidate, Event(), migrate=True) == ()
+    )
+    assert before == source.read_bytes()
+
+    restored = CharactersRAGDB(candidate, old_files.CLIENT)
+    try:
+        messages = restored.get_messages_for_conversation(old_files.CHAT)
+        assert [message["content"] for message in messages] == [
+            "Where is the lighthouse?",
+            "On the north shore.",
+        ]
+        assert restored.get_note_by_id(old_files.NOTE)["content"] == (
+            "body of the old note"
+        )
+    finally:
+        restored.close()
 
 
 @pytest.mark.parametrize("damage", ["mixed", "wrong_stamp", "partial"])
