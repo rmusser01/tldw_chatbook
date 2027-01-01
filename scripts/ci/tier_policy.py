@@ -129,11 +129,13 @@ SUBSYSTEM_TESTS = {
     # minutes, so here only the module that holds its rule starts it.
     "tldw_chatbook/Backup_Recovery/mobile_consolidation_recovery.py": [
         "Tests/Backup_Recovery/test_mobile_public_cutover.py::test_fresh_service_resumes_import_before_terminal_publication[finish]",
+        COLD_OWNER_IMPORTS,
         CTRL_S_BINDING_CONTRACT,
         BARE_STORE_OFFLOAD_CENSUS,
     ],
     "tldw_chatbook/DB/mobile_import_authority.py": [
         "Tests/Backup_Recovery/test_app_on_moved_mobile_history.py",
+        COLD_OWNER_IMPORTS,
         CTRL_S_BINDING_CONTRACT,
         BARE_STORE_OFFLOAD_CENSUS,
     ],

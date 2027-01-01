@@ -2462,14 +2462,6 @@ class NotesSyncRuntimeOwner:
         self._reason_task = asyncio.create_task(self._name_stored_failure(roots))
         self._reason_task.add_done_callback(lambda t: None if t.cancelled() or (exc := t.exception()) is None else _log_bounded_failure("startup pass", exc))
 
-    def _reason_pass_over(self) -> bool:
-        """Whether shutdown has begun, so the startup reason pass must stop."""
-        return (
-            self._closing
-            or not self._admission_open
-            or self._status in {"stopping", "stopped"}
-        )
-
     async def _name_stored_failure(self, roots: dict[str, NotesSyncRootRecord]) -> None:
         """Let the row of a folder stored as ``failed`` name its reason again.
 
@@ -2482,7 +2474,7 @@ class NotesSyncRuntimeOwner:
             if not callable(walk):
                 return
             for root_id, root in roots.items():
-                if self._reason_pass_over():
+                if self._closing:
                     return
                 held = self._root_status.get(root_id)
                 if held is None or held.status != "failed" or held.reason_code:
@@ -2490,7 +2482,7 @@ class NotesSyncRuntimeOwner:
                 try:
                     await walk(root)
                 except Exception as error:
-                    if self._reason_pass_over():
+                    if self._closing:
                         return
                     if self._root_status.get(root_id) is held:
                         _log_bounded_failure("startup pass", error)

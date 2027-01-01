@@ -383,6 +383,39 @@ async def test_naming_the_reason_at_start_holds_nothing_up_and_overwrites_nothin
 
 
 @pytest.mark.asyncio
+async def test_a_backup_during_the_startup_walk_does_not_lose_the_reason(
+    vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backup closes admission for a while too; only quitting ends the pass."""
+
+    owner = build_owner(vault)
+    _lower(owner, max_files=3)
+    _many_files(vault.root)
+    await owner.start()
+    await owner.shutdown()
+
+    owner = build_owner(vault)
+    walking, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow_refusal(_root: object) -> object:
+        walking.set()
+        await go_on.wait()
+        raise walk.ImportSelectionError("max_files_exceeded", "unused", limit=3)
+
+    monkeypatch.setattr(owner._adapter, "walk_root", slow_refusal)
+    await asyncio.wait_for(owner.start(), 60)
+    try:
+        await asyncio.wait_for(walking.wait(), 60)
+        assert await owner._maintenance_quiesce()
+        go_on.set()
+        await asyncio.wait_for(owner._reason_task, 60)
+        owner._maintenance_resume()
+        assert owner.snapshot().roots[0].reason_code == "max_files_exceeded"
+    finally:
+        await owner.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_quitting_does_not_wait_for_the_reason(
     vault: Vault, monkeypatch: pytest.MonkeyPatch
 ) -> None:

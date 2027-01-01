@@ -135,8 +135,10 @@ def test_other_changes_run_sanity_checks_only(path):
 @pytest.mark.parametrize(
     "path",
     [
+        "tldw_chatbook/Backup_Recovery/mobile_consolidation_recovery.py",
         "tldw_chatbook/Backup_Recovery/new.py",
         "tldw_chatbook/Chunking/new.py",
+        "tldw_chatbook/DB/mobile_import_authority.py",
         "tldw_chatbook/DB/new.py",
         "tldw_chatbook/Notes/new.py",
     ],
