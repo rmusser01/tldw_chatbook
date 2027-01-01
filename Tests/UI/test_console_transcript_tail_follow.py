@@ -18,6 +18,10 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 
 
+# Transcript rows read the settings source bound at collection time.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class TailFollowHarness(App):
     """Small viewport so a handful of messages overflow it."""
 

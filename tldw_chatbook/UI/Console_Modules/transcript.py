@@ -287,7 +287,41 @@ async def prepare_change_review_projection(
     return not torn_down(screen)
 
 
-async def sync_console_transcript(screen: Any, *, force: bool = False) -> bool | None:
+async def poll_console_reply(screen: Any) -> None:
+    """Project a burst of reply text without waiting for the controls poll."""
+    store = screen._console_chat_store
+    if getattr(store, "pending_reply", None) is None:
+        return
+    from ..Screens.chat_screen import _console_screen_is_torn_down
+    from .config_sync import _durable_commit_since
+
+    epoch = store.active_session_epoch()
+
+    def current() -> bool:
+        return (
+            not _console_screen_is_torn_down(screen)
+            and not getattr(screen, "_console_sync_suspended", False)
+            and not getattr(screen, "_console_sync_maintenance_paused", False)
+            and screen.is_active
+            and screen._console_runtime().view is screen
+            and screen._console_chat_store is store
+            and store.active_session_epoch() == epoch
+            and store.pending_reply is not None
+            and _durable_commit_since(screen) is None
+        )
+
+    if not current():
+        return
+    screen._console_reply_sync_in_progress = True
+    try:
+        await sync_console_transcript(screen, current=current)
+    finally:
+        screen._console_reply_sync_in_progress = False
+
+
+async def sync_console_transcript(
+    screen: Any, *, force: bool = False, current: Callable[[], bool] | None = None
+) -> bool | None:
     """Project a prepared view. False means live work or teardown deferred it."""
     from tldw_chatbook.UI.Screens.chat_screen import (
         ChatScreen,
@@ -296,6 +330,8 @@ async def sync_console_transcript(screen: Any, *, force: bool = False) -> bool |
 
     if not await prepare_change_review_projection(screen, _console_screen_is_torn_down):
         return False
+    if current is not None and not current():
+        return False
     try:
         surface = screen.query_one(
             "#console-transcript-surface", ConsoleTranscriptSurface
@@ -303,6 +339,8 @@ async def sync_console_transcript(screen: Any, *, force: bool = False) -> bool |
     except QueryError:
         surface = None
     if isinstance(surface, ConsoleTranscriptSurface):
+        if current is not None:
+            return await surface.project(screen, force=force, admitted=current)
         return await surface.project(screen, force=force)
     else:
         transcript = active_console_transcript(screen)

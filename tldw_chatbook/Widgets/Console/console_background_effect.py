@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         ConsoleChatSession,
         ConsoleChatStore,
     )
+    from tldw_chatbook.Chat.console_send_diagnostics import SendDiagnostic
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
 _INTENSITY_DENSITY = {"low": 0.035, "medium": 0.07, "high": 0.11}
@@ -405,10 +406,20 @@ class ConsoleTranscriptSurface(Container):
             await asyncio.shield(self._retiring)
             self._retiring = None
 
-    async def project(self, screen: ChatScreen, *, force: bool = False) -> bool | None:
+    async def project(
+        self,
+        screen: ChatScreen,
+        *,
+        force: bool = False,
+        admitted: Callable[[], bool] | None = None,
+    ) -> bool | None:
         """Project the live session, then publish that exact visit."""
         async with self._projection_lock:
             await self._finish_retirement()
+            # A queued reply tick can outlive its visit or be satisfied by
+            # the preceding projection. Never adopt a different visit here.
+            if admitted is not None and not admitted():
+                return False
             store = screen._ensure_console_chat_store()
             runtime = screen._console_runtime()
             generation = runtime._attached_generation
@@ -672,6 +683,8 @@ def acknowledge_console_transcript(
     conversation_id: str | None,
     refresh_key: tuple,
     gate: tuple | None,
+    *,
+    pending_reply: tuple[str, SendDiagnostic | None] | None = None,
 ) -> None:
     """Acknowledge exact mounted receipts once their projection is published."""
     runtime_accessor = getattr(screen, "_console_runtime", None)
@@ -704,6 +717,20 @@ def acknowledge_console_transcript(
                 screen, "_console_runtime_attachment_generation", None
             ),
         )
+    if pending_reply is not None:
+        store = screen._console_chat_store
+        if store.pending_reply is pending_reply:
+            store.pending_reply = None
+        message_id, attempt = pending_reply
+        if (
+            attempt is not None
+            and not attempt.transcript_published
+            and any(
+                message.id == message_id and message.content for message in messages
+            )
+        ):
+            attempt.transcript_published = True
+            attempt.record_reply("transcript_published")
     screen._last_native_transcript_refresh_key = refresh_key
     if gate is not None:
         screen._console_transcript_sync_token = gate

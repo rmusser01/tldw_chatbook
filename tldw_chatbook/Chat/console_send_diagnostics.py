@@ -265,6 +265,17 @@ class SendDiagnostic:
     preparation_status: str | None = None
     preparation_timer: asyncio.TimerHandle | None = field(default=None, repr=False)
     metadata: dict[str, object] = field(default_factory=dict)
+    reply_stored: bool = False
+    transcript_published: bool = False
+
+    def record_reply(self, phase: str) -> None:
+        """Record a display milestone without changing the send's failure phase."""
+        prior = self.phase
+        try:
+            with contextlib.suppress(Exception):
+                self.record(phase, "succeeded")
+        finally:
+            self.phase = prior
 
     def stop_preparation_timer(self) -> None:
         """Disarm the one-shot reminder on review, settlement or controller handoff."""
@@ -331,6 +342,17 @@ def _trace_code(error: BaseException) -> str | None:
 _CURRENT: ContextVar[SendDiagnostic | None] = ContextVar(
     "console_send_diagnostic", default=None
 )
+
+
+def note_reply_stored() -> SendDiagnostic | None:
+    """Mark first visible content once and retain its attempt until publication."""
+    attempt = _CURRENT.get()
+    if attempt is None or attempt.transcript_published:
+        return None
+    if not attempt.reply_stored:
+        attempt.reply_stored = True
+        attempt.record_reply("reply_stored")
+    return attempt
 
 
 def record_send_stage(

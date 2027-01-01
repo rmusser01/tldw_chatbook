@@ -275,6 +275,10 @@ from tldw_chatbook.Chat.console_roleplay_metadata import (
     ConsoleRoleplayContext,
     merge_console_roleplay_context,
 )
+from tldw_chatbook.Chat.console_send_diagnostics import (
+    SendDiagnostic,
+    note_reply_stored,
+)
 from tldw_chatbook.Chat.console_session_endpoint_policy import (
     ConsoleEndpointAdoptionReceipt,
     ConsoleEndpointPolicyState,
@@ -2052,6 +2056,9 @@ class ConsoleChatStore(
         # history, not conversation activity or durable user data.
         self._session_mru: deque[str] = deque()
         self._active_session_epoch = 0
+        # One body-free dirty marker for the active viewport. A newer chunk
+        # replaces the marker even while the previous projection is awaiting.
+        self.pending_reply: tuple[str, SendDiagnostic | None] | None = None
         self.on_active_session_changed: Callable[[], None] | None = None
         self.on_persisted_identity: Callable[[str, str | None], None] | None = None
         self._saved_session_operations: dict[str, _SavedSessionOperation] = {}
@@ -2690,6 +2697,7 @@ class ConsoleChatStore(
             self._session_mru.appendleft(session_id)
         self.active_session_id = session_id
         self._active_session_epoch += 1
+        self.pending_reply = None
         # Final-review fix wave (Finding 2): the FIRST activation of a
         # session with a pending agent-handoff clear consumes it here -- the
         # draft is already in that session's composer (rehydrated at
@@ -14544,23 +14552,11 @@ class ConsoleChatStore(
             )
 
     def append_stream_chunk(self, message_id: str, chunk: str) -> None:
-        """Append streamed assistant content to an existing message.
+        """Buffer assistant text and flag the active transcript for publication.
 
-        Returns ``None`` on purpose (TASK-34961): this runs once per
-        streamed chunk and every production caller discarded the returned
-        snapshot copy, so the hot path no longer pays a full ~50-field
-        message copy per token. Callers wanting state read
-        ``get_message`` / ``messages_for_session``.
-
-        A chunk arriving for a message already ``"stopped"`` is dropped
-        silently rather than raising: the user's Stop already finalized and
-        persisted this message, so a late chunk from a slow provider (one
-        that hadn't produced a single token before Stop was clicked) is
-        benign by definition, not a programming error (Plan-B agent-runtime
-        gate Finding 1 -- see ``Docs/superpowers/qa/agent-runtime-2026-07/
-        README.md``). Other invalid statuses (``complete``/``failed``)
-        still raise via ``_validate_can_stream`` -- those really do
-        indicate a bug in the caller.
+        Use get_message for a snapshot to avoid a per-token copy (TASK-34961).
+        Ignore late chunks after Stop has saved the message (agent-runtime QA,
+        Plan B finding 1). Completed and failed messages still raise ValueError.
         """
         message = self._message_or_raise(message_id)
         self._reject_quarantined_generation_mutation(message)
@@ -14590,6 +14586,8 @@ class ConsoleChatStore(
         )
         if chunk:
             buffer.append(chunk)
+            if self._message_session_index[message.id] == self.active_session_id:
+                self.pending_reply = (message.id, note_reply_stored())
             if observers := self._stream_chunk_observers:  # TASK-34100.28 viewless probe
                 if observe := observers.get(self._message_session_index.get(message.id)):
                     observe(message.id, chunk)  # console_setup_probe_observer isolates it

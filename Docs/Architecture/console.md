@@ -191,7 +191,7 @@ Activation focus restoration checks the focused control and its ancestors, not o
 
 Top-to-bottom inside `#console-shell`: a `DestinationHeader` with speech controls; hidden legacy compat statics kept for contract tests; a dispatch-recovery callout; the dense `ConsoleControlBar`; then the main grid — left `ConsoleRailHandle` → `ConsoleLeftRail` (3fr) → center column (13fr, hosting either the transcript region or the embedded terminal workspace) → `ConsoleInspectorRail` (4fr) → right handle. Below the grid: status chips (position from `[console] status_chips_position`), staged evidence strip, dispatch-recovery region, prompt-queue region, the `ConsoleComposerBar`, command popup, and setup modal.
 
-Multiple chats are store-level `ConsoleChatSession`s, one per tab on the session surface's tab strip. Sessions bind to workspaces via `session.workspace_id` (default the global workspace). Streamed transcript and background-run activity are projected by `_sync_native_console_chat_ui`, including its `set_interval(0.2 s)` poll; the timer deliberately does not stop while any session still has an in-flight run. Session switches call `UI/Console_Modules/session.py::_bind_composer_to_active_session()` before the first await: they save the outgoing draft, load the selected chat's draft, and update the active-tab highlight and title immediately. The shared tab/switcher activation path also focuses the composer before awaiting; background switches preserve keyboard focus.
+Multiple chats are store-level `ConsoleChatSession`s, one per tab on the session surface's tab strip. Sessions bind to workspaces via `session.workspace_id` (default the global workspace). The full Console refresh reconciles controls, transcript and background-run activity every 0.2 s while a run is live. A separate 0.1 s tick checks for new reply text in the active chat, so slow control configuration reads and retries cannot hold the answer behind them. Session switches call `UI/Console_Modules/session.py::_bind_composer_to_active_session()` before the first await: they save the outgoing draft, load the selected chat's draft, and update the active-tab highlight and title immediately. The shared tab/switcher activation path also focuses the composer before awaiting; background switches preserve keyboard focus.
 
 New FULL presentation passes defer while `ChatScreen.on_screen_suspend` marks
 the view suspended. An already admitted refresh retains its original checks and
@@ -343,6 +343,13 @@ Before `controller_submit`, look for `cancelled`, `refused`, `failed` or
 `queued` to explain why this attempt did not reach the provider. Once
 `controller_submit` starts, it owns the outcome. `provider_entry` records
 the start of provider work.
+
+For a visible chat, subtract the `duration_ms` of `reply_stored` from
+`transcript_published` on the same attempt to measure the time from first
+nonempty assistant content in the store to publication by the transcript
+surface. Each stage is emitted at most once. Publication can follow controller
+completion. It confirms a reconciled transcript, not terminal rendering or
+visibility above the scroll fold. Switching away can leave the pair incomplete.
 
 ## First-send onboarding persistence (ADR-285)
 
@@ -754,7 +761,7 @@ ADR-052 (memory and compaction policy), ADR-314 (indefinite approval waits), ADR
 
 ## Verified gotchas
 
-1. Streaming deltas reach the transcript through `_sync_native_console_chat_ui` (the 0.2 s timer plus explicit sync calls); there is no streaming event class to subscribe to. Session-switch composer binding is synchronous.
+1. Both the full poll and the reply tick use `sync_console_transcript`, including Change Review and the serialized viewport checks. New chunks replace a single body-free marker for the active chat. Publication clears only the marker captured before row reconciliation. Activating a session discards the previous marker. Both timers stop together after the final full refresh. Session-switch composer binding is synchronous.
 2. `asyncio.to_thread` survives task cancellation, so Stop is cooperative (cancel events), not a thread kill.
 3. Session-only TOOL-marker fields (`tool_output_full`, `tool_diff`, `raw_cli_presentation`, …) are never persisted or sent to providers.
 4. `request_mcp_approvals` is owner-agnostic — builtin tools ride the same approval card path as MCP tools.
