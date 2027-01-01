@@ -27,13 +27,22 @@ from loguru import logger
 from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
 
 from .descriptors import ArtifactRole
-from .leases import ArtifactLeaseError, ArtifactLeaseTimeoutError
+from .leases import (
+    ArtifactLeaseError,
+    ArtifactLeaseKey,
+    ArtifactLeaseTimeoutError,
+    ArtifactOperationLease,
+    LeaseMode,
+)
 from .maintenance import model_call
 
 if TYPE_CHECKING:
     from .acquisition import PreflightReport
     from .descriptors import ArtifactDescriptor, ArtifactRef
     from .service import InstalledArtifact, ModelArtifactService
+
+
+_UNFINISHED_RECORD_LEASE_KEY = ArtifactLeaseKey("!unfinished-installs", "1", "writer")
 
 
 class DependencyState(StrEnum):
@@ -236,6 +245,49 @@ def _selected(core: ModelArtifactService, artifact_id: str) -> ArtifactRef | Non
         return None
 
 
+def _open_roots(core: ModelArtifactService, artifact_id: str) -> list[object]:
+    """What the record lists, without the installs that a later one outranked.
+
+    Selecting a version removes the record, unless the app is stopped in between
+    or the file is in use. The record then still lists the version in use, and
+    what it lists before that version is answered. A version that is selected
+    but not stored (its files were deleted) answers nothing.
+
+    Raises:
+        ArtifactPathError: Whether the selected version is stored is unknown.
+        OSError: There is a record, but it could not be read.
+    """
+    roots = _unfinished_roots(core, artifact_id)
+    selected = _selected(core, artifact_id)
+    if selected is None or selected.to_dict() not in roots:
+        return roots
+    if not core._managed_path_exists(core.artifact_path(selected)):
+        return roots
+    return roots[roots.index(selected.to_dict()) :]
+
+
+@contextmanager
+def unfinished_record_lease(self: ModelArtifactService) -> Iterator[None]:
+    """Hold the record of unfinished installs while it is rewritten or removed.
+
+    The store's lifecycle lease would make a choice of the user's wait for a whole
+    install. This is a method of the store (``_unfinished_record_lease``), which
+    ``maintenance.lease_lifetime()`` tells by the code and by the name ``self``:
+    only a method's lease may share the admission its caller holds, so that an
+    install can finish while a backup waits for it.
+
+    Raises:
+        ArtifactLeaseError: The lease could not be taken in time.
+    """
+    with ArtifactOperationLease(
+        self.locks_path,
+        _UNFINISHED_RECORD_LEASE_KEY,
+        LeaseMode.EXCLUSIVE,
+        timeout_seconds=self._lease_timeout_seconds,
+    ):
+        yield
+
+
 def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
     """Record that the user chose a model whose install is not finished yet.
 
@@ -260,13 +312,14 @@ def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
     left_out = [chosen, selected.to_dict() if selected is not None else None]
     try:
         core._ensure_state_parent(path.parent.parent, path.parent)
-        others = [
-            item
-            for item in _unfinished_roots(core, root.artifact_id)
-            if isinstance(item, dict) and item not in left_out
-        ]
-        atomic_write_json(path, {"schema_version": 1, "roots": [*others, chosen]})
-    except (ArtifactError, OSError) as error:
+        with core._unfinished_record_lease():
+            others = [
+                item
+                for item in _open_roots(core, root.artifact_id)
+                if isinstance(item, dict) and item not in left_out
+            ]
+            atomic_write_json(path, {"schema_version": 1, "roots": [*others, chosen]})
+    except (ArtifactError, ArtifactLeaseError, OSError) as error:
         raise ArtifactStateError("failed to record an unfinished install") from error
 
 
@@ -288,11 +341,19 @@ def _drop_unfinished(core: ModelArtifactService, artifact_id: str) -> None:
 def forget_unfinished(core: ModelArtifactService, artifact_id: str) -> None:
     """Drop the record because the user has since chosen otherwise.
 
+    An install that is adding itself to the record finishes that first: it would
+    write back what it read before. The choice is made already, so the record
+    also goes when that wait takes too long.
+
     Args:
         core: The managed store.
         artifact_id: The model, whatever its version or precision.
     """
-    _drop_unfinished(core, artifact_id)
+    try:
+        with core._unfinished_record_lease():
+            _drop_unfinished(core, artifact_id)
+    except ArtifactLeaseError:
+        _drop_unfinished(core, artifact_id)
 
 
 @contextmanager
@@ -316,9 +377,11 @@ def settle_unfinished(core: ModelArtifactService, root: ArtifactRef) -> Iterator
 
 
 def _is_unfinished(core: ModelArtifactService, root: ArtifactRef) -> bool:
+    from .service import ArtifactError
+
     try:
-        return root.to_dict() in _unfinished_roots(core, root.artifact_id)
-    except OSError:
+        return root.to_dict() in _open_roots(core, root.artifact_id)
+    except (ArtifactError, OSError):
         return False
 
 

@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING, Generic, Literal, NoReturn, Self, TypeVar
 
 from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
 from tldw_chatbook.Utils.path_validation import validate_path_simple
+from . import dependency_repair as _repair
 from . import leases as _leases
-from .dependency_repair import is_damaged_dependency, remember_unfinished, settle_unfinished
 from .descriptors import (
     ArtifactDescriptor,
     ArtifactDescriptorError,
@@ -920,6 +920,8 @@ def take_artifact_removal_cleanup_owner(
 
 class ModelArtifactService:
     """Own verified immutable artifacts beneath one resolved local root."""
+
+    _unfinished_record_lease = _repair.unfinished_record_lease
 
     @model_call
     def __init__(
@@ -2235,7 +2237,7 @@ class ModelArtifactService:
                             "schema_version": _ACTIVE_SCHEMA_VERSION,
                             "root": root_reference.to_dict(),
                         }
-                        with settle_unfinished(self, root_reference):
+                        with _repair.settle_unfinished(self, root_reference):
                             atomic_write_json(active_path, selector)
                     except OSError as error:
                         raise ArtifactStateError(
@@ -2980,7 +2982,7 @@ class ModelArtifactService:
                         allowed_files=frozenset({"manifest.json"}),
                     )
                     installed = self._managed_path_exists(destination)
-                    if installed and not is_damaged_dependency(
+                    if installed and not _repair.is_damaged_dependency(
                         self, destination, descriptor
                     ):
                         self._discard_download_stage(checked)
@@ -3007,10 +3009,8 @@ class ModelArtifactService:
                     if installed:
                         # One rename moves the damaged files aside, or nothing. Readiness
                         # stays: the models were checked with what replaces them.
-                        shutil.rmtree(
-                            self._retire_download_stage_operation(destination),
-                            ignore_errors=True,
-                        )
+                        retired = self._retire_download_stage_operation(destination)
+                        shutil.rmtree(retired, ignore_errors=True)
                     if self._managed_path_exists(destination):
                         raise ArtifactConflictError(
                             "immutable artifact destination already exists"
@@ -3018,7 +3018,7 @@ class ModelArtifactService:
                     self._assert_managed_path(checked.payload)
                     self._assert_managed_path(destination.parent)
                     if chosen:
-                        remember_unfinished(self, descriptor.reference)
+                        _repair.remember_unfinished(self, descriptor.reference)
                     self._promote(checked.payload, destination)
                     self._assert_managed_path(destination)
                     self._remove_finalized_download_stage(checked)

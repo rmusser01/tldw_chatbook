@@ -870,3 +870,92 @@ async def test_a_damaged_record_does_not_stop_an_install(
 
     assert store.usable() == {V2: (True, True)}
     assert not record.exists()
+
+
+# -- twelfth review of TASK-45163 --------------------------------------------------
+
+
+async def _select_without_settling(store: Store, monkeypatch) -> None:
+    """The app stopped after selecting V2, before it removed the record."""
+    from tldw_chatbook.Model_Artifacts import dependency_repair
+
+    with monkeypatch.context() as patched:
+        patched.setattr(dependency_repair, "_drop_unfinished", lambda *_args: None)
+        await store.install(V2)
+
+
+async def test_a_record_left_behind_does_not_revive_an_older_install(
+    store: Store, monkeypatch
+) -> None:
+    """Selecting V2 outranked the f32 install, whether or not the record went."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import (
+        install_unfinished,
+        remember_unfinished,
+    )
+
+    f32 = _unfinished_f32(store)
+    await _select_without_settling(store, monkeypatch)
+    assert store.usable() == {V2: (True, True)}
+    assert not install_unfinished(store.core, f32)
+
+    later = replace(f32, revision="a-later-version")
+    remember_unfinished(store.core, later)
+    assert install_unfinished(store.core, later)
+    assert not install_unfinished(store.core, f32)
+
+
+async def test_a_selected_model_that_is_gone_outranks_nothing(
+    store: Store, monkeypatch
+) -> None:
+    """Its files were deleted by hand, and storing them again fails."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    await store.install(V2)
+    shutil.rmtree(store.core.artifact_path(artifact.parakeet_v2_reference()))
+    f32 = _unfinished_f32(store)
+
+    def refused(*_args: object) -> None:
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(ModelArtifactService, "_promote", refused)
+    with pytest.raises(TransferError):
+        await store.install(V2)
+
+    assert install_unfinished(store.core, f32)
+
+
+async def test_a_choice_made_while_a_record_is_written_is_not_undone(
+    store: Store, monkeypatch
+) -> None:
+    """The user picks an own folder while an install adds itself to the record."""
+    from tldw_chatbook.Model_Artifacts import dependency_repair
+
+    f32 = _unfinished_f32(store)
+    reader = ModelArtifactService(store.core.locks_path.parent)
+    choice = threading.Thread(
+        target=dependency_repair.forget_unfinished, args=(reader, f32.artifact_id)
+    )
+    real = dependency_repair.atomic_write_json
+
+    def choose_first(*args: object) -> None:
+        choice.start()
+        choice.join(1)  # enough to remove the record when nothing holds it back
+        real(*args)
+
+    monkeypatch.setattr(dependency_repair, "atomic_write_json", choose_first)
+    dependency_repair.remember_unfinished(store.core, artifact.parakeet_v2_reference())
+    choice.join(10)
+
+    assert not choice.is_alive()
+    assert not dependency_repair.install_unfinished(store.core, f32)
+
+
+async def test_a_choice_counts_when_the_record_stays_in_use(store: Store) -> None:
+    """Waiting for the record's lease has an end; the user's choice is made."""
+    from tldw_chatbook.Model_Artifacts import dependency_repair
+
+    f32 = _unfinished_f32(store)
+    with ModelArtifactService(store.core.locks_path.parent)._unfinished_record_lease():
+        dependency_repair.forget_unfinished(store.core, f32.artifact_id)
+
+    assert not dependency_repair.install_unfinished(store.core, f32)
