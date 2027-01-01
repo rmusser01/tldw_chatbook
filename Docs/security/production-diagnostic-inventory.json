@@ -2305,7 +2305,7 @@
     },
     {
       "call_count": 3,
-      "diagnostic_digest": "feb46e72ee8f4f448192",
+      "diagnostic_digest": "d311ac58cade95c03faf",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Notes/notes_sync_runtime.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3480,8 +3480,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 15,
-      "diagnostic_digest": "f4397f3df22dd5bc7bf4",
+      "call_count": 18,
+      "diagnostic_digest": "41bf3f5d364faa1c0701",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/message.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5609,7 +5609,7 @@
     },
     {
       "call_count": 38,
-      "diagnostic_digest": "8e98f7873f540c1664d9",
+      "diagnostic_digest": "79693deab11a9dbebbc2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/app_navigation.py",
       "reason": "remaining Chatbook production diagnostic owner"

@@ -2489,7 +2489,7 @@ async def test_theme_and_hooks_fields_count_before_their_handlers_run(request):
 @pytest.mark.asyncio
 @private_profile_test
 async def test_workspace_card_forms_and_picks_count_until_applied(request):
-    from textual.widgets import Button, Input
+    from textual.widgets import Button, Input, TextArea
 
     from Tests.UI.test_destination_shells import _wait_for_selector
 
@@ -2514,6 +2514,28 @@ async def test_workspace_card_forms_and_picks_count_until_applied(request):
             field.value = opened
             await pilot.pause()
             assert _checked(screen) == (), name
+
+        description = screen.query_one("#settings-workspace-description", TextArea)
+        description.text = "Their work"
+        await pilot.pause()
+        assert _checked(screen) == _UNSAVED
+        description.text = ""
+        await pilot.pause()
+        assert _checked(screen) == ()
+        # Saving either field makes it what the card opened with.
+        for selector, attribute, text in (
+            ("#settings-workspace-rename-input", "value", "Client Z"),
+            ("#settings-workspace-description", "text", "Their work"),
+        ):
+            setattr(screen.query_one(selector), attribute, text)
+            await pilot.pause()
+            assert await _reads(pilot, screen, _UNSAVED), text
+            screen.query_one("#settings-workspace-rename-apply", Button).press()
+            assert await _reads(pilot, screen, ()), text
+        saved = screen.app_instance.workspace_registry_service.get_workspace("client-x")
+        assert (saved.name, saved.description) == ("Client Z", "Their work")
+        reopened = screen.query_one("#settings-workspace-description", TextArea)
+        assert reopened.text == "Their work"
         screen._settings_workspace_assistant_pending = {"persona_id": "p"}
         assert _checked(screen) == _UNSAVED
 

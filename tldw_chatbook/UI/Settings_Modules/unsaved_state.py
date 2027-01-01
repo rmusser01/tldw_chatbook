@@ -418,7 +418,8 @@ PANES: dict[SettingsCategoryId, Pane] = {
         form=(
             *_ids(
                 "settings-workspace-",
-                "restore-name rename-input folder-path ssh-target ssh-path ssh-python",
+                "restore-name rename-input description folder-path ssh-target "
+                "ssh-path ssh-python",
             ),
             "settings-workspace-excl-path-*",  # one per folder binding
         ),
@@ -512,7 +513,7 @@ PANES: dict[SettingsCategoryId, Pane] = {
     ),
     _C.HOOKS: Pane(
         staged=_ids(
-            "settings-hooks-", "enabled row-enabled event command matcher timeout"
+            "settings-hooks-", "enabled name row-enabled event command matcher timeout"
         ),
         owners=("#settings-hooks-panel",),
     ),
@@ -565,6 +566,9 @@ PANES: dict[SettingsCategoryId, Pane] = {
     _C.AGENTS: Pane(
         staged=_ids(
             "agents-",
+            "full-tools-checkbox max-live-input child-wall-seconds-input "
+            "quick-local-provider quick-local-model "
+            "quick-create-implementer quick-allow-override "
             "name-input description-input instructions-area model-input "
             "provider-select params-area fallback-models-area wall-seconds-input "
             "tools-input enabled-switch preset-select default-provider-select "

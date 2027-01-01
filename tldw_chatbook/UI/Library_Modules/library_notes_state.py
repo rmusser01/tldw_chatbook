@@ -116,7 +116,8 @@ above are WRITTEN there and are BLOCKED. The other three --
 all three getter-only; ``library_conversation_reader_controller.py`` binds
 ``focus_intent_generation`` getter-only as well), and every WRITER of each is
 either Notes' own code or the shell (``__init__``, ``on_descendant_focus``,
-``_transition_library_notes_presentation``, ``_set_library_notes_source``,
+``get_focusable_widget_at``, ``_transition_library_notes_presentation``,
+``_set_library_notes_source``,
 ``_return_to_library_database_notes``). They MOVE, on the landed precedent of
 ``_library_prompts_mutation_in_flight`` -- moved by the prompts series into
 ``LibraryPromptsState`` and read to this day by three Notes-named screen

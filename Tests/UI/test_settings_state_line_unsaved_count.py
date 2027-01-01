@@ -1628,14 +1628,13 @@ def _worker_groups(module) -> tuple[set[str], set[str]]:
     return groups, ungrouped
 
 
-def test_every_settings_worker_group_is_a_save_or_read_only() -> None:
+def _settings_modules() -> list:
+    """Every module a Settings pane is built from."""
     import importlib
     from pathlib import Path
 
-    from tldw_chatbook.UI.Settings_Modules import unsaved_state
-
     package = Path(settings_screen_module.__file__).parents[2]
-    groups, ungrouped = set(), set()
+    modules = []
     for pattern in (
         "UI/Screens/settings_*.py",
         "UI/Settings_Modules/*.py",
@@ -1647,13 +1646,104 @@ def test_every_settings_worker_group_is_a_save_or_read_only() -> None:
         assert paths, pattern
         for path in paths:
             dotted = ".".join(path.relative_to(package.parent).with_suffix("").parts)
-            named, without = _worker_groups(importlib.import_module(dotted))
-            groups |= named
-            ungrouped |= without
+            modules.append(importlib.import_module(dotted))
+    return modules
+
+
+def test_every_settings_worker_group_is_a_save_or_read_only() -> None:
+    from tldw_chatbook.UI.Settings_Modules import unsaved_state
+
+    groups, ungrouped = set(), set()
+    for module in _settings_modules():
+        named, without = _worker_groups(module)
+        groups |= named
+        ungrouped |= without
     saves = unsaved_state.SAVE_WORKER_GROUPS
     assert groups - saves == _READ_ONLY_WORKER_GROUPS
     assert ungrouped == _UNGROUPED_WORKERS
     assert saves <= groups
+
+
+#: Fields of a form the user opened, which has no baseline to compare with:
+#: while one is open the check has no answer, on purpose (TASK-41049).
+_OPEN_FORM_FIELDS = {
+    *("mcp-form-id", "mcp-form-command", "mcp-form-args", "mcp-form-env"),
+    *("mcp-import-text", "mcp-schema-raw"),
+    *("mcp-srv-id", "mcp-srv-name", "mcp-srv-transport", "mcp-srv-url"),
+    *("mcp-srv-enabled", "mcp-slot-secret-*", "mcp-slot-name", "mcp-slot-display"),
+    *("mcp-slot-kind", "mcp-slot-privilege", "mcp-slot-required"),
+    *("personal-context-kind", "personal-context-scope", "personal-context-subject"),
+    *("personal-context-value", "personal-context-polarity"),
+    *("personal-context-sync-mode", "personal-context-visibility"),
+    "personal-context-retention",
+}
+
+
+def _editable_ids(module, editable: set[str]) -> set[str]:
+    """The ids a module writes for its editable controls, dialogs aside:
+    ``Input(id="x")``, or ``super().__init__(id="x")`` in a control's class.
+    ``*`` stands for each value put into an f-string. An id from a name, a call
+    or a helper, and a control without one, are not seen: only the category
+    sweep meets those, and only where opening the category mounts them."""
+    import ast
+    import inspect
+
+    from textual.screen import ModalScreen
+
+    ids = set()
+
+    def visit(node, owner):
+        if isinstance(node, ast.ClassDef):
+            cls = getattr(module, node.name, None)
+            if isinstance(cls, type) and issubclass(cls, ModalScreen):
+                return
+            owner = node.name
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if (owner if name == "__init__" else name) in editable:
+                for value in (k.value for k in node.keywords if k.arg == "id"):
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        ids.add(value.value)
+                    elif isinstance(value, ast.JoinedStr):
+                        parts = (
+                            p.value if isinstance(p, ast.Constant) else "*"
+                            for p in value.values
+                        )
+                        ids.add("".join(parts))
+        for child in ast.iter_child_nodes(node):
+            visit(child, owner)
+
+    visit(ast.parse(inspect.getsource(module)), "")
+    return ids
+
+
+def test_every_settings_control_has_a_row_whatever_opens_it() -> None:
+    """TASK-62615: the workspace description had no row, so a selected
+    workspace refused every backup; no sweep of the panes selects one. Any
+    category's row will do here; the check itself asks the showing one's."""
+    from fnmatch import fnmatchcase
+
+    from tldw_chatbook.UI.Settings_Modules.unsaved_state import EDITABLE, PANES
+
+    modules = _settings_modules()  # imported first, so their subclasses exist
+    pending = list(EDITABLE)
+    editable: set[str] = set()
+    while pending:
+        cls = pending.pop()
+        if cls.__name__ not in editable:
+            editable.add(cls.__name__)
+            pending.extend(cls.__subclasses__())
+    ids = set().union(*(_editable_ids(module, editable) for module in modules))
+    rows = {row for p in PANES.values() for row in (*p.staged, *p.form, *p.view)}
+    unlisted = {
+        i
+        for i in ids
+        # Made from data: a value put in fits a pattern, or a row spells it out.
+        if not any(
+            fnmatchcase(i.replace("*", "0"), row) or fnmatchcase(row, i) for row in rows
+        )
+    }
+    assert unlisted == _OPEN_FORM_FIELDS | {"settings-category-search"}
 
 
 @pytest.mark.asyncio

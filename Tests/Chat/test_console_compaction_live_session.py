@@ -19,7 +19,9 @@ provider calls are doubled.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +31,9 @@ from typing import Any
 import pytest
 from loguru import logger
 
+from Tests.Agents.hook_test_utils import trusted_hook_engine
+from tldw_chatbook.Agents.run_hooks import load_hooks_config
+from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunState
@@ -38,6 +43,9 @@ from tldw_chatbook.Chat.console_context_policy import (
     ConsoleContextPolicyOverrides,
     ContextBudgetMode,
     ContextCompactionMode,
+)
+from tldw_chatbook.Chat.console_conversation_hydration import (
+    console_messages_from_conversation_tree,
 )
 from tldw_chatbook.Chat.console_library_destination import (
     resolve_console_destination,
@@ -1073,3 +1081,201 @@ async def test_a_stop_landing_during_a_send_time_fold_lets_the_accepted_send_fin
     )
     assert follow_up.accepted is True, follow_up.visible_copy
     assert gateway.stream_calls == index + 2
+
+
+_NOTICE = "notice-text: working hours are over."
+
+
+class _RecordingGateway(_LiveProviderGateway):
+    """Keeps what each summary and each reply was asked with."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.summary_requests: list[str] = []
+        self.reply_requests: list[str] = []
+
+    async def stream_chat(self, resolution, messages, **kwargs: Any):
+        self.reply_requests.append(str(getattr(messages, "messages", messages)))
+        async for chunk in super().stream_chat(resolution, messages, **kwargs):
+            yield chunk
+
+    async def complete_auxiliary(self, request, *, route=None):
+        self.summary_requests.append(str(request.messages))
+        return await super().complete_auxiliary(request, route=route)
+
+
+async def _send_with_prompt_hook(
+    controller: ConsoleChatController, tmp_path: Path, code: str, draft: str
+) -> Any:
+    """Send one draft through a real UserPromptSubmit hook process."""
+
+    config = load_hooks_config(
+        {
+            "hooks": {
+                "hook": [
+                    {
+                        "event": "UserPromptSubmit",
+                        "command": [sys.executable, "-c", code],
+                    }
+                ]
+            }
+        }
+    )
+    engine = trusted_hook_engine(lambda: config, lambda: str(tmp_path))
+    before = controller._ensure_run_hooks
+    controller._ensure_run_hooks = lambda: engine
+    try:
+        return await controller.submit_draft(draft, session_id="session-1")
+    finally:
+        controller._ensure_run_hooks = before
+
+
+async def _ask_and_leave_a_notice(
+    store: ConsoleChatStore,
+    controller: ConsoleChatController,
+    tmp_path: Path,
+    kind: str,
+    question: str,
+) -> None:
+    """Complete one turn and leave one saved SYSTEM row of ``kind`` behind."""
+
+    if kind == "hook context":
+        result = await _send_with_prompt_hook(
+            controller, tmp_path, f"print({_NOTICE!r})", question
+        )
+        assert result.accepted is True
+    else:
+        result = await controller.submit_draft(question, session_id="session-1")
+        assert result.accepted is True
+        if kind == "blocked send":
+            reply = json.dumps({"decision": "block", "reason": _NOTICE})
+            refused = await _send_with_prompt_hook(
+                controller, tmp_path, f"print({reply!r})", "refused question"
+            )
+            assert refused.accepted is False
+        else:
+            # The row a cancelled citation repair saves.
+            store.append_message(
+                "session-1",
+                role=ConsoleMessageRole.SYSTEM,
+                content=_NOTICE,
+                persist=True,
+            )
+    notice = [
+        message
+        for message in store.messages_for_session("session-1")
+        if message.role is ConsoleMessageRole.SYSTEM and _NOTICE in message.content
+    ][-1]
+    assert notice.persisted_message_id is not None
+
+
+async def _restart(
+    db: CharactersRAGDB,
+    store: ConsoleChatStore,
+    overrides: ConsoleContextPolicyOverrides,
+) -> tuple[ConsoleChatStore, ConsoleChatController, _RecordingGateway]:
+    """Open the saved chat again as a new process would."""
+
+    conversation_id = store.sessions()[0].persisted_conversation_id
+    tree = ChatConversationService(db).get_conversation_tree(
+        conversation_id, root_limit=100, depth_cap=100
+    )
+    leaf_id, before_id = db.get_conversation_active_cursor(conversation_id)
+    reopened = ConsoleChatStore(persistence=ChatPersistenceService(db))
+    reopened.restore_persisted_session(
+        title="Chat 1",
+        session_id="session-1",
+        workspace_id=None,
+        persisted_conversation_id=conversation_id,
+        all_nodes=console_messages_from_conversation_tree(tree, db=db),
+        active_leaf_persisted_id=leaf_id,
+        active_leaf_before_persisted_id=before_id,
+    )
+    await reopened.hydrate_session_library_policy("session-1")
+    reopened.set_session_context_policy_overrides("session-1", overrides)
+    gateway = _RecordingGateway()
+    controller = ConsoleChatController(
+        store=reopened, provider_gateway=gateway, provider="openai", model=_MODEL
+    )
+    return reopened, controller, gateway
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "kind"),
+    [
+        ("automatic", "blocked send"),
+        ("compact now", "blocked send"),
+        ("compact now", "hook context"),
+        ("compact now", "citation repair"),
+        ("summarize up to", "blocked send"),
+        ("summarize from", "blocked send"),
+    ],
+)
+async def test_saved_notice_rows_do_not_end_compaction(
+    tmp_path: Path, action: str, kind: str
+) -> None:
+    """TASK-54937: a saved SYSTEM row is in no request, so it ends no turn either."""
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    overrides = (
+        _OVERRIDES
+        if action == "automatic"
+        else replace(_OVERRIDES, compaction_mode=ContextCompactionMode.OFF)
+    )
+    db, first_store, first, _gateway = _live_controller(
+        tmp_path,
+        overrides=replace(_OVERRIDES, compaction_mode=ContextCompactionMode.OFF),
+    )
+    await _ask_and_leave_a_notice(first_store, first, tmp_path, kind, "question-A.")
+    second = await first.submit_draft("question-B.", session_id="session-1")
+    assert second.accepted is True
+    # The newest saved row is a notice too.
+    await _ask_and_leave_a_notice(first_store, first, tmp_path, kind, "question-C.")
+    store, controller, gateway = await _restart(db, first_store, overrides)
+    controller.prompt_history = first.prompt_history
+    questions = [
+        message
+        for message in store.messages_for_session("session-1")
+        if message.role is ConsoleMessageRole.USER
+    ]
+    assert [row.content[:10] for row in questions] == [
+        "question-A",
+        "question-B",
+        "question-C",
+    ]
+    rewind_refusal = ChatScreen._console_rewind_summary_disabled_reason(
+        controller, "session-1"
+    )
+
+    if action == "automatic":
+        _index, sent = await _send_until_compaction(controller, gateway)
+        assert sent.accepted is True, sent.visible_copy
+    elif action == "compact now":
+        succeeded, copy = await controller.compact_context_now("session-1")
+        assert succeeded is True, copy
+    else:
+        result = await (
+            controller.summarize_up_to(questions[-1].id)
+            if action == "summarize up to"
+            else controller.summarize_from(questions[0].id)
+        )
+        assert result.accepted is True, result.visible_copy
+
+    assert [row["status"] for row in _attempt_rows(db)] == ["succeeded"]
+    assert _active_memory_count(db) == 1
+    [summary_request] = gateway.summary_requests
+    assert "question-A" in summary_request and "question-B" in summary_request
+    assert _NOTICE not in summary_request
+
+    # The stored summary stands in for those turns in the next request.
+    follow_up = await controller.submit_draft("question-next.", session_id="session-1")
+    assert follow_up.accepted is True, follow_up.visible_copy
+    assert _SUMMARY in gateway.reply_requests[-1]
+    # Every earlier turn is in the summary or in the request, never in both.
+    for question in ("question-A", "question-B", "question-C"):
+        assert (question in summary_request) != (
+            question in gateway.reply_requests[-1]
+        ), question
+    assert _NOTICE not in gateway.reply_requests[-1]
+    assert rewind_refusal == ""

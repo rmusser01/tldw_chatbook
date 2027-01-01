@@ -314,7 +314,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
     # lines): 5081 -> 5107, measured; the startup research resume tries again after a slow open.
     # 2026-12-27, TASK-48346 (PR #4344): tightened by 2 lines to 5105.
-    "tldw_chatbook/app_ingest_queue.py": 5105,
+    # 2026-12-29, TASK-64963 (owner rule 2026-10-04: raise by the change's own
+    # lines): 5105 -> 5110 -- the cloud engine's model and key join the job.
+    "tldw_chatbook/app_ingest_queue.py": 5110,
     # TASK-33011: TldwCli's service composition moved verbatim out of app.py.
     # It was governed there; without its own row, wiring code could regrow in
     # the mixin unchecked.
@@ -769,7 +771,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-29, TASK-55873 (owner rule: raise by the change's own lines): +45, a
     # question whose send is still checked is left out of a save; 22,439 measured.
     # 2026-12-30 (TASK-58463): the excluded-question argument is gone: 22,411, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22411,
+    # 2026-12-30, TASK-75683 (owner rule: raise by the change's own lines): +20, a
+    # temporary chat's edits and ratings are kept, and wait for its save: 22,431, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22431,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -923,7 +927,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06, TASK-45600..45608: Roleplay UX audit Wave 3 integration
     # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): -> 16,998 (rebased
     # onto dev f56e9d40ee, measured).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 16998,
+    # 2026-12-31, Wave 6 (#4626 TASK-56601 + #4513 TASK-50613): 16,998 -> 17,015 (+17, measured).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17015,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -1363,7 +1368,9 @@ _BUDGETS: dict[str, int] = {
     # MCP/redaction.py (paying for the approval-failure toast).
     # 2026-12-17: 6969 -> 6967 after the rebase onto dev 5bc953255f, which
     # had already dropped two lines from this file (measured).
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6967,
+    # 2026-12-29, TASK-56601 (owner rule: raise by the change's own lines):
+    # 6967 -> 6971, a redraw after a save finishes when the next save cancels it.
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6971,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)
@@ -1944,7 +1951,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-10, TASK-34000.30 final review (same owner decision): Use
     # <folder> hands focus back like Choose folder… (N-1), and View diff
     # refuses while a Stage/Unstage is admitted (M6): 10335 -> 10354 (measured).
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10354,
+    # 2026-12-30, TASK-53471: the path lines elide themselves when painted, so
+    # the deferred re-fit loop is gone: 10354 -> 10295 (measured).
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10295,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
@@ -2502,7 +2511,7 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Notes/notes_sync_executor.py": 6090,
     # 2026-12-22, TASK-659 (owner rule 2026-10-04: raise by the change's own lines):
     # +5, the timeout shared with Settings. Exact: 6,054.
-    "tldw_chatbook/MCP/unified_control_plane_service.py": 6054,
+    "tldw_chatbook/MCP/unified_control_plane_service.py": 6060,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's 5,851 + 3 = 5,854. The remote
@@ -2742,7 +2751,9 @@ _BUDGETS: dict[str, int] = {
     # to mcp_audit_mode.py (paying for the removal guards).
     # 2026-12-28, TASK-54907 (owner rule: raise by the change's own lines): closing the
     # test panel twice in a row finishes the first removal: 4173 -> 4177.
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4177,
+    # 2026-12-29, TASK-56601 (same rule): 4177 -> 4209, a tool redraw
+    # finishes when a second refresh cancels it.
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4209,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

@@ -9,7 +9,7 @@ what is detected:
 * "No dictation for now" -- preselected on a first run, writes nothing;
 * "Already available -- <engine>" when a local engine imports;
 * "On this computer -- Parakeet (633 MiB download)", the managed install;
-* "Cloud -- OpenAI Whisper (audio is sent to OpenAI)" when an OpenAI key exists.
+* "Cloud -- OpenAI (audio is sent to OpenAI)" when an OpenAI key exists.
 
 Only a choice made in this run writes ``[transcription]``, on Next. Pure
 apart from ``detect_engine_facts`` (``find_spec`` probes, no imports).
@@ -20,7 +20,15 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
-from urllib.parse import urlsplit
+
+from tldw_chatbook.Local_Ingestion.openai_transcription import (
+    DEFAULT_ENDPOINT,
+    DEFAULT_MODEL as OPENAI_TRANSCRIPTION_MODEL,
+    model_end_notice,
+)
+from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
+    remote_whisper_host as endpoint_host,
+)
 
 ENGINE_NONE = "none"
 ENGINE_INSTALLED = "installed"
@@ -32,7 +40,6 @@ ENGINE_CLOUD = "cloud"
 PARAKEET_ONNX_PROVIDER = "parakeet-onnx"
 REMOTE_WHISPER_PROVIDER = "remote-whisper"
 OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
-OPENAI_WHISPER_MODEL = "whisper-1"
 
 #: Display names for local engines.
 ENGINE_NAMES: Mapping[str, str] = {
@@ -71,25 +78,28 @@ NO_DICTATION_DETAIL = "Nothing is changed. Set dictation up later by running set
 #: key of its own to send, or with none at all (review LV1-F1).
 KEPT_OPENAI_KEYED = "keyed"
 KEPT_OPENAI_NO_KEY = "no-key"
+#: The same, with a key, but its saved model has an end date: Cloud would
+#: change the model, so it is offered and not preselected.
+KEPT_OPENAI_ENDING = "ending"
 #: The remote-whisper key variable the transcription service reads when the
 #: table names none.
 REMOTE_KEY_ENV_DEFAULT = "REMOTE_WHISPER_API_KEY"
 #: Where an OpenAI key is added (the Protect step names the same page).
 OPENAI_KEY_PAGE = "Settings ▸ Providers & Models"
 KEPT_OPENAI_KEYED_DETAIL = (
-    "Nothing is changed: audio and video files keep going to OpenAI Whisper, "
+    "Nothing is changed: audio and video files keep going to OpenAI, "
     "with the key saved for it."
 )
 KEPT_OPENAI_NO_KEY_DETAIL = (
-    "Nothing is changed: audio and video files are set to go to OpenAI "
-    f"Whisper, but no OpenAI key is available — add one in {OPENAI_KEY_PAGE}."
+    "Nothing is changed: audio and video files are set to go to OpenAI, "
+    f"but no OpenAI key is available — add one in {OPENAI_KEY_PAGE}."
 )
 CLOUD_NO_KEY_SUMMARY = (
-    "OpenAI Whisper, but no OpenAI key is available — add one in "
+    "OpenAI, but no OpenAI key is available — add one in "
     f"{OPENAI_KEY_PAGE}"
 )
 CLOUD_DETAIL = (
-    "Used when you transcribe audio and video files; it uses your OpenAI key. "
+    "Used when you import audio and video files; it uses your OpenAI key. "
     "Live dictation in Console stays on this computer and needs an engine "
     "installed here."
 )
@@ -111,8 +121,10 @@ class EngineFacts:
         kept_openai: ``KEPT_OPENAI_KEYED`` or ``KEPT_OPENAI_NO_KEY`` when
             ``[transcription]`` already sends audio files to OpenAI's endpoint
             but no OpenAI provider key resolves (so there is no Cloud row to
-            preselect); "" otherwise. "No dictation for now" says which
+            preselect); ``KEPT_OPENAI_ENDING`` when one does but OpenAI ends the
+            saved model; "" otherwise. "No dictation for now" says which
             (review LV1-F1).
+        kept_model: The saved OpenAI model, for its end date.
     """
 
     installed_engine: str = ""
@@ -120,6 +132,7 @@ class EngineFacts:
     parakeet_mib: int = 0
     kept_remote: str = ""
     kept_openai: str = ""
+    kept_model: str = ""
 
 
 @dataclass(frozen=True)
@@ -161,17 +174,20 @@ def remote_whisper_host(remote: Mapping[str, Any]) -> str:
     The table's endpoint, or the transcription service's own default when
     none is set; only the host name, never a path or credentials in the URL.
     """
-    endpoint = remote.get("api_endpoint") or "http://localhost:8000/v1/audio/transcriptions"
-    try:
-        return urlsplit(str(endpoint)).hostname or "an unnamed server"
-    except ValueError:
-        return "an unnamed server"
+    return endpoint_host(remote.get("api_endpoint") or DEFAULT_ENDPOINT)
+
+
+def _saved_model(transcription: Mapping[str, Any]) -> str:
+    """The model an import sends: the remote table's own, else the shared default."""
+    remote = transcription.get("remote_whisper")
+    own = remote.get("model") if isinstance(remote, Mapping) else None
+    return str(own or transcription.get("default_model") or "")
 
 
 def remote_whisper_summary(remote: Mapping[str, Any]) -> str:
     """The Summary's words for an enabled remote-whisper: OpenAI only for OpenAI."""
     if is_openai_endpoint(remote.get("api_endpoint")):
-        return "OpenAI Whisper (cloud; for audio and video files)"
+        return "OpenAI (cloud; for audio and video files)"
     return f"Whisper server at {remote_whisper_host(remote)} (for audio and video files)"
 
 
@@ -283,12 +299,15 @@ def detect_engine_facts(
         kept_openai = (
             KEPT_OPENAI_KEYED if remote_whisper_own_key(remote, env) else KEPT_OPENAI_NO_KEY
         )
+    elif at_openai and model_end_notice(_saved_model(transcription)):
+        kept_openai = KEPT_OPENAI_ENDING
     return EngineFacts(
         installed_engine=pick_installed_engine(configured, installed_local_providers()),
         openai_key=openai_key,
         parakeet_mib=round(parakeet_bytes / 1048576) if parakeet_bytes else 0,
         kept_remote=remote_whisper_host(remote) if remote and not at_openai else "",
         kept_openai=kept_openai,
+        kept_model=_saved_model(transcription) if at_openai else "",
     )
 
 
@@ -343,6 +362,16 @@ def engine_choices(facts: EngineFacts) -> list[EngineChoice]:
         none_detail = KEPT_OPENAI_NO_KEY_DETAIL
     elif facts.kept_openai == KEPT_OPENAI_KEYED:
         none_detail = KEPT_OPENAI_KEYED_DETAIL
+        if notice := model_end_notice(facts.kept_model):
+            none_detail += (
+                f" {notice} The name is under [transcription.remote_whisper] in "
+                "config.toml."
+            )
+    elif facts.kept_openai == KEPT_OPENAI_ENDING:
+        none_detail = (
+            "Nothing is changed: audio and video files keep going to OpenAI. "
+            f"{model_end_notice(facts.kept_model)} Choose Cloud below to change it."
+        )
     else:
         none_detail = NO_DICTATION_DETAIL
     choices = [EngineChoice(ENGINE_NONE, "No dictation for now", none_detail)]
@@ -368,7 +397,7 @@ def engine_choices(facts: EngineFacts) -> list[EngineChoice]:
         choices.append(
             EngineChoice(
                 ENGINE_CLOUD,
-                "Cloud — OpenAI Whisper (audio is sent to OpenAI)",
+                "Cloud — OpenAI (audio is sent to OpenAI)",
                 CLOUD_DETAIL,
             )
         )
@@ -381,14 +410,16 @@ def saved_engine(transcription: Mapping[str, Any], facts: EngineFacts) -> str:
     Only providers setup itself writes count as a saved choice: the template
     default (faster-whisper or a platform MLX engine) is not a user's pick,
     and neither is a remote-whisper pointed anywhere but OpenAI (review R1:
-    a self-hosted server read as "Cloud -- OpenAI Whisper").
+    a self-hosted server read as "Cloud -- OpenAI Whisper"), nor an OpenAI
+    model with an end date, which the Cloud choice would replace.
     """
     provider = str(transcription.get("default_provider") or "")
     if provider == PARAKEET_ONNX_PROVIDER:
         return ENGINE_PARAKEET
     remote = _remote_in_use(transcription)
     if remote and facts.openai_key and is_openai_endpoint(remote.get("api_endpoint")):
-        return ENGINE_CLOUD
+        if not model_end_notice(_saved_model(transcription)):
+            return ENGINE_CLOUD
     return ENGINE_NONE
 
 
@@ -455,7 +486,7 @@ def build_engine_commit(
         blanks = _own_key_blanks(remote)
         if (
             provider == REMOTE_WHISPER_PROVIDER
-            and model == OPENAI_WHISPER_MODEL
+            and model == str(remote.get("model") or "") == OPENAI_TRANSCRIPTION_MODEL
             and bool(remote.get("enabled"))
             and remote.get("api_endpoint") == OPENAI_TRANSCRIPTIONS_URL
             and not blanks
@@ -464,13 +495,13 @@ def build_engine_commit(
         repointed = {
             "enabled": True,
             "api_endpoint": OPENAI_TRANSCRIPTIONS_URL,
-            "model": OPENAI_WHISPER_MODEL,
+            "model": OPENAI_TRANSCRIPTION_MODEL,
             **blanks,
         }
         return {
             "transcription": {
                 "default_provider": REMOTE_WHISPER_PROVIDER,
-                "default_model": OPENAI_WHISPER_MODEL,
+                "default_model": OPENAI_TRANSCRIPTION_MODEL,
             },
             "transcription.remote_whisper": repointed,
         }

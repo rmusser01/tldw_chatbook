@@ -196,16 +196,75 @@ async def test_tab_focus_moves_the_painted_activation_marker() -> None:
 
 @pytest.mark.asyncio
 async def test_context_handoff_is_contained_and_transfers_exact_query():
-    from Tests.UI.test_console_character_context import _controller
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        CharacterConversationGroup,
+        CharacterKeywordIndexStatus,
+    )
+    from tldw_chatbook.Chat.console_conversation_activation import (
+        ConsoleActivationResultKind,
+        ConsoleConversationActivationResult,
+    )
     from tldw_chatbook.UI.Console_Modules.character_context import (
+        ConsoleCharacterContextController,
         ConsoleCharacterQueryHandoffCapability,
     )
     from tldw_chatbook.Widgets.Console.console_character_context import (
         ConsoleCharacterContext,
     )
 
+    async def activate(request, _cancel):
+        return ConsoleConversationActivationResult(
+            ConsoleActivationResultKind.OPENED, request.target, True
+        )
+
+    class _HandoffService:
+        def __init__(self, _db, *, current_character=None):
+            self.current_character = current_character
+
+        def recent_groups(self, *, group_limit: int, row_limit: int):
+            authority = ResolvedLocalCharacterKey("authority-a", 1)
+            return (
+                CharacterConversationGroup(
+                    authority, "Ada", _rows(row_limit), 8, True
+                ),
+            )[:group_limit]
+
+        def ensure_keyword_index(self):
+            return CharacterKeywordIndexStatus.READY
+
+        def maintain_keyword_index(self):
+            return None
+
+        def keyword_search(self, query: str, *, limit: int):
+            del query
+            return CharacterConversationPage(
+                rows=_rows(min(limit, 8)),
+                total=12,
+                next_cursor=None,
+                data_revision=7,
+                keyword_status=CharacterKeywordIndexStatus.READY,
+            )
+
+    database = SimpleNamespace(
+        get_local_authority_id=lambda: "authority-a",
+        get_character_conversation_search_revision=lambda: 7,
+    )
     handoffs = []
-    controller = _controller(
+    controller = ConsoleCharacterContextController(
+        database_accessor=lambda: database,
+        current_character_accessor=lambda: (1, "Ada"),
+        open_conversation_accessor=lambda: None,
+        activate_target=activate,
+        navigate_roleplay=lambda _link: None,
+        navigate_repair=lambda _context: None,
+        navigate_inspection=lambda _link: None,
+        navigate_unavailable_browse=lambda _link: None,
+        navigate_roleplay_home=lambda: None,
+        navigate_library_home=lambda: None,
+        start_console=lambda _key, _database, _name, _guard: None,
+        service_factory=_HandoffService,
         query_handoff_capability=ConsoleCharacterQueryHandoffCapability(True),
         query_handoff=handoffs.append,
     )

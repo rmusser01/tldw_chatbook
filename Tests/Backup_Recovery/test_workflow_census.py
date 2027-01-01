@@ -22,6 +22,10 @@ route = sys.argv[1]
 selector = Path(os.environ['TLDW_CONFIG_PATH'])
 data = Path(os.environ['XDG_DATA_HOME']) / 'fixture'
 data.mkdir(mode=0o700)
+# In the app, loading config creates this folder. Without it the first preview
+# lists stores as unavailable instead of missing (TASK-63419).
+profile = user_data_dir({'paths': {'data_dir': str(data)}})
+profile.mkdir(mode=0o700)
 base = '[paths]\ndata_dir=' + json.dumps(str(data)) + '\n'
 selector.write_text(base)
 selector.chmod(0o600)
@@ -48,8 +52,9 @@ for owner, cls in (
     store.close()
 assert not network_guard.blocked_attempts()
 """
+# No limit here: _run stops a hang, and 30 s failed healthy runs on a slow machine.
 result = subprocess.run([sys.executable, '-c', prepare], capture_output=True,
-                        text=True, timeout=30)
+                        text=True)
 assert result.returncode == 0, result.stderr[-4000:]
 choices = ({}, {'data_groups': ('prompts',)})
 for options in choices:
@@ -60,7 +65,7 @@ outside = Path.home() / 'custom-workflow'
 outside.mkdir(mode=0o700)
 workflow = outside / 'authoring.db'
 if route == 'default_existing':
-    workflow = user_data_dir({'paths': {'data_dir': str(data)}}) / 'tldw_chatbook_workflows.db'
+    workflow = profile / 'tldw_chatbook_workflows.db'
 elif route.startswith('custom_'):
     selector.write_text(base + '[database]\nworkflows_db_path=' + json.dumps(str(workflow)) + '\n')
 elif route == 'empty':
@@ -78,7 +83,7 @@ store.close()
 assert not network_guard.blocked_attempts()
 """
     result = subprocess.run([sys.executable, '-c', create, str(workflow)],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-4000:]
 before = None if not workflow.exists() else (workflow.read_bytes(), workflow.stat().st_ino)
 for options in choices:

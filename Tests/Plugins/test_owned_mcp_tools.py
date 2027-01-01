@@ -2183,11 +2183,84 @@ def test_group_takes_every_review_call_its_stock_member_takes():
     methods = (
         "list_catalog", "load_schema", "invoke", "hook_operation", "server_key_for",
         "pending_gate_for", "apply_batch_decisions", "record_user_denial",
-        "record_hook_refusal", "stamp_scope",
+        "record_hook_refusal", "stamp_scope", "hub_tool_for", "stamp_one_way_door_call",
     )
     assert {m: parameters(MCPProviderGroup, m) for m in methods} == {
         m: parameters(MCPToolProvider, m) for m in methods
     }
+
+
+def test_plugin_provider_passes_the_one_way_door_flag_to_its_base(monkeypatch):
+    """TASK-58139: ``MCPToolProvider.invoke`` calls ``_apply_verdict`` with
+    ``one_way_door``. ``PluginMCPProvider``'s override did not take it, so
+    every reviewed call to a plugin's own MCP tool raised TypeError out of
+    ``invoke``, and the one-way-door verdict floor never ran for it.
+    """
+    import inspect
+
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
+    from tldw_chatbook.Plugins.mcp_provider import PluginMCPProvider
+
+    def parameters(cls):
+        return [
+            (p.name, p.kind, p.default)
+            for p in inspect.signature(cls._apply_verdict).parameters.values()
+        ]
+
+    assert parameters(PluginMCPProvider) == parameters(MCPToolProvider)
+
+    seen = []
+    monkeypatch.setattr(
+        MCPToolProvider,
+        "_apply_verdict",
+        lambda self, verdict, tool, args, *, unanswered=False, one_way_door=False: (
+            seen.append((verdict, unanswered, one_way_door)) or "applied"
+        ),
+    )
+    provider = object.__new__(PluginMCPProvider)
+    provider._check_permission = lambda tool, args: None
+    assert (
+        provider._apply_verdict("allow", None, {}, unanswered=True, one_way_door=True)
+        == "applied"
+    )
+    assert seen == [("allow", True, True)]
+
+
+def test_group_records_one_way_door_answers_and_finds_hub_tools():
+    """TASK-58139: the review hooks look up ``stamp_one_way_door_call`` and
+    ``hub_tool_for`` with ``getattr(..., None)`` and skip a provider that has
+    none. The group had neither, so with a plugin MCP component active an
+    approved one-way-door call (stock or plugin) was never stamped and asked
+    again at dispatch. The stamp names the server's tool, so every member
+    gets it; ``hub_tool_for`` asks the tool's owner.
+    """
+    from tldw_chatbook.Agents.agent_models import ToolCatalogEntry
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup, PluginMCPProvider
+
+    stamps = []
+
+    def member(cls, name):
+        provider = object.__new__(cls)
+        provider.list_catalog = lambda: [ToolCatalogEntry(name, name, "", "mcp")]
+        provider.hub_tool_for = lambda llm_name: f"hub:{cls.__name__}:{llm_name}"
+        provider.stamp_one_way_door_call = lambda *args, **kwargs: stamps.append(
+            (cls.__name__, args, kwargs)
+        )
+        return provider
+
+    group = MCPProviderGroup(
+        [member(MCPToolProvider, "mcp__srv__purge"), member(PluginMCPProvider, "plugin_mcp_x")]
+    )
+    assert group.hub_tool_for("mcp__srv__purge") == "hub:MCPToolProvider:mcp__srv__purge"
+    assert group.hub_tool_for("plugin_mcp_x") == "hub:PluginMCPProvider:plugin_mcp_x"
+    assert group.hub_tool_for("not_mcp") is None
+
+    group.stamp_one_way_door_call(
+        "run-1", "call-1", "purge", {"id": 7}, "approve_once", unanswered=False
+    )
+    call = (("run-1", "call-1", "purge", {"id": 7}, "approve_once"), {"unanswered": False})
+    assert stamps == [("MCPToolProvider", *call), ("PluginMCPProvider", *call)]
 
 
 @pytest.mark.asyncio

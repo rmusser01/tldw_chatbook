@@ -54,7 +54,8 @@ def configured_auto_transcription() -> dict[str, Any]:
 
     Returns:
         ``default_provider`` and ``parakeet_mlx_model``, in the shape
-        ``resolve_batch_stt_route`` and ``freeze_batch_stt_options`` accept.
+        ``resolve_batch_stt_route`` and ``freeze_batch_stt_options`` accept, and
+        ``remote_whisper`` when the default is a transcription server.
     """
     from tldw_chatbook.config import get_cli_setting
     from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
@@ -67,10 +68,80 @@ def configured_auto_transcription() -> dict[str, Any]:
     provider = get_cli_setting("transcription.default_provider", None)
     if isinstance(provider, str):
         provider = provider.strip().lower()
+    auto = {"default_provider": provider, "parakeet_mlx_model": model}
+    if provider == "remote-whisper":
+        auto["remote_whisper"] = configured_remote_whisper()
+    return auto
+
+
+def configured_remote_whisper() -> dict[str, str] | None:
+    """Read the server that ``[transcription.remote_whisper]`` sends audio to.
+
+    Returns:
+        Its ``endpoint`` and ``model``, or ``None`` when it is turned off.
+    """
+    from tldw_chatbook.config import get_cli_setting
+    from tldw_chatbook.Local_Ingestion.openai_transcription import DEFAULT_ENDPOINT
+
+    remote = get_cli_setting("transcription.remote_whisper", None)
+    if not isinstance(remote, Mapping) or not remote.get("enabled"):
+        return None
     return {
-        "default_provider": provider,
-        "parakeet_mlx_model": model,
+        "endpoint": str(remote.get("api_endpoint") or DEFAULT_ENDPOINT),
+        "model": str(
+            remote.get("model")
+            or get_cli_setting("transcription.default_model", None)
+            or "whisper-1"
+        ),
     }
+
+
+def remote_whisper_job() -> tuple[str | None, tuple[str, Any] | None]:
+    """Resolve what an import process needs to use the transcription server.
+
+    That process never gets the config password, so it cannot read an encrypted
+    key itself.
+
+    Returns:
+        The model, and the endpoint with its key wrapped so that no log or
+        traceback prints it. Both ``None`` when the server is turned off.
+    """
+    from pydantic import SecretStr
+
+    from tldw_chatbook.config import get_cli_setting
+    from tldw_chatbook.Local_Ingestion.openai_transcription import remote_whisper_key
+
+    remote = configured_remote_whisper()
+    if remote is None:
+        return None, None
+    key = remote_whisper_key(get_cli_setting("transcription.remote_whisper", {}))
+    return remote["model"], (remote["endpoint"], SecretStr(key))
+
+
+def check_remote_whisper() -> None:
+    """Refuse an import that a transcription server is certain to turn down.
+
+    Raises:
+        TranscriptionReadinessError: The server is off, or OpenAI has no key.
+    """
+    from tldw_chatbook.Chat.console_provider_endpoints import is_openai_https_url
+
+    _, credential = remote_whisper_job()
+    if credential is None:
+        raise TranscriptionReadinessError(
+            "server_off",
+            "The transcription server is turned off in config.toml "
+            "([transcription.remote_whisper] enabled). Turn it on, or choose "
+            "another transcription provider, then retry.",
+        )
+    endpoint, key = credential
+    if is_openai_https_url(endpoint) and not key.get_secret_value():
+        raise TranscriptionReadinessError(
+            "key_missing",
+            "Audio and video are set to go to OpenAI, but no OpenAI key is "
+            "available. Add one in Settings ▸ Providers & Models, or choose "
+            "another transcription provider, then retry.",
+        )
 
 
 def check_auto_transcription(auto: Mapping[str, Any]) -> dict[str, Any]:
@@ -291,6 +362,9 @@ def check_transcription_readiness(
         # Presence only: importing the package here would start its GPU runtime
         # in the app process.
         check_parakeet_mlx(route.model or "")
+        return
+    if route.provider == "remote-whisper":
+        check_remote_whisper()
         return
     module, extra = {
         "faster-whisper": ("faster_whisper", "transcription_faster_whisper"),

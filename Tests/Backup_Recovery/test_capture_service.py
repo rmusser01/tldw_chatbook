@@ -57,6 +57,9 @@ def _populate_required_dependencies(preview):
         store.close()
     for name in ("workspaces", "agent_runs", "file_notes"):
         module, symbol, _, owner, _ = STORES[name]
+        # In the app, loading config creates this folder. The mkdir above covers
+        # it only when these stores share a folder with those (TASK-59483).
+        paths[owner].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         cls = getattr(import_module("tldw_chatbook." + module), symbol)
         if name == "file_notes":
             # Initialize the actual installed SQLite schema without invoking
@@ -71,8 +74,10 @@ def _populate_required_dependencies(preview):
         else:
             store = cls(paths[owner])
         store.close()
+    paths["tts.profile_store"].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with closing(open_profile_store(paths["tts.profile_store"])):
         pass
+    paths["skills"].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     paths["skills"].mkdir(mode=0o700)
     return message
 

@@ -304,6 +304,55 @@ async def test_compacting_the_chat_lets_the_paused_wake_go_on_once(rig) -> None:
 
 
 @pytest.mark.asyncio
+async def test_automatic_compaction_in_a_wake_keeps_the_exchange_it_answers(
+    rig, monkeypatch
+) -> None:
+    """TASK-54937: the wake's reply joins the last exchange, so that one stays.
+
+    Folding it would leave the reply without its question in every later
+    request. The notice does not protect it, but the wake's empty reply row
+    does: it is saved before the chat is compacted (save_pending_reply).
+    """
+
+    summary_requests, replies_to = [], []
+    summarize, reply = rig.gateway.complete_auxiliary, rig.gateway.stream_chat
+
+    async def complete_auxiliary(request, *, route=None):
+        summary_requests.append(str(request.messages))
+        return await summarize(request, route=route)
+
+    async def stream_chat(resolution, messages, **kwargs):
+        replies_to.append([row["role"] for row in messages.messages_payload])
+        async for chunk in reply(resolution, messages, **kwargs):
+            yield chunk
+
+    try:
+        await rig.over_the_ask_trigger()
+        monkeypatch.setattr(rig.gateway, "complete_auxiliary", complete_auxiliary)
+        monkeypatch.setattr(rig.gateway, "stream_chat", stream_chat)
+        questions = [
+            message.content
+            for message in rig.store.messages_for_session(_SESSION)
+            if message.role is ConsoleMessageRole.USER
+        ]
+        rig.store.set_session_context_policy_overrides(_SESSION, _OVERRIDES)
+        rig.finish_a_background_child()
+        wake = rig.controller.fleet_wake
+        assert await _settle(lambda: replies_to and not wake._active)
+        assert len(rig.wake_notices()) == 1
+
+        [summary_request] = summary_requests
+        assert questions[0] in summary_request
+        assert questions[-1] not in summary_request
+
+        result = await rig.controller.submit_draft("next", session_id=_SESSION)
+        assert result.accepted is True, result.visible_copy
+        assert [roles[0] for roles in replies_to] == ["user", "user"]
+    finally:
+        await rig.close()
+
+
+@pytest.mark.asyncio
 async def test_a_long_ask_hold_does_not_spend_the_chains_time_limit(rig) -> None:
     """TASK-33621.153: time held at the Ask trigger is not counted.
 
@@ -314,10 +363,9 @@ async def test_a_long_ask_hold_does_not_spend_the_chains_time_limit(rig) -> None
     the retry was refused (wall_budget) and the fleet section changed from
     'Paused: context limit' to 'Paused: time limit'.
 
-    The first wake runs under Off: a delivered wake's notice ends the chat's
-    compactable units (a unit holds only user, assistant and tool rows;
-    TASK-33621.155), so the history /compact can summarize has to come
-    before it.
+    The first wake runs under Off: a delivered wake's reply is the second one
+    in its exchange, which ends the chat's compactable units (TASK-33621.155),
+    so the history /compact can summarize has to come before it.
     """
 
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkLimits

@@ -49,6 +49,8 @@ from ..STT.dispatch_coordinator import (
 from ..STT.parakeet_sources import ParakeetSourceKey, ParakeetSourceService
 from ..STT.executor_worker import ResidentBufferRuntime
 from ..Utils.path_validation import validate_path_simple
+from . import openai_transcription
+from .openai_transcription import openai_key_for_endpoint as _openai_key_for_endpoint  # noqa: F401
 from .parakeet_v2_artifact import active_managed_parakeet_v2_dir
 from .parakeet_v2_installer import (
     PARAKEET_V2_REPOSITORY,
@@ -382,47 +384,6 @@ def _handle_progress_callback_error(e: Exception) -> None:
 
     # Log and ignore other errors
     logger.warning(f"Progress callback error (ignored): {e}")
-
-
-def _openai_key_for_endpoint(api_endpoint: str) -> str:
-    """The OpenAI provider's key, for a remote-whisper endpoint at https://api.openai.com.
-
-    TASK-34100.13: setup's cloud dictation choice reuses the key the user
-    already gave the OpenAI provider instead of storing a second copy under
-    ``[transcription.remote_whisper]``. The key is the one Console's own
-    readiness resolves (``provider_readiness.resolve_provider_credential``
-    over the loaded ``[api_settings.openai]``, which carries a legacy ``[API]
-    openai_api_key`` already), so a ``credential_source`` or a named
-    ``api_key_env_var`` decides here too (review R2). Any other endpoint gets
-    nothing, and neither does plain http (review F6); nor does any endpoint
-    when the OpenAI provider itself points at another host (its
-    ``api_base_url`` or an alias; pre-merge review 2026-11-12), because its key
-    was then issued for that host. A key is never sent to a host it was not
-    issued for, or in clear text.
-
-    Args:
-        api_endpoint: The configured remote-whisper URL.
-
-    Returns:
-        The key, or "" when the endpoint is not OpenAI's over https, the
-        OpenAI provider's own endpoint is not OpenAI's, or no key resolves.
-    """
-    from ..Chat.console_provider_endpoints import (
-        is_openai_https_url,
-        openai_settings_send_to_openai,
-    )
-    from ..Chat.provider_readiness import resolve_provider_credential
-    from ..config import ProviderSettingsError, load_settings, provider_settings_for_key
-
-    if not is_openai_https_url(api_endpoint):
-        return ""
-    try:
-        table = provider_settings_for_key(load_settings().get("api_settings"), "openai")
-    except ProviderSettingsError:
-        return ""
-    if not openai_settings_send_to_openai(table):
-        return ""
-    return resolve_provider_credential("openai", table, environ=os.environ)[0] or ""
 
 
 class _LegacyTranscriptionBackend:
@@ -3359,6 +3320,8 @@ class _LegacyTranscriptionBackend:
             model: Model name (e.g., 'whisper-1')
             language: Language code for transcription
             progress_callback: Optional callback for progress updates
+            **kwargs: ``remote_credential``, an ``(endpoint, SecretStr)`` pair
+                from the app process, is used while the endpoint still matches.
 
         Returns:
             Dict with 'text' and 'segments' keys
@@ -3382,7 +3345,8 @@ class _LegacyTranscriptionBackend:
                 _handle_progress_callback_error(e)
 
         # Get configuration
-        from ..config import get_cli_setting, without_ciphertext
+        from ..Chat.console_provider_endpoints import is_openai_https_url
+        from ..config import get_cli_setting
 
         remote_config = get_cli_setting("transcription.remote_whisper", {})
 
@@ -3394,18 +3358,27 @@ class _LegacyTranscriptionBackend:
         api_endpoint = remote_config.get(
             "api_endpoint", "http://localhost:8000/v1/audio/transcriptions"
         )
-        api_key_env_var = remote_config.get("api_key_env_var", "REMOTE_WHISPER_API_KEY")
-        # TASK-34100.4 AC #10: a key still `enc:` reads as absent, so the env
-        # var below is used and ciphertext is never sent as the bearer.
-        api_key = without_ciphertext(remote_config.get("api_key", ""), "")
-
-        # Get API key from environment if specified
-        if api_key_env_var and not api_key:
-            api_key = os.environ.get(api_key_env_var, "")
-        # TASK-34100.13: setup's "Cloud — OpenAI Whisper" points this at
-        # OpenAI without copying the key; reuse the OpenAI provider's key.
-        if not api_key:
-            api_key = _openai_key_for_endpoint(api_endpoint)
+        at_openai = is_openai_https_url(api_endpoint)
+        if at_openai and os.path.getsize(audio_path) > openai_transcription.MAX_UPLOAD_BYTES:
+            if kwargs.get("recording_part"):
+                raise TranscriptionError(
+                    "Split audio part still exceeds OpenAI's upload limit."
+                )
+            return openai_transcription.transcribe_in_parts(
+                audio_path,
+                convert=self._convert_to_wav,
+                transcribe=lambda part: self._transcribe_with_remote_whisper(
+                    part, model, language, **{**kwargs, "recording_part": True}
+                ),
+                progress_callback=progress_callback,
+            )
+        # An import runs in a process without the config password, so the app
+        # resolves the key; it is only ever for the endpoint it came with.
+        credential = kwargs.get("remote_credential")
+        if credential and credential[0] == api_endpoint:
+            api_key = credential[1].get_secret_value()
+        else:
+            api_key = openai_transcription.remote_whisper_key(remote_config)
 
         timeout = remote_config.get("timeout", 300)
         response_format = remote_config.get("response_format", "json")
@@ -3448,6 +3421,11 @@ class _LegacyTranscriptionBackend:
                 additional_params = remote_config.get("additional_params", {})
                 if isinstance(additional_params, dict):
                     data.update(additional_params)
+                if at_openai:
+                    data = openai_transcription.request_fields(
+                        data, part=kwargs.get("recording_part", False)
+                    )
+                    response_format = data["response_format"]
 
                 # Prepare headers
                 headers = {}
@@ -3483,6 +3461,12 @@ class _LegacyTranscriptionBackend:
                 # Check response
                 if response.status_code != 200:
                     error_detail = response.text
+                    if at_openai:  # Its answer to a wrong key quotes the key.
+                        raise TranscriptionError(
+                            openai_transcription.refusal_message(
+                                response.status_code, error_detail, data["model"]
+                            )
+                        )
                     logger.error(
                         f"Remote whisper API error: {response.status_code} - {error_detail}"
                     )
@@ -3532,6 +3516,11 @@ class _LegacyTranscriptionBackend:
                     detected_language = result_data.get(
                         "language", language or "unknown"
                     )
+                    if at_openai:
+                        detected_language = (
+                            openai_transcription.detected_language(result_data)
+                            or detected_language
+                        )
 
                 else:
                     # Plain text response
@@ -3601,6 +3590,8 @@ class _LegacyTranscriptionBackend:
             raise TranscriptionError(error_msg)
         except Exception as e:
             error_msg = f"Remote whisper transcription failed: {str(e)}"
+            if at_openai and isinstance(e, TranscriptionError):
+                error_msg = str(e)
             logger.opt(exception=True).error(error_msg)
             raise TranscriptionError(error_msg) from e
 
@@ -3720,7 +3711,8 @@ class _LegacyTranscriptionBackend:
 
         # Remote whisper models depend on the server, but we'll list common ones
         models["remote-whisper"] = [
-            "whisper-1",  # OpenAI's model
+            openai_transcription.DEFAULT_MODEL,  # OpenAI's model
+            "whisper-1",
             "whisper-large-v3",
             "whisper-large-v2",
             "whisper-medium",

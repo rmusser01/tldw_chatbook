@@ -387,6 +387,7 @@ class KanbanBoardScreen(BaseAppScreen):
     @work(exclusive=True, group="kanban-board-refresh")
     async def _load_and_apply(self) -> None:
         loader = self.snapshot_loader or self._default_snapshot_loader
+        snapshot = None
         try:
             snapshot = await loader()
             if not self.is_mounted or not self.is_attached:
@@ -397,6 +398,22 @@ class KanbanBoardScreen(BaseAppScreen):
                 self.notify(
                     f"Kanban board load failed: {exc}", severity="error", markup=False
                 )
+                # TASK-56601: this load may have cancelled one that had already
+                # removed the columns. In this worker, so a newer load cancels it.
+                strip = self.query("#kanban-column-strip")
+                if (
+                    snapshot is None
+                    and strip
+                    and all(child._pruning for child in strip.first().children)
+                ):
+                    try:
+                        await self._render_board()
+                    except Exception as error:  # noqa: BLE001 — as above
+                        self.notify(
+                            f"Kanban board could not be drawn: {error}",
+                            severity="error",
+                            markup=False,
+                        )
 
     async def _default_snapshot_loader(self) -> BoardSnapshot:
         """Resolve the active board via ``KanbanBoardCatalog`` and load its snapshot."""

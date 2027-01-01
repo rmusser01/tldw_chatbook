@@ -55,6 +55,8 @@ See ``Docs/superpowers/specs/2026-07-31-temporary-conversations-design.md``
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 #: Composer-menu action id for promoting a temporary chat.
 ACTION_SAVE_CHAT = "save-chat"
 
@@ -209,6 +211,61 @@ EPHEMERAL_UNAUDITED_TOOL_REASON = (
     "The {name} tool is provided by {source} and may write to this device — "
     "not available in a temporary chat."
 )
+
+
+@contextmanager
+def message_change_outside_save(store, message_id: str):
+    """Refuse a user's change to a message while its temporary chat is saved.
+
+    The save writes the rows it read at its start, on its own thread. A change made
+    meanwhile would be on screen but not in the saved chat. A temporary chat's
+    change holds the save's lock, so a save starts before or after it, never within.
+
+    Args:
+        store: The Console chat store.
+        message_id: The message about to be changed.
+
+    Yields:
+        Nothing; make the change inside.
+
+    Raises:
+        ValueError: If a save of the message's chat is running.
+    """
+    with store._ephemeral_promotion_lock:
+        session_id = store._message_session_index.get(message_id)
+        if session_id in store._ephemeral_promotion_reservations:
+            raise ValueError("This chat is being saved. Try again in a moment.")
+        session = store._sessions.get(session_id)
+        if session is not None and session.ephemeral:
+            yield
+            return
+    yield  # a saved chat's change writes to the database: not under this lock
+
+
+def refuse_edit_above_running_turn(store, session_id: str, message_id: str) -> None:
+    """Refuse an edit in a temporary chat that would remove a turn still under way.
+
+    An edit removes the messages below it. A saved chat refuses this through the
+    turn's checkpoint row (``_dispatch_branch_mutation``); a temporary one has none.
+
+    Args:
+        store: The Console chat store.
+        session_id: The message's session.
+        message_id: The message about to be edited.
+
+    Raises:
+        ValueError: If a turn below is running, or waits for the user's choice.
+    """
+    from .console_message_actions import is_pending_echo
+
+    if not store._sessions[session_id].ephemeral:
+        return
+    nodes = store._nodes_by_session[session_id]
+    subtree = [nodes[key] for key in store._subtree_ids(session_id, message_id)]
+    if any(m.status in {"pending", "streaming"} or is_pending_echo(m) for m in subtree):
+        raise ValueError("Wait for response to finish before editing this message.")
+    if store.dispatch_recovery_for_session(session_id) is not None:
+        raise ValueError("Resolve pending dispatch before editing this message.")
 
 
 def tool_blocked_reason(

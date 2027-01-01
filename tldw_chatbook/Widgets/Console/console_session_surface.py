@@ -23,6 +23,8 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_RUN_MARKER_GLYPHS,
     CONSOLE_RUN_MARKER_MEANINGS,
     ConsoleRunMarker,
+    message_dom_token,
+    message_id_from_dom_token,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
 from tldw_chatbook.Chat.console_ephemeral import temporary_label
@@ -196,7 +198,8 @@ class ConsoleSessionTabButton(Button):
             event.prevent_default()
             try:
                 close_button = self.screen.query_one(
-                    f"#console-close-session-tab-{self._session_id}", Button
+                    f"#console-close-session-tab-{message_dom_token(self._session_id)}",
+                    Button,
                 )
             except Exception:
                 return
@@ -603,7 +606,9 @@ class ConsoleSessionSurface(Vertical):
                     queued_count=queued_count,
                 )
             ),
-            id=f"console-session-tab-{session.id}",
+            # A saved chat's session id is its conversation id, which need not
+            # be a Textual identifier (ADR-244): sync keeps the server's.
+            id=f"console-session-tab-{message_dom_token(session.id)}",
             classes=classes,
             compact=True,
             session_id=session.id,
@@ -686,7 +691,7 @@ class ConsoleSessionSurface(Vertical):
         """Build the compact close control for a Console session tab."""
         close_button = Button(
             resolve_glyph(GLYPH_CLOSE),
-            id=f"console-close-session-tab-{session.id}",
+            id=f"console-close-session-tab-{message_dom_token(session.id)}",
             classes="console-session-close-button",
             compact=True,
         )
@@ -708,6 +713,17 @@ class ConsoleSessionSurface(Vertical):
         close_button.styles.max_height = CONSOLE_CLOSE_TAB_BUTTON_HEIGHT
         return close_button
 
+    @staticmethod
+    def tab_session_id(button_id: str) -> str:
+        """Return the session id a tab's title or close button id stands for."""
+        if button_id.startswith("console-close-session-tab-"):
+            return message_id_from_dom_token(
+                button_id.removeprefix("console-close-session-tab-")
+            )
+        return message_id_from_dom_token(
+            button_id.removeprefix("console-session-tab-")
+        )
+
     def _desired_tab_child_ids(
         self,
         *,
@@ -717,8 +733,10 @@ class ConsoleSessionSurface(Vertical):
         """Return the expected child ID sequence for the session tab strip."""
         desired_ids: list[str] = []
         for session in sessions:
-            desired_ids.append(f"console-session-tab-{session.id}")
-            desired_ids.append(f"console-close-session-tab-{session.id}")
+            desired_ids.append(f"console-session-tab-{message_dom_token(session.id)}")
+            desired_ids.append(
+                f"console-close-session-tab-{message_dom_token(session.id)}"
+            )
         desired_ids.append("console-new-chat-tab")
         desired_ids.append("console-new-temporary-tab")
         return desired_ids
@@ -738,7 +756,7 @@ class ConsoleSessionSurface(Vertical):
         for child in tab_strip.children:
             child_id = child.id or ""
             if child_id.startswith("console-session-tab-"):
-                session_id = child_id.removeprefix("console-session-tab-")
+                session_id = self.tab_session_id(child_id)
                 session = session_by_id.get(session_id)
                 if session is None or not isinstance(child, Button):
                     continue
@@ -782,7 +800,11 @@ class ConsoleSessionSurface(Vertical):
             tab_strip = self.query_one("#console-native-tab-strip", HorizontalScroll)
         except NoMatches:
             return
-        active_id = f"console-session-tab-{session_id}"
+        active_id = (
+            f"console-session-tab-{message_dom_token(session_id)}"
+            if session_id
+            else None
+        )
         for child in tab_strip.children:
             if (child.id or "").startswith("console-session-tab-"):
                 child.set_class(child.id == active_id, "console-session-tab-active")
@@ -795,7 +817,7 @@ class ConsoleSessionSurface(Vertical):
             return None
         for child in tab_strip.children:
             if child.has_class("console-session-tab-active"):
-                return (child.id or "").removeprefix("console-session-tab-") or None
+                return self.tab_session_id(child.id or "") or None
         return None
 
     def _record_mount_churn(self, *, mounted: int = 0, removed: int = 0) -> None:
@@ -1018,7 +1040,9 @@ class ConsoleSessionSurface(Vertical):
         """
         try:
             tab_strip = self.query_one("#console-native-tab-strip", HorizontalScroll)
-            tab = tab_strip.query_one(f"#console-session-tab-{session_id}", Button)
+            tab = tab_strip.query_one(
+                f"#console-session-tab-{message_dom_token(session_id)}", Button
+            )
         except Exception:
             return
         if tab.region.width == 0:

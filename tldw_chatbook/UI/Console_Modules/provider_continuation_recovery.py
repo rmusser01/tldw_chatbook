@@ -27,6 +27,7 @@ from ...Chat.console_turn_preparation import (
     ConsoleTurnPreparation,
     ConsoleTurnPreparationState,
 )
+from ...Utils.prune_safe_select import is_retired
 from .frame import frame_console_region
 from .transcript import ConsoleTranscriptRegion
 
@@ -453,7 +454,8 @@ class TraceCallRecoveryCallout(Vertical):
             yield Button("Cancel send", id="console-trace-cancel")
 
     def on_mount(self) -> None:
-        self.sync_recovery(self.recovery_state)
+        if not is_retired(self):  # Its controls may never have been created.
+            self.sync_recovery(self.recovery_state)
 
     def sync_recovery(self, state: TraceCallRecoveryState | None) -> None:
         """Update the always-mounted placeholder without recomposition."""
@@ -461,6 +463,8 @@ class TraceCallRecoveryCallout(Vertical):
         if state != self.recovery_state:
             self._status_copy = ""
         self.recovery_state = state
+        if is_retired(self):
+            return
         self.display = state is not None
         temporary = bool(state is not None and state.temporary_capture)
         hold = state.context_hold if state is not None else None
@@ -827,7 +831,8 @@ class ProviderContinuationRecoveryCallout(Vertical):
 
     def on_mount(self) -> None:
         """Apply initial state after the fixed controls are mounted."""
-        self.sync_recovery(self.recovery_state)
+        if not is_retired(self):  # They may never have been created.
+            self.sync_recovery(self.recovery_state)
 
     def sync_recovery(
         self,
@@ -835,6 +840,8 @@ class ProviderContinuationRecoveryCallout(Vertical):
     ) -> None:
         """Update fixed callout controls without removing or recomposing them."""
         self.recovery_state = state
+        if is_retired(self):
+            return
         if state is None:
             self.display = False
             return
@@ -1023,8 +1030,9 @@ class ProviderContinuationTranscriptRegion(ConsoleTranscriptRegion):
         # prunes children first, so mid-swap a card can outlive its own title.
         # A sync then (a cancelled card action's own) skips the doomed region;
         # its replacement composes fresh. A card missing from a live region
-        # still raises.
-        if not self.is_mounted or self._pruning:
+        # still raises. TASK-54431: a region composed as the app exits never
+        # gets its cards, yet still runs the sync its own Mount queued.
+        if not self.is_mounted or is_retired(self):
             return
         self.query_one(TraceCallRecoveryCallout).sync_recovery(
             self._trace_recovery_state_builder()

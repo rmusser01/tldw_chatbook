@@ -105,6 +105,7 @@ from typing import Any, Dict, Iterable, Optional, TYPE_CHECKING
 import asyncio
 import inspect
 import os
+import sqlite3
 import uuid
 
 from loguru import logger
@@ -159,6 +160,7 @@ from ...Chat.message_metadata import MessageMetadata
 from ...Chat.provider_usage import ProviderUsage
 from ...Video_Generation.video_metadata import VideoGenerationMetadata
 from ...config import get_cli_setting
+from ...DB.ChaChaNotes_DB import CharactersRAGDBError
 from ...Notes.notes_scope_service import ScopeType
 from ...Widgets import Console as console_widgets
 
@@ -1966,7 +1968,17 @@ class ConsoleMessageController:
             and result.status == "completed"
         ):
             feedback = "up" if action_id == "feedback-up" else "down"
-            store.set_message_feedback(message_id, feedback)
+            try:
+                kept = store.set_message_feedback(message_id, feedback).feedback
+            except ValueError as exc:
+                self.app_instance.notify(str(exc), severity="warning")
+                return True
+            except (CharactersRAGDBError, sqlite3.Error) as exc:
+                logger.warning(f"Console rating was not saved: {type(exc).__name__}")
+                kept = None
+            if kept != feedback:  # the database refused the write
+                self.app_instance.notify("Could not save the rating.", severity="error")
+                return True
             await self._sync_native_console_chat_ui()
             self.app_instance.notify(result.visible_copy, severity="information")
             return True
@@ -3084,13 +3096,22 @@ class ConsoleMessageController:
             self._clear_console_original_attempt_preview(message_id)
             if not result.resend:
                 try:
-                    store.update_message_content(message_id, result.text)
-                except ValueError as exc:
+                    kept = store.update_message_content(message_id, result.text).content
+                except (ValueError, ConsoleThinkingCompatibilityError) as exc:
                     self.app_instance.notify(str(exc), severity="warning")
                     return
                 except KeyError:
                     self.app_instance.notify(
                         "Console message action target no longer exists.",
+                        severity="error",
+                    )
+                    return
+                except (CharactersRAGDBError, sqlite3.Error) as exc:
+                    logger.warning(f"Console edit was not saved: {type(exc).__name__}")
+                    kept = None
+                if kept != result.text:  # the database refused the write
+                    self.app_instance.notify(
+                        "Could not save the edit. The message is unchanged.",
                         severity="error",
                     )
                     return
@@ -3211,6 +3232,13 @@ class ConsoleMessageController:
             except KeyError:
                 self.app_instance.notify(
                     "Console message action target no longer exists.",
+                    severity="error",
+                )
+                return
+            except (CharactersRAGDBError, sqlite3.Error) as exc:
+                logger.warning(f"Console thinking edit was not saved: {type(exc).__name__}")
+                self.app_instance.notify(
+                    "Could not save the thinking edit.",
                     severity="error",
                 )
                 return

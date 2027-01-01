@@ -1364,10 +1364,13 @@ def _independent_sqlite_helpers() -> Iterator[None]:
     # This is discovery suspension only: the outer source remains registered,
     # locked and leased. Native SQLite checks use its separately acquired lease.
     raw.set_current_operation(None)
+    primary = None  # The body's own error, never one the caller is handling.
     try:
         yield
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        primary = sys.exception()
         try:
             raw.check(previous)
         except BaseException as cleanup:

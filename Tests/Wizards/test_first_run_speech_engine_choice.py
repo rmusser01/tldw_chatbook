@@ -92,7 +92,7 @@ async def test_engine_choice_is_built_from_what_is_detected() -> None:
         "No dictation for now",
         "Already available — Parakeet MLX (installed)",
         "On this computer — Parakeet (633 MiB download)",
-        "Cloud — OpenAI Whisper (audio is sent to OpenAI)",
+        "Cloud — OpenAI (audio is sent to OpenAI)",
     ]
     assert pressed == ["setup-speech-engine-none"]
     assert parakeet_shown is False
@@ -159,11 +159,11 @@ async def test_cloud_whisper_points_remote_whisper_at_openai_without_a_key_copy(
     # No key is copied; naming no variable stops the service reading
     # REMOTE_WHISPER_API_KEY in place of the OpenAI key (Qodo review 2026-11-05).
     assert committed == {
-        "transcription": {"default_provider": "remote-whisper", "default_model": "whisper-1"},
+        "transcription": {"default_provider": "remote-whisper", "default_model": "gpt-transcribe"},
         "transcription.remote_whisper": {
             "enabled": True,
             "api_endpoint": "https://api.openai.com/v1/audio/transcriptions",
-            "model": "whisper-1",
+            "model": "gpt-transcribe",
             "api_key_env_var": "",
         },
     }
@@ -176,7 +176,7 @@ def test_a_rerun_with_cloud_saved_starts_on_cloud_and_writes_nothing_unchanged()
     # The table as the Cloud choice saves it.
     transcription = {
         "default_provider": "remote-whisper",
-        "default_model": "whisper-1",
+        "default_model": "gpt-transcribe",
         "remote_whisper": {
             "enabled": True,
             "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
@@ -219,7 +219,7 @@ def test_faster_whisper_writes_the_shipped_template_model() -> None:
     assert engines.build_engine_commit(
         engines.ENGINE_INSTALLED,
         facts=facts,
-        transcription={"default_provider": "remote-whisper", "default_model": "whisper-1"},
+        transcription={"default_provider": "remote-whisper", "default_model": "gpt-transcribe"},
     ) == {
         "transcription": {
             "default_provider": "faster-whisper",
@@ -585,7 +585,7 @@ def test_summary_names_cloud_whisper_after_the_cloud_choice() -> None:
         {
             "transcription": {
                 "default_provider": "remote-whisper",
-                "default_model": "whisper-1",
+                "default_model": "gpt-transcribe",
                 "remote_whisper": {
                     "enabled": True,
                     "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
@@ -595,7 +595,7 @@ def test_summary_names_cloud_whisper_after_the_cloud_choice() -> None:
         }
     )
     assert row.state == wizard_state.ROW_CONFIGURED
-    assert row.detail == "OpenAI Whisper (cloud; for audio and video files)"
+    assert row.detail == "OpenAI (cloud; for audio and video files)"
 
 
 def test_summary_names_an_installed_local_engine_honestly() -> None:
@@ -635,7 +635,7 @@ async def test_a_key_saved_on_connect_this_run_adds_the_cloud_row_on_show(monkey
             if any("Cloud" in label for label in _labels(step)):
                 break
         labels = _labels(step)
-    assert "Cloud — OpenAI Whisper (audio is sent to OpenAI)" in labels
+    assert "Cloud — OpenAI (audio is sent to OpenAI)" in labels
 
 
 # -- review v5r1 R1: a self-hosted Whisper server is not "Cloud — OpenAI" ------
@@ -682,11 +682,11 @@ async def test_an_untouched_rerun_over_a_self_hosted_server_writes_nothing() -> 
 @pytest.mark.asyncio
 async def test_an_untouched_rerun_over_cloud_with_its_own_model_writes_nothing() -> None:
     """Only a choice made this run writes [transcription] (AC#8): a saved
-    OpenAI endpoint with a model of the user's own is not reset to whisper-1
+    OpenAI endpoint with a model of the user's own is not reset to gpt-transcribe
     by a Next that never touched the step."""
     transcription = {
         "default_provider": "remote-whisper",
-        "default_model": "gpt-4o-transcribe",
+        "default_model": "my-openai-model",
         "remote_whisper": {
             "enabled": True,
             "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
@@ -716,7 +716,7 @@ def test_choosing_cloud_over_a_self_hosted_server_drops_that_servers_key() -> No
     assert commit["transcription.remote_whisper"] == {
         "enabled": True,
         "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
-        "model": engines.OPENAI_WHISPER_MODEL,
+        "model": engines.OPENAI_TRANSCRIPTION_MODEL,
         "api_key": "",
         "api_key_env_var": "",
     }
@@ -779,7 +779,7 @@ def test_cloud_over_a_saved_openai_whisper_with_its_own_key_uses_the_provider_ke
     Cloud row says it uses the OpenAI provider's key."""
     transcription = {
         "default_provider": "remote-whisper",
-        "default_model": "whisper-1",
+        "default_model": "gpt-transcribe",
         "remote_whisper": {
             "enabled": True,
             "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
@@ -1078,7 +1078,7 @@ def test_readiness_and_spend_read_one_real_config_alike(
 
 _SAVED_OPENAI = {
     "default_provider": "remote-whisper",
-    "default_model": "whisper-1",
+    "default_model": "gpt-transcribe",
     "remote_whisper": {
         "enabled": True,
         "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
@@ -1103,7 +1103,7 @@ def test_saved_openai_whisper_without_a_key_says_so_on_the_step() -> None:
     none = engines.engine_choices(facts)[0]
     assert none.key == engines.ENGINE_NONE
     assert none.detail.startswith("Nothing is changed: ")
-    assert "OpenAI Whisper" in none.detail
+    assert "OpenAI" in none.detail
     assert "no OpenAI key is available" in none.detail
     assert "Settings ▸ Providers & Models" in none.detail
     assert "Set dictation up later" not in none.detail
@@ -1120,7 +1120,7 @@ def test_saved_openai_whisper_without_a_key_is_no_tick_on_the_summary() -> None:
     }
     row = rows["Speech transcription"]
     assert row.state == wizard_state.ROW_ATTENTION
-    assert "OpenAI Whisper" in row.detail
+    assert "OpenAI" in row.detail
     assert "no OpenAI key is available" in row.detail
     assert "Settings ▸ Providers & Models" in row.detail
 
@@ -1155,7 +1155,7 @@ def test_saved_openai_whisper_with_a_key_it_can_send_keeps_its_tick(
     }
     row = rows["Speech transcription"]
     assert row.state == wizard_state.ROW_CONFIGURED
-    assert row.detail == "OpenAI Whisper (cloud; for audio and video files)"
+    assert row.detail == "OpenAI (cloud; for audio and video files)"
 
 
 def test_saved_openai_whisper_with_its_own_key_says_it_is_kept() -> None:
@@ -1170,7 +1170,7 @@ def test_saved_openai_whisper_with_its_own_key_says_it_is_kept() -> None:
     assert facts.kept_openai == engines.KEPT_OPENAI_KEYED
     detail = engines.engine_choices(facts)[0].detail
     assert detail.startswith("Nothing is changed: ")
-    assert "keep going to OpenAI Whisper" in detail
+    assert "keep going to OpenAI" in detail
     assert "no OpenAI key" not in detail
 
 
@@ -1219,7 +1219,7 @@ credential_source = "stored"
 
 [transcription]
 default_provider = "remote-whisper"
-default_model = "whisper-1"
+default_model = "gpt-transcribe"
 
 [transcription.remote_whisper]
 enabled = true
@@ -1328,7 +1328,7 @@ async def test_a_key_saved_later_in_the_run_preselects_the_saved_cloud_choice(
         ok, _ = await step.commit()
     summary = _summary(app_config, dict(os.environ))["Speech transcription"]
     assert summary.state == wizard_state.ROW_CONFIGURED
-    assert summary.detail == "OpenAI Whisper (cloud; for audio and video files)"
+    assert summary.detail == "OpenAI (cloud; for audio and video files)"
     assert pressed == ["setup-speech-engine-cloud"]  # the step agrees
     assert detail == engines.CLOUD_DETAIL
     assert ok
@@ -1420,3 +1420,67 @@ async def test_the_language_select_survives_being_pruned_mid_mount() -> None:
         select._pruning = True
         current._pruning = True
         select._on_mount(events.Mount())
+
+
+# -- TASK-64963: a saved model that OpenAI ends --------------------------------
+
+
+def _saved_with(model: str) -> dict:
+    return {
+        "default_provider": "remote-whisper",
+        "default_model": model,
+        "remote_whisper": {
+            "enabled": True,
+            "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
+            "model": model,
+            "api_key_env_var": "",
+        },
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["whisper-1", "gpt-4o-transcribe"])
+async def test_an_ending_model_is_kept_until_cloud_is_chosen(model) -> None:
+    app_config = {
+        "transcription": _saved_with(model),
+        "api_settings": {"openai": {"api_key": "sk-provider-key"}},
+    }
+    facts = engines.detect_engine_facts(app_config, environ={})
+    assert facts.kept_openai == engines.KEPT_OPENAI_ENDING
+    wizard, step = _step(app_config=app_config, facts=facts)
+    async with _Host(step).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        detail = str(step.query_one("#setup-speech-engine-detail", Static).render())
+        ok, _ = await step.commit()
+        assert ok
+        wizard.commit_config.assert_not_awaited()
+        assert f"end {model} on 26 February 2027" in detail
+        assert "Choose Cloud below to change it" in detail
+
+        step.query_one("#setup-speech-engine-cloud", RadioButton).value = True
+        await pilot.pause()
+        await step.commit()
+    committed = wizard.commit_config.await_args.args[0]
+    assert committed["transcription"]["default_model"] == "gpt-transcribe"
+    assert committed["transcription.remote_whisper"]["model"] == "gpt-transcribe"
+
+
+def test_choosing_cloud_replaces_a_model_saved_only_in_the_servers_own_table() -> None:
+    saved = _saved_with("gpt-transcribe")
+    assert (
+        engines.build_engine_commit(engines.ENGINE_CLOUD, facts=FACTS, transcription=saved)
+        == {}
+    )
+    saved["remote_whisper"]["model"] = "whisper-1"
+    commit = engines.build_engine_commit(
+        engines.ENGINE_CLOUD, facts=FACTS, transcription=saved
+    )
+    assert commit["transcription.remote_whisper"]["model"] == "gpt-transcribe"
+
+
+def test_your_own_servers_whisper_1_has_no_end_date() -> None:
+    saved = _saved_with("whisper-1")
+    saved["remote_whisper"]["api_endpoint"] = "http://localhost:8000/v1/audio/transcriptions"
+    facts = engines.detect_engine_facts({"transcription": saved}, environ={})
+    assert facts.kept_openai == ""
+    assert "26 February" not in engines.engine_choices(facts)[0].detail

@@ -2050,12 +2050,7 @@ async def test_vllm_inputs_use_shared_lexical_caps_and_restore_rejected_events(
         await pilot.pause()
         assert view.draft.port == "-"
 
-        forged = type(
-            "ForgedInputChanged",
-            (),
-            {"input": port, "value": "123456"},
-        )()
-        view._on_input_changed(forged)
+        view._on_input_changed(Input.Changed(port, "123456"))
 
         assert view.draft.port == "-"
         assert port.value == "-"
@@ -2586,10 +2581,10 @@ async def _mount_vllm_screen(
         await pilot.pause()
     window = screen.query_one(LLMManagementWindow)
     window.active_view = "vllm"
-    for _ in range(12):
+    for _ in range(120):
         await pilot.pause()
         views = list(screen.query(VllmSetupView))
-        if views:
+        if views and views[0].is_mounted:  # It takes no edits before (TASK-68391).
             return screen, window, views[0]
     raise AssertionError("vLLM setup view did not mount")
 

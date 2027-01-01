@@ -1064,6 +1064,9 @@ BACKUP_OWNER_SUITE_TARGETS = (
     "Tests/Backup_Recovery/test_detached_layout.py",
     "Tests/Backup_Recovery/test_inventory.py",
     "Tests/Backup_Recovery/test_inventory_unused_owners.py",
+    # TASK-63419: what a backup leaves out, red on dev in no lane before.
+    "Tests/Backup_Recovery/test_recovery_control_inventory.py",
+    "Tests/Backup_Recovery/test_workflow_census.py",
     "Tests/Backup_Recovery/test_visual_identity_restore.py",
     "Tests/Backup_Recovery/test_capture_service.py",
     "Tests/Backup_Recovery/test_config_sibling_capture.py",

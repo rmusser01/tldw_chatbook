@@ -23,11 +23,18 @@ from tldw_chatbook.Utils.path_validation import validate_path_simple
 
 
 class ImportSelectionError(ValueError):
-    """A stable, path-redacted failure that rejects the whole selection."""
+    """A stable, path-redacted failure that rejects the whole selection.
 
-    def __init__(self, reason_code: str, user_message: str) -> None:
+    ``limit`` is the bound a ``max_*_exceeded`` refusal hit, in that bound's own
+    unit (files, entries, levels, bytes), and ``None`` for every other reason.
+    """
+
+    def __init__(
+        self, reason_code: str, user_message: str, *, limit: int | None = None
+    ) -> None:
         self.reason_code = reason_code
         self.user_message = user_message
+        self.limit = limit
         super().__init__(user_message)
 
 
@@ -1342,11 +1349,16 @@ def _bounded_message(bounds: ImportBounds, reason_code: str) -> str:
 
 
 def _reject(bounds: ImportBounds, reason_code: str) -> None:
-    raise ImportSelectionError(reason_code, _bounded_message(bounds, reason_code))
+    raise _selection_error(bounds, reason_code)
 
 
 def _selection_error(
     bounds: ImportBounds,
     reason_code: str,
 ) -> ImportSelectionError:
-    return ImportSelectionError(reason_code, _bounded_message(bounds, reason_code))
+    return ImportSelectionError(
+        reason_code,
+        _bounded_message(bounds, reason_code),
+        # Each limit's code is its ``ImportBounds`` field plus "_exceeded".
+        limit=getattr(bounds, reason_code.removesuffix("_exceeded"), None),
+    )

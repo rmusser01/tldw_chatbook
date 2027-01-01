@@ -148,9 +148,13 @@
     text-style: bold;
 }
 
+/* Side rails only: an outline is drawn over the button's own cells, so a full
+   `outline: heavy` replaced the first text row, which is the whole label of a
+   one-row button. The rails land on the label's side padding. */
 .console-prompts-primary-action:focus,
 #console-prompts-modal Button:focus {
-    outline: heavy $ds-active-fg;
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
 }
 
 .console-prompts-primary-action:disabled,

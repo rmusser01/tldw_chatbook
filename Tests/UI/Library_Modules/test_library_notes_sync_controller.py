@@ -18,6 +18,7 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     LastingSyncHistory,
     LastingSyncWriteReceipt,
 )
+from tldw_chatbook.Notes.note_import_discovery import ImportSelectionError
 from tldw_chatbook.Notes.notes_sync_conflicts import (
     ConflictApplyResult,
     ConflictComparison,
@@ -52,7 +53,9 @@ from tldw_chatbook.UI.Library_Modules.library_notes_sync_controller import (
     LibraryNotesSyncController,
 )
 
-pytestmark = pytest.mark.asyncio
+# ``bootstrap_profile``: the controller reads settings through the guarded config
+# loader, which refuses the per-test profile when this file runs on its own.
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 TOKEN = "b" * 64
 TOKEN_2 = "c" * 64
 
@@ -729,6 +732,66 @@ async def test_activation_failure_is_bounded_redacted_and_leaves_activating_phas
     assert "failed" in controller.snapshot.status_line.casefold()
     assert "/Users" not in repr(controller.snapshot)
     assert "secret body" not in repr(controller.snapshot)
+
+
+@pytest.mark.parametrize(
+    ("source", "advice"),
+    [("setup", "pick a smaller folder"), ("migration", "move out the ones added last")],
+)
+async def test_activation_names_the_limit_the_folder_went_over_since_the_check(
+    source: str, advice: str
+) -> None:
+    """TASK-66197: activation walks the folder again and can be refused there."""
+    runtime = _Runtime()
+
+    async def fail(_root_id: str, _authorization: object) -> NotesSyncControlResult:
+        raise ImportSelectionError("max_files_exceeded", "unused", limit=1_000)
+
+    async def review_setup(_setup: object) -> ReconciliationPlan:
+        return await runtime.check_root("root-1")
+
+    runtime.review_setup = review_setup
+    runtime.activate_root = fail
+    controller = LibraryNotesSyncController(
+        runtime=runtime,
+        import_controller=_ImportController(),
+    )
+    if source == "setup":
+        controller.set_setup("display_name", "Second")
+        controller.set_setup("folder", "/unused")
+        await controller.check_setup()
+    else:
+        await controller.check_migration("root-1")
+    review = controller.snapshot.review
+    assert review.source == source
+
+    assert (
+        await controller.activate_root(review.root_id, review.observation_token)
+        is False
+    )
+    assert controller.snapshot.phase == "review"
+    assert "(limit: 1,000)" in controller.snapshot.status_line
+    assert advice in controller.snapshot.status_line
+    assert "Check failed" not in controller.snapshot.status_line
+
+
+async def test_activation_of_an_outdated_review_does_not_blame_the_check() -> None:
+    """The bare code "stale_review" has copy, but it speaks of a Check."""
+    runtime = _Runtime()
+
+    async def fail(_root_id: str, _authorization: object) -> NotesSyncControlResult:
+        raise RuntimeError("stale_review")
+
+    runtime.activate_root = fail
+    controller = LibraryNotesSyncController(
+        runtime=runtime,
+        import_controller=_ImportController(),
+    )
+    await controller.check_migration("root-1")
+    await controller.activate_root("root-1", TOKEN)
+    assert controller.snapshot.status_line == (
+        "Activation failed. Review settings, then check again."
+    )
 
 
 @pytest.mark.parametrize(

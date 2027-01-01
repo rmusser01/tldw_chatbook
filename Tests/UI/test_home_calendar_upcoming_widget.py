@@ -480,6 +480,59 @@ async def test_widget_sync_state_drops_stale_aba_call_without_duplicate_mount() 
         assert len(list(widget.query("Button.home-calendar-row"))) == 2
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_a_refresh_cancelled_while_it_removes_the_old_rows_still_paints() -> None:
+    """Home resuming cancels the running refresh; Upcoming must not end up blank.
+
+    The refresh is an exclusive worker. Cancelled inside ``remove_children()``,
+    it also cancelled the message pumps of the rows being removed, which dropped
+    callbacks they had accepted (Pilot then waited 30 s for them), and the next
+    refresh, finding the state already current, never mounted the new rows.
+    """
+    from textual.containers import Vertical
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp
+
+    ready = HomeCalendarUpcomingState(
+        status="ready",
+        source_mode="local",
+        rows=_sample_rows(2),
+        total_count=2,
+        message="",
+    )
+
+    class _WidgetApp(ConsolidatedCSSApp):
+        def compose(self):
+            yield HomeCalendarUpcomingWidget(id="home-calendar-upcoming")
+
+    app = _WidgetApp()
+    async with app.run_test(size=(120, 24)) as pilot:
+        widget = app.query_one("#home-calendar-upcoming", HomeCalendarUpcomingWidget)
+        body = widget.query_one("#home-calendar-body", Vertical)
+        old_row = widget.query_one("#home-calendar-status", Static)
+        real_remove = body.remove_children
+        answered: list[bool] = []
+
+        def remove_as_home_resumes():
+            assert old_row.call_later(answered.append, True)
+            removal = real_remove()
+            refresh.cancel()
+            return removal
+
+        body.remove_children = remove_as_home_resumes  # type: ignore[method-assign]
+        refresh = asyncio.create_task(widget.sync_state(ready))
+        with pytest.raises(asyncio.CancelledError):
+            await refresh
+        body.remove_children = real_remove  # type: ignore[method-assign]
+
+        await widget.sync_state(ready)  # The resumed visit loads the same state.
+        await pilot.pause()
+
+        assert answered == [True]
+        assert len(list(widget.query("Button.home-calendar-row"))) == 2
+
+
 @private_profile_test
 @pytest.mark.asyncio
 async def test_home_screen_compose_content_preserves_cached_calendar_state(

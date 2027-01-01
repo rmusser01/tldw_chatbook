@@ -32,6 +32,7 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     recovery_finished_line,
     initial_lasting_sync_snapshot,
     set_setup_value,
+    stopped_sync_row,  # noqa: F401 -- live root-projection owner dependency
     validate_lasting_sync_history_page,
 )
 from tldw_chatbook.Notes.notes_sync_conflicts import (
@@ -1399,6 +1400,30 @@ class LibraryNotesSyncController:
         self.set_review_page(page)
         return True
 
+    def _show_failed_apply(
+        self, root_id: str, epoch: int, error: Exception
+    ) -> None:
+        """Void the review an Apply failed on, and name why on line and row."""
+
+        if not self._lifecycle_is_current(root_id, epoch):
+            return
+        # Apply ran and its outcome is unknown: Check again starts over.
+        self._forget_root_selections(root_id)
+        self._clear_comparison()
+        self._project_review(stale=True)
+        # TASK-34000.30 (N-35, AC#5): the stale review's control is Check
+        # again; Check changes lives on the roots list and setup form.
+        status_line = self._record_root_failure(
+            root_id, error, verb="Apply", recheck_label="Check again"
+        )
+        self._state = replace(
+            self._state,
+            phase="review",
+            review=replace(self._state.review, next_action="Check again"),
+            status_line=status_line,
+        )
+        self._publish()
+
     async def apply_reviewed(self, root_id: str, observation_token: str) -> None:
         provenance = (root_id, observation_token)
         if provenance in self._apply_in_flight:
@@ -1461,6 +1486,10 @@ class LibraryNotesSyncController:
             )
         except ValueError as error:
             if str(error) != "stale_review":
+                if getattr(error, "reason_code", ""):
+                    # TASK-66197: the folder walk's refusal is a ``ValueError`` too.
+                    self._show_failed_apply(root_id, epoch, error)
+                    return
                 if not self._lifecycle_is_current(root_id, epoch):
                     return
                 self._state = replace(
@@ -1484,24 +1513,7 @@ class LibraryNotesSyncController:
             self._publish()
             return
         except Exception as error:
-            if not self._lifecycle_is_current(root_id, epoch):
-                return
-            # Apply ran and its outcome is unknown: Check again starts over.
-            self._forget_root_selections(root_id)
-            self._clear_comparison()
-            self._project_review(stale=True)
-            # TASK-34000.30 (N-35, AC#5): the stale review's control is Check
-            # again; Check changes lives on the roots list and setup form.
-            status_line = self._record_root_failure(
-                root_id, error, verb="Apply", recheck_label="Check again"
-            )
-            self._state = replace(
-                self._state,
-                phase="review",
-                review=replace(self._state.review, next_action="Check again"),
-                status_line=status_line,
-            )
-            self._publish()
+            self._show_failed_apply(root_id, epoch, error)
             return
         if type(result) is not ConflictApplyResult:
             if not self._lifecycle_is_current(root_id, epoch):
@@ -2418,13 +2430,21 @@ class LibraryNotesSyncController:
             self._publish()
             try:
                 result = await self._runtime.activate_root(root_id, observation_token)
-            except Exception:
+            except Exception as error:
                 if not self._lifecycle_is_current(root_id, epoch):
                     return False
+                line = "Activation failed. Review settings, then check again."
+                named = check_failure_line(
+                    error,
+                    root_id=root_id if review.source == "migration" else "",
+                    unknown=line,
+                    verb="Activation",
+                )
                 self._state = replace(
                     self._state,
                     phase="review",
-                    status_line="Activation failed. Review settings, then check again.",
+                    # A bare code such as "stale_review" has copy for a Check only.
+                    status_line=named if getattr(error, "reason_code", "") else line,
                 )
                 self._publish()
                 return False

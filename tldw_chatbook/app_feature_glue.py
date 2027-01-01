@@ -485,9 +485,8 @@ class FeatureGlueMixin:
         for screen in reversed(tuple(getattr(self, "screen_stack", ()))):
             if isinstance(screen, PersonasScreen):
                 screen.run_worker(
-                    screen._on_character_card_changed(message),
+                    screen.reload_changed_character(message),
                     group="personas-character-changed",
-                    exclusive=True,
                     exit_on_error=False,
                 )
                 return

@@ -651,6 +651,8 @@ def _apply_navigation_context_state(
         return
     self._navigation_controller.character_route = None
     self._navigation_controller.character_candidate = None
+    # Else an interrupted character link skips the next visit's refresh (TASK-56601).
+    self._pending_library_character_navigation = None
     self._library_unavailable_browse_scope = None
     self._supersede_library_notes_navigation()
     raw_open_source_type = context.get(LIBRARY_NAV_CONTEXT_OPEN_SOURCE_TYPE)

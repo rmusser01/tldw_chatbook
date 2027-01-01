@@ -81,7 +81,7 @@ from tldw_chatbook.Library.web_clip_request import (
     clip_failure_reason,
     is_web_clip_source,
 )
-from tldw_chatbook.Library.transcription_readiness import faster_whisper_retry_options, freeze_queued_options
+from tldw_chatbook.Library.transcription_readiness import faster_whisper_retry_options, freeze_queued_options, remote_whisper_job
 from tldw_chatbook.Local_Ingestion import FileIngestionError
 from tldw_chatbook.Local_Ingestion.ingest_parse_progress import (
     INGEST_PARSE_PROGRESS_FLUSH_SECONDS,
@@ -2554,6 +2554,11 @@ class LibraryIngestQueueMixin:
                 options["transcription_context"]["external_scope_id"] = (
                     external_scope_id
                 )
+            if route.provider == "remote-whisper":
+                (
+                    options["transcription_model"],
+                    options["transcription_context"]["remote_credential"],
+                ) = remote_whisper_job()
             if route.provider == "transcribe-cpp":
                 configured_path = get_cli_setting(
                     "transcription.transcribe_cpp.model_path"

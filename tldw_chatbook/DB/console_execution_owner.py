@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import RLock
 from typing import ClassVar, Self, TextIO
 
+from tldw_chatbook.DB.private_sqlite import _independent_sqlite_helpers
 from tldw_chatbook.Utils.platform_files import fcntl, os
 from tldw_chatbook.Utils.private_paths import (
     PrivatePathStatus,
@@ -125,18 +126,23 @@ class ConsoleExecutionOwner:
                 or self._stream.closed
             ):
                 raise ConsoleExecutionUnavailable("execution_owner_expired")
-            result = verify_trusted_directory(path.parent, allow_shared_sticky=False)
-            if (
-                result.status != PrivatePathStatus.TRUSTED_DIRECTORY
-                or path.name != self._path.name
-                or _identity(path.parent) != self._parent_identity
-                or _identity(path.with_name(f".{path.name}.execution.lock"))
-                != self._lock_identity
-            ):
-                raise ConsoleExecutionUnavailable("execution_resource_changed")
-            current = _store_identity(path)
-            if self._store_identity is not None and current != self._store_identity:
-                raise ConsoleExecutionUnavailable("execution_store_changed")
+            # The run store is never the settings step's file: like a SQLite open,
+            # check it outside that step's folder list (TASK-62616).
+            with _independent_sqlite_helpers():
+                result = verify_trusted_directory(
+                    path.parent, allow_shared_sticky=False
+                )
+                if (
+                    result.status != PrivatePathStatus.TRUSTED_DIRECTORY
+                    or path.name != self._path.name
+                    or _identity(path.parent) != self._parent_identity
+                    or _identity(path.with_name(f".{path.name}.execution.lock"))
+                    != self._lock_identity
+                ):
+                    raise ConsoleExecutionUnavailable("execution_resource_changed")
+                current = _store_identity(path)
+                if self._store_identity is not None and current != self._store_identity:
+                    raise ConsoleExecutionUnavailable("execution_store_changed")
             self._store_identity = current
         except ConsoleExecutionUnavailable:
             raise

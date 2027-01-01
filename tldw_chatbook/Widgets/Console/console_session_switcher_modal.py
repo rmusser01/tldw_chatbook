@@ -24,7 +24,7 @@ from textual.color import Color
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.css.query import NoMatches
-from textual.events import DescendantFocus, MouseDown, MouseUp, Resize
+from textual.events import DescendantFocus, Key, MouseDown, MouseUp, Resize
 from textual.renderables.background_screen import BackgroundScreen
 from textual.screen import ModalScreen
 from textual.timer import Timer
@@ -201,6 +201,7 @@ ACTIVE_PROJECTION_POLL_SECONDS = 0.2
 RESULT_DISAPPEARED_COPY = (
     "The selected result is no longer available — selection moved."
 )
+ENTER_NOT_APPLIED_COPY = "No chat was opened — another window opened first."
 
 HistoryLoader = Callable[..., Awaitable[ConsoleSwitcherHistoryPage]]
 CharacterLoader = Callable[..., Awaitable[CharacterConversationPage]]
@@ -244,6 +245,16 @@ class _CommittedResultPayload:
     generation: int
     mode: SwitcherMode
     query: str
+
+
+@dataclass(frozen=True)
+class _PendingEnter:
+    """One Enter waiting for its list to settle, bound to what it was pressed on."""
+
+    mode: SwitcherMode
+    query: str
+    selected_key: str  # Empty when this query had no committed selection yet.
+    screen_epoch: int
 
 
 @dataclass
@@ -431,6 +442,8 @@ class ConsoleSessionSwitcherModal(
         self._query_pending = False
         self._pending_retained_key = ""
         self._pending_retained_index: int | None = None
+        self._pending_selected_key = ""
+        self._pending_enter: _PendingEnter | None = None
         self._explicit_navigation = False
         self._selection_feedback = ""
         self._armed_mark_seen_key = ""
@@ -653,7 +666,9 @@ class ConsoleSessionSwitcherModal(
         if preserve_position and not self._query_pending:
             self._pending_retained_key = self._focused_result_key()
             self._pending_retained_index = self._focused_result_index()
+            self._pending_selected_key = self._candidate_key()
         elif not preserve_position:
+            self._pending_selected_key = ""
             self._pending_retained_key = ""
             self._pending_retained_index = None
         self._query_pending = True
@@ -795,7 +810,9 @@ class ConsoleSessionSwitcherModal(
             group="console-session-switcher-reconcile",
         )
 
-    async def _refresh_results(self, query: str, *, reset_page: bool = False) -> bool:
+    async def _refresh_results(
+        self, query: str, *, reset_page: bool = False, preserve_position: bool = True
+    ) -> bool:
         """Resolve one view and commit only when all captured fences match."""
         # A reconcile worker may have been queued just before activation began.
         if self._activation_in_flight:
@@ -822,7 +839,8 @@ class ConsoleSessionSwitcherModal(
             if self._mode is SwitcherMode.CHARACTER_CHATS
             else "Searching…"
             if query.strip()
-            else "Loading…"
+            else "Loading…",
+            preserve_position=preserve_position,
         )
         self._widened_to_history = False
         self._character_search_error = ""
@@ -920,6 +938,7 @@ class ConsoleSessionSwitcherModal(
             recovery.label = "Refresh results"
             recovery.display = True
             self._update_selected_detail()
+        self._settle_pending_enter()
         return True
 
     @staticmethod
@@ -1121,6 +1140,7 @@ class ConsoleSessionSwitcherModal(
         }
         self._pending_retained_key = ""
         self._pending_retained_index = None
+        self._pending_selected_key = ""
         self._query_pending = False
         for widget in widgets:
             if isinstance(widget, Button):
@@ -1454,6 +1474,7 @@ class ConsoleSessionSwitcherModal(
         event.stop()
         if self._suppress_query_change:
             return
+        self._pending_enter = None
         if self._activation_phase in {
             ConsoleActivationPhase.OPENING_CANCELLABLE,
             ConsoleActivationPhase.COMMITTING,
@@ -1526,27 +1547,127 @@ class ConsoleSessionSwitcherModal(
             return None
 
     @on(Input.Submitted, "#console-switcher-query")
-    async def _query_submitted(self, event: Input.Submitted) -> None:
-        """Commit the exact query before applying its explicit candidate."""
+    def _query_submitted(self, event: Input.Submitted) -> None:
+        """Apply Enter to the committed list, or once the pending one settles."""
         event.stop()
-        if (
-            self._query_pending
-            and self._activation_task is not None
-            and not self._activation_task.done()
-        ):
+        if self._activation_in_flight:
             return
+        armed = self._pending_enter
+        if (
+            armed is not None
+            and armed.mode is self._mode
+            and armed.query == event.value
+            and armed.screen_epoch == self._screen_change_epoch
+        ):
+            return  # Key repeat: keep the first Enter's row and its running load.
         self._cancel_query_debounce()
         query = self._validated_query(event.value)
         if query is None:
             return
         if query != self._rendered_query or self._query_pending:
-            committed = await self._refresh_results(query, reset_page=True)
-            if not committed:
-                return
+            selected_key = self._selection_for_query(self._pending_selected_key, query)
+            self._arm_pending_enter(query, selected_key)
+            # A worker, not an await: a handler held by a slow load would queue
+            # the keys that cancel this Enter and block the modal's removal.
+            self.run_worker(
+                self._refresh_results(query, reset_page=not selected_key),
+                exclusive=True,
+                group="console-session-switcher-search",
+            )
+            return
+        self._activate_candidate(choose=True)
+
+    def on_key(self, event: Key) -> None:
+        """Keep Enter for a focused row that a reload has just disabled.
+
+        Disabling the row clears focus, so its Enter arrives here instead.
+        """
+        if event.key != "enter" or self.app.focused is not None:
+            return
+        if not self._query_pending:
+            if self._selection_feedback:
+                event.stop()  # The row just vanished; do not press its stand-in.
+            return
+        try:
+            query = self.query_one("#console-switcher-query", Input).value
+        except NoMatches:
+            return
+        selected_key = self._selection_for_query(self._pending_retained_key, query)
+        if selected_key:
+            event.stop()
+            self._arm_pending_enter(query, selected_key)
+
+    def _selection_for_query(self, key: str, query: str) -> str:
+        """Return ``key`` if the pending list replaces one of this view and query."""
+        payload = self._committed_payload_for_key(key)
+        if (
+            not self._query_pending
+            or payload is None
+            or payload.mode is not self._mode
+            or payload.query != query
+        ):
+            return ""
+        return key
+
+    def _arm_pending_enter(self, query: str, selected_key: str) -> None:
+        """Leave Enter for whichever reload commits, not only the one it starts.
+
+        A reload started later overtakes the earlier one, whose
+        ``_refresh_results`` then returns False (TASK-50118).
+        """
+        self._selection_feedback = ""
+        self._pending_enter = _PendingEnter(
+            self._mode, query, selected_key, self._screen_change_epoch
+        )
+
+    def _settle_pending_enter(self) -> None:
+        """Apply a waiting Enter to the list just committed, at most once."""
+        enter, self._pending_enter = self._pending_enter, None
+        if (
+            enter is None
+            or enter.mode is not self._mode
+            or enter.query != self._rendered_query
+        ):
+            return
+        if (
+            self.app.screen is not self
+            or enter.screen_epoch != self._screen_change_epoch
+        ):
+            # Another screen opened since, and may still cover this one.
+            self._refuse_pending_enter(ENTER_NOT_APPLIED_COPY)
+            return
+        if not enter.selected_key:
+            self._activate_candidate(choose=True)
+            return
+        index = self._index_for_key(enter.selected_key)
+        if index is not None:
+            self._candidate_index = index
+            self._sync_candidate_labels()
+            self._activate_candidate()
+        elif self._entries:  # An empty list already says why.
+            self._refuse_pending_enter(RESULT_DISAPPEARED_COPY)
+
+    def _refuse_pending_enter(self, copy: str) -> None:
+        if self._selection_feedback == copy:
+            return  # The commit has just announced it.
+        self._selection_feedback = copy
+        self._set_status(copy)
+        self.notify(copy, severity="warning")
+
+    def _activate_candidate(self, *, choose: bool = False) -> None:
+        """Apply Enter to the current candidate of the committed list.
+
+        Args:
+            choose: Pick the default row first when nothing was navigated to.
+        """
         if not self._entries:
             return
         index = self._candidate_index
-        if not query.strip() and not self._explicit_navigation:
+        if (
+            choose
+            and not self._rendered_query.strip()
+            and not self._explicit_navigation
+        ):
             index = self._choose_candidate(self._candidate_key())
             self._candidate_index = index
             self._sync_candidate_labels()
@@ -1957,6 +2078,7 @@ class ConsoleSessionSwitcherModal(
             self._set_feedback("This conversation is unavailable and cannot be opened.")
             return
         self._request_generation += 1
+        self._pending_enter = None
         self._cancel_query_debounce()
         self.dismiss(ConsoleSwitcherChoice(kind, entry))
 
@@ -2027,6 +2149,7 @@ class ConsoleSessionSwitcherModal(
             }
         ):
             return
+        self._pending_enter = None
         self._snapshot_mode_visit()
         current_query = self.query_one("#console-switcher-query", Input).value
         if self._mode is SwitcherMode.CHARACTER_CHATS:
@@ -2079,10 +2202,14 @@ class ConsoleSessionSwitcherModal(
             ConsoleActivationPhase.COMMITTING,
         }:
             return
-        query = self.query_one("#console-switcher-query", Input).value
+        self._pending_enter = None
+        try:
+            query = self.query_one("#console-switcher-query", Input).value
+        except NoMatches:
+            return
         self._explicit_navigation = False
         self.run_worker(
-            self._refresh_results(query),
+            self._refresh_results(query, preserve_position=False),
             exclusive=True,
             group="console-session-switcher-page",
         )
@@ -2208,6 +2335,8 @@ class ConsoleSessionSwitcherModal(
             self._sync_candidate_labels()
         if self._selection_feedback:
             self._set_status(self._selection_feedback)
+            index = min(self._candidate_index, len(self._entries) - 1)
+            self._update_hints(self._entries[index] if self._entries else None)
             return
         if not self._entries:
             mode = {
@@ -2396,14 +2525,10 @@ class ConsoleSessionSwitcherModal(
             and self._committed_character_result.target == entry.target
         ):
             query = self.query_one("#console-switcher-query", Input).value
-            owner = (
-                self._safe_mount_generation,
-                self._screen_change_epoch,
-                self._request_generation,
-            )
             self._set_results_pending("Loading local chats…")
+            self._arm_pending_enter(query, entry.stable_result_key)
             self._activation_task = asyncio.create_task(
-                self._retry_interrupted_character_activation(entry, query, owner)
+                self._retry_interrupted_character_activation(query)
             )
             return
         self._activation_interrupted_by_quit = False
@@ -2444,46 +2569,12 @@ class ConsoleSessionSwitcherModal(
     def _record_screen_change(self, _screen: object) -> None:
         self._screen_change_epoch += 1
 
-    async def _retry_interrupted_character_activation(
-        self,
-        entry: ConsoleSwitcherCharacterResult,
-        query: str,
-        owner: tuple[int, int, int],
-    ) -> None:
-        """Refresh explicit Retry/Enter/click without substituting its target."""
-        # Cold hydration may persist settings and advance the search revision.
-        if not await self._refresh_results(query):
-            return
-        if (
-            self._closed
-            or not self.is_mounted
-            or self.app.screen is not self
-            or owner
-            != (
-                self._safe_mount_generation,
-                self._screen_change_epoch,
-                self._request_generation - 1,
-            )
-            or self._mode is not SwitcherMode.CHARACTER_CHATS
-        ):
-            return
-        refreshed = next(
-            (
-                result
-                for result in self._entries
-                if isinstance(result, ConsoleSwitcherCharacterResult)
-                and result.target == entry.target
-            ),
-            None,
-        )
-        if refreshed is None:
-            self._selection_feedback = RESULT_DISAPPEARED_COPY
-            self._set_status(RESULT_DISAPPEARED_COPY)
-            return
-        payload = self._committed_payload_for_key(refreshed.stable_result_key)
-        if payload is None or not self._payload_is_current(payload):
-            return
-        self._begin_character_activation(refreshed)
+    async def _retry_interrupted_character_activation(self, query: str) -> None:
+        """Refresh, then let the settled list retry its exact target.
+
+        Cold hydration may persist settings and advance the search revision.
+        """
+        await self._refresh_results(query)
         # The scheduled refresh attempt settles only after its exact open does.
         attempt = self._activation_task
         if attempt is not None and attempt is not asyncio.current_task():
@@ -2812,6 +2903,7 @@ class ConsoleSessionSwitcherModal(
         if self._activation_phase is ConsoleActivationPhase.COMMITTING:
             return
         self._request_generation += 1
+        self._pending_enter = None
         self._cancel_query_debounce()
         self.dismiss_safe_once(None)
 

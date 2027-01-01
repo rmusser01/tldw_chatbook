@@ -860,19 +860,11 @@ class NavigationMixin:
         if callable(restore_active):
             restore_active(route)
 
-    async def _complete_screen_navigation(
-        self,
-        *,
-        message: NavigateToScreen,
-        requested_screen: str,
-        screen_name: str,
-        current_tab_value: str,
-        screen_class: type | None,
-        current_screen: Any,
-    ) -> bool:
-        """Save, construct, restore, and switch while transition admission is held."""
-        runtime_identity = self._current_runtime_identity()
-        outgoing_key = str(self.current_tab or "").strip()
+    def _save_outgoing_screen_snapshot(
+        self, current_screen: Any, runtime_identity: "RuntimeIdentity", *, outgoing_key: str | None = None
+    ) -> str:
+        """Keep the leaving screen's snapshot for its next visit; return its route."""
+        outgoing_key = str(self.current_tab or "" if outgoing_key is None else outgoing_key).strip()
         if not outgoing_key:
             outgoing_screen_name = getattr(current_screen, "screen_name", None)
             if isinstance(outgoing_screen_name, str) and outgoing_screen_name.strip():
@@ -890,50 +882,57 @@ class NavigationMixin:
             self.screen_state_store.discard(outgoing_key)
 
         save_state = getattr(current_screen, "save_state", None)
-        if outgoing_key and callable(save_state):
-            try:
-                state = save_state()
-                if isinstance(state, Mapping):
-                    self.screen_state_store.save(
+        if not outgoing_key or not callable(save_state):
+            return outgoing_key
+        try:
+            state = save_state()
+            if not isinstance(state, Mapping):
+                logger.warning(
+                    "Screen snapshot save skipped (route={}, reason=non_mapping).",
+                    outgoing_key,
+                )
+                return outgoing_key
+            self.screen_state_store.save(outgoing_key, state, runtime_identity)
+            if outgoing_key == TAB_CHAT:
+                projection_getter = getattr(
+                    current_screen, "console_prompt_target_projection", None
+                )
+                try:
+                    projection = (
+                        projection_getter() if callable(projection_getter) else None
+                    )
+                except Exception:
+                    projection = None
+                if isinstance(projection, ConsolePromptTargetProjection):
+                    self.screen_state_store.publish_console_prompt_target(
                         outgoing_key,
-                        state,
+                        projection,
                         runtime_identity,
                     )
-                    if outgoing_key == TAB_CHAT:
-                        projection_getter = getattr(
-                            current_screen,
-                            "console_prompt_target_projection",
-                            None,
-                        )
-                        try:
-                            projection = (
-                                projection_getter()
-                                if callable(projection_getter)
-                                else None
-                            )
-                        except Exception:
-                            projection = None
-                        if isinstance(projection, ConsolePromptTargetProjection):
-                            self.screen_state_store.publish_console_prompt_target(
-                                outgoing_key,
-                                projection,
-                                runtime_identity,
-                            )
-                    logger.debug(
-                        "Saved screen snapshot for canonical route: {}",
-                        outgoing_key,
-                    )
-                else:
-                    logger.warning(
-                        "Screen snapshot save skipped (route={}, reason=non_mapping).",
-                        outgoing_key,
-                    )
-            except Exception as exc:
-                logger.warning(
-                    "Screen snapshot save failed (route={}, exception_category={}).",
-                    outgoing_key,
-                    type(exc).__name__,
-                )
+            logger.debug("Saved screen snapshot for canonical route: {}", outgoing_key)
+        except Exception as exc:
+            logger.warning(
+                "Screen snapshot save failed (route={}, exception_category={}).",
+                outgoing_key,
+                type(exc).__name__,
+            )
+        return outgoing_key
+
+    async def _complete_screen_navigation(
+        self,
+        *,
+        message: NavigateToScreen,
+        requested_screen: str,
+        screen_name: str,
+        current_tab_value: str,
+        screen_class: type | None,
+        current_screen: Any,
+    ) -> bool:
+        """Save, construct, restore, and switch while transition admission is held."""
+        runtime_identity = self._current_runtime_identity()
+        outgoing_key = self._save_outgoing_screen_snapshot(
+            current_screen, runtime_identity
+        )
 
         if screen_class:
             # TASK-24459: the destination's split-off feature CSS must be in

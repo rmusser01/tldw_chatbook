@@ -256,6 +256,12 @@ class AgentsSettingsPanel(Vertical):
             "agents-child-wall-seconds-input",
         ),
         "reviewer": ("agents-review-preset", "agents-review-focus"),
+        "quick": (
+            "agents-quick-local-provider",
+            "agents-quick-local-model",
+            "agents-quick-create-implementer",
+            "agents-quick-allow-override",
+        ),
     }
 
     def __init__(
@@ -668,6 +674,7 @@ class AgentsSettingsPanel(Vertical):
         await self._reload_list()
         if self._runs_db is not None:
             self._note_form("definition")
+            self._note_form("quick")
         self._load_prerequisites()
         self._load_routing_controls()
         await self._load_review_team()
@@ -1766,6 +1773,7 @@ class AgentsSettingsPanel(Vertical):
                     self._clear_form()
             await self._render_review_team()
 
+        self._note_form("quick")
         self._test_routing()
         if allowlist_warning:
             quick_status.update(

@@ -161,17 +161,20 @@ async def test_navigation_resumes_once_the_wizard_leaves_the_stack(
             await _wait_until(
                 pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
             )
-            # Dismiss the wizard the way its own controls do (direct dismiss),
-            # then confirm a subsequent navigation is honored.
+            # Dismiss the wizard the way its own controls do (direct dismiss).
+            # Cancelling setup then opens Console (TASK-31813), and that request
+            # is posted only once the result callback runs. Wait for it: a
+            # navigation posted in the same tick ran first, so Console replaced
+            # Settings again and the test ended while Console was still mounting
+            # (TASK-54431).
             app.screen.dismiss(None)
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ != "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: app.current_tab == "chat")
             app.post_message(NavigateToScreen("settings"))
             await _wait_until(
                 pilot, lambda: app.current_tab == "settings"
             )
             assert app.current_tab == "settings"
+            assert type(app.screen).__name__ == "SettingsScreen"
 
 
 # ---------------------------------------------------------------------------

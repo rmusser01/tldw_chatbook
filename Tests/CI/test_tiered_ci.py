@@ -100,7 +100,6 @@ def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
 @pytest.mark.parametrize(
     "path",
     [
-        "tldw_chatbook/Backup_Recovery/new.py",
         "tldw_chatbook/Utils/path_validation.py",
         "tldw_chatbook/MCP/permissions.py",
         "tldw_chatbook/Config_Files/default_config.toml",
@@ -131,6 +130,21 @@ def test_other_changes_run_sanity_checks_only(path):
         assert extra <= census
     else:
         assert not extra
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tldw_chatbook/Backup_Recovery/new.py",
+        "tldw_chatbook/Chunking/new.py",
+        "tldw_chatbook/DB/new.py",
+        "tldw_chatbook/Notes/new.py",
+    ],
+)
+def test_store_owner_packages_select_cold_owner_imports(path):
+    """TASK-62387: store-owner packages always run the cold-import gate."""
+    plan = policy.select_changes([("M", path)], ROOT)
+    assert policy.COLD_OWNER_IMPORTS in plan["targets"]
 
 
 def test_every_product_key_lists_the_ctrl_s_contract_and_the_catch_all_is_last():

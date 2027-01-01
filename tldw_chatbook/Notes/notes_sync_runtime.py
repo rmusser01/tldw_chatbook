@@ -24,6 +24,7 @@ from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
 )
 
 from tldw_chatbook.Notes.note_import_discovery import (
+    ImportDiscovery,
     ImportSelectionError,
     discover_import_sources,
 )
@@ -68,10 +69,12 @@ from tldw_chatbook.Notes.notes_sync_models import (
     NotesSyncControlResult,
     NotesSyncDirection,
     NotesSyncOperationState,
+    NotesSyncRootRefused,
     NotesSyncRootRuntimeSnapshot,
     NotesSyncRootState,
     NotesSyncRuntimeSnapshot,
     _ROOT_LABEL_MAX_CHARS,
+    named_sync_refusal,
     normalize_notes_sync_relative_path,
     validate_notes_sync_opaque_id,
 )
@@ -187,12 +190,12 @@ NOTES_SYNC_ATTENTION_STATUSES = frozenset({"failed", "needs_attention", "partial
 def _log_bounded_failure(stage: str, error: BaseException) -> None:
     """Record one path-free diagnostic for a failure this module swallows.
 
-    Only a literal stage name and the exception's CLASS name are written. This
-    package deliberately keeps note titles, sync-root paths and driver message
-    text out of the log, and `str(exc)` on an `OSError`/`sqlite3.Error` carries
-    a filesystem path routinely -- so the class name is the widest bounded fact
-    available. Without it a start failure reaches the user as the single word
-    "failed" with nothing recorded anywhere, which is zero bits of support.
+    Only a literal stage name, the exception's CLASS name and the machine code of
+    a named refusal are written. This package keeps note titles, sync-root paths
+    and driver message text out of the log, and `str(exc)` on an `OSError` or
+    `sqlite3.Error` carries a filesystem path routinely -- so these are the widest
+    bounded facts available. Without them a start failure reaches the user as the
+    word "failed" with nothing recorded anywhere, which is zero bits of support.
 
     Both values are interpolated INTO the message: loguru keyword arguments
     that do not appear as `{placeholders}` land in `record["extra"]`, and this
@@ -201,12 +204,13 @@ def _log_bounded_failure(stage: str, error: BaseException) -> None:
 
     Args:
         stage: Literal call-site name, e.g. `"store initialization"`.
-        error: The swallowed exception; only its type name is used.
+        error: The swallowed exception; only its type name is used, and the
+            machine code of a refusal that names one (:func:`named_sync_refusal`).
     """
     logger.warning(
         "notes sync: {stage} failed ({error})",
         stage=stage,
-        error=type(error).__name__,
+        error=" ".join((type(error).__name__, named_sync_refusal(error)[0])).rstrip(),
     )
 
 
@@ -236,24 +240,6 @@ def identity_digest_index(
             NotesSyncExecutor.stable_identity_digest(item), []
         ).append(item)
     return index
-
-
-class NotesSyncRootRefused(RuntimeError):
-    """A named lasting-root refusal that carries its own machine-readable cause.
-
-    TASK-32243: the refusal a Check reaches (``root_lease_unavailable``,
-    ``root_discovery_incomplete``) says only which gate closed. ``reason_code``
-    names *why* -- the coordinator's admission reason, or the dominant per-file
-    refusal -- so the UI can answer with a next action instead of "try again".
-    Both fields are bounded machine codes: no path, note or user content.
-    """
-
-    def __init__(
-        self, code: str, *, reason_code: str | None = None, detail: str = ""
-    ) -> None:
-        self.reason_code = reason_code or code
-        self.detail = detail
-        super().__init__(code)
 
 
 #: TASK-32451: the row titles for a root whose folder name cannot be shown.
@@ -645,6 +631,8 @@ class _ExecuteOutcome:
 
 
 class _RuntimeAdapter(Protocol):
+    async def walk_root(self, root: NotesSyncRootRecord) -> ImportDiscovery: ...
+
     async def observe_root(self, root: NotesSyncRootRecord) -> ReconciliationInput: ...
 
     def remember_obsidian_mode(self, root_id: str, enabled: bool) -> None: ...
@@ -982,12 +970,9 @@ class _ProductionRuntimeAdapter:
             relative_path for note_id, relative_path in imported if note_id in versions
         )
 
-    async def observe_root(self, root: NotesSyncRootRecord) -> ReconciliationInput:
+    async def walk_root(self, root: NotesSyncRootRecord) -> ImportDiscovery:
+        """List one folder, or raise the refusal that keeps it from syncing."""
         from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
-        notes = self._notes(root)
-        filesystem = self._filesystem(root)
-        observed: list[BindingObservation] = []
-        bundle: dict[str, _ObservedBinding] = {}
         discovery = await asyncio.to_thread(
             run_finite_local_worker,
             discover_import_sources,
@@ -995,14 +980,21 @@ class _ProductionRuntimeAdapter:
             self._discovery_bounds,
             skip_oversized_files=True,
         )
-        unlisted = sum(
-            f.reason_code not in _DISCOVERY_FILE_GATES for f in discovery.failures
-        )
+        codes = Counter(f.reason_code for f in discovery.failures)
+        unlisted = [c for c, _ in codes.most_common() if c not in _DISCOVERY_FILE_GATES]
         if unlisted:
             raise NotesSyncRootRefused(
-                "root_discovery_incomplete",
-                detail=f"{unlisted} paths could not be listed",
+                "root_discovery_incomplete", reason_code=unlisted[0]
             )
+        return discovery
+
+    async def observe_root(self, root: NotesSyncRootRecord) -> ReconciliationInput:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+        notes = self._notes(root)
+        filesystem = self._filesystem(root)
+        observed: list[BindingObservation] = []
+        bundle: dict[str, _ObservedBinding] = {}
+        discovery = await self.walk_root(root)
         # task-32535: the walk already reports the vault marker, so the pass
         # costs no extra filesystem read -- and a folder that stops being a
         # vault stops being treated as one.
@@ -1831,6 +1823,7 @@ class NotesSyncRuntimeOwner:
         self._watcher: object | None = None
         self._watcher_task: asyncio.Task[None] | None = None
         self._start_task: asyncio.Task[None] | None = None
+        self._reason_task: asyncio.Task[None] | None = None
         self._shutdown_task: asyncio.Task[None] | None = None
         self._hint_tasks: dict[str, asyncio.Task[None]] = {}
         self._dirty_hints: set[str] = set()
@@ -2445,9 +2438,9 @@ class NotesSyncRuntimeOwner:
                 continue
             try:
                 await self._reconcile(root, automatic=True)
-            except Exception:
+            except Exception as error:
                 self._blocked_roots.add(root.root_id)
-                await self._publish(root.root_id, "failed", "review_changes")
+                await self._publish_failed_pass(root.root_id, "startup pass", error)
 
         self._status = "active"
         self._next_action = "sync_now"
@@ -2467,6 +2460,34 @@ class NotesSyncRuntimeOwner:
         # its mark stays for whichever pass next runs for it.
         for root_id in tuple(self._dirty_hints):
             self.schedule_hint(root_id)
+        self._reason_task = asyncio.create_task(self._name_stored_failure(roots))
+        self._reason_task.add_done_callback(lambda t: None if t.cancelled() or (exc := t.exception()) is None else _log_bounded_failure("startup pass", exc))
+
+    async def _name_stored_failure(self, roots: dict[str, NotesSyncRootRecord]) -> None:
+        """Let the row of a folder stored as ``failed`` name its reason again.
+
+        TASK-66197: only the word "failed" is stored, so the folder is listed once
+        more, read-only. Its own task: the folder's drive can hang, and neither
+        start, a Check, a backup nor shutdown may wait for that.
+        """
+        walk = getattr(self._adapter, "walk_root", None)
+        if not callable(walk):
+            return
+        for root_id, root in roots.items():
+            if self._closing:
+                return
+            held = self._root_status.get(root_id)
+            if held is None or held.status != "failed" or held.reason_code:
+                continue
+            try:
+                await walk(root)
+            except Exception as error:
+                if not self._closing and self._root_status.get(root_id) is held:
+                    _log_bounded_failure("startup pass", error)
+                    await self._publish(
+                        root_id, "failed", held.next_action,
+                        action_id=held.action_id, persist=False, error=error,
+                    )
 
     def _watch_lease(self, root_id: str, *, persisted: bool) -> None:
         """Start the watcher for a lease taken after start (TASK-34000.50).
@@ -2966,10 +2987,10 @@ class NotesSyncRuntimeOwner:
                         persist=False,
                     )
                 return plan
-            except Exception:
+            except Exception as error:
                 self._blocked_roots.add(root_id)
                 self._durably_blocked_roots.add(root_id)
-                await self._publish(root_id, "failed", "review_changes")
+                await self._publish(root_id, "failed", "review_changes", error=error)
                 raise
         finally:
             self._finish_task(root_id, task)
@@ -4037,13 +4058,11 @@ class NotesSyncRuntimeOwner:
                 # branch here, unlike ``_run_hint``: only the plan and execute
                 # steps raise it, and ``_run_settled_pass`` handles it there
                 # (publishing "offline") before it could reach this handler.
-                _log_bounded_failure("released pass", error)
-                await self._publish(root_id, "failed", "review_changes")
+                await self._publish_failed_pass(root_id, "released pass", error)
                 return False
             except Exception as error:  # noqa: BLE001 - a pass never leaks a task exception
                 self._blocked_roots.add(root_id)
-                _log_bounded_failure("released pass", error)
-                await self._publish(root_id, "failed", "review_changes")
+                await self._publish_failed_pass(root_id, "released pass", error)
                 return False
         finally:
             # Review 3 Important 1: read the flag BEFORE discarding it -- a
@@ -4320,10 +4339,10 @@ class NotesSyncRuntimeOwner:
             if str(error) == "root_lease_required":
                 await self._publish(root_id, "offline", "reconnect_folder")
             else:
-                await self._publish(root_id, "failed", "review_changes")
-        except Exception:
+                await self._publish_failed_pass(root_id, "automatic pass", error)
+        except Exception as error:
             self._blocked_roots.add(root_id)
-            await self._publish(root_id, "failed", "review_changes")
+            await self._publish_failed_pass(root_id, "automatic pass", error)
         finally:
             self._dirty_hints.discard(root_id)
             current = asyncio.current_task()
@@ -4484,10 +4503,10 @@ class NotesSyncRuntimeOwner:
             if str(error) == "root_lease_required":
                 await self._publish(root_id, "offline", "reconnect_folder")
             else:
-                await self._publish(root_id, "failed", "review_changes")
-        except Exception:
+                await self._publish_failed_pass(root_id, "settled pass", error)
+        except Exception as error:
             self._blocked_roots.add(root_id)
-            await self._publish(root_id, "failed", "review_changes")
+            await self._publish_failed_pass(root_id, "settled pass", error)
         current = self._root_status.get(root_id)
         return (
             current is not None and current.status not in NOTES_SYNC_ATTENTION_STATUSES
@@ -4529,9 +4548,9 @@ class NotesSyncRuntimeOwner:
         self._durably_blocked_roots.discard(root_id)
         try:
             await self._reconcile(active, automatic=False)
-        except Exception:
+        except Exception as error:
             self._blocked_roots.add(root_id)
-            await self._publish(root_id, "failed", "review_changes")
+            await self._publish_failed_pass(root_id, "resume pass", error)
             return NotesSyncControlResult(False, "failed", "review_changes")
         current = self._root_status[root_id]
         self._start_watcher()
@@ -4836,7 +4855,9 @@ class NotesSyncRuntimeOwner:
         *,
         action_id: str | None = None,
         persist: bool = True,
+        error: BaseException | None = None,
     ) -> None:
+        reason_code, reason_limit = named_sync_refusal(error)
         if persist:
             await self._maintenance_offload(
                 self._store.update_root_status, root_id, status
@@ -4848,9 +4869,19 @@ class NotesSyncRuntimeOwner:
             action_id,
             published_at=time.time(),
             display_name=self._root_names.get(root_id, ""),
+            reason_code=reason_code,
+            reason_limit=reason_limit,
         )
         self._root_status[root_id] = snapshot
         self._notify_status_listeners(snapshot)
+
+    async def _publish_failed_pass(
+        self, root_id: str, stage: str, error: BaseException
+    ) -> None:
+        """Log and publish a pass that failed with nobody waiting for its error."""
+
+        _log_bounded_failure(stage, error)
+        await self._publish(root_id, "failed", "review_changes", error=error)
 
     def add_status_listener(
         self, listener: Callable[[NotesSyncRootRuntimeSnapshot], None]
@@ -4936,6 +4967,8 @@ class NotesSyncRuntimeOwner:
             and self._start_task is not asyncio.current_task()
         ):
             await asyncio.gather(self._start_task, return_exceptions=True)
+        if self._reason_task is not None:
+            self._reason_task.cancel()
         await self.settle()
         # Cancelling an awaiting command does not end its shielded native read.
         # Retire those workers before closing adapter resources or store caches.

@@ -523,6 +523,8 @@ class PersonasLibraryPane(Vertical):
         if status == self._status_key:
             return
         container = self.query_one("#personas-library-status", Vertical)
+        # Matches no status: cancelled below, the next call must draw (TASK-56601).
+        self._status_key = ("", "")
         await container.remove_children()
         if status is not None:
             await container.mount(

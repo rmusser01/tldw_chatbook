@@ -1337,6 +1337,52 @@ _CHECK_REFUSAL_COPY: dict[str, str] = {
         "This resolution can no longer be undone. Check changes to review the folder."
     ),
     "stale_operation_token": "This action refers to an older check. Check again.",
+    # TASK-66197: what the folder walk itself refuses a folder for. It raises before
+    # any per-file row exists, so without these the line read "a reason Chatbook
+    # doesn't recognize". ``{limit}`` becomes the number the walk stopped at.
+    "max_files_exceeded": (
+        "That folder holds too many files{limit}. Every file counts, not only "
+        "notes. Move out what needs no sync, or pick a smaller folder, then "
+        "Check again."
+    ),
+    "max_entries_exceeded": (
+        "That folder holds too many files and subfolders{limit}. Move out what "
+        "needs no sync, or pick a smaller folder, then Check again."
+    ),
+    "max_total_bytes_exceeded": (
+        "The files in that folder are too large in total{limit}. Every file "
+        "counts, not only notes. Move out what needs no sync, or pick a smaller "
+        "folder, then Check again."
+    ),
+    "max_depth_exceeded": (
+        "That folder has too many levels of subfolders{limit}. "
+        "Move the deepest ones up, then Check again."
+    ),
+    "ambiguous_folder_path": (
+        "Two subfolders there have names that Notes reads as the same, such as "
+        '"Ideas" and "ideas". Rename the newer one, then Check again.'
+    ),
+    "nested_unsafe_name": (
+        "A file or subfolder there has a name sync can't use: one with a hidden "
+        "character or a backslash, or with a space at the start or end. "
+        "Rename it or move it out, then Check again."
+    ),
+    "unsafe_display_path": (
+        "That folder's name has a character sync can't use, or a space at the "
+        "start or end. Rename the folder, then Check again."
+    ),
+    "invalid_selection": (
+        "Chatbook can't use that folder's path. "
+        "Pick another folder, then Check again."
+    ),
+    "selected_symlink": (
+        "That path is a link or goes through one. "
+        "Pick the folder at its real place, then Check again."
+    ),
+    "secure_discovery_unavailable": (
+        "This system lacks a protection that Chatbook needs to read folders, so "
+        "no folder can be synced here. Use Chatbook on another system for it."
+    ),
 }
 
 #: task-32534 AC#1: reason code -> (row phrase, the root row's next action).
@@ -1405,7 +1451,75 @@ _CHECK_FAILURE_ROW: dict[str, tuple[str, str]] = {
     "multiple_links": ("some files there have more than one name on disk", "sync_now"),
     "link_or_reparse": ("some entries there are links, not files", "sync_now"),
     "target_changed_during_read": ("a file changed during the check", "sync_now"),
+    # TASK-66197: the walk's own refusals. This folder synced before, so the limits
+    # name the files added last: moving a synced note's file out would hold the
+    # folder for a deletion review instead.
+    "max_files_exceeded": (
+        "too many files of any kind there{limit}; move out the ones added last",
+        "sync_now",
+    ),
+    "max_entries_exceeded": (
+        "too many files and subfolders there{limit}; move out the ones added last",
+        "sync_now",
+    ),
+    "max_total_bytes_exceeded": (
+        "files there are too large in total{limit}; move out the ones added last",
+        "sync_now",
+    ),
+    "max_depth_exceeded": (
+        "too many levels of subfolders there{limit}; move the deepest ones up",
+        "sync_now",
+    ),
+    "ambiguous_folder_path": (
+        "two subfolders there have the same name for Notes; rename the newer one",
+        "sync_now",
+    ),
+    "nested_unsafe_name": (
+        "a file or subfolder there has a name sync can't use, such as one with a "
+        "hidden character; rename it or move it out",
+        "sync_now",
+    ),
+    "unsafe_display_path": ("folder's name can't be used for sync", "sync_now"),
+    "invalid_selection": ("folder's path can't be used", "sync_now"),
+    "selected_symlink": ("folder's path goes through a link", "sync_now"),
+    "secure_discovery_unavailable": (
+        "this system can't read folders safely enough for sync",
+        "sync_now",
+    ),
 }
+
+#: TASK-66197: walk codes that say what a code above already says. On the row they
+#: lead to Check changes, which is what brings the folder back once it is fixed.
+for _walk_code, _known_code in {
+    "selection_missing": "root_unavailable",
+    "selection_unreadable": "root_unavailable",
+    "selection_not_regular": "root_not_directory",
+    "selection_changed": "root_observation_mismatch",
+    "nested_unavailable": "root_discovery_incomplete",
+}.items():
+    _CHECK_REFUSAL_COPY[_walk_code] = _CHECK_REFUSAL_COPY[_known_code]
+    _CHECK_FAILURE_ROW[_walk_code] = (_CHECK_FAILURE_ROW[_known_code][0], "sync_now")
+
+
+def _with_limit(text: str, reason: str, limit: object) -> str:
+    """Put the number a limit refusal hit into its copy, or leave it out.
+
+    The number travels with the refusal (``ImportSelectionError.limit``) and is
+    not written into the copy: the total size follows the user's own
+    ``[notes] recovery_capacity_bytes``.
+    """
+
+    note = ""
+    if type(limit) is int:
+        from tldw_chatbook.Utils.Utils import format_size_bytes
+
+        number = (
+            format_size_bytes(limit).replace(".0 ", " ")
+            if reason == "max_total_bytes_exceeded"
+            else f"{limit:,}"
+        )
+        note = f" (limit: {number})"
+    return text.replace("{limit}", note)
 
 
 def parse_sync_timestamp(value: str | None) -> datetime | None:
@@ -1537,30 +1651,44 @@ def _log_check_refusal(error: BaseException, root_id: str) -> str:
     return reason
 
 
-def check_failure_line(error: BaseException, *, root_id: str = "") -> str:
+def check_failure_line(
+    error: BaseException,
+    *,
+    root_id: str = "",
+    unknown: str = "",
+    verb: str = "Check",
+) -> str:
     """Name one refused Check for the user and for the log.
 
     An empty ``root_id`` means the setup path, where no root exists yet; that
     also picks the fallback line, since the two paths send the reader to
     different places when the cause cannot be named. An unrecognised cause
-    reads as a plain sentence naming the control that retries; its exception
-    class goes to the log only (TASK-34000.30 N-35).
+    reads as a plain sentence naming the control that retries, or as the
+    caller's own ``unknown``; its exception class goes to the log only
+    (TASK-34000.30 N-35).
     """
 
     reason = _log_check_refusal(error, root_id)
     if reason:
-        return _CHECK_REFUSAL_COPY[reason]
+        text = _CHECK_REFUSAL_COPY[reason]
+        if root_id and "{limit}" in text:
+            # TASK-66197: a connected folder can't be swapped for a smaller one,
+            # and moving a synced file out would hold it: the row's advice.
+            text = f"{verb} failed — {_CHECK_FAILURE_ROW[reason][0]}, then Check again."
+        return _with_limit(text, reason, getattr(error, "limit", None))
+    if unknown:
+        return unknown
     if root_id:
         # TASK-34000.30 (N-35, AC#5): was the exception's class name
         # (task-32545). The class stays in the log line above; the user gets
         # a sentence and the control that retries (the stale review's
         # "Check again").
         return (
-            "Check failed for a reason Chatbook doesn't recognize. "
+            f"{verb} failed for a reason Chatbook doesn't recognize. "
             "Press Check again to retry."
         )
     return (
-        "Check failed for a reason Chatbook doesn't recognize. "
+        f"{verb} failed for a reason Chatbook doesn't recognize. "
         "Review the folder and settings, then press Check changes."
     )
 
@@ -1584,7 +1712,35 @@ def check_failure_row(
     phrase, next_action = _CHECK_FAILURE_ROW.get(
         reason, ("the cause wasn't recognized", "sync_now")
     )
+    phrase = _with_limit(phrase, reason, getattr(error, "limit", None))
     return f"{verb} failed — {phrase}", next_action
+
+
+def stopped_sync_row(reason_code: str, limit: int | None) -> tuple[str, str]:
+    """Return ``(failure text, next action)`` for a folder the running sync stopped.
+
+    TASK-66197: a pass nobody pressed for used to leave a bare "Failed" on the row.
+    The runtime publishes the refusal's code with that status, and this names it
+    with :func:`check_failure_row`'s own phrases. Logs nothing: rows are
+    projected again and again, and the runtime logged the pass once.
+
+    Args:
+        reason_code: The root snapshot's ``reason_code``, ``""`` for none.
+        limit: Its ``reason_limit``.
+
+    Returns:
+        The row's failure text and next action, or two empty strings without a
+        reason -- the row then shows the published status alone. A code without
+        copy is one of ``filesystem.observe``'s own, which only ever arrives
+        inside ``root_discovery_incomplete``, so it reads as that.
+    """
+
+    if not reason_code:
+        return "", ""
+    phrase, next_action = _CHECK_FAILURE_ROW.get(
+        reason_code, _CHECK_FAILURE_ROW["root_discovery_incomplete"]
+    )
+    return f"Sync stopped — {_with_limit(phrase, reason_code, limit)}", next_action
 
 
 #: TASK-34000.2 fix round 1: root statuses under which Recovery's pass did
@@ -1710,5 +1866,6 @@ __all__ = [
     "local_minute_label",
     "parse_sync_timestamp",
     "set_setup_value",
+    "stopped_sync_row",
     "validate_lasting_sync_history_page",
 ]
