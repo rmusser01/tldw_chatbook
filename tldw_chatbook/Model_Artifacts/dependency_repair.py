@@ -211,28 +211,61 @@ def _unfinished_path(core: ModelArtifactService, artifact_id: str) -> Path:
     return core.locks_path.parent / "unfinished" / core.active_path(artifact_id).name
 
 
+def _unfinished_roots(core: ModelArtifactService, artifact_id: str) -> list[object]:
+    """What the model's record lists; nothing when it is missing or damaged.
+
+    Raises:
+        OSError: There is a record, but it could not be read.
+    """
+    try:
+        text = _unfinished_path(core, artifact_id).read_text(encoding="utf-8")
+        record = json.loads(text)
+    except (FileNotFoundError, ValueError):
+        return []
+    roots = record.get("roots") if isinstance(record, dict) else None
+    return roots if isinstance(roots, list) else []
+
+
+def _selected(core: ModelArtifactService, artifact_id: str) -> ArtifactRef | None:
+    """The version of a model that is selected, if that can be told."""
+    from .service import ArtifactError
+
+    try:
+        return core._read_active(artifact_id)
+    except ArtifactError:
+        return None
+
+
 def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
     """Record that the user chose a model whose install is not finished yet.
 
-    Like the active selector there is one record per model, for the version and
-    precision chosen last. It is written before the model is stored: a retry
-    skips a stored model, so nothing would record it later. A record of a model
-    that is not stored means nothing.
+    Like the active selector there is one record per model. It lists every
+    version and precision whose install stopped, because this one may not get
+    stored either; the version in use is finished and drops out. It is written
+    before the model is stored: a retry skips a stored model, so nothing would
+    record it later. An entry for a model that is not stored means nothing.
 
     Args:
         core: The managed store, which calls this under its writer leases.
         root: The model about to be stored.
 
     Raises:
-        ArtifactStateError: The record could not be written. The download is
-            kept, so the user can retry.
+        ArtifactStateError: The record could not be read or written. The
+            download is kept, so the user can retry.
     """
     from .service import ArtifactError, ArtifactStateError
 
-    path = _unfinished_path(core, root.artifact_id)
+    path, chosen = _unfinished_path(core, root.artifact_id), root.to_dict()
+    selected = _selected(core, root.artifact_id)
+    left_out = [chosen, selected.to_dict() if selected is not None else None]
     try:
         core._ensure_state_parent(path.parent.parent, path.parent)
-        atomic_write_json(path, {"schema_version": 1, "root": root.to_dict()})
+        others = [
+            item
+            for item in _unfinished_roots(core, root.artifact_id)
+            if isinstance(item, dict) and item not in left_out
+        ]
+        atomic_write_json(path, {"schema_version": 1, "roots": [*others, chosen]})
     except (ArtifactError, OSError) as error:
         raise ArtifactStateError("failed to record an unfinished install") from error
 
@@ -275,12 +308,7 @@ def settle_unfinished(core: ModelArtifactService, root: ArtifactRef) -> Iterator
         core: The managed store, which calls this under its writer leases.
         root: The model that the body selects.
     """
-    from .service import ArtifactError
-
-    try:
-        selected = core._read_active(root.artifact_id) == root
-    except ArtifactError:
-        selected = False
+    selected = _selected(core, root.artifact_id) == root
     answered = not selected or _is_unfinished(core, root)
     yield
     if answered:
@@ -289,12 +317,9 @@ def settle_unfinished(core: ModelArtifactService, root: ArtifactRef) -> Iterator
 
 def _is_unfinished(core: ModelArtifactService, root: ArtifactRef) -> bool:
     try:
-        record = json.loads(
-            _unfinished_path(core, root.artifact_id).read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError):
+        return root.to_dict() in _unfinished_roots(core, root.artifact_id)
+    except OSError:
         return False
-    return isinstance(record, dict) and record.get("root") == root.to_dict()
 
 
 @model_call

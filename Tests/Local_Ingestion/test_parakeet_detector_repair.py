@@ -775,3 +775,98 @@ async def test_a_model_that_could_not_be_selected_stays_unfinished(
     assert store.usable() == {V2: (True, True)}
     store.damage("altered")
     assert _only_repairs(store, await store.plan(V2)) is True
+
+
+# -- eleventh review of TASK-45163 -------------------------------------------------
+
+
+def _unfinished_f32(store: Store):
+    """The f32 precision of V2 was stored, then its install stopped."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import remember_unfinished
+
+    f32 = replace(artifact.parakeet_v2_reference(), variant="f32")
+    remember_unfinished(store.core, f32)
+    return f32
+
+
+async def test_a_model_that_could_not_be_stored_does_not_erase_another_record(
+    store: Store, monkeypatch
+) -> None:
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    f32 = _unfinished_f32(store)
+
+    def refused(*_args: object) -> None:
+        raise PermissionError(13, "Access is denied")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ModelArtifactService, "_promote", refused)
+        with pytest.raises(TransferError):
+            await store.install(V2)
+    assert store.usable() == {}
+    assert install_unfinished(store.core, f32)
+
+    await store.install(V2)  # a finished install outranks every stopped one
+    assert store.usable() == {V2: (True, True)}
+    assert not install_unfinished(store.core, f32)
+    assert not install_unfinished(store.core, artifact.parakeet_v2_reference())
+
+
+async def test_a_leftover_entry_of_the_model_in_use_is_not_kept(
+    store: Store, monkeypatch
+) -> None:
+    """The app stopped after selecting V2, before it removed the record."""
+    from tldw_chatbook.Model_Artifacts import dependency_repair
+
+    with monkeypatch.context() as patched:
+        patched.setattr(dependency_repair, "_drop_unfinished", lambda *_args: None)
+        await store.install(V2)
+    v2 = artifact.parakeet_v2_reference()
+    assert dependency_repair.install_unfinished(store.core, v2)
+
+    f32 = _unfinished_f32(store)
+    store.damage("altered")
+    assert _only_repairs(store, await store.plan(V2)) is True
+    await store.install(V2)
+
+    assert store.usable() == {V2: (True, True)}
+    assert dependency_repair.install_unfinished(store.core, f32)
+
+
+async def test_a_record_that_cannot_be_read_is_not_replaced(
+    store: Store, monkeypatch
+) -> None:
+    """Another program has it open; writing it anew would lose what it says."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    f32 = _unfinished_f32(store)
+    record = store.core.locks_path.parent / "unfinished" / f"{f32.artifact_id}.json"
+    real = Path.read_text
+
+    def refused(path: Path, *args, **kwargs):
+        if path == record:
+            raise PermissionError(13, "in use by another program")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", refused)
+        with pytest.raises(TransferError) as stopped:
+            await store.install(V2)
+    assert stopped.value.retryable
+    assert store.usable() == {}
+    assert install_unfinished(store.core, f32)
+
+
+@pytest.mark.parametrize("contents", ["{", "[]", '{"roots": 5}', '{"roots": [5]}'])
+async def test_a_damaged_record_does_not_stop_an_install(
+    store: Store, monkeypatch, contents: str
+) -> None:
+    f32 = _unfinished_f32(store)
+    record = store.core.locks_path.parent / "unfinished" / f"{f32.artifact_id}.json"
+    record.write_text(contents, encoding="utf-8")
+    assert _only_repairs(store, await store.plan(V2)) is False
+
+    await store.install(V2)
+
+    assert store.usable() == {V2: (True, True)}
+    assert not record.exists()
