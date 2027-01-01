@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Never, Protocol
@@ -1323,8 +1322,18 @@ class LibraryNotesSyncController:
         """
 
         if type(plan) is ReconciliationPlan:
-            with contextlib.suppress(Exception):
-                await self._runtime.abandon_setup(plan.root_id)
+            await self._release_setup(plan.root_id)
+
+    async def _release_setup(self, root_id: str) -> None:
+        """Release a setup's folder. A refusal is final, so it is only logged."""
+
+        try:
+            await self._runtime.abandon_setup(root_id)
+        except Exception as error:  # noqa: BLE001 - bounded, metadata only
+            logger.warning(
+                "notes sync setup folder not released; error_type={}",
+                type(error).__name__,
+            )
 
     async def check_migration(self, root_id: str) -> None:
         """Build a current activation review for one paused migrated root."""
@@ -1367,10 +1376,7 @@ class LibraryNotesSyncController:
         self._begin_unbound_lifecycle()
         self._review_plan = None
         if provisional and activation and root_id:
-            try:
-                await self._runtime.abandon_setup(root_id)
-            except Exception:
-                pass
+            await self._release_setup(root_id)
 
     def set_review_page(self, page: int) -> None:
         """Page the controller-private reviewed plan without copying its IDs."""

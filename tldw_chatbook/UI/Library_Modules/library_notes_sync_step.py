@@ -92,23 +92,22 @@ async def _land(host: Any, began_on: str, *, failed: bool) -> None:
     """
 
     view = host._library_notes_view
-    attached = host._screen.is_attached
     left = (
-        not attached
+        # Another tab keeps this screen off the stack, and coming back to it
+        # starts Library afresh, so its page is not seen again.
+        host._screen not in host.app.screen_stack
         or host._library_selected_row_id != LIBRARY_ROW_BROWSE_NOTES
         or view not in {"lasting_add", "lasting_roots"}
     )
-    # Another tab keeps this screen, and coming back starts Library afresh.
-    if failed and (left or host._screen not in host.app.screen_stack):
-        host.app.notify(
-            "Activating the sync folder failed. "
-            "Open Notes to check it or add it again.",
-            severity="warning",
-        )
     if left:
-        if attached:
-            # Left by the rail, which lets a running step be: release it now.
-            await host._library_notes_sync_controller.abandon_setup()
+        if failed:
+            host.app.notify(
+                "Activating the sync folder failed. "
+                "Open Notes to check it or add it again.",
+                severity="warning",
+            )
+        # No page is left to release a setup's folder, so that happens here.
+        await host._library_notes_sync_controller.abandon_setup()
         return
     snapshot = host._library_notes_sync_controller.snapshot
     if view == began_on == "lasting_add" and snapshot.phase == "roots":

@@ -4184,6 +4184,52 @@ async def test_a_setup_review_that_comes_too_late_lets_go_of_its_folder(
     assert controller.snapshot.phase != "review"
 
 
+@pytest.mark.parametrize("left", ("during the check", "on its review"))
+async def test_a_folder_that_cannot_be_released_is_logged(left: str) -> None:
+    """TASK-34000.72: the folder stays locked until a restart, as a repeated
+    release gets the same answer, so the log has to say so."""
+
+    from loguru import logger
+
+    runtime = _Runtime()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def review_setup(_setup: object) -> ReconciliationPlan:
+        started.set()
+        await release.wait()
+        return _conflict_plan(root_id="provisional-root", token=TOKEN)
+
+    async def refuse(_root_id: str) -> None:
+        raise RuntimeError("lock_release_failed in /Users/someone/private")
+
+    runtime.review_setup = review_setup
+    runtime.abandon_setup = refuse
+    controller = LibraryNotesSyncController(
+        runtime=runtime, import_controller=_ImportController()
+    )
+    controller.choose_relationship("keep_synced")
+    controller.set_setup("display_name", "Held")
+    controller.set_setup("folder", "/tmp/held")
+    lines: list[str] = []
+    sink_id = logger.add(lambda message: lines.append(str(message)), level="WARNING")
+    try:
+        pending = asyncio.create_task(controller.check_setup())
+        await wait_for_signal(started, what="setup review start")
+        if left == "during the check":
+            controller.invalidate_for_remount()
+        release.set()
+        await pending
+        if left == "on its review":
+            await controller.abandon_setup()
+    finally:
+        logger.remove(sink_id)
+
+    (line,) = (line for line in lines if "setup folder not released" in line)
+    assert "RuntimeError" in line
+    assert "private" not in line
+
+
 @pytest.mark.parametrize(
     "method", ("pause_root", "resolve_cleanup", "apply_reviewed", "request_sync_now")
 )
