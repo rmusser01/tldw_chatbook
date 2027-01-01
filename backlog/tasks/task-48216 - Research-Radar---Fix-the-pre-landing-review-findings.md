@@ -41,7 +41,7 @@ A review of the whole Research Radar change before landing found cases where a b
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-ADR required: no, amends ADR-433 (pages per check, skipped records) and ADR-419 (receipt retention).
+ADR required: no, amends ADR-433 (pages per check, skipped records) and ADR-440 (receipt retention).
 
 1. Reproduce each finding, then fix it in the shared function its callers use.
 2. Add one regression per finding.

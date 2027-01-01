@@ -1,4 +1,6 @@
-# ADR-419 — Research Radar evidence revisions and current claims
+# ADR-440 — Research Radar evidence revisions and current claims
+
+Renumbered from ADR-419 to ADR-440 on 2027-01-01 during the rebase of PR #4323. The [Console permission floor](419-console-one-way-door-permission-floor.md) dated 2026-12-14 keeps ADR-419. Earlier Radar commits use the original number.
 
 Adopted 2026-12-20 for TASK-48016 through TASK-48020. Extends [ADR-433](433-research-radar-source-ownership.md) under [ADR-208](208-migration-sql-files-are-the-executed-source.md).
 

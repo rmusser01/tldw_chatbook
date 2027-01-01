@@ -77,7 +77,7 @@ async def test_filtered_editorial_warns_every_watch_with_the_paper(
         kind = "correction"
     assert (await shared.check(service, sid))["stats"]["items_ingested"] == 1
     assert (await shared.check(service, sid))["stats"]["items_ingested"] == 0
-    # The notice warns about the paper in both watches (ADR-419). Each watch
+    # The notice warns about the paper in both watches (ADR-440). Each watch
     # still keeps only the history that it observed.
     assert set(radar_history.notices_for(db, [1, 2])) == {1, 2}
     assert kind in str(radar_history.history(db, 1))

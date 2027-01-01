@@ -415,6 +415,7 @@ def test_long_upgrade_scans_a_large_backup_only_twice(tmp_path, monkeypatch):
         conn.execute("PRAGMA foreign_key_check").fetchall()
         conn.execute("PRAGMA quick_check").fetchall()
     # Room for one scan of this data, and for the fixed cost of the checks.
+    monkeypatch.setattr(sqlite_validation, "_STEPS_PER_BYTE", 0)
     monkeypatch.setattr(sqlite_validation, "_STEP_BUDGET", steps[0] * 5 // 2)
     scans = []
     check = sqlite_validation._check

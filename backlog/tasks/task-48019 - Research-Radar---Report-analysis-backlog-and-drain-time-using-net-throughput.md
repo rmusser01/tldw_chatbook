@@ -44,7 +44,7 @@ Three new jobs and one completion in an hour yielded two pending and a 120-minut
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Extends [ADR-433](../decisions/433-research-radar-source-ownership.md) for private revision history and the conditions for using current claims.
 
 Measure arrivals and completions in the same hour, account for undiscovered jobs and withhold unsupported estimates. Exercise clock and budget boundaries.
@@ -55,7 +55,7 @@ Measure arrivals and completions in the same hour, account for undiscovered jobs
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 AnalysisQueue.summary counts authorized work beyond the 50-job batch and shows arrivals and completions for the last hour. It withholds the estimate without enough history, positive net throughput or an unblocked queue. Tests cover growing, steady, draining and budget-limited queues, restart, retry identity and bounded job lookup queries.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
+[ADR-440](../decisions/440-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

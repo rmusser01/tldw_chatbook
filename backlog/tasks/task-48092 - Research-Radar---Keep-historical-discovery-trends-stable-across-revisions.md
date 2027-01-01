@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/419-radar-evidence-revisions.md
+- backlog/decisions/440-radar-evidence-revisions.md
 - tldw_chatbook/Subscriptions/radar_trends.py
 - tldw_chatbook/Subscriptions/radar_history.py
 assignee:
@@ -39,7 +39,7 @@ A new abstract received the day after a report ended changed the earlier periodâ
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Compare closed periods across revisions and reopen. Select original discovery receipts per resolved work, disclose unavailable evidence and test scoped counts and examples.
@@ -50,7 +50,7 @@ Compare closed periods across revisions and reopen. Select original discovery re
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Subscriptions/radar_trends.py selects the discovery runâ€™s first receipt after resolving aliases. Missing evidence retains totals, labels partial counts and withholds comparisons. Clock-controlled tests cover title-only discovery, abstract revisions, late DOI consolidation and reopen. Updated the older trend fixtures to include discovery receipts.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

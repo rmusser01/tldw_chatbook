@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/419-radar-evidence-revisions.md
+- backlog/decisions/440-radar-evidence-revisions.md
 - tldw_chatbook/Subscriptions/radar_history.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 assignee:
@@ -39,7 +39,7 @@ When arXiv and OpenAlex reported the same changed abstract with different title 
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Reproduce cross-provider duplicate alerts. Compare source and work revision receipts independently of title and verify history, shared lists and replay.
@@ -50,7 +50,7 @@ Reproduce cross-provider duplicate alerts. Compare source and work revision rece
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Subscriptions/radar_history.py resolves current work aliases and compares normalized abstracts within a source. Analysis fingerprints retain titles. Both providers keep their receipts and share the revision event. Verified reversed arrival, replay, independent watches, shared lists and briefing selection with SQLite.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

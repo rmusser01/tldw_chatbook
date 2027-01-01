@@ -46,7 +46,7 @@ After a completed job, changing the bounded abstract removed the ready card. Dis
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Extends [ADR-433](../decisions/433-research-radar-source-ownership.md) for private revision history and the conditions for using current claims.
 
 Compare full analysis keys during discovery. Keep old results and require approval for new revisions. Verify budget, restart and disable behavior.
@@ -57,7 +57,7 @@ Compare full analysis keys during discovery. Keep old results and require approv
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_analysis.py checks exact input and prompt keys, preserves completed results and verifies the current lease and input before dispatch. The Approve revisions control in radar_details.py uses the displayed route and existing daily reservations. Tests cover explicit approval, unchanged keys, retries, changed abstracts and prompts, restart, disable and a shared watch.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
+[ADR-440](../decisions/440-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

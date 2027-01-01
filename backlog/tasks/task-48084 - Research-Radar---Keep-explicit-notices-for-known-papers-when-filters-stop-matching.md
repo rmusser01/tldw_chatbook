@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/419-radar-evidence-revisions.md
+- backlog/decisions/440-radar-evidence-revisions.md
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_history.py
 assignee:
@@ -39,7 +39,7 @@ A returned OpenAlex retraction disappeared when the updated title lost a require
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Resolve returned explicit notices against unambiguous source-local targets before discarding excluded results. Verify isolation, replay and downstream warnings.
@@ -50,7 +50,7 @@ Resolve returned explicit notices against unambiguous source-local targets befor
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_collection.py and radar_history.py retain explicit notices for known targets within the affected watch without importing filtered papers. Replays use the existing event key. An OpenAlex alias can identify a DOI-less retraction. The final audit regression tests cover unknown and conflicting identities, multiple watches, Read history, evidence eligibility and reopened reports.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-first-five-fixes).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-first-five-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

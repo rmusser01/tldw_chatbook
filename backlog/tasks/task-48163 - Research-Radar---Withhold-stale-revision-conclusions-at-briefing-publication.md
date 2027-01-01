@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/419-radar-evidence-revisions.md
+- backlog/decisions/440-radar-evidence-revisions.md
 - tldw_chatbook/Subscriptions/radar_briefing.py
 - tldw_chatbook/Subscriptions/radar_history.py
 - tldw_chatbook/Subscriptions/briefing_service.py
@@ -40,7 +40,7 @@ A revision-only briefing sent an updated abstract to the model. The same provide
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Reproduce a second update during single and grouped generation. Check the supplying record’s revision receipts in the existing publication transaction. Verify latest evidence, cleanup, per-list eligibility and model output.
@@ -51,7 +51,7 @@ Reproduce a second update during single and grouped generation. Check the supply
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 The existing radar_history.notices_for query now follows each supplying record to its latest substantive revision in run order. Briefing publication uses this result for every selected item. test_radar_closure.py covers a merged source changing in flight, independent lists, replay and metadata cleanup. The original single-source audit probe also withheld the stale conclusion.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md#implementation-verification).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md#implementation-verification).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

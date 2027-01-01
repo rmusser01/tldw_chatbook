@@ -778,8 +778,8 @@ def record_progress(monkeypatch):
     ("version", "articles"),
     # A restore's scan costs about 110 steps per article, so the old fixed
     # budget of 5,000,000 refused a current file above about 45,400 articles,
-    # and one needing an upgrade (three scans) above about 15,100.
-    [(4, 52_000), (3, 18_000)],
+    # and one needing an upgrade (source and final scans) above about 22,700.
+    [(11, 52_000), (3, 26_000)],
 )
 def test_large_watchlists_backup_validates_and_restores(
     tmp_path, monkeypatch, version, articles
@@ -789,6 +789,9 @@ def test_large_watchlists_backup_validates_and_restores(
     owner, path = watchlists_candidate(tmp_path, version, articles)
     # What a backup runs on the copy it has just captured.
     with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
+            version,
+        )
         assert (
             _validate_sqlite(
                 db,
@@ -811,7 +814,7 @@ def test_large_watchlists_backup_validates_and_restores(
         {},
     )
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("SELECT MAX(version) FROM schema_version").fetchone() == (4,)
+        assert db.execute("SELECT MAX(version) FROM schema_version").fetchone() == (11,)
         assert db.execute("SELECT COUNT(*) FROM subscription_items").fetchone() == (
             articles,
         )

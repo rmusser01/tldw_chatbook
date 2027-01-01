@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/419-radar-evidence-revisions.md
+- backlog/decisions/440-radar-evidence-revisions.md
 - tldw_chatbook/Subscriptions/radar_cards.py
 - tldw_chatbook/Subscriptions/radar_pairs.py
 - tldw_chatbook/Subscriptions/radar_synthesis.py
@@ -40,7 +40,7 @@ The exact substring “recall increased.” inside “We found no evidence that 
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Compare tldw_server sentence-boundary examples with local card context. Require intact findings before directional suggestions and invalidate outdated pair decisions. Test review, Reports and drafts.
@@ -51,7 +51,7 @@ Compare tldw_server sentence-boundary examples with local card context. Require 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_pairs.py and radar_review.py require an intact, uniquely located abstract sentence before suggesting a direction. Pair review includes the version and uncertain source context. The classifier revision invalidates earlier decisions. radar_briefing.py rechecks stored comparison labels. Local regressions and seven offline server verifier cases cover cropped context, numbers, punctuation and repeats. The server retains explicit offsets while local text-only duplicates require abstention.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-first-five-fixes).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-first-five-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

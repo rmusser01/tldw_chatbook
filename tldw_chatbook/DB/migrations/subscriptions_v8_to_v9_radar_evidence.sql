@@ -1,4 +1,4 @@
--- ADR-419. Append a receipt for each accepted provider observation.
+-- ADR-440. Append a receipt for each accepted provider observation.
 CREATE TABLE radar_evidence (
     source_id INTEGER NOT NULL REFERENCES radar_profiles(source_id) ON DELETE CASCADE,
     provider TEXT NOT NULL,

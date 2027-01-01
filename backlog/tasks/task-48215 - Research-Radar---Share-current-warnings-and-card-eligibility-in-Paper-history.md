@@ -38,7 +38,7 @@ Opening one card-backed paper in History evaluated its notices twice. A change b
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Applies existing local execution, evidence and consent rules without changing the schema or provider boundary.
 
 Trace History reads with and without a card and interleave a second SQLite writer. Read history, combined card eligibility and warnings, and earlier results in one existing snapshot. Verify fresh reads after notices and changes of item or database.
@@ -49,7 +49,7 @@ Trace History reads with and without a card and interleave a second SQLite write
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_details._read resolves history, card and warnings, earlier output and the discovery receipt in one artifact snapshot. Tests trace one notice query with and without cards. Concurrent correction and retraction are visible on reopening, without leaking earlier owner or item state. Verified keyboard History and updated the guide and Watchlists architecture.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification](../../Docs/superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48210-48214-and-48215).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification](../../Docs/superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48210-48214-and-48215).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

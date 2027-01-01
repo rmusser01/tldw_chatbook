@@ -52,7 +52,7 @@ After a correction was recorded, briefing annotation still included the original
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Extends [ADR-433](../decisions/433-research-radar-source-ownership.md) for private revision history and the conditions for using current claims.
 
 Share explicit editorial state across review and briefing paths. Test original and in-flight notices, unaffected papers and historical report reopening.
@@ -63,7 +63,7 @@ Share explicit editorial state across review and briefing paths. Test original a
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_history.py now resolves direct editorial notices and higher provider versions for cards, paper review and briefing generation. briefing_service.py checks again inside the publication transaction and withholds an unsafe narrative. The Reports and Watchlists previews add current warnings without rewriting the old report. Tested a correction outside selection, a retraction during generation, an unaffected paper and reopening the report.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
+[ADR-440](../decisions/440-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

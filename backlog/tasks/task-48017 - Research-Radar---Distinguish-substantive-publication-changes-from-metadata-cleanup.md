@@ -48,7 +48,7 @@ Observation conflicts only fill a missing item link. The reader hash represents 
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Extends [ADR-433](../decisions/433-research-radar-source-ownership.md) for private revision history and the conditions for using current claims.
 
 Apply the v9 receipt migration to native and recovery databases. Exercise retrieval, replay, DOI unification, cleanup and substantive changes with SQLite.
@@ -59,7 +59,7 @@ Apply the v9 receipt migration to native and recovery databases. Exercise retrie
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 SubscriptionsDB v9 and the backup recovery adapter use subscriptions_v8_to_v9_radar_evidence.sql. radar_collection.py and radar_history.py persist retrieval evidence in the source transaction, retain previous text, preserve reading decisions and share a change event across equivalent provider updates. Tests exercise native and recovery upgrades, unknown legacy fingerprints, delayed DOI assignment, cleanup, replay and deletion.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
+[ADR-440](../decisions/440-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

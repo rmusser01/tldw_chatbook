@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/419-radar-evidence-revisions.md
+- backlog/decisions/440-radar-evidence-revisions.md
 - tldw_chatbook/Subscriptions/watchlist_bundle_service.py
 - tldw_chatbook/Subscriptions/radar_analysis.py
 assignee:
@@ -39,7 +39,7 @@ Removing the last list changes an unusable result into cancelled work. After rel
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Reproduce unintended dispatch across membership changes with recording providers. Preserve terminal unusable rows on detachment and verify activation, reservations and retries after restart.
@@ -50,7 +50,7 @@ Reproduce unintended dispatch across membership changes with recording providers
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Preserved unusable jobs when the final list membership is revoked in watchlist_bundle_service.py. The existing queue still applies route, policy, lease, attempt and budget checks. test_radar_reaudit.py records sends and usage across removal, restart, reattachment and explicit retries, including unsent work.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48124-through-48128).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48124-through-48128).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

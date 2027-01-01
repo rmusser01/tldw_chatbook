@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/419-radar-evidence-revisions.md
+- backlog/decisions/440-radar-evidence-revisions.md
 - tldw_chatbook/Subscriptions/radar_history.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_analysis.py
@@ -40,7 +40,7 @@ When two providers initially agree, a later change from the corroborating provid
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
+ADR path: [ADR-440](../decisions/440-radar-evidence-revisions.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Use provider receipts and reader metadata to bind the supplying record. Cover equal text, title-only upgrades, both provider orders, late DOI merges, and current inputs in cards and Reports.
@@ -51,7 +51,7 @@ Use provider receipts and reader metadata to bind the supplying record. Cover eq
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_history.py binds the supplying record in existing reader metadata, while radar_collection.py preserves exact record links after a late DOI merge. radar_briefing.py, briefing_service.py and radar_review.py carry that identity into Read, comparison and passage resolution. Tests cover both provider orders, title-only enrichment, equal starting text, approval after input changes, restart and queued merged evidence.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-first-five-fixes).
+[ADR-440](../decisions/440-radar-evidence-revisions.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-first-five-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
