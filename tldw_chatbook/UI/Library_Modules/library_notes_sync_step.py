@@ -15,6 +15,8 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any
 
+from loguru import logger
+
 from ...Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
 from ...Widgets.Library.library_adaptive_reader_shell import (
     LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
@@ -78,6 +80,10 @@ def run_lasting_sync_step(
                 lambda done: None if done.cancelled() else done.exception()
             )
             return
+        except Exception as error:  # noqa: BLE001 -- or the page waits for ever
+            logger.warning("notes sync: step failed ({})", type(error).__name__)
+            await host._library_notes_sync_controller.step_failed()
+            result = False
         await _land(host, app, began_on, failed=activation and result is False)
 
     app.run_worker(

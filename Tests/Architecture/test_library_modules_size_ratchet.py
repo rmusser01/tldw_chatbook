@@ -816,7 +816,9 @@ _BUDGETS: dict[str, int] = {
     # change's own lines, exact): the file grows 11257 -> 11301 on its old
     # base and 12488 -> 12532 on dev (+44 both times; the row above was 3
     # over its old file): 12532 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12532,
+    # 2026-12-31, TASK-50412 (owner rule: raise by the change's own lines): +30, the
+    # user's focus move wins over Media Trash's own: 12532 -> 12562 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12562,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
@@ -1285,8 +1287,7 @@ _BUDGETS: dict[str, int] = {
     # failed Apply names the stale review's own Check again, and a
     # re-projected review keeps its activated flag: 2604 -> 2627 (measured).
     # 2026-12-07, TASK-41605 (PR #3610 rebased onto dev): 2627 -> 2641 (+14 for lazy runtime imports).
-    # 2026-12-31, TASK-34000.72 (PR #4669 combined with #4643): 2641 -> 2660 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2660,
+    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2641,
     "tldw_chatbook/UI/Library_Modules/library_prompt_browse_controller.py": 281,
     # 2026-09-05, wave-6 task 2 (prompts controller PR, series 2/3): born
     # governed the moment this file existed (task-31203 AC#4's glob-based

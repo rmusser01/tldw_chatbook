@@ -142,6 +142,8 @@ def assert_every_action_fits(app) -> None:
         if not _visible(widget)
         or widget.region.right > canvas.region.right
         or widget.region.x < canvas.region.x
+        # A row squeezed by its neighbour clips a button whose own region fits.
+        or widget.screen.find_widget(widget).visible_region.width < widget.region.width
     ]
     assert not offenders, f"actions painted off the {canvas.region.width}-column pane: {offenders}"
 
@@ -400,6 +402,18 @@ async def test_notes_toolbar_fits_two_rows_with_every_action_visible() -> None:
             "#library-notes-import-receipt",
         ):
             assert app.query(selector), f"{selector} is not composed"
+        assert_every_action_fits(app)
+
+
+@pytest.mark.asyncio
+async def test_an_empty_list_keeps_its_transfer_actions_on_a_wide_screen() -> None:
+    """The line that says why Export is off sat in the merged toolbar row and
+    squeezed "Add from files…", the page's own next step, out of sight."""
+    app = _CanvasApp(pane_width=137, list_state=_list_state())
+    async with app.run_test(size=WIDE) as pilot:
+        await pilot.pause()
+        assert app.query("#library-notes-action-rows"), "not merged at 137"
+        assert app.query("#library-notes-export-disabled-reason")
         assert_every_action_fits(app)
 
 

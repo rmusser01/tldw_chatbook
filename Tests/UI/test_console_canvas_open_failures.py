@@ -123,7 +123,7 @@ async def test_canvas_buttons_leave_the_real_app_open(
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("failure", ("service", "other"))
-@pytest.mark.parametrize("control", ("card", "retry", "auto-open"))
+@pytest.mark.parametrize("control", ("card", "retry", "retry-after-switch", "auto-open"))
 def test_failed_open_gives_a_notice_without_canvas_source(
     monkeypatch, control, failure
 ):
@@ -161,8 +161,12 @@ def test_failed_open_gives_a_notice_without_canvas_source(
                 control=None,
             )
             asyncio.run(screen.handle_console_canvas_card_open(event))
-        elif control == "retry":
+        elif control.startswith("retry"):
             screen._canvas_last_open_request = (session.id, _CANVAS_ID, None, True)
+            if control == "retry-after-switch":  # The recovery card stays on show.
+                store = screen._ensure_console_chat_store()
+                store.create_session(title="Another chat")
+                assert store.active_session_id != session.id
             asyncio.run(
                 screen.handle_console_canvas_open_retry(SimpleNamespace(stop=Mock()))
             )

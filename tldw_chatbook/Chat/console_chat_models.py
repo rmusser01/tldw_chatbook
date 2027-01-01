@@ -1485,6 +1485,11 @@ class ConsoleChatMessage:
     # Portable closed lifecycle state.  Continuation actions stay separately
     # gated until a restored owner has a committed, freshly rebound version.
     assistant_generation_state: str | None = None
+    #: The text the saved row still holds while a new attempt replaces it, see
+    #: ``remember_replaced_text``. Session-only, never persisted.
+    replaced_text: tuple[Any, ...] | None = field(
+        default=None, repr=False, compare=False
+    )
     # TASK-33621.195 AC#6: an empty reply row that reopened as the
     # checkpoint-free owner reads its card's first sentence, not the state copy.
     dispatch_row_copy: str | None = None
@@ -1527,6 +1532,14 @@ class ConsoleChatMessage:
     #: True while this row holds what a fork copied from its source chat, and
     #: not an answer generated in the fork. Session-only; never persisted.
     fork_copy: bool = False
+
+    def remember_replaced_text(self) -> None:
+        """Keep what the saved row holds before a new attempt clears it here.
+
+        A Stop that could not be saved compares the row to it later, to tell
+        another writer's text from the old attempt's (TASK-57812).
+        """
+        self.replaced_text = (self.content, self.thinking, self.opaque_thinking_json)
 
     @property
     def provider_images(self) -> tuple[MessageAttachment, ...]:

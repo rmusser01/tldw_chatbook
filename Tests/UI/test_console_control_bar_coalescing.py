@@ -6,8 +6,7 @@ caller individually justified, nothing deduplicating them.
 
 What is counted is the redraw, not the call (TASK-57038). A call is no longer
 always a redraw: since b5251e9a6e one that finds the config busy draws nothing,
-returns False and asks for a single later run. Those refusals took the call
-count to 10-14 in one push, while the redraws stayed at 3 or 4.
+returns False and asks for a single later run.
 
 Both tests use the Console the app opens by itself. They used to push a second
 one, which raced the first: the count then covered both, and whichever landed
@@ -48,24 +47,31 @@ def sync_spy(monkeypatch):
     return calls
 
 
-async def test_screen_push_runs_a_bounded_number_of_control_bar_syncs(sync_spy):
+async def test_screen_push_runs_a_bounded_number_of_control_bar_syncs(monkeypatch):
     from Tests.UI.app_factory import _build_test_app
 
+    real_sync = ChatScreen._sync_console_control_bar
+    redraws: list[object] = []
+
+    def counting_sync(self, rail_state=None):
+        drawn = real_sync(self, rail_state)
+        if drawn:
+            redraws.append(rail_state)
+        return drawn
+
+    monkeypatch.setattr(ChatScreen, "_sync_console_control_bar", counting_sync)
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
         screen = await _wait_for_production_chat_screen(app, pilot, timeout=30)
         await _wait_for_console_quiet(pilot, screen)
 
-    # 8, not fewer: the coalescer covers the sync-pipeline burst sites, but
-    # immediacy-bearing callers stay direct — the scope-refresh pair and the
-    # native-sync inline call (its precomputed rail_state anchors the rail
-    # cascade ordering, TASK-251/task-3010 round 2), plus the provider/model
-    # Select initializers that legitimately fire once each at mount. Was 14.
-    # The visible hands-free Switch added two legitimate initialization
-    # synchronizations; this still keeps the pre-coalescer count of 14 nearly
-    # halved while rejecting an actual mount-window burst.
-    assert len(sync_spy) <= 8, (
-        f"control-bar sync ran {len(sync_spy)} times during one push — "
+    # The sync tick redraws through `_sync_console_rail_and_controls` and is not
+    # counted: it runs 3 to 7 times, by how long the start takes. What is left,
+    # the coalescer's own runs plus the identity, hooks and credential callers
+    # that stay direct, came to 2-5 in eleven pushes, and to 13-15 in three with
+    # the coalescing taken out.
+    assert len(redraws) <= 6, (
+        f"control-bar sync drew {len(redraws)} times during one push — "
         "the mount-window burst is back"
     )
 

@@ -7,6 +7,8 @@ very busy computer does.
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import replace
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -14,10 +16,12 @@ import pytest
 from Tests.Backup_Recovery.test_credentials import _KEY, _publish, _restore_case, _stamp
 from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
 from tldw_chatbook.Backup_Recovery import (
+    bootstrap,
     crypto,
     launcher,
     publication,
     recovery_service,
+    replacement,
     staging,
 )
 from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService, issue_code
@@ -132,6 +136,56 @@ def test_a_replace_stopped_by_a_slow_check_keeps_the_data_and_can_run_again(
             assert state["state"] == "succeeded", dict(state)
         finally:
             service.close()
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (process.HelperTimeoutError, "replacement_check_timeout"),
+        (RuntimeError, "replacement_rolled_back"),
+    ],
+    ids=["check-timeout", "other-fault"],
+)
+def test_finishing_a_replacement_later_names_a_slow_check(
+    tmp_path, monkeypatch, helper_resource_root, error, code
+):
+    """The app closed before the last check; Finish runs that check again."""
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
+    with replacement_case(tmp_path, monkeypatch, prepared=False) as case:
+        candidate, plan, _, _, source, selector = case
+        plan = replace(
+            plan, acknowledged_credential_issues=("credential_format_unreadable",)
+        )
+        before = {path: path.read_bytes() for path in (source, selector)}
+
+        def stop_with(kind):
+            def finalize(*_args, **_kwargs):
+                raise kind()
+
+            monkeypatch.setattr(publication, "finalize_candidate", finalize)
+
+        stop_with(KeyboardInterrupt)
+        with pytest.raises(KeyboardInterrupt):
+            replacement.replace(
+                plan,
+                candidate,
+                control_root=tmp_path / "control",
+                rollback_password=b"rollback",
+                cancel=Event(),
+            )
+        ((pending, *_), _) = bootstrap._records(tmp_path / "bootstrap")
+
+        stop_with(error)
+        with pytest.raises(ValueError, match=f"^{code}$"):
+            replacement.recover_replacement(
+                pending["operation_id"],
+                control_root=tmp_path / "control",
+                action="finish",
+                rollback_password=b"rollback",
+                cancel=Event(),
+            )
+        assert all(path.read_bytes() == data for path, data in before.items())
+        assert bootstrap.startup_permission(selector, tmp_path / "bootstrap")[0]
 
 
 @pytest.mark.parametrize("failure", ["timeout", "unavailable"])

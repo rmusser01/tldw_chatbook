@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from tldw_chatbook.Provider_Contract.thinking_blocks import read_thinking_blocks_json
 from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 
 from .console_chat_models import (
@@ -695,6 +696,21 @@ async def save_stopped_replies(
             _give_up_reply(controller, session_id, reply_id, row)
 
 
+def _text_changed_elsewhere(message: Any, row: Any) -> bool:
+    """Whether another writer finished this reply, or saved its own text in it.
+
+    The row of a retried or regenerated reply still holds the text that the new
+    attempt replaces; that text is not another writer's.
+    """
+    content, thinking_json = row.get("content"), row.get("thinking_blocks_json")
+    if not content and not thinking_json:
+        state = row.get("assistant_generation_state")
+        return state not in {None, "pending", "streaming", "failed"}
+    thinking = read_thinking_blocks_json(thinking_json)
+    held = (content or "", thinking.envelope, thinking.opaque_json)
+    return held != message.replaced_text
+
+
 def _save_stopped_replies(controller: Any, reply_ids: list[str]) -> dict[str, Any]:
     """Save what still can be.
 
@@ -725,16 +741,10 @@ def _save_stopped_replies(controller: Any, reply_ids: list[str]) -> dict[str, An
                         row = store.persistence.db.get_message_by_id(
                             message.persisted_message_id
                         )
-                        if (
-                            row is None
-                            or row.get("content")
-                            or row.get("thinking_blocks_json")
-                            or row.get("assistant_generation_state")
-                            not in {None, "pending", "streaming", "failed"}
-                        ):
+                        if row is None or _text_changed_elsewhere(message, row):
                             changed[reply_id] = row
                             continue
-                        # The other writer saved no text or thinking, so none is lost.
+                        # The other writer saved no text of its own, so none is lost.
                         version = row["version"]
                         message.provider_continuation_message_version = version
                         store._persist_terminal_generation(message)

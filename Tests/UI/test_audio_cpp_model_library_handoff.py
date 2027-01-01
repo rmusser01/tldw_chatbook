@@ -2081,6 +2081,7 @@ async def test_rapid_away_back_reclaims_request_after_old_operation_drains(
             lambda: (
                 replacement.llm_window is not None
                 and replacement.llm_window.active_view == "curated"
+                and bool(replacement.query(CuratedView))
             ),
             pilot,
         )
@@ -2151,6 +2152,7 @@ async def test_audio_cpp_presentation_reveals_slow_load_once_and_keeps_error_ret
             lambda: (
                 screen.llm_window is not None
                 and screen.llm_window.active_view == "curated"
+                and bool(attempts)  # a worker mounts the pane, then loads it
             ),
             pilot,
         )

@@ -197,27 +197,26 @@ def handle_workspace_ssh_add_finished(
     screen._settings_workspace_ssh_adding = None
     if not screen.is_attached:
         return
-    old_add_buttons = list(screen.query("#settings-workspace-ssh-add"))
+
+    def _reenable() -> None:
+        # Not while a later add runs: this can wait behind a pane swap.
+        if screen.is_attached and screen._settings_workspace_ssh_adding is None:
+            for button in screen.query("#settings-workspace-ssh-add"):
+                button.disabled = False
+
+    _reenable()
+    if screen._category_pane_swap_pending:
+        # The card being built may hold a disabled button no query finds yet.
+        screen._after_category_panes(_reenable)
     if screen._settings_selected_workspace_id != workspace_id:
-        for button in old_add_buttons:
-            button.disabled = False
         return
     if error is not None or binding is None:
-        for button in old_add_buttons:
-            button.disabled = False
         screen._set_workspace_ssh_result(error or "Could not add the SSH folder.")
         return
     access_word = "read-write" if allow_write else "read-only"
     screen._set_workspace_ssh_result(
         f"SSH folder added ({access_word}). Probing host…"
     )
-    def _finish_add_reenable(buttons: list[Any]) -> None:
-        if not screen.is_attached:
-            return
-        for button in buttons:
-            button.disabled = False
-        for button in screen.query("#settings-workspace-ssh-add"):
-            button.disabled = False
 
     def _clear_and_refresh() -> None:
         if not screen.is_attached:
@@ -226,11 +225,9 @@ def handle_workspace_ssh_add_finished(
             screen._active_category_id() is not SettingsCategoryId.WORKSPACES
             or screen._settings_selected_workspace_id != workspace_id
         ):
-            _finish_add_reenable(old_add_buttons)
             return
         clear_added_ssh_fields(screen, added or ())
         screen._refresh_settings_workspaces_pane()
-        screen._after_category_panes(_finish_add_reenable, old_add_buttons)
 
     if screen._category_pane_swap_pending:
         screen._after_category_panes(_clear_and_refresh)

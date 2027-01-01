@@ -816,9 +816,19 @@ async def test_a_send_started_while_the_save_is_writing_is_saved(
 async def test_a_replay_started_while_the_save_is_writing_is_saved(
     tmp_path, databases, monkeypatch, action
 ):
+    from tldw_chatbook.Chat import console_chat_controller
+    from tldw_chatbook.Chat.console_ephemeral import temporary_save_running
+
     console = await _temporary_chat(tmp_path, databases)
     reply = _path(console)[-1]
     monkeypatch.setattr(console.gateway, "stream_chat", _slow_reply(console.gateway, "new reply"))
+    freeze, saving = console_chat_controller.freeze_action_capture, []
+
+    def frozen(*args, **kwargs):
+        saving.append(temporary_save_running(console.store, console.session_id))
+        return freeze(*args, **kwargs)
+
+    monkeypatch.setattr(console_chat_controller, "freeze_action_capture", frozen)
 
     await _turn_across_a_save(
         console,
@@ -827,6 +837,7 @@ async def test_a_replay_started_while_the_save_is_writing_is_saved(
         asks=False,
     )
 
+    assert saving == [False]  # Else its trace would describe the temporary chat.
     kept = [REPLY] if action == "continue_from_message" else []
     _assert_restored(_restart(console), "hello there", *kept, "new reply")
 

@@ -265,7 +265,7 @@ def focus_library_pane(owner: Any, direction: int) -> None:
     owner._library_input_focus = target
 
 
-def count_trash_user_focus(focused: Any, owner: Any = None) -> None:
+def count_trash_user_focus(focused: Any) -> None:
     """Count a user's focus move from Trash that the screen has not counted.
 
     The screen counts a move when it handles the queued focus event. That can be
@@ -276,14 +276,13 @@ def count_trash_user_focus(focused: Any, owner: Any = None) -> None:
     Args:
         focused: The Library control that has focus, or is losing it to a
             rebuild.
-        owner: Optional owning Library screen (falls back to ``focused.screen``).
 
     Returns:
         None.
     """
-    if focused is None or (owner is None and not getattr(focused, "is_attached", False)):
+    if focused is None or not getattr(focused, "is_attached", False):
         return
-    owner = owner if owner is not None else getattr(focused, "screen", None)
+    owner = getattr(focused, "screen", None)
     media_state = getattr(owner, "_media_state", None)
     if owner is None or media_state is None:
         return

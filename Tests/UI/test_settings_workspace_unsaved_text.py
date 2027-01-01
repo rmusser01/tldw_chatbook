@@ -299,6 +299,67 @@ async def test_text_typed_while_an_ssh_folder_is_added_stays(request, monkeypatc
         release.set()
 
 
+@pytest.mark.parametrize("outcome", ("failed", "added"))
+@private_profile_test
+async def test_an_ssh_add_that_ends_while_its_card_is_rebuilt_frees_the_button(
+    request, monkeypatch, outcome
+):
+    """The new card's button is made disabled before a query can find it."""
+    from types import SimpleNamespace
+
+    from textual.widget import Widget
+
+    from tldw_chatbook.Tools import remote_workspace_transport
+    from tldw_chatbook.UI.Screens import settings_screen
+
+    host, registry = _host()
+    release, started = threading.Event(), threading.Event()
+    real_compose, composed_over = Widget._compose, []
+
+    def add(_workspace_id, locator, **_kwargs):
+        started.set()
+        release.wait(20)
+        if outcome == "failed":
+            raise RuntimeError("no such host")
+        return SimpleNamespace(binding_id="ssh-1", locator=locator, metadata={})
+
+    async def compose_as_the_add_ends(widget):
+        screen = host.screen
+        if (
+            started.is_set()
+            and not composed_over
+            and widget.has_class("settings-workspace-ssh-actions")
+        ):
+            composed_over.append(screen._category_pane_swap_pending)
+            release.set()
+            async with asyncio.timeout(20):
+                while screen._settings_workspace_ssh_adding is not None:
+                    await asyncio.sleep(0.01)
+        await real_compose(widget)
+
+    monkeypatch.setattr(remote_workspace_transport, "ssh_available", lambda: True)
+    monkeypatch.setattr(
+        settings_screen, "_settings_ssh_advisory_probe", lambda *_args: None
+    )
+    monkeypatch.setattr(registry, "add_ssh_binding", add)
+    monkeypatch.setattr(Widget, "_compose", compose_as_the_add_ends)
+    try:
+        async with host.run_test(size=(120, 44)) as pilot:
+            screen = await _open(host, pilot)
+            await _type(pilot, screen)
+            _field(screen, "ssh-add").press()
+            await _until(pilot, started.is_set)
+            _field(screen, "set-active").press()
+            await _until(pilot, lambda: composed_over)
+            await _settle(host, pilot)
+            assert composed_over == [True]
+            assert not _field(screen, "ssh-add").disabled
+            added = {"ssh-target": "", "ssh-path": "", "ssh-python": ""}
+            assert _shown(screen) == TYPED | (added if outcome == "added" else {})
+    finally:
+        release.set()
+
+
 @private_profile_test
 async def test_archived_recovery_asks_or_leaves_the_open_card(request):
     host, registry = _host()

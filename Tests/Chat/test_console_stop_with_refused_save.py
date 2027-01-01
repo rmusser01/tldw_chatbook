@@ -38,7 +38,10 @@ from Tests.Chat.test_console_trace_action_calls import (
 )
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
-from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleLifecycleRevisionChanged,
+    ConsoleRunStatus,
+)
 from tldw_chatbook.Chat.console_conversation_hydration import hydrate_console_session
 from tldw_chatbook.Chat.console_message_delete import (
     delete_subtree_for_undo,
@@ -53,6 +56,11 @@ from tldw_chatbook.Chat.console_pre_provider_stop import (
 )
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
+from tldw_chatbook.Provider_Contract.thinking_blocks import (
+    DisplayableThinkingBlock,
+    ThinkingEnvelope,
+    dump_thinking_blocks_json,
+)
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -78,8 +86,12 @@ class _Lock:
 
 
 @contextlib.asynccontextmanager
-async def _streaming(tmp_path, monkeypatch, press, *, plain_path=False, retry=True):
+async def _streaming(
+    tmp_path, monkeypatch, press, *, plain_path=False, retry=True, failed_text=""
+):
     """Yield a chat whose reply showed "Partial text" when ``press`` ran.
+
+    ``failed_text`` is what the failed attempt had shown and saved.
 
     ``pressed`` holds what ``press`` returned or raised. The database is locked
     from just before the press until the test releases it.
@@ -95,6 +107,15 @@ async def _streaming(tmp_path, monkeypatch, press, *, plain_path=False, retry=Tr
         response_mode="stream",
     ) as app:
         failed = await _failed_turn(app, replies)
+        if failed_text:
+            live = app.store._message_or_raise(failed.id)
+            version = app.db.get_message_by_id(live.persisted_message_id)["version"]
+            app.db.update_message(
+                live.persisted_message_id, {"content": failed_text}, version
+            )
+            app.store._apply_terminal_fields_from_row(
+                live, app.db.get_message_by_id(live.persisted_message_id)
+            )
         app.lock, app.pressed, app.done = _Lock(app.db), [], threading.Event()
         app.rows = len(app.store.messages_for_session(app.session.id))
         real, loop = app.gateway._chat_api_call_fn, asyncio.get_running_loop()
@@ -241,11 +262,15 @@ async def _reopened(app):
     )
 
 
+@pytest.mark.parametrize("failed_text", ["", "First try"])
 @pytest.mark.parametrize("elsewhere", ["edited", "deleted", "rated"])
 async def test_a_stopped_reply_changed_elsewhere_is_not_written_over(
-    tmp_path, monkeypatch, elsewhere
+    tmp_path, monkeypatch, elsewhere, failed_text
 ):
-    async with _streaming(tmp_path, monkeypatch, _stop) as app:
+    """The text that a failed first try saved is not another writer's text."""
+    async with _streaming(
+        tmp_path, monkeypatch, _stop, failed_text=failed_text
+    ) as app:
         reply = _last(app, "assistant")
         app.lock.release()
         saved_id = reply.persisted_message_id
@@ -277,6 +302,46 @@ async def test_a_stopped_reply_changed_elsewhere_is_not_written_over(
             assert sent.accepted, sent.visible_copy
         wire = [str(row["content"]) for row in app.wire()]
         assert ("Partial text" in wire) is (elsewhere == "rated")
+
+
+@pytest.mark.parametrize("elsewhere", ["thinking", "finished"])
+async def test_a_stopped_reply_that_got_no_visible_text_elsewhere_is_given_up(
+    tmp_path, monkeypatch, elsewhere
+):
+    """Another window saved only thinking, or ended the reply without any text."""
+    async with _streaming(tmp_path, monkeypatch, _stop) as app:
+        saved_id = _last(app, "assistant").persisted_message_id
+        app.lock.release()
+        column, value = {
+            "thinking": (
+                "thinking_blocks_json",
+                dump_thinking_blocks_json(
+                    ThinkingEnvelope(
+                        (
+                            DisplayableThinkingBlock(
+                                block_id="newer",
+                                round_ordinal=0,
+                                provider="llama.cpp",
+                                model="reasoner",
+                                protocol="chat_completions",
+                                source_format="reasoning_content",
+                                status="complete",
+                                text="Newer thought",
+                            ),
+                        )
+                    )
+                ),
+            ),
+            "finished": ("assistant_generation_state", "complete"),
+        }[elsewhere]
+        version = app.db.get_message_by_id(saved_id)["version"]
+        assert app.db.update_message(saved_id, {column: value}, version)
+
+        await save_stopped_replies(app.controller, app.session.id)
+
+        assert not app.controller._unsaved_stopped_replies
+        assert _said(app)[2:] == [STOP_CHANGED_COPY]
+        assert app.db.get_message_by_id(saved_id)[column] == value
 
 
 @contextlib.contextmanager
@@ -537,6 +602,28 @@ async def test_a_sent_message_keeps_its_recovery_card(tmp_path, monkeypatch):
         card = app.store.dispatch_recovery_for_session(app.session.id)
         assert card.assistant_message_id == _last(app, "assistant").id
         assert STOP_NOT_SAVED_COPY not in _said(app)
+
+
+async def test_only_a_completed_close_forgets_an_unsaved_reply(tmp_path, monkeypatch):
+    """A refused close keeps the tab, so the next send still saves the reply."""
+    async with _streaming(tmp_path, monkeypatch, _stop) as app:
+        reply, unsaved = (
+            _last(app, "assistant"),
+            app.controller._unsaved_stopped_replies,
+        )
+        runtime = ConsoleRuntime(app=None)
+        runtime.set_chat_store(app.store)
+        bind_runtime_app(app.controller, runtime)
+        runtime.set_chat_controller(app.controller)
+        revision = app.controller.lifecycle_impact(session_id=app.session.id).revision
+
+        with pytest.raises(ConsoleLifecycleRevisionChanged):
+            await runtime.close_session(app.session.id, expected_revision=revision - 1)
+        assert unsaved == {reply.id}
+
+        await runtime.close_session(app.session.id, expected_revision=revision)
+        assert app.session.id not in [row.id for row in app.store.sessions()]
+        assert not unsaved
 
 
 async def test_closing_the_tab_still_reports_the_refused_save(tmp_path, monkeypatch):

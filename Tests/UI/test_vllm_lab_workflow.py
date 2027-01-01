@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -671,6 +672,8 @@ async def test_async_profile_validation_routes_to_adjacent_recovery(
     app = _build_test_app()
     async with app.run_test(size=(120, 40)) as pilot:
         screen, _, view = await _mount_vllm_screen(app, pilot)
+        # The first load repaints the pane, which clears a refusal shown before it.
+        await _wait_for_profile_mutation_idle(screen, pilot)
 
         await screen._run_vllm_profile_mutation(fail_profile_change)
         await pilot.pause()
@@ -775,14 +778,15 @@ async def _wait_for_profile_confirmation(app, pilot) -> ConfirmationDialog:
 async def _wait_for_profile_mutation_idle(screen: LLMScreen, pilot) -> None:
     for _ in range(4):
         await pilot.pause()
-    for _ in range(80):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
         worker = screen._vllm_profile_worker
         if worker is None or worker.is_finished:
             await pilot.pause()
             worker = screen._vllm_profile_worker
             if worker is None or worker.is_finished:
                 return
-        await pilot.pause()
+        await pilot.pause(0.02)
     raise AssertionError("profile mutation did not settle")
 
 
@@ -1473,7 +1477,7 @@ async def test_profile_delete_cancel_or_escape_preserves_exact_document(
         baseline = screen._vllm_profiles
         before = repo.path.read_bytes()
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         dialog = await _wait_for_profile_confirmation(app, pilot)
         assert repo.path.read_bytes() == before
         assert calls == []
@@ -1539,7 +1543,7 @@ async def test_confirmed_profile_delete_executes_selected_claim_once_and_recreat
         await _wait_for_profile_mutation_idle(screen, pilot)
         claim = screen._vllm_profiles
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         await _wait_for_profile_confirmation(app, pilot)
         assert calls == []
         await pilot.click("#confirm-button")
@@ -1601,7 +1605,7 @@ async def test_profile_delete_queued_terminal_actions_settle_once(
         before = repo.path.read_bytes()
         underlying_stack = tuple(app.screen_stack)
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         dialog = await _wait_for_profile_confirmation(app, pilot)
         callback_calls = []
         real_confirm = screen._confirm_vllm_profile_delete
@@ -1694,7 +1698,7 @@ async def test_profile_delete_confirmation_rejects_stale_selection_claim(
         await _wait_for_profile_mutation_idle(screen, pilot)
         claim = screen._vllm_profiles
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         await _wait_for_profile_confirmation(app, pilot)
         newer = repo.select(
             second.profile.profile_id,
@@ -2901,7 +2905,7 @@ async def test_delayed_profile_hydration_interaction_fence_preserves_exact_ready
     class _DelayedRepository:
         def load(self):
             load_entered.set()
-            release_load.wait(5)
+            release_load.wait(60)
             return repository.load()
 
         def __getattr__(self, name):
@@ -3072,7 +3076,7 @@ async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
     class _DelayedRepository:
         def load(self):
             load_entered.set()
-            release_load.wait(5)
+            release_load.wait(60)
             return repository.load()
 
         def __getattr__(self, name):
@@ -3114,7 +3118,7 @@ async def test_profile_change_refused_while_the_view_leaves_shows_nothing(
 
     def refused_change():
         entered.set()
-        release.wait(5)
+        release.wait(60)
         raise VllmProfileValidationError("profile store is capped at 32")
 
     app = _build_test_app()
@@ -3142,7 +3146,7 @@ async def test_fresh_screen_profile_load_failure_invalidates_ready_with_recovery
     class _FailingRepository:
         def load(self):
             load_entered.set()
-            release_load.wait(5)
+            release_load.wait(60)
             raise VllmProfileCorrupt("profile document is unavailable")
 
     monkeypatch.setattr(

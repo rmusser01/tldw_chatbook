@@ -565,6 +565,46 @@ async def test_a_running_check_is_shown_not_discarded(tmp_path: Path) -> None:
         )
 
 
+async def test_a_step_that_raises_does_not_leave_the_page_waiting(tmp_path: Path) -> None:
+    """Nothing else ends the running phase, and it holds Escape and ‹ Notes."""
+
+    started, release = asyncio.Event(), asyncio.Event()
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = _held_setup_runtime(started, release, [])
+    host = _JourneyHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_notes(screen, pilot)
+        controller = screen._library_notes_sync_controller
+
+        async def unexpected(*_args, **_kwargs):
+            raise RuntimeError("a fault no handler expects")
+
+        controller._install_review = unexpected
+        await _enter_setup_form(screen, pilot, controller, tmp_path)
+        screen.query_one("#notes-sync-check", Button).press()
+        await asyncio.wait_for(started.wait(), timeout=5)
+        release.set()
+
+        await _wait_for_condition(
+            pilot,
+            lambda: "The sync step stopped unexpectedly." in _painted_text(host),
+            message=lambda: f"the fault was never named:\n{_painted_text(host)}",
+        )
+        assert controller.snapshot.phase == "roots"
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.query("#notes-sync-roots-back")
+            and "Reading sync history" not in _painted_text(host),
+            message=lambda: f"the history read never ended:\n{_painted_text(host)}",
+        )
+        await _leave_with_notes_back(screen, pilot, "#notes-sync-roots-back")
+        await _reopen_add_from_files(screen, pilot)
+        _assert_chooser(screen, host)
+
+
 async def test_the_rail_route_out_of_a_setup_review_releases_the_provisional_root(
     tmp_path: Path,
 ) -> None:

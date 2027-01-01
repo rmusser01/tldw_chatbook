@@ -1067,6 +1067,16 @@ class LibraryNotesSyncController:
         )
         self._publish()
 
+    async def step_failed(self) -> None:
+        """Leave the page of a step that raised; nothing else ends its phase."""
+
+        if self._state.phase in _BUSY_PHASES:
+            self._state = replace(self._state, phase="roots")
+            await self.abandon_setup()
+            self.return_to_roots()
+        self._say("The sync step stopped unexpectedly. Check the folder again.")
+        await self.refresh_receipts()  # or the list says it is reading for ever
+
     def begin_add_from_files(self) -> bool:
         """Start Add from files on the chooser; keep a step that is still running.
 

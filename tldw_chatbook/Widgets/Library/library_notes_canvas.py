@@ -3011,15 +3011,15 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                             compact=True,
                             disabled=list_state.operation_running,
                         )
-                if export_empty and not list_state.operation_running and not self.compact:
-                    yield Static(
-                        library_disabled_reason_line(
-                            "Export", "create or import a note first"
-                        ),
-                        id="library-notes-export-disabled-reason",
-                        classes="library-disabled-reason",
-                        markup=False,
-                    )
+            if export_empty and not list_state.operation_running and not self.compact:
+                yield Static(
+                    library_disabled_reason_line(
+                        "Export", "create or import a note first"
+                    ),
+                    id="library-notes-export-disabled-reason",
+                    classes="library-disabled-reason",
+                    markup=False,
+                )
             if self.tree_projection is not None:
                 yield from self._compose_tree_actions(
                     operation_running=list_state.operation_running

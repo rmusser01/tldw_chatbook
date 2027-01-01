@@ -20842,8 +20842,6 @@ class ChatScreen(BaseAppScreen):
         if request is None:
             return
         session_id, canvas_id, revision_id, follow_latest = request
-        if session_id != self._ensure_console_chat_store().active_session_id:
-            return
         with canvas_open_failure_notice(self.app_instance):
             await self._open_console_canvas_selection(
                 session_id=session_id,
