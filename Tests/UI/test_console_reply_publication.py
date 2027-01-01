@@ -242,3 +242,183 @@ async def test_queued_reply_revalidates_after_another_viewport_projection():
         assert not queued.done()
         admitted = False
     assert await queued is False
+
+
+@pytest.mark.asyncio
+async def test_fallback_rejects_a_reply_that_lost_its_visit(monkeypatch):
+    from textual.css.query import QueryError
+    from tldw_chatbook.UI.Console_Modules import transcript
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    active = True
+    published = []
+    screen = SimpleNamespace(
+        _sync_console_transcript_guidance=lambda: published.append("guidance")
+    )
+
+    def no_surface(*args):
+        raise QueryError("fallback")
+
+    async def prepared(*args):
+        return True
+
+    async def refresh(view, widget, current=None, *, force=False):
+        nonlocal active
+        assert current is not None and current()
+        await asyncio.sleep(0)
+        active = False
+        return lambda: published.append("reply")
+
+    screen.query_one = no_surface
+    monkeypatch.setattr(transcript, "prepare_change_review_projection", prepared)
+    monkeypatch.setattr(transcript, "active_console_transcript", lambda _: object())
+    monkeypatch.setattr(ChatScreen, "_project_native_console_transcript", refresh)
+    assert (
+        await transcript.sync_console_transcript(screen, current=lambda: active)
+        is False
+    )
+    assert published == []
+
+
+@pytest.mark.asyncio
+async def test_surface_rechecks_admission_after_refresh_but_keeps_input_visit(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Widgets.Console.console_background_effect import (
+        ConsoleTranscriptSurface,
+    )
+
+    async with mounted_rules_console(tmp_path) as case:
+        screen = case.console
+        surface = screen.query_one(
+            "#console-transcript-surface", ConsoleTranscriptSurface
+        )
+        await surface.project(screen, force=True)
+        accepted = True
+        published = []
+
+        async def refresh(viewport, current, **kwargs):
+            nonlocal accepted
+            assert current()
+            await asyncio.sleep(0)
+            accepted = False
+            return lambda: published.append(viewport)
+
+        monkeypatch.setattr(screen, "_project_native_console_transcript", refresh)
+        assert await surface.project(screen, admitted=lambda: accepted) is False
+        assert not published
+        accepted = True
+        surface.transcript._transcript_input_visit = None
+
+        async def settled(viewport, current, **kwargs):
+            def acknowledge():
+                nonlocal accepted
+                accepted = False
+                published.append(viewport)
+
+            return acknowledge
+
+        monkeypatch.setattr(screen, "_project_native_console_transcript", settled)
+        await surface.project(screen, admitted=lambda: accepted)
+        assert published == [surface.transcript]
+        assert surface.transcript._transcript_input_visit.is_current()
+
+
+@pytest.mark.asyncio
+async def test_final_poll_keeps_timers_until_new_reply_is_acked(monkeypatch):
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    callbacks = {}
+    store = SimpleNamespace(pending_reply=None)
+
+    def interval(seconds, callback):
+        callbacks[seconds] = callback
+        return SimpleNamespace(stop=lambda: None)
+
+    screen = SimpleNamespace(
+        _console_chat_store=store,
+        _console_chat_controller=object(),
+        _console_transcript_sync_timer=None,
+        _console_transcript_poll_needed=lambda: False,
+        set_interval=interval,
+        _record_ui_timer_created=lambda _: None,
+        _record_ui_timer_stopped=lambda _: None,
+        _workspace=SimpleNamespace(
+            _invalidate_console_persisted_rows_cache=lambda: None
+        ),
+        _fleet=SimpleNamespace(_maybe_start_console_fleet_survivor_tick=lambda: None),
+    )
+    screen._stop_console_transcript_sync_timer = (
+        lambda: ChatScreen._stop_console_transcript_sync_timer(screen)
+    )
+
+    markers = iter([("new reply", None), None])
+
+    async def paint(*_):
+        store.pending_reply = next(markers)
+        return True
+
+    monkeypatch.setattr(config_sync, "warm_run_presentation", lambda _: None)
+    monkeypatch.setattr(config_sync, "run_periodic_console_sync", paint)
+    monkeypatch.setattr(config_sync, "settle_stopped_poll", lambda *_: None)
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.chat_screen.request_console_heap_refreeze",
+        lambda *_: None,
+    )
+    ChatScreen._start_console_transcript_sync_timer(screen)
+    await callbacks[0.2]()
+    assert screen._console_reply_sync_timer is not None
+    assert screen._console_transcript_sync_timer is not None
+    await callbacks[0.2]()
+    assert screen._console_reply_sync_timer is None
+    assert screen._console_transcript_sync_timer is None
+
+
+def test_worker_chunk_during_activation_survives_the_session_change():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    activated = threading.Event()
+    attempted = threading.Event()
+    lock = threading.RLock()
+
+    class TracedLock:
+        def __enter__(self):
+            if activated.is_set():
+                attempted.set()
+            lock.acquire()
+
+        def __exit__(self, *args):
+            lock.release()
+
+    class Store(ConsoleChatStore):
+        watch = None
+
+        def __setattr__(self, name, value):
+            super().__setattr__(name, value)
+            if name == "active_session_id" and value and value == self.watch:
+                activated.set()
+                assert attempted.wait(5)
+
+    store = Store()
+    first = store.create_session(ephemeral=True)
+    row = store.append_message(first.id, role=ConsoleMessageRole.ASSISTANT, content="")
+    store.create_session(ephemeral=True)
+    store._reply_lock = TracedLock()
+    store.watch = first.id
+
+    def write():
+        assert activated.wait(5)
+        try:
+            store.append_stream_chunk(row.id, "arrived during activation")
+        finally:
+            attempted.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(write)
+        store.switch_session(first.id)
+        worker.result(timeout=5)
+    assert store.pending_reply == (row.id, None)

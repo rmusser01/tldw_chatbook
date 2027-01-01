@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: 2027-01-01 04:04
-updated_date: '2027-01-01T04:32:59Z'
+updated_date: '2027-01-01T04:57:46Z'
 labels:
   - console
   - performance
@@ -48,6 +48,8 @@ Active replies now use a single pending marker and a 100 ms tick. The normal pol
 Added six regression cases in Tests/UI/test_console_reply_publication.py and included them in the Chat, UI and Widgets CI selections. Direct and agent sends must emit the reply in the mounted transcript while control preparation is deferred. Other cases cover burst updates, ownership changes, queued projection and Canvas settlement. The existing scroll and reuse tests now use the collection-time private profile to respect settings ownership. The reuse checks cover both timers and exercise the app's current quit guard with an unsent draft.
 
 Verified 99 distinct targeted tests across the focused runs and reruns, including the six new cases. The original mounted-send cases failed on the unchanged dev implementation with the reply already in the store. In the Windows terminal with a successful loopback provider, four streaming and two non-streaming sends emitted the reply in the first frame after storage (125–234 ms). The non-streaming run included 190 seconds idle before sending. The first streaming request still took 16.2 s to reach the provider. That separate delay precedes storage.
+
+Follow-up review covered four races. A pending chunk keeps both timers alive through final reconciliation. The surface and fallback recheck admission after awaited work, while the input visit outlives reply acknowledgement. A store lock serializes activation, marker replacement and acknowledgement. Added regression tests for these cases, including an incoming worker chunk during activation.
 
 Updated Docs/Architecture/console.md. Scheduling stays within [ADR-365](../decisions/365-console-transcript-viewport-ownership.md) and [ADR-230](../decisions/230-console-send-preparation-and-io-ownership.md). No new ADR was needed. The full suite and repository-wide CI checks remain pending.
 <!-- SECTION:NOTES:END -->

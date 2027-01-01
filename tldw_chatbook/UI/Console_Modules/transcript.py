@@ -345,8 +345,10 @@ async def sync_console_transcript(
     else:
         transcript = active_console_transcript(screen)
         acknowledge = await ChatScreen._project_native_console_transcript(
-            screen, transcript, force=force
+            screen, transcript, current=current, force=force
         )
+        if current is not None and not current():
+            return False
         if transcript is not None:
             if acknowledge is not None:
                 acknowledge()

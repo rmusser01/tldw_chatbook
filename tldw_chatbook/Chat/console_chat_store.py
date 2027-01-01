@@ -2056,8 +2056,8 @@ class ConsoleChatStore(
         # history, not conversation activity or durable user data.
         self._session_mru: deque[str] = deque()
         self._active_session_epoch = 0
-        # One body-free dirty marker for the active viewport. A newer chunk
-        # replaces the marker even while the previous projection is awaiting.
+        # Serialize worker chunk markers with UI activation and acknowledgement.
+        self._reply_lock = threading.RLock()
         self.pending_reply: tuple[str, SendDiagnostic | None] | None = None
         self.on_active_session_changed: Callable[[], None] | None = None
         self.on_persisted_identity: Callable[[str, str | None], None] | None = None
@@ -2695,17 +2695,12 @@ class ConsoleChatStore(
         )
         if session_id is not None:
             self._session_mru.appendleft(session_id)
-        self.active_session_id = session_id
-        self._active_session_epoch += 1
-        self.pending_reply = None
-        # Final-review fix wave (Finding 2): the FIRST activation of a
-        # session with a pending agent-handoff clear consumes it here -- the
-        # draft is already in that session's composer (rehydrated at
-        # restore), so past this point a restart must never re-fill it. No
-        # store lock is held on any ``_activate_session`` call path (the
-        # trajectory lock is never taken around activation), so the
-        # best-effort DB write runs inline; its failures only debug-log and
-        # can never fail the activation itself.
+        with self._reply_lock:
+            self.active_session_id = session_id
+            self._active_session_epoch += 1
+            self.pending_reply = None
+        # First activation consumes the restored handoff so it cannot refill
+        # the draft after restart. Keep this best-effort write outside the lock.
         if session_id is not None:
             self._consume_pending_agent_handoff_clear(session_id)
         self._notify_canvas_context_changed(session_id)
@@ -8960,8 +8955,10 @@ class ConsoleChatStore(
                 self._message_session_index.pop(message.id, None)
                 self._message_speech_revisions.pop(message.id, None)
                 self._message_completion_generations.pop(message.id, None)
-            if self.active_session_id == session.id:
-                self.active_session_id = prior_active_session_id
+            with self._reply_lock:
+                if self.active_session_id == session.id:
+                    self.active_session_id = prior_active_session_id
+                    self.pending_reply = None
             rollback_failed = False
             if rule_registered and self.response_rule_store is not None:
                 try:
@@ -14551,6 +14548,12 @@ class ConsoleChatStore(
                 )
             )
 
+    def acknowledge_reply(self, marker: tuple[str, SendDiagnostic | None]) -> None:
+        """Clear only the exact chunk marker that reached the transcript."""
+        with self._reply_lock:
+            if self.pending_reply is marker:
+                self.pending_reply = None
+
     def append_stream_chunk(self, message_id: str, chunk: str) -> None:
         """Buffer assistant text and flag the active transcript for publication.
 
@@ -14586,19 +14589,17 @@ class ConsoleChatStore(
         )
         if chunk:
             buffer.append(chunk)
-            if self._message_session_index[message.id] == self.active_session_id:
-                self.pending_reply = (message.id, note_reply_stored())
+            with self._reply_lock:
+                if self._message_session_index[message.id] == self.active_session_id:
+                    self.pending_reply = (message.id, note_reply_stored())
             if observers := self._stream_chunk_observers:  # TASK-34100.28 viewless probe
                 if observe := observers.get(self._message_session_index.get(message.id)):
                     observe(message.id, chunk)  # console_setup_probe_observer isolates it
         message.status = "streaming"
         if chunk:
             self._bump_message_speech_revision(message.id)
-        # Trajectory sidecar (schema v38): the first provider chunk is the
-        # first-token boundary. Stamped at THIS seam (rather than in the
-        # controller's direct-provider loop) because it is the single point
-        # both streaming paths -- direct provider and agent bridge -- flow
-        # through. Only stamps an armed capture: no step-start, no timing.
+        # Direct and agent streams share this first-token boundary for
+        # armed trajectory captures (schema v38).
         stash = self._trajectory_timing.get(message.id)
         if (
             chunk

@@ -434,7 +434,7 @@ class ConsoleTranscriptSurface(Container):
             viewport = self.transcript
             old_viewport = viewport
 
-            def current() -> bool:
+            def visit_current() -> bool:
                 return (
                     self.is_attached
                     # A transcript mounted after the app stops never starts
@@ -456,6 +456,9 @@ class ConsoleTranscriptSurface(Container):
                         key.is_live_in(store) if key is not None else session_id is None
                     )
                 )
+
+            def current() -> bool:
+                return visit_current() and (admitted is None or admitted())
 
             if not current():
                 return False
@@ -554,7 +557,9 @@ class ConsoleTranscriptSurface(Container):
                     def input_current() -> bool:
                         return (
                             getattr(viewport, "_transcript_input_visit", None) is visit
-                            and current()
+                            # Reply admission expires on acknowledgement. Input
+                            # stays valid until the viewport's visit changes.
+                            and visit_current()
                             and viewport is self.transcript
                             and viewport.display
                             and screen.is_active
@@ -718,9 +723,7 @@ def acknowledge_console_transcript(
             ),
         )
     if pending_reply is not None:
-        store = screen._console_chat_store
-        if store.pending_reply is pending_reply:
-            store.pending_reply = None
+        screen._console_chat_store.acknowledge_reply(pending_reply)
         message_id, attempt = pending_reply
         if (
             attempt is not None

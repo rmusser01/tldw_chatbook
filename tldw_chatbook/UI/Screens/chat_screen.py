@@ -17106,6 +17106,9 @@ class ChatScreen(BaseAppScreen):
         # gap, and the refresh-key reconcile inside the pipeline remains
         # the final arbiter of DOM writes.
         store = self._console_chat_store
+        # Capture before reading rows. A chunk arriving during the projection
+        # must keep its own marker, even if it has the same message ID.
+        pending_reply = getattr(store, "pending_reply", None)
         gate = None
         memory_inputs = None
         effective_memory = None
@@ -17216,6 +17219,7 @@ class ChatScreen(BaseAppScreen):
             if (
                 not force
                 and not forced
+                and pending_reply is None
                 and gate
                 == getattr(self, "_console_transcript_sync_token", None)
             ):
@@ -17407,8 +17411,10 @@ class ChatScreen(BaseAppScreen):
                 tuple(sorted(self._console_annotation_previews.items())),
                 tuple(sorted(self._console_speech_states.items())),
             )
-            if refresh_key != self._last_native_transcript_refresh_key:
-                pending_reply = getattr(store, "pending_reply", None)
+            if (
+                pending_reply is not None
+                or refresh_key != self._last_native_transcript_refresh_key
+            ):
                 await transcript.refresh_messages()
                 if current is not None and not current():
                     return
@@ -18170,6 +18176,10 @@ class ChatScreen(BaseAppScreen):
             if (
                 not live_before_paint
                 and not getattr(self, "_console_reply_sync_in_progress", False)
+                and getattr(
+                    getattr(self, "_console_chat_store", None), "pending_reply", None
+                )
+                is None
                 and not self._console_transcript_poll_asked
                 and not self._console_transcript_poll_needed()
             ):
