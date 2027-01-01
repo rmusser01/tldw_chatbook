@@ -824,6 +824,7 @@ class ConsoleActivityPresentation:
     started_at_monotonic: float | None = None
     elapsed_seconds: float | None = None
     approval_feedback: ApprovalFeedback | None = None
+    read_approval_details: str = ""
 
     def __post_init__(self) -> None:
         """Reject unbounded labels and values outside the public vocabulary."""

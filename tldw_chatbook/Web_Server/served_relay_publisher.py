@@ -70,6 +70,7 @@ def _relay_calls(raw_calls: Any, view: Any = None) -> list[dict[str, Any]]:
                 [option for option in options if option in legal]
                 if options else list(legal)
             )
+        options = [option for option in options if option != "remember_read"]
         calls.append(
             {
                 "llm_name": str(row.get("llm_name") or ""),

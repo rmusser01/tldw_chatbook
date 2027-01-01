@@ -450,6 +450,8 @@ class ConsoleActivityDisclosure(Vertical):
             if tool is not None and tool.approval_feedback is not None
             else ""
         )
+        if tool is not None and tool.read_approval_details:
+            feedback = tool.read_approval_details.partition(" · ")[0]
         shown = self.feedback_notice.content
         if not isinstance(shown, str) or shown != feedback:  # As in sync_header.
             self.feedback_notice.update(feedback)
@@ -467,6 +469,15 @@ class ConsoleActivityDisclosure(Vertical):
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         """Reach the existing approval card without adding a second decision surface."""
+        if event.button.name == "manage-read-approvals":
+            from tldw_chatbook.Constants import TAB_SETTINGS
+            from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+            event.stop()
+            self.post_message(
+                NavigateToScreen(TAB_SETTINGS, {"category": "tools", "mode": "permissions"})
+            )
+            return
         if event.button is self.approval_button:
             event.stop()
             await self.app.run_action("screen.review_pending_approval")

@@ -50,6 +50,29 @@ profiles:
 5. **Arg rules**: an exact canonical `args_json` match (the shape the approval card writes) or a hand-written `field`+`pattern` fnmatch rule. Never applies to high-risk tools; inert on hash mismatch.
 6. Resolver failures degrade to "Ask" with a gate-error origin — never a `KeyError`, never a false "set to Off" claim.
 
+### Saved local file reads
+
+Under Ask, a native Console card can remember a direct `fs_read` for 30 days.
+[ADR-440](../../backlog/decisions/440-remembered-local-read-approvals.md) defines
+the scope. The provider checks the current workspace and binding identity,
+profile, tool definition, direct path and resolved provider endpoint at review
+and dispatch. It combines inclusive ranges only when there are no gaps. An
+open end covers future lines. Edits and regular replacements at the same path
+remain eligible.
+
+`Agents/saved_local_reads.py` keeps independent records in the private
+`local_read_approvals.json` beside the permission store. Only a successful
+pinned read can create a record. Missing endpoint identity, a symlink, SSH,
+scratch, or missing no-follow support leaves the ordinary approval flow in
+charge. Each helper applies its own permission checks. An explicit decline
+blocks overlapping retries for the rest of the same run.
+
+The Console result links to Settings → Tools & MCP → Permissions. Off pauses
+reuse without removing records. Removing one grant leaves other coverage
+intact. The result text for the model excludes the permission details.
+The current run stops before automatic provider fallback after a remembered
+read. This mechanism does not decide whether to send history in later runs.
+
 ## External stdio servers (dataflow)
 
 1. Server configs are `LocalExternalMCPProfile` records in `local_mcp_store.json`. Environment entries use `$VAR` placeholders resolved at spawn; literal secrets are rejected, and `spawn_guard` screens the command line at save/spawn/import.

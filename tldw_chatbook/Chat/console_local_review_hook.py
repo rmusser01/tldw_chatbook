@@ -81,7 +81,11 @@ def build_local_review_hook(
         def _decision_for(row: "MCPPendingCall") -> str | None:
             key = str(getattr(row, "call_id", "") or "")
             if key and key in decisions:
+                if decisions[key] == "remember_read" and row.read_request:
+                    return "approve_once"
                 return decisions[key]
+            if key and row.llm_name == "fs_read" and getattr(provider, "_read_approvals", None) is not None:
+                return None
             return decisions.get(row.llm_name)
 
         from tldw_chatbook.MCP.one_way_door import (
@@ -103,6 +107,12 @@ def build_local_review_hook(
         for row in ordinary_pending:
             decision = _decision_for(row)
             if decision is None:
+                continue
+            if (
+                row.llm_name == "fs_read"
+                and row.call_id
+                and getattr(provider, "_read_approvals", None) is not None
+            ):
                 continue
             if decision == "deny":
                 denied.add(row.llm_name)
@@ -128,6 +138,8 @@ def build_local_review_hook(
                 row, decisions
             ),
         )
+        if getattr(provider, "_read_approvals", None) is not None:
+            provider.apply_read_decisions(run_id, pending, decisions)
         provider.apply_index_read_decisions(run_id, pending, decisions)
         reviewed_call_ids = {row.call_id for row in pending if row.call_id}
         provider.apply_promotion_decisions(
@@ -175,7 +187,10 @@ def build_local_review_hook(
         verdicts.update(
             {
                 row.call_id or row.llm_name: read_global__review_decision()(
-                    row, decisions, "proceed"
+                    row,
+                    decisions,
+                    "proceed",
+                    allowing=(*read_global__APPROVING_DECISIONS(), "remember_read"),
                 )
                 for row in pending
                 if verdicts.get(row.call_id or row.llm_name, verdicts[row.llm_name])

@@ -721,6 +721,7 @@ class ToolResult:
         default=None, kw_only=True
     )
     approval_decision: ApprovalDecision | None = field(default=None, kw_only=True)
+    read_approval_details: str = field(default="", kw_only=True, repr=False)
     termination_reason: RunTerminationReason | None = field(default=None, kw_only=True)
 
     @classmethod
@@ -1252,6 +1253,7 @@ def _canonical_step_payload(index: int, payload: dict) -> str:
 class AgentStep:
     index: int
     kind: str
+    read_approval_details: str = field(default="", kw_only=True, repr=False)
     summary: str = ""
     tool_name: str = ""
     args: dict | None = None

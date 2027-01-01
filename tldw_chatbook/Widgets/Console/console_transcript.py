@@ -7584,6 +7584,8 @@ class ConsoleTranscript(OwnScreenRefresh, VerticalScroll):
                 )
             )
             detail_signature.append(("tool-detail", activity.id, detail))
+            if presentation.read_approval_details:
+                detail_widgets.append(Button("Manage approvals", name="manage-read-approvals", compact=True))
         for owned_row in owned_rows:
             if owned_row.kind in {"actions", "action-help"}:
                 action_widgets.append(self._build_row_widget(owned_row, track=False))

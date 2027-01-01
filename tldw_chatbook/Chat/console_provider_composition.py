@@ -662,6 +662,13 @@ def _compose_local_provider(
             state = service.gate_tool_test(hub)
         else:
             state = service.gate_tool_test_for_profile(hub, profile_id)
+        if hub.name == "fs_read" and state.state != "deny":
+            from dataclasses import replace
+
+            if not read_policy.advertised:
+                return replace(state, state="deny", origin="persona_policy")
+            if read_policy.requires_confirmation:
+                return replace(state, state="ask", origin="persona_policy")
         return persona_floor_state(state, persona_policy, hub.name)
 
     from tldw_chatbook.Chat.approval_presentation import profile_authority
@@ -673,8 +680,15 @@ def _compose_local_provider(
         )
 
     external_files = compose_external_files(ordinary, service, persona_verdict)
+    read_policy = persona_verdict("fs_read")
+    read_approvals = None
+    if turn_context is not None and admitted_roots and read_policy.advertised:
+        from tldw_chatbook.Agents.saved_local_reads import ReadApprovals
+
+        read_approvals = ReadApprovals.for_service(service, profile_id)
     provider = LocalToolProvider(
         external_files=external_files,
+        read_approvals=read_approvals,
         presentation_authority=profile_authority(
             "local", profile_id, str(root), "call"
         ),

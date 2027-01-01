@@ -758,6 +758,9 @@ def make_invoke_tool(
             from ..Tools.raw_cli_executor import capture_model_raw_cli
 
             raw_cli_call = capture_model_raw_cli(self.registry, call.name)
+        from .run_context import current_read_destination, use_read_destination
+
+        read_destination = current_read_destination()
         scoped_read = call.name in SCOPED_FOLDER_READ_TOOL_NAMES
         needs_worker_custody = bool(ssh_call or raw_cli_call or scoped_read)
 
@@ -767,6 +770,7 @@ def make_invoke_tool(
             with (
                 runtime.use_run_actor(actor),
                 runtime.use_tool_call_id(call.call_id),
+                use_read_destination(read_destination),
                 task_authorization.scope()
                 if task_authorization
                 else runtime.contextlib.nullcontext(),

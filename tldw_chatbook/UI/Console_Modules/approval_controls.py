@@ -94,6 +94,7 @@ class ApprovalDraft:
                 "approve_once": "Allow once",
                 "approve_session": "Until Chatbook exits",
                 "allow_matching": "Remember these inputs",
+                "remember_read": "Remember this read",
                 "always_allow": "Always allow this tool",
                 "deny": "Deny",
             }
@@ -118,7 +119,7 @@ class ApprovalDraft:
         groups = {}
         for row in decided:
             decision = self._choices[row.verdict_key]
-            key = (decision, row.authority, row.action_label)
+            key = (decision, row.authority, row.action_label, row.read_notice)
             if key in groups:
                 groups[key] = replace(
                     groups[key], call_count=groups[key].call_count + row.call_count
@@ -127,6 +128,6 @@ class ApprovalDraft:
                 groups[key] = row
         scopes = " ".join(
             f"{row.action_label}: {scope_copy(row, decision)}"
-            for (decision, _, _), row in groups.items()
+            for (decision, *_), row in groups.items()
         )
         return f"{counts_text}. {scopes}".rstrip()

@@ -137,3 +137,23 @@ def resolve_fallback_chain(
             )
         )
     return candidates
+
+
+def should_try_fallback(
+    error: Exception, fallback: FallbackRuntime, tool_activity_proposed: bool
+) -> bool:
+    """Apply ADR-110 after same-provider retries and continuation checks."""
+    from tldw_chatbook.Provider_Contract import (
+        ChatModelUnavailableError,
+        ChatUnreadableReplyError,
+    )
+
+    from .model_retry import is_transient_model_error
+
+    if fallback.pre_tool_only and tool_activity_proposed:
+        return False
+    if is_transient_model_error(error) or isinstance(error, ChatUnreadableReplyError):
+        return True
+    if fallback.pre_tool_only:
+        return isinstance(error, ChatModelUnavailableError)
+    return is_credit_terminal(error)

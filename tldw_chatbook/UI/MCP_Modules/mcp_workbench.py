@@ -108,6 +108,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_inspector import (
     _safe_exception_text,
     _safe_tool_test_text,
 )
+from tldw_chatbook.UI.MCP_Modules.read_approval_list import ReadApprovalList
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     _tool_has_arg_rules,
     _build_permission_preview,
@@ -2710,71 +2711,11 @@ class MCPWorkbench(Container):
     ) -> None:
         """Push the current permission matrix into `MCPPermissionsMode`.
 
-        Mirrors `_sync_tools_mode()`: runs on every `_sync_children()` pass
-        (the ContentSwitcher never unmounts the inactive canvas, only hides
-        it) so switching INTO Permissions mode never shows a stale matrix
-        from before the last background resync. Computed from
-        `self._last_hub_tools` (already derived this same pass by
-        `_sync_children()`, immediately before it calls this) plus one
-        `permission_store.load()` read -- no extra service I/O beyond that
-        (T8's server-source governance fetch, below, is the one exception,
-        and T11 now caches it -- see `_server_governance_profiles()`).
-        TASK-627 Task 3: the built-in section (`_builtin_permission_matrix_
-        rows()`, appended below) is rendered from this SAME one read
-        (`payload`/`servers_payload`, passed straight through) -- it must
-        never trigger a second `store.load()` of its own; see that
-        method's docstring for why a second read would also open a
-        state/cycle_current coherence window, not just cost extra I/O.
-
-        Fix 2 (PR #906 review): `_builtin_permission_matrix_rows()` is now
-        called BEFORE `_build_permission_rows()` (it only ever needed
-        `payload`/`servers_payload`, both already loaded above -- nothing
-        `_build_permission_rows()` itself derives), so its rows can be
-        threaded into that call's `extra_override_rows` and counted by the
-        preview's override suffix too. `update_matrix()`'s own docstring
-        says the preview "ALWAYS summarizes the full, UNFILTERED matrix" --
-        that used to be false for a built-in override (the table cell
-        changed, the summary line's count didn't), because the preview was
-        built from `_build_permission_rows()`'s MCP-only `rows` before the
-        built-in section was even appended. The built-in rows are still
-        never merged into `tools`/`effective` (Constraint 1/5 -- see
-        `_builtin_permission_matrix_rows()`'s own docstring) -- only fed to
-        the preview's override COUNT, a separate concern from tool/state
-        resolution.
-
-        T10: `effective` is the SAME batch `EffectiveToolState` resolution
-        `_sync_children()` already computed once this pass (via
-        `_resolve_effective_states()`) for `_sync_tools_mode()`'s State
-        column -- passed in rather than resolved again here, so one full
-        `_sync_children()` pass no longer means two back-to-back
-        `effective_tool_states()` calls (each a full store load, plus any
-        mark/audit side effects that method performs) for identical input.
-        `None` (the default) means resolve fresh instead: every STANDALONE
-        caller (kill-switch toggle, Space-press state cycle, re-allow) just
-        mutated the permission store itself and must see that change
-        reflected immediately, not the previous pass's now-stale snapshot.
-
-        T11: `refresh_governance` gates whether `_server_governance_
-        profiles()` may actually fetch this pass -- only `_sync_children()`'s
-        own full pass sets it True; every standalone caller leaves it False
-        (the default) so a Space-press/kill-switch/re-allow resync reuses
-        whatever governance listing was last cached rather than re-awaiting
-        `load_section("governance")` for data that interaction can't have
-        changed.
-
-        Every T4 seam is read via `getattr(..., None)` + `callable()` --
-        so a service that hasn't been upgraded
-        with the Phase 4 permission methods (older fakes, a
-        still-initializing service) renders an all-"Ask", switch-off matrix
-        instead of raising out of every `_sync_children()` call.
-
-        Task 3 (MCP Hub Phase 6): `echo`, when given, is threaded straight
-        through to `MCPPermissionsMode.update_matrix()` -- the transient
-        mutation-confirmation copy a STANDALONE caller computes for its own
-        just-applied change (Space-cycle/kill-switch/re-allow). `None` (the
-        default -- every full `_sync_children()` pass) clears whatever a
-        previous standalone resync showed; see `update_matrix()`'s own
-        docstring for the render contract.
+        Share the same store snapshot across the tools, built-ins and
+        preview counts, even when the canvas is hidden. Standalone edits
+        reload policy. Refresh server governance only on request. The saved
+        read list uses a separate private store and the same policy snapshot.
+        Echo shows the last edit until the next full refresh.
         """
         service = self._service()
         tools = self._last_hub_tools
@@ -2903,6 +2844,18 @@ class MCPWorkbench(Container):
             discovery_hint=_undiscovered_servers_hint(self._snapshots),
             profile_context=profile_context,
         )
+        from tldw_chatbook.Agents.saved_local_reads import ReadApprovals
+
+        read_store = ReadApprovals.for_service(service)
+        if read_store is not None:
+            try:
+                read_rows = await asyncio.to_thread(read_store.settings_rows, payload, kill_switch)
+            except (OSError, ValueError, OverflowError):
+                read_rows = ()
+                self.app.notify("Could not load saved file reads.", severity="warning")
+            if self._pruning or self._closing:
+                return
+            await canvas.query_one(ReadApprovalList).show_read_approvals(read_rows)
         # Wave C (F8): only a non-default profile needs the Console-context
         # caveat -- the default profile IS the plain story.
         canvas.set_profile_hint(
@@ -3297,6 +3250,23 @@ class MCPWorkbench(Container):
         """
         if self._mcp_recovery_busy:
             self._mcp_recovery_token = None
+
+    async def on_mcp_permissions_mode_read_approval_removal_requested(
+        self, event: ReadApprovalList.ReadApprovalRemovalRequested
+    ) -> None:
+        from tldw_chatbook.Agents.saved_local_reads import ReadApprovals
+
+        event.stop()
+        store = ReadApprovals.for_service(self._service())
+        if store is None:
+            return
+        try:
+            await asyncio.to_thread(store.remove, event.grant_id)
+        except Exception:
+            self.app.notify("Could not remove the saved read. Try again.", severity="error")
+            return
+        if not self._pruning and not self._closing:
+            await self._sync_permissions_mode()
 
     def on_mcp_permissions_mode_recovery_review_requested(
         self,

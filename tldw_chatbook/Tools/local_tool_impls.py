@@ -1,49 +1,11 @@
-"""Sync core implementations for workspace-local agent tools.
+"""Synchronous workspace-local tools for the agent worker.
 
-Plain functions, no async, no Textual, no event loop — callable from the
-agent runtime's worker thread via Agents/local_tool_provider.py. Every
-failure raises LocalToolError; the provider converts those (and any other
-exception) into ToolResult error strings — nothing raises across the
-provider boundary.
-
-Path safety has TWO layers, and both are mandatory (TASK-19551):
-
-1. **Confinement** to the configured ``[console] workspace_root``
-   (ADR-300), enforced by ``validate_path`` inside
-   ``resolve_workspace_path`` — the single choke point every path-taking
-   function here (and in ``patch_tool_impls``/``git_tool_impls``) funnels
-   through.
-2. **The sensitive-path denylist** (``Utils/sensitive_paths.py``), also
-   enforced inside that same choke point. Confinement alone is not enough:
-   the shipped ``workspace_root`` default is the app's cwd at startup, so
-   launching from ``$HOME`` makes ``$HOME`` the confinement root — and
-   ``~/.ssh/id_rsa``, ``~/.aws/credentials``, this app's own ``config.toml``
-   and ``mcp_permissions.json`` are all inside it. Reading them exfiltrates
-   credentials into a transcript sent to a provider; WRITING
-   ``mcp_permissions.json`` turns every ``ask`` into ``allow``, a one-step
-   bypass of the permission gate that authorized the call.
-
-The choke point covers a path the model NAMES. It cannot cover entries a
-tool presents that the model never named, so the three ENUMERATING tools
-(``list_directory``/``glob_files``/``grep_files``) — which resolve only the
-workspace ROOT through it — each filter their own candidates against the
-same denylist, resolving the sensitive-path context ONCE per invocation
-(see ``Utils.sensitive_paths.resolve_sensitive_context``) rather than once
-per candidate. ``grep_files`` is the sharpest of the three — it READS every
-file it walks and prints matching lines — so its check runs before the
-read, not after.
-
-``Tools/git_tool_impls.py`` shares this choke point for its path arguments,
-and ``path`` is optional on ``git_status``/``git_log``/``git_diff``: with
-it omitted the choke point sees only the repository root, and ``git_diff``
-returned the CONTENT of a denylisted file from a CLEAN worktree
-(TASK-19632). That family solves the same problem a third way -- it cannot
-filter candidates it never sees, because git enumerates the repository for
-it, so it instead excludes denylisted paths from git's INPUT by pathspec
-(``git_tool_impls._denylist_pathspecs``). Do not extend that family
-assuming the choke point alone makes its output safe: whichever of the
-three mechanisms fits, a tool that PRESENTS paths the model never named
-needs one.
+Resolve named paths through resolve_workspace_path for confinement and
+the sensitive-path denylist (ADR-300, TASK-19551). A workspace can contain
+credentials or permission stores, including local_read_approvals.json.
+Directory listing, glob and grep must filter every candidate before reading.
+Git hides sensitive files with input pathspecs even for a clean worktree
+(TASK-19632). Saved reads additionally pin every path component (ADR-440).
 """
 
 from __future__ import annotations
@@ -423,14 +385,35 @@ def read_file(
 # lines are comments, not docstring: the generated worker bundle keeps
 # docstrings and is at its line budget. Tests:
 # Tests/Tools/test_bounded_read_ordinary_files.py.
-def _read_bounded_bytes(target: Path) -> bytes:
+def _read_direct_bytes(workspace: Path, relative: Path) -> bytes:
+    """Pin every directory under the worker root without following a link."""
+    if not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
+        raise LocalToolError("direct reads unavailable")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(workspace, flags)
+    try:
+        for part in relative.parts[:-1]:
+            child = os.open(part, flags, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return _read_bounded_bytes(Path(relative.name), parent_fd=parent)
+    finally:
+        os.close(parent)
+
+
+def _read_bounded_bytes(target: Path, *, parent_fd: int | None = None) -> bytes:
     """Read one unchanged regular file, bounding both metadata and actual bytes.
 
     The nonblocking, no-follow descriptor prevents a replacement FIFO or symlink
     from turning a bounded read into an unbounded effect. Compare the descriptor
     and path before and after reading; never stamp a changed or replaced file.
     """
-    before = target.stat(follow_symlinks=False)
+    def current_stat():
+        if parent_fd is None:
+            return target.stat(follow_symlinks=False)
+        return os.stat(target, dir_fd=parent_fd, follow_symlinks=False)
+
+    before = current_stat()
     if not stat_module.S_ISREG(before.st_mode):
         raise LocalToolError(f"file changed or is not regular: {target.name}")
     if before.st_size > MAX_READ_FILE_BYTES:
@@ -452,7 +435,8 @@ def _read_bounded_bytes(target: Path) -> bytes:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_NONBLOCK", 0)
     )
-    descriptor = os.open(target, flags)
+    descriptor = (os.open(target, flags) if parent_fd is None
+                  else os.open(target, flags, dir_fd=parent_fd))
     try:
         opened = os.fstat(descriptor)
         if version(opened, os.name != "nt") != version(before, os.name != "nt"):
@@ -470,7 +454,7 @@ def _read_bounded_bytes(target: Path) -> bytes:
         if (
             total != before.st_size
             or version(os.fstat(descriptor)) != version(opened)
-            or version(target.stat(follow_symlinks=False)) != version(before)
+            or version(current_stat()) != version(before)
         ):
             raise LocalToolError(f"file changed while reading: {target.name}")
         return b"".join(chunks)
@@ -487,6 +471,7 @@ def _read_relative_file(
     sensitive_exclusions: tuple[SensitiveExclusion, ...],
     display_path: str | None = None,
     content_stamps: bool = False,
+    direct_read: bool = False,
 ) -> str:
     """Read one confined text file; derive display and optional CAS stamps from the same bytes.
 
@@ -502,6 +487,7 @@ def _read_relative_file(
         sensitive_exclusions: Target deny rules.
         display_path: Optional caller-facing error path.
         content_stamps: Append the pinned dispatch's same-read sha256/size tail.
+        direct_read: Require a regular file under a no-follow directory chain.
 
     Returns:
         Numbered body or notice, with optional CAS tail.
@@ -516,7 +502,9 @@ def _read_relative_file(
         or not target.is_file()
     ):
         raise LocalToolError(f"file not found: {display_path or relative}")
-    if target.is_symlink():
+    if direct_read:
+        data = _read_direct_bytes(workspace, relative)
+    elif target.is_symlink():
         try:
             resolved_relative = target.resolve().relative_to(workspace.resolve())
         except (OSError, RuntimeError, ValueError):
@@ -529,7 +517,8 @@ def _read_relative_file(
             raise LocalToolError(f"file not found: {display_path or relative}")
         # Keep the final open relative to the retained worker root.
         target = workspace / resolved_relative
-    data = _read_bounded_bytes(target)
+    if not direct_read:
+        data = _read_bounded_bytes(target)
     if b"\x00" in data[:8192]:
         raise LocalToolError(
             f"'{display_path or relative}' appears to be binary; fs_read only reads text files"

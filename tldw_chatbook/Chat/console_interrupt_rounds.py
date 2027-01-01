@@ -4450,7 +4450,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         is_parked = session_id is not None and session_id != (
             self.read_controller_store().active_session_id or ""
         )
-        approved_values = {"approve_once", "approve_session", "always_allow"}
+        approved_values = {"approve_once", "approve_session", "always_allow", "remember_read"}
         # task-32280 fix round (R23): the keys whose "deny" below is a
         # fail-closed DEFAULT, not a user decision. `_record_cancelled_
         # approval_decisions` already wrote the honest `denied-unresolved`
