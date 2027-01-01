@@ -473,6 +473,17 @@ async def test_index_choices_applied_by_the_replaced_card_are_not_unsaved(
 
         loaded.policy = ProjectIndexPolicy(("src", "docs"), (".py",))
         loaded.model = "new-model"
+        card.app.set_focus(None)
         card.reload_status()
         await _until(pilot, lambda: not card._pending)
         assert not card.has_unsaved_editor_state()
+
+        # A running index reloads every 2 s: never rewrite a field in use.
+        folders = card.query_one(".project-index-prefixes", Input)
+        folders.focus()
+        folders.value = "src; docs;"
+        await pilot.pause()
+        for _ in range(2):
+            card.reload_status()
+            await _until(pilot, lambda: not card._pending)
+            assert folders.value == "src; docs;"

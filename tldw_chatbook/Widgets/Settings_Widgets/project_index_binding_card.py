@@ -649,7 +649,11 @@ class ProjectIndexBindingCard(Vertical):
                     self._semantic_destination = ""
                 choices = tuple(field.value for field in self._keyword_inputs())
                 applied = action is not None and action.action in {"enable", "apply"}
-                if choices == (submitted_choices if applied else self._painted_choices):
+                # Never under the cursor: "docs;" is someone adding a folder.
+                typing = any(field.has_focus for field in self._keyword_inputs())
+                if choices == (
+                    submitted_choices if applied else self._painted_choices
+                ) or (not typing and self._shows_applied_choices()):
                     self.query_one(".project-index-prefixes", Input).value = "; ".join(
                         p or "." for p in self.policy.include_prefixes
                     )
@@ -657,8 +661,6 @@ class ProjectIndexBindingCard(Vertical):
                         self.policy.text_suffixes
                     )
                     self._painted_choices = tuple(field.value for field in self._keyword_inputs())
-                elif self._shows_applied_choices():
-                    self._painted_choices = choices
                 guidance = {
                     "Off": "Off. Enable saves choices; Refresh starts a scan. Clear removes cached content.",
                     "Paused": "Paused. Refresh applies current choices; Resume continues an interrupted scan.",

@@ -53,7 +53,7 @@ Text typed on the workspace card now survives a rebuild of the same card, and op
 - Second review, before landing (2027-01-01):
   - Save details sends a kept field also when its text equals the value it was typed over but not the stored one; it said "saved" without saving.
   - An SSH add that lands during a pane swap is finished after the swap, so its used fields stay cleared and its button is enabled again.
-  - A status load makes the index choices shown the applied ones when they are equal; choices applied by the replaced card looked unsaved forever. If the load comes before the action lands, Check status does it.
+  - A status load makes the index choices shown the applied ones when they are equal; choices applied by the replaced card looked unsaved forever. If the load comes before the action lands, Check status does it. A field in use is never rewritten, so half-typed text such as `docs;` stays.
   - Not done: asking about a persona or tool profile picked and not applied. Switching cards drops such a pick on purpose (`test_settings_workspace_assistant_journeys.py`), so changing that is a separate product decision.
 
 **Known limits**
