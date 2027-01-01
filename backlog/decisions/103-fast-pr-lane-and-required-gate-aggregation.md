@@ -1022,3 +1022,29 @@ The cap is 55 minutes on GitHub-hosted runners. The self-hosted pool's controlle
 45 minutes, so routing this job to that pool (`CI_TEST_RUNNER`) brings back a 45-minute limit. That pool needs either
 fewer minutes a shard or a longer controller deadline first. The 17 shards, `max-parallel: 17`, serial execution in
 census order, the 180-second test timeout and fail-closed aggregation are unchanged.
+
+## Amendment (2027-01-01, TASK-74219): the durations are re-recorded and re-dealt again
+
+Serial shard 3 was cancelled at the 55-minute cap with all 740 tests passed (PR 4645, run 53146061606). Ten days of
+census growth had left 169 entries untimed, each charged 6 s. One of them,
+`test_settings_speech_category_ownership.py`, takes 349-447 s and sat on shard 3, which held 44-53 test-minutes in
+four runs of two pull requests against about 34.5 expected.
+
+`scripts/ui_lane_durations.json` takes the nightlies of 2026-12-24, 12-29, 12-31 and 2027-01-01 (runs 51557189234,
+52505579859, 52944216323 and 53122669509): together their green jobs cover all six hybrid runners. 3,472 of 3,504
+entries are timed, and each serial shard records at most 34.9 test-minutes, 72% of its budget. Keeping the stored
+places left five hybrid streams over their limit of about 32 recorded minutes, the fullest at 37.2, so the file is
+re-dealt. Replayed with the actual times of those four pull request runs, the slowest serial shard drops from
+47.5-52.6 to 40.7-44.9 test-minutes.
+
+Two limits remain:
+
+- `test_settings_speech_category_ownership.py` is still untimed. It has been on hybrid runner 1 every night since it
+  joined the census, and that runner was stopped at its deadline every night from 2026-12-25, before reaching the file.
+  Only a green job supplies times. The re-deal puts it on runner 0 stream 1, which then expects about 40 test-minutes
+  where about 36 are available, so expect runner 0 to hit its deadline at night until a serial run on dev ("To refresh
+  the serial times", above) times the file. The lane as a whole is no worse: four streams expected more than 36 before.
+  Pull requests run the serial lane and are not affected.
+- The hybrid lane is full. The fullest stream records 31.9 minutes against a limit of 32.3. A recording keeps each
+  entry's slowest time, so adding the 12-26 nightly alone puts a stream at 32.7, and adding every nightly from 12-26 on
+  puts one at 32.8. The next recording needs the serial refresh or a seventh hybrid runner.
