@@ -639,20 +639,20 @@ class LibraryNotesSyncController:
             self._forget_root_selections(plan.root_id)
             self._clear_comparison()
         selections = self._selections_for_plan(plan)
+        # Built first: a plan kept after this raised would raise on every exit.
+        review = self._review_projection(
+            plan,
+            activation=activation,
+            source=source,
+            labels=labels,
+            selections=selections,
+            binding_labels=binding_labels,
+        )
         self._review_labels = labels
         self._review_binding_labels = binding_labels
         self._review_plan = plan
         self._state = replace(
-            self._state,
-            review=self._review_projection(
-                plan,
-                activation=activation,
-                source=source,
-                labels=labels,
-                selections=selections,
-                binding_labels=binding_labels,
-            ),
-            conflict_focus_binding_id=None,
+            self._state, review=review, conflict_focus_binding_id=None
         )
         return True
 

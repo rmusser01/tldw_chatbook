@@ -59,6 +59,9 @@ from tldw_chatbook.Notes.notes_sync_runtime import (
     RuntimeConflictLabel,
     build_notes_sync_runtime_owner,
 )
+from tldw_chatbook.UI.Library_Modules import (
+    library_notes_sync_controller as sync_controller,
+)
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Widgets.Library.library_notes_add_from_files_canvas import (
     LibraryNotesAddFromFilesCanvas,
@@ -569,7 +572,7 @@ async def test_a_running_check_is_shown_not_discarded(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("rows_fail_too", [False, True])
 async def test_a_step_that_raises_does_not_leave_the_page_waiting(
-    tmp_path: Path, rows_fail_too: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows_fail_too: bool
 ) -> None:
     """Nothing else ends the running phase, and it holds Escape and ‹ Notes.
 
@@ -595,12 +598,12 @@ async def test_a_step_that_raises_does_not_leave_the_page_waiting(
             controller.refresh_roots = refresh_roots
             raise RuntimeError("the same fault")
 
-        async def unexpected(*_args, **_kwargs):
+        def unexpected(*_args, **_kwargs):
             if rows_fail_too:
                 controller.refresh_roots = unreadable_rows
             raise RuntimeError("a fault no handler expects")
 
-        controller._install_review = unexpected
+        monkeypatch.setattr(sync_controller, "build_reconciliation_review", unexpected)
         await _enter_setup_form(screen, pilot, controller, tmp_path)
         screen.query_one("#notes-sync-check", Button).press()
         await asyncio.wait_for(started.wait(), timeout=5)

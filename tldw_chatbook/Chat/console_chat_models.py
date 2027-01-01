@@ -1538,7 +1538,7 @@ class ConsoleChatMessage:
 
         A Stop that could not be saved compares the row to it later, to tell
         another writer's text from the old attempt's (TASK-57812). Regenerate and
-        Continue need no copy: their refused Stop has a recovery card.
+        Continue write a new row, so they replace nothing.
         """
         self.replaced_text = (self.content, self.thinking, self.opaque_thinking_json)
 
