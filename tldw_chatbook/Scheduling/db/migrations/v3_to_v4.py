@@ -99,6 +99,9 @@ CREATE INDEX IF NOT EXISTS idx_automation_definitions_owner_next_run
 def migrate(db: _MigrationCapableDB) -> None:
     """Apply the v3 -> v4 schema migration to ``db``. Idempotent."""
     with closing(db._get_connection()) as conn:
+        # The write lock first: another start may be migrating this file, and a
+        # look taken before the lock is out of date by the first write.
+        conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
             "PRAGMA table_info(automation_definitions)"
         ).fetchall()
@@ -126,7 +129,11 @@ def migrate(db: _MigrationCapableDB) -> None:
 
         # Indexes last: idx_automation_definitions_owner_next_run needs
         # next_run_at, added just above.
-        conn.executescript(_INDEXES)
+        # Not executescript(): it would commit, and so give up the lock, before
+        # the version is stamped. SQLite keeps the text of each statement, and a
+        # backup compares it, so a statement must end where its ";" was.
+        for statement in _INDEXES.split(";")[:-1]:
+            conn.execute(statement)
 
         row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
         current_version = int(row[0]) if row and row[0] is not None else 0

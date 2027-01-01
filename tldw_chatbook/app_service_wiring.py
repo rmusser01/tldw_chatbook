@@ -140,7 +140,7 @@ from tldw_chatbook.config import (
     get_writing_db_path,
 )
 from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB  # noqa: F401 - retained original importing/patch slot
-from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
+from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB, store_is_built
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Evals.eval_orchestrator import EvaluationOrchestrator
 from tldw_chatbook.Evaluations_Interop import (
@@ -179,7 +179,10 @@ from tldw_chatbook.LLM_Provider_Catalog import (
 )
 from tldw_chatbook.MCP.local_control_service import LocalMCPControlService
 from tldw_chatbook.MCP.local_store import LocalMCPStore
-from tldw_chatbook.MCP.server_target_store import ConfiguredServerTargetStore
+from tldw_chatbook.MCP.server_target_store import (
+    ConfiguredServerTarget,
+    ConfiguredServerTargetStore,
+)
 from tldw_chatbook.MCP.server_unified_service import ServerUnifiedMCPService
 from tldw_chatbook.MCP.unified_context_store import UnifiedMCPContextStore
 from tldw_chatbook.MCP.unified_control_plane_service import (
@@ -240,7 +243,10 @@ from tldw_chatbook.Research_Workspace.source_operation_store import (
 from tldw_chatbook.Research_Workspace.source_readiness import (
     ResearchSourceReadinessCoordinator,
 )
-from tldw_chatbook.runtime_policy.bootstrap import build_runtime_api_client
+from tldw_chatbook.runtime_policy.bootstrap import (
+    build_runtime_api_client,
+    first_write_turn,
+)
 from tldw_chatbook.runtime_policy.server_capabilities import (
     ActiveServerCapabilityService,
 )
@@ -1309,10 +1315,13 @@ class ServiceWiringMixin(
             self._persona_buddy_controller = controller
 
     def _wire_server_context_provider(self) -> None:
-        self.unified_mcp_target_store = ConfiguredServerTargetStore(
-            get_user_data_dir() / "mcp_server_targets.json",
-        )
-        self.unified_mcp_target_store.upsert_legacy_config_target(self.app_config)
+        path = get_user_data_dir() / "mcp_server_targets.json"
+        self.unified_mcp_target_store = ConfiguredServerTargetStore(path)
+        with first_write_turn(
+            not path.exists()
+            and ConfiguredServerTarget.from_legacy_tldw_api_config(self.app_config)
+        ):
+            self.unified_mcp_target_store.upsert_legacy_config_target(self.app_config)
         self.server_context_provider = RuntimeServerContextProvider(
             runtime_context=self.runtime_policy,
             target_store=self.unified_mcp_target_store,
@@ -2550,9 +2559,9 @@ class ServiceWiringMixin(
         # connection to the same file. `db_factory` stays a callable because it
         # is the injectable seam tests repoint (`Tests/UI/
         # test_watchlists_inspector.py`).
-        subscriptions_db = SubscriptionsDB(
-            get_subscriptions_db_path(), CLI_APP_CLIENT_ID
-        )
+        path = get_subscriptions_db_path()
+        with first_write_turn(not store_is_built(path)):
+            subscriptions_db = SubscriptionsDB(path, CLI_APP_CLIENT_ID)
         # Held on the app so the FTS-backfill worker can reuse it instead of
         # constructing a second one -- see `_backfill_subscription_items_fts`,
         # where a concurrent second `_initialize_schema` was measured

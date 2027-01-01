@@ -173,6 +173,8 @@ def test_real_lock_prepares_application_parent_once(
             assert lock_path.is_file()
             before = selected.read_bytes()
         else:
+            if domain == "config":
+                lock_path.unlink()  # The first write took it (TASK-68377).
             assert not lock_path.exists(), "cold means the real lock file is absent"
             before = selected.read_bytes() if selected.exists() else None
         metadata_probe = None

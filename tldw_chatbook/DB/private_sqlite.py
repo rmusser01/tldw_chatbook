@@ -949,6 +949,9 @@ def _prepare_posix_artifact_generation(
                 PrivatePathStatus.OPERATION_FAILED,
                 "missing_sqlite_artifact",
             ) from None
+        except FileExistsError:
+            # Another process created the file since the look above: look again.
+            raise _OptionalSQLiteGenerationChanged from None
         except OSError as exc:
             raise _path_error_from_oserror(selected, exc) from None
 
@@ -1160,7 +1163,8 @@ def _prepare_posix_artifact(
     enforce_private_mode: bool = True,
     _pin_job: _SQLiteSourcePinJob | None = None,
 ) -> bool:
-    attempts = _OPTIONAL_SIDECAR_REVALIDATION_ATTEMPTS if optional else 1
+    again = optional or create_if_missing
+    attempts = _OPTIONAL_SIDECAR_REVALIDATION_ATTEMPTS if again else 1
     for attempt in range(attempts):
         try:
             return _prepare_posix_artifact_generation(

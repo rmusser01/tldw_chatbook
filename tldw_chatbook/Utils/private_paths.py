@@ -1537,6 +1537,8 @@ def atomic_private_write_bytes(
     ):
         raise TypeError("target_precondition must be PrivateFileWritePrecondition")
     _prepare_application_owned_parent(selected, application_owned_directory)
+    if raw and operation is not None and application_owned_directory is not None:
+        raw.mkdirs(operation)  # Pins the parent if the line above created it.
 
     if not _atomic_posix_guards_available():
         if target_precondition is not None or publication_scope is not None:

@@ -20,7 +20,7 @@ import json
 import re
 import shutil
 import sys
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache, partial
@@ -4751,15 +4751,14 @@ def _load_cli_config_bootstrap_unlocked(
             _CONFIG_EDIT_VERDICT = (_CONFIG_FILE_STAMP, False)
             _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
             return _ConfigBootstrapResult(_CONFIG_CACHE, False)
-        logger.info(
-            f"CLI Config file not found at {config_path}. Creating with default values from CONFIG_TOML_CONTENT."
-        )
-        created = create_private_text(
-            config_path,
-            CONFIG_TOML_CONTENT,
-            application_owned_directory=application_directory,
-        )
-        _report_config_path_posture(created)
+        # Two starts of a new profile: one writes the whole file, the other takes it.
+        holder = _CONFIG_WRITE_LOCK_HOLDERS.get(profile_paths.lexical_path(config_path))
+        with nullcontext() if holder is _threading.current_thread() else _config_interprocess_lock(config_path):
+            if created := not os.path.lexists(config_path):
+                _report_config_path_posture(atomic_private_write_text(
+                    config_path, CONFIG_TOML_CONTENT, application_owned_directory=application_directory))
+        if not created:
+            return _load_cli_config_bootstrap_unlocked(force_reload, external_edit)
         logger.info(f"Created default CLI config file at {config_path}")
         loaded_config["_first_run"] = True
         _FIRST_PROFILE_CREATED_THIS_SESSION = True
@@ -5079,20 +5078,21 @@ def _bind_config_interprocess_lock(definition):
                     try:
                         portalocker.lock(
                             stream,
-                            portalocker.LockFlags.EXCLUSIVE
-                            | portalocker.LockFlags.NON_BLOCKING,
+                            portalocker.LockFlags.EXCLUSIVE | portalocker.LockFlags.NON_BLOCKING,
                         )
                         locked = True
                         break
                     except portalocker.exceptions.AlreadyLocked:
                         # TASK-38987: never wait on another process at a write's
                         # short switch interval.
-                        from tldw_chatbook.Utils.switch_interval import (
-                            switch_interval_released,
-                        )
+                        from tldw_chatbook.Utils.switch_interval import switch_interval_released
 
                         with switch_interval_released():
                             _threading.Event().wait(0.05)
+                    except portalocker.exceptions.LockException:
+                        if os.path.lexists(config_path):
+                            raise
+                        break  # No locks on that drive: only a first write goes on.
                 _config_participants.check_lock_wait(sys.modules[__name__], operation)
                 yield
             finally:

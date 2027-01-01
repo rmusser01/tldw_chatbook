@@ -215,7 +215,12 @@ def migrate(db):
     """
     with closing(db._get_connection()) as conn:
         conn.executescript(CREATE_SCHEMA_SQL)
-        conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (1,))
+        # Only into an empty table: another start may have stamped a later
+        # version since the script ran, and a row for 1 beside it would stay.
+        conn.execute(
+            "INSERT INTO schema_version (version) "
+            "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM schema_version)"
+        )
         conn.commit()
 
 

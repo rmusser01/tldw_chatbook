@@ -390,6 +390,7 @@ def test_default_bootstrap_creates_private_parent_and_pause_preserves_it(
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert stat.S_IMODE(target.parent.stat().st_mode) == 0o700
     original = target.read_bytes()
+    target.with_suffix(".toml.lock").unlink()  # The first write took it (TASK-68377).
     pause = storage._begin_local_pause()
     try:
         assert not source.enable_config_encryption("paused-password")

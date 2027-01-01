@@ -471,6 +471,35 @@ def test_leaf_refuses_unsafe_main_and_does_not_change_mode(
     assert other.stat().st_mode & 0o777 == 0o644
 
 
+@pytest.mark.parametrize(
+    ("module", "prepare"),
+    [  # The helper process creates the file on POSIX, the app itself on Windows.
+        ("private_sqlite_files", "_prepare_posix_artifact"),
+        ("private_sqlite", "_prepare_posix_artifact"),
+    ],
+)
+def test_a_main_file_created_by_another_process_is_taken(
+    tmp_path, monkeypatch, module, prepare
+):
+    """TASK-68377: both starts of a new profile look, then both create."""
+    files = importlib.import_module(f"tldw_chatbook.DB.{module}")
+    target = tmp_path / "db"
+    real_open = os.open
+    rivals = 0
+
+    def rival_first(path, flags, *args, **kwargs):
+        nonlocal rivals
+        if flags & os.O_EXCL and not rivals:
+            rivals += 1
+            target.touch(mode=0o600)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(files.os, "open", rival_first)
+    assert getattr(files, prepare)(target, writable=True, create_if_missing=True)
+    assert rivals == 1
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
 def test_leaf_optional_churn_exhausts_exactly_four_generations(tmp_path, monkeypatch):
     files = importlib.import_module("tldw_chatbook.DB.private_sqlite_files")
     codec = protocol()

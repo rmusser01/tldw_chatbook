@@ -40,6 +40,9 @@ def migrate(db: _MigrationCapableDB) -> None:
             ``_get_connection()`` returning a ``sqlite3.Connection``).
     """
     with closing(db._get_connection()) as conn:
+        # The write lock first: another start may be migrating this file, and a
+        # look taken before the lock is out of date by the first write.
+        conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute("PRAGMA table_info(reminder_tasks)").fetchall()
         if not existing:
             # Fresh connection with no Scheduling schema at all. This is the
@@ -60,7 +63,7 @@ def migrate(db: _MigrationCapableDB) -> None:
         # move the schema version backward (a v3 database that somehow runs
         # v1_to_v2 again -- a stale caller, a mixed checkout -- stays at v3).
         # Fresh databases run v0_to_v1 immediately before this migration,
-        # and v0_to_v1 only INSERTs the version row (OR IGNORE), so the
+        # and v0_to_v1 only adds a version row to an empty table, so the
         # common case still lands on exactly 2; only a database ALREADY
         # above 2 keeps its higher version. A missing schema_version table
         # (fresh :memory: connection) is treated as version 0.
