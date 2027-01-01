@@ -28,7 +28,7 @@ references:
   - backlog/decisions/126-complete-local-backup-and-recovery.md
   - https://antigravity.google/docs/permissions/
 priority: high
-updated_date: 2027-01-01 19:58
+updated_date: 2027-01-01 21:40
 ---
 
 ## Description
@@ -70,4 +70,6 @@ Implemented direct local fs_read approvals under ADR-440. Store independent 30-d
 Tests use real local workers, the permission service and mounted Textual components. Unresolved destinations and platforms without no-follow directory operations use ordinary review. This change stops automatic fallback for the current run after a remembered read. The wider design for transferring history, notes and backups remains separate.
 
 Final review verified ADR-440 against all seven criteria. Isolated batch decisions by call ID and nested runs by scope. Overlapping declines take precedence over later tool grants, helper confirmation takes precedence over session access, and saved consent requires a live kill-switch check. The targeted run passed 292 tests, the final saved-read file passed 20 including the additional platform fallback case, and six relay tests passed. Worker regeneration, module budgets, ADR and backlog validation passed. Ruff found no new violations against the existing baseline.
+
+PR #4717 preflight review. The only new diagnostic in Agents/local_tool_dispatch.py logs a fixed warning when saving a read approval fails. It includes no file path, content, credentials, destination or exception details and adds no persistent sink. Regenerated the inventory after reviewing the statement. Guarded Settings refresh against unmount during the store read, handled optional paths and approval cards explicitly, and verified 29 targeted tests plus the Textual, Ruff and mypy checks.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

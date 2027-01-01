@@ -2394,7 +2394,7 @@ class LocalToolProvider:
         if name == "fs_read" and run_id is not None and self._read_approvals is not None:
             from .saved_local_reads import pending_read_gate
 
-            gate = pending_read_gate(self, gate, args, hub, state, run_id)
+            return pending_read_gate(self, gate, args, hub, state, run_id), False
         return gate, False
 
     # -- invocation -----------------------------------------------------

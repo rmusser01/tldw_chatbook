@@ -291,7 +291,11 @@ class ReadApprovals:
                 if (folder / path).is_relative_to(folder / excluded):
                     return None
         (target,) = owner.path_targets("fs_read", args)
-        if target.path != folder / path or not target.path.is_file():
+        if (
+            target.path is None
+            or target.path != folder / path
+            or not target.path.is_file()
+        ):
             return None
         current = folder
         for part in path.split("/"):

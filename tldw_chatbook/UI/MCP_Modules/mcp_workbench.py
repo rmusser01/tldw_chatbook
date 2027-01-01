@@ -2855,7 +2855,14 @@ class MCPWorkbench(Container):
                 self.app.notify("Could not load saved file reads.", severity="warning")
             if self._pruning or self._closing:
                 return
-            await canvas.query_one(ReadApprovalList).show_read_approvals(read_rows)
+            try:
+                read_list = canvas.query_one(ReadApprovalList)
+            except NoMatches:
+                # The permissions subtree may have unmounted during the store read.
+                return
+            await read_list.show_read_approvals(read_rows)
+            if self._pruning or self._closing:
+                return
         # Wave C (F8): only a non-default profile needs the Console-context
         # caveat -- the default profile IS the plain story.
         canvas.set_profile_hint(

@@ -750,3 +750,41 @@ def test_call_id_matching_tool_name_does_not_approve_sibling(folder, tmp_path):
         p.apply_read_decisions("run", rows, {"fs_read": "approve_once"})
         with use_tool_call_id("other"):
             assert not p.invoke("fs_read", read()).ok
+
+
+@pytest.mark.asyncio
+async def test_permissions_refresh_tolerates_unmount_during_saved_read_load(
+    tmp_path, monkeypatch
+):
+    import asyncio
+    import threading
+
+    from Tests.UI.test_mcp_workbench import PermissionsApp
+    from tldw_chatbook.Agents.saved_local_reads import ReadApprovals
+    from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
+    from tldw_chatbook.UI.MCP_Modules.read_approval_list import ReadApprovalList
+
+    app = PermissionsApp(tmp_path.resolve() / "mcp_permissions.json")
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        slot = workbench.query_one(ReadApprovalList)
+        loop = asyncio.get_running_loop()
+        loading = asyncio.Event()
+        resume = threading.Event()
+
+        def delayed_rows(self, payload, kill_switch):
+            loop.call_soon_threadsafe(loading.set)
+            if not resume.wait(10):
+                raise TimeoutError("saved read lookup did not resume")
+            return ()
+
+        monkeypatch.setattr(ReadApprovals, "settings_rows", delayed_rows)
+        refresh = asyncio.create_task(workbench._sync_permissions_mode())
+        try:
+            await asyncio.wait_for(loading.wait(), timeout=10)
+            await slot.remove()
+        finally:
+            resume.set()
+            await asyncio.wait_for(refresh, timeout=10)
+        assert not slot.is_attached
