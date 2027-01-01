@@ -74,7 +74,7 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
     if skip.reason_code != "nested_unsafe_name":
         return skip.relative_path
 
-    def shown(name: str) -> str:
+    def shown(name: str, top: bool) -> str:
         first = len(name) - len(name.lstrip())
         last = len(name.rstrip())
         text = "".join(
@@ -82,16 +82,23 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
             if first <= index < last
             and character.isprintable()
             # "A:B.md" at the top of the folder reads as a Windows drive.
-            and not (index == 1 and character == ":")
+            and not (top and index == 1 and character == ":")
             # Notes also reads a full-width slash as a slash.
             and not {"/", "\\"} & set(normalize("NFKC", character))
             else f"<U+{ord(character):04X}>"
             for index, character in enumerate(name)
         )
         # The row takes 255 characters per name; the end is what tells files apart.
-        return text if len(text) <= 255 else f"{text[:120]}…{text[-120:]}"
+        if len(text) <= 255:
+            return text
+        mark = text.find("<U+")
+        head = text[:120]
+        if 110 < mark < len(text) - 120:  # the cut must not hide what is wrong
+            head = f"{text[:50]}…{text[mark : mark + 60]}"
+        return f"{head}…{text[-120:]}"
 
-    path = "/".join(shown(name) for name in skip.relative_path.split("/"))
+    names = skip.relative_path.split("/")
+    path = "/".join(shown(name, not depth) for depth, name in enumerate(names))
     # And the row takes 4096 characters in all; again the end is kept, from a
     # whole name on: a cut inside "a.." would leave a "..", which it refuses.
     if len(path) <= 4096:

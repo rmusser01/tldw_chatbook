@@ -6,6 +6,7 @@ scroll body so a 60x20 terminal never hides what the user is about to do.
 
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -761,8 +762,13 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
     @staticmethod
     def _review_row_line(row: LastingSyncReviewRow) -> str:
         path = row.relative_path or row.conflict_relative_path
+        name = bounded_row_name(path) if path else ""
+        # `visible_sync_path` names an unusable character; a cut may hide it.
+        mark = re.search(r"<U\+[0-9A-F]{4,6}>", path or "")
+        if mark and mark[0] not in name:
+            name = f"{name} ({mark[0]})"
         return review_row_line(
-            bounded_row_name(path) if path else "",
+            name,
             row.effect,
             row.destination,
         )

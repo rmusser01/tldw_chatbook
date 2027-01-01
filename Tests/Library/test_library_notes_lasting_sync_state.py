@@ -36,6 +36,9 @@ from tldw_chatbook.Notes.notes_sync_reconciler import (
     ReconciliationSkip,
     ReconciliationSkipKind,
 )
+from tldw_chatbook.Widgets.Library.library_notes_add_from_files_canvas import (
+    LibraryNotesAddFromFilesCanvas,
+)
 
 
 TOKEN = "a" * 64
@@ -914,6 +917,8 @@ def test_file_gate_skips_project_as_rows_that_name_the_file_and_the_fix() -> Non
         # A byte that is no UTF-8, as a Linux disk can hold it.
         ("caf\udce9.md", "caf<U+DCE9>.md"),
         ("A:B test.md", "A<U+003A>B test.md"),
+        # Only the first name can read as a drive; sync takes this colon.
+        ("sub/A:B\r", "sub/A:B<U+000D>"),
         # Printable, but Notes reads it as a plain slash in a folder's name.
         ("A\uff0fB", "A<U+FF0F>B"),
     ],
@@ -937,8 +942,13 @@ def test_a_name_sync_cannot_use_is_shown_in_a_safe_form(name: str, shown: str) -
     [
         ("a" + "\u200d" * 80 + "z.md", "a<U+200D>", "<U+200D>z.md"),
         ("A:" + "b" * 248 + "z.md", "A<U+003A>b", "bz.md"),
+        (
+            "a" * 120 + "\u200d" + "b" * 129 + "z.md",
+            "a" * 50 + "…<U+200D>bb",
+            "bz.md",
+        ),
     ],
-    ids=["joiners", "drive"],
+    ids=["joiners", "drive", "joiner-in-the-middle"],
 )
 def test_a_long_name_sync_cannot_use_does_not_break_the_review(
     name: str, start: str, end: str
@@ -952,6 +962,8 @@ def test_a_long_name_sync_cannot_use_does_not_break_the_review(
     ).rows[0]
     assert row.relative_path.startswith(start)
     assert row.relative_path.endswith(end)
+    # The review's own, much shorter cut still says what is wrong.
+    assert "<U+" in LibraryNotesAddFromFilesCanvas._review_row_line(row)
 
 
 @pytest.mark.parametrize(
