@@ -14,6 +14,7 @@ from textual.app import App, ComposeResult
 from textual.notifications import Notification
 from textual.widgets import Static
 
+from Tests.Chat.console_controller_factory import bind_app
 from tldw_chatbook import app_entry, app_host_presentation, app_services
 from tldw_chatbook.app_host_presentation import (
     _MAX_HIDDEN_NOTICES,
@@ -720,7 +721,7 @@ def test_decision_clocks_pause_local_and_local_views_while_hidden_keeping_remote
     announced: list[tuple[str, str]] = []
 
     controller = ConsoleChatController(store=store, provider_gateway=MagicMock())
-    controller.app = app
+    bind_app(controller, app)
     controller.set_pending_approval = lambda _payload: None
     controller.announce_hidden_decision = lambda sid, kind: announced.append((sid, kind))
     interrupt_host = controller._interrupt_host
@@ -922,7 +923,7 @@ def test_adr336_retained_decision_and_project_instruction_pause_on_hide_and_remo
     store.active_session_id = session.id
 
     controller = ConsoleChatController(store=store, provider_gateway=MagicMock())
-    controller.app = app
+    bind_app(controller, app)
     runtime = ConsoleRuntime(app)
     runtime._chat_controller = controller
     runtime._chat_store = store
@@ -1082,7 +1083,7 @@ def test_settled_decision_while_hidden_clears_stale_card_on_show() -> None:
     store.active_session_id = session.id
 
     controller = ConsoleChatController(store=store, provider_gateway=MagicMock())
-    controller.app = app
+    bind_app(controller, app)
     runtime = ConsoleRuntime(app)
     runtime._chat_controller = controller
     runtime._chat_store = store
