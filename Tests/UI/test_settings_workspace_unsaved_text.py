@@ -1,6 +1,7 @@
 """Settings ▸ Workspaces: text not saved yet survives a rebuild of its card."""
 
 import asyncio
+import contextlib
 import threading
 
 import pytest
@@ -209,6 +210,12 @@ async def test_kept_text_does_not_overwrite_a_change_made_elsewhere(request):
         result = screen.query_one("#settings-workspace-lifecycle-result", Static)
         assert "Reopen the workspace" in str(result.renderable)
 
+        # Typing the old text back is an edit as well, not "saved".
+        await _type(pilot, screen, {"description": "Earlier"})
+        await _press(host, pilot, "#settings-workspace-rename-apply")
+        assert "Reopen the workspace" in str(result.renderable)
+        assert _shown(screen, ["description"]) == {"description": "Earlier"}
+
         # Reopening it is the way out: the row asks, and Discard reads it again.
         screen.query_one("#settings-workspace-row-one", Button).press()
         await _asked(host, pilot, screen)
@@ -299,6 +306,49 @@ async def test_text_typed_while_an_ssh_folder_is_added_stays(request, monkeypatc
         release.set()
 
 
+@pytest.mark.parametrize("error", [None, "Host refused"])
+@private_profile_test
+async def test_an_ssh_add_that_lands_while_its_card_is_rebuilt(
+    request, monkeypatch, error
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Screens import settings_screen
+
+    monkeypatch.setattr(
+        settings_screen, "_settings_ssh_advisory_probe", lambda *_args: None
+    )
+    host, _registry = _host()
+    async with host.run_test(size=(120, 44)) as pilot:
+        screen = await _open(host, pilot)
+        await _type(pilot, screen)
+        ssh = tuple(TYPED[f"ssh-{name}"] for name in ("target", "path", "python"))
+        screen._settings_workspace_ssh_adding = ssh
+        binding = (
+            None
+            if error
+            else SimpleNamespace(
+                binding_id="ssh-1", locator="ssh://me@host/srv/x", metadata={}
+            )
+        )
+        build, landed = screen._workspace_ssh_result_widget, []
+
+        def land_first(workspace_id, *args):
+            # Called right after the new, disabled Add button is made.
+            if not landed:
+                landed.append(workspace_id)
+                screen._settings_workspace_ssh_add_landed("one", binding, error, False)
+            return build(workspace_id, *args)
+
+        monkeypatch.setattr(screen, "_workspace_ssh_result_widget", land_first)
+        screen._refresh_settings_workspaces_pane()
+        await _until(pilot, lambda: landed)
+        await _settle(host, pilot)
+        assert not _field(screen, "ssh-add").disabled
+        used = {} if error else dict.fromkeys(list(TYPED)[3:], "")
+        assert _shown(screen) == TYPED | used
+
+
 @private_profile_test
 async def test_archived_recovery_asks_or_leaves_the_open_card(request):
     host, registry = _host()
@@ -369,3 +419,60 @@ async def test_index_choices_keep_what_they_were_typed_over(
         show(new, back)
         new.query_one(".project-semantic-model", Input).value = "saved-model"
         assert not new.has_unsaved_editor_state()
+
+
+@private_profile_test
+async def test_index_choices_applied_by_the_replaced_card_are_not_unsaved(
+    request, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
+
+    card = ProjectIndexBindingCard("binding", workspace_id="one", root="/synthetic")
+    loaded = SimpleNamespace(
+        policy=ProjectIndexPolicy((), ()), model=card._painted_semantic_model
+    )
+    status = SimpleNamespace(state="Off", job_id=None, scope=SimpleNamespace(key="k"))
+
+    class Service:
+        def registry_connection_scope(self):
+            return contextlib.nullcontext()
+
+        def semantic_state(self, _key):
+            return SimpleNamespace(
+                settings=SimpleNamespace(
+                    model_id=loaded.model,
+                    provider_ref="p",
+                    config_ref="c",
+                    approved_destination_fingerprint=None,
+                    destination_fingerprint="d",
+                ),
+                enabled=True,
+                state="Off",
+                coverage=None,
+                reason=None,
+                close_pending=False,
+            )
+
+    module = "tldw_chatbook.Widgets.Settings_Widgets.project_index_binding_card"
+    monkeypatch.setattr(f"{module}.get_project_index_service", lambda _app: Service())
+    monkeypatch.setattr(f"{module}.index_status_copy", lambda *_args: "Off")
+    monkeypatch.setattr(card, "_load", lambda _app: (status, loaded.policy, False))
+
+    async with _CardApp(card).run_test() as pilot:
+        await _until(pilot, lambda: card.status and not card._pending)
+        # Typed on the old card, which applied it as this one took its place.
+        applied = card._painted_choices, card._painted_semantic_model
+        card.put_back_choices(
+            ((("src;docs", ".PY"), applied[0]), ("new-model", applied[1]))
+        )
+        card.reload_status()
+        await _until(pilot, lambda: not card._pending)
+        assert card.has_unsaved_editor_state()  # not applied yet: still unsaved
+
+        loaded.policy = ProjectIndexPolicy(("src", "docs"), (".py",))
+        loaded.model = "new-model"
+        card.reload_status()
+        await _until(pilot, lambda: not card._pending)
+        assert not card.has_unsaved_editor_state()

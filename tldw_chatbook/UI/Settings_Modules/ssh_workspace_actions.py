@@ -191,7 +191,27 @@ def handle_workspace_ssh_add_finished(
     allow_write: bool,
     error: str | None,
 ) -> None:
-    """UI-thread tail of SSH folder add: re-enable, report, refresh, probe."""
+    """UI-thread tail of SSH folder add, once the card is whole.
+
+    During a pane swap the fields and the button it changes are half replaced:
+    the kept text would come back over the cleared fields, and a button not
+    mounted yet would stay disabled.
+    """
+    result = (screen, workspace_id, binding, allow_write, error)
+    if screen._category_pane_swap_pending:
+        screen._after_category_panes(_finish_ssh_add, *result)
+    else:
+        _finish_ssh_add(*result)
+
+
+def _finish_ssh_add(
+    screen: SettingsScreen,
+    workspace_id: str,
+    binding: Any,
+    allow_write: bool,
+    error: str | None,
+) -> None:
+    """Re-enable the button, report, refresh and probe."""
     added = screen._settings_workspace_ssh_adding
     screen._settings_workspace_ssh_adding = None
     if not screen.is_attached:

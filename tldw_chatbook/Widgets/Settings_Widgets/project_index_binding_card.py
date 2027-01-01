@@ -324,6 +324,30 @@ class ProjectIndexBindingCard(Vertical):
             self.query_one(".project-index-suffixes", Input),
         )
 
+    def _shown_policy(self) -> ProjectIndexPolicy:
+        """The folders and suffixes shown, as Apply reads them.
+
+        Raises:
+            ValueError: They are not valid choices.
+        """
+        prefixes, suffixes = (
+            tuple(p.strip() for p in field.value.split(";") if p.strip())
+            for field in self._keyword_inputs()
+        )
+        return ProjectIndexPolicy(prefixes, suffixes)
+
+    def _shows_applied_choices(self) -> bool:
+        """Whether the choices shown are the loaded ones, e.g. applied by this
+        card's predecessor just before a rebuild replaced it."""
+        try:
+            shown = self._shown_policy()
+        except ValueError:
+            return False
+        return (shown.include_prefixes, shown.text_suffixes) == (
+            self.policy.include_prefixes,
+            self.policy.text_suffixes,
+        )
+
     def _feedback(self, text: str) -> None:
         self.query_one(".project-index-feedback", Static).update(text)
 
@@ -349,21 +373,7 @@ class ProjectIndexBindingCard(Vertical):
         policy = self.policy
         if event.button.name in {"enable", "apply"}:
             try:
-                prefixes = tuple(
-                    p.strip()
-                    for p in self.query_one(
-                        ".project-index-prefixes", Input
-                    ).value.split(";")
-                    if p.strip()
-                )
-                suffixes = tuple(
-                    p.strip()
-                    for p in self.query_one(
-                        ".project-index-suffixes", Input
-                    ).value.split(";")
-                    if p.strip()
-                )
-                policy = ProjectIndexPolicy(prefixes, suffixes)
+                policy = self._shown_policy()
             except ValueError:
                 self._feedback(
                     "Use relative folders and suffixes starting with a dot. Separate choices with semicolons."
@@ -629,6 +639,12 @@ class ProjectIndexBindingCard(Vertical):
                     if isinstance(model_input, Input) and model_input.value == expected_model:
                         model_input.value = self.semantic_status.settings.model_id
                         self._painted_semantic_model = model_input.value
+                    elif (
+                        isinstance(model_input, Input)
+                        and model_input.value.strip()
+                        == self.semantic_status.settings.model_id
+                    ):
+                        self._painted_semantic_model = model_input.value
                 elif semantic_action and semantic_action.action == "disable":
                     self._semantic_destination = ""
                 choices = tuple(field.value for field in self._keyword_inputs())
@@ -641,6 +657,8 @@ class ProjectIndexBindingCard(Vertical):
                         self.policy.text_suffixes
                     )
                     self._painted_choices = tuple(field.value for field in self._keyword_inputs())
+                elif self._shows_applied_choices():
+                    self._painted_choices = choices
                 guidance = {
                     "Off": "Off. Enable saves choices; Refresh starts a scan. Clear removes cached content.",
                     "Paused": "Paused. Refresh applies current choices; Resume continues an interrupted scan.",

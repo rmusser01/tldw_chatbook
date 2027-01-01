@@ -62,6 +62,23 @@ def render_workspace_metadata(record: WorkspaceRecord) -> ComposeResult:
     yield Button("Save details", id="settings-workspace-rename-apply", compact=True)
 
 
+def _edited(control: Widget, field_id: str, text: str, typed_over: str) -> str | None:
+    """``text`` when the field holds an edit, else None.
+
+    After a rebuild a kept field's stored value can differ from the one it was
+    typed over, so typing that old value back is an edit too: Save has to send
+    it, or it would report a save that never happened.
+    """
+    from ..Screens.settings_screen import SettingsRegion
+
+    for node in control.ancestors:
+        if isinstance(node, SettingsRegion):
+            opened = node.saved_values.get(field_id)
+            if isinstance(opened, str) and text != opened.strip():
+                return text
+    return text if text != typed_over else None
+
+
 def save_workspace_metadata(screen: SettingsScreen, event: Button.Pressed) -> None:
     event.stop()
     workspace_id = screen._settings_selected_workspace_id
@@ -80,11 +97,15 @@ def save_workspace_metadata(screen: SettingsScreen, event: Button.Pressed) -> No
     if shown.workspace_id != workspace_id:
         return
     description = editor.text.strip()
+    new_name = _edited(event.button, _NAME, name, shown.name)
+    new_description = _edited(
+        event.button, _DESCRIPTION, description, shown.description
+    )
     try:
         editor.original_workspace = registry.update_workspace_metadata(
             workspace_id,
-            name=name if name != shown.name else None,
-            description=description if description != shown.description else None,
+            name=new_name,
+            description=new_description,
             expected=shown,
         )
     except WorkspaceRegistryServiceError as exc:
@@ -94,7 +115,7 @@ def save_workspace_metadata(screen: SettingsScreen, event: Button.Pressed) -> No
         return
     screen._set_settings_workspaces_result(
         "Workspace renamed."
-        if name != shown.name and description == shown.description
+        if new_name is not None and new_description is None
         else "Workspace details saved.",
         control_id="settings-workspace-rename-apply",
     )
