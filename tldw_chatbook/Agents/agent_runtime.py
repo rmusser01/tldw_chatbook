@@ -2693,6 +2693,7 @@ def _recover_model_failure(
     from .fallback_chain import is_credit_terminal
     from tldw_chatbook.Provider_Contract import (
         ChatModelUnavailableError,
+        ChatToolProtocolError,
         ChatUnreadableReplyError,
     )
     from .history_projection import ProjectionError, project_history_for_protocol
@@ -2865,7 +2866,13 @@ def _recover_model_failure(
     _trace(
         state,
         STEP_MODEL_ERROR,
-        summary="Model request failed",
+        summary=(
+            "Unusable tool call from provider"
+            if isinstance(exc, ChatToolProtocolError) else "Model request failed"
+        ),
+        tool_protocol=exc.tool_protocol if isinstance(exc, ChatToolProtocolError) else "",
+        finish_reason=exc.finish_reason if isinstance(exc, ChatToolProtocolError) else "",
+        tool_call_count=0 if isinstance(exc, ChatToolProtocolError) else None,
         status="failed",
         field_states={"payload": "omitted"},
         sensitivity="diagnostic",
@@ -3099,35 +3106,21 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
 
 def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
     """Record the model step; a text turn ends the run done, a call turn is appended."""
+    from .tool_disclosure_diagnostics import model_record_text, workspace_tool_notice
+
     calls, turn = state.calls, state.turn
     if not state.restoring_batch:
-        # A provider tool-call turn can carry raw fence/native arguments
-        # in ``turn.text``. Keep the old full model record for ordinary
-        # providers, but fail closed for any provider that supplied a
-        # distinct log projection.
-        model_log_content = turn.text
-        model_step_summary = turn.text[:200]
-        # Fence/native tool calls are represented in model text as well as
-        # call.args.  The catalog-owned opt-in signal protects both the
-        # durable model log and the persisted/displayed STEP_MODEL row,
-        # even when a projector happens to return matching arguments.
-        if calls and any(_projection_opt_in(state, call) is not False for call in calls):
-            safe_tool_summary = "; ".join(
-                f"Tool call recorded: {call.name}" for call in calls
-            )
-            model_log_content = safe_tool_summary
-            model_step_summary = safe_tool_summary
-        if any(call.name in MESSAGE_TOOL_NAMES for call in calls):
-            model_log_content = "progress_tool_call"
+        model_log_content, model_step_summary = model_record_text(
+            turn, calls,
+            protect_arguments=any(_projection_opt_in(state, c) is not False for c in calls),
+            ephemeral=state.ephemeral_continuation,
+        )
         state.add(
             STEP_MODEL,
-            summary=(
-                "Ephemeral tool continuation is non-resumable."
-                if state.ephemeral_continuation
-                else "progress_tool_call"
-                if any(c.name in MESSAGE_TOOL_NAMES for c in calls)
-                else model_step_summary
-            ),
+            tool_protocol=turn.tool_protocol,
+            finish_reason=turn.finish_reason,
+            tool_call_count=len(calls),
+            summary=model_step_summary,
             parent_step_index=state.model_response_step.index,
         )
         _emit_record(
@@ -3145,6 +3138,7 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
         return _loop_outcome(
             state,
             RUN_DONE,
+            tool_notice=workspace_tool_notice(state.config, turn, state.tool_activity_proposed),
             final_text=turn.text,
             assistant_message=turn.assistant_message,
         )

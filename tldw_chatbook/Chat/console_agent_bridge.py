@@ -5403,12 +5403,11 @@ def build_console_first_request_plan(
         binding_authority=workspace_binding_authority,
         status_cache=get_remote_binding_status_cache(),
     )
+    path_aliases = _advertised_path_root_aliases(
+        allowed_tools, local_provider=local_provider, virtual_cli_provider=virtual_cli_provider
+    )
     workspace_note = note_for(
-        path_tool_aliases=_advertised_path_root_aliases(
-            allowed_tools,
-            local_provider=local_provider,
-            virtual_cli_provider=virtual_cli_provider,
-        ),
+        path_tool_aliases=path_aliases,
         workspace_read_tools=set(allowed_tools)
         & {"fs_list", "fs_glob", "fs_grep", "fs_read", "fs_search_index"},
         project_index_aliases=(
@@ -5504,9 +5503,13 @@ def build_console_first_request_plan(
             if automatic is not None:
                 automatic.ledger.pause(automatic.chain_id, reason)
             raise ReviewRefused(reason)
-    config = dataclass_replace(config, system_prompt=schemas.system_prompt)
     if getattr(schemas, "light_fallback", False):  # its run carries the rung's own note
         workspace_note = schema_flags["light_fallback_note"]
+        path_aliases = ()
+    config = dataclass_replace(
+        config, system_prompt=schemas.system_prompt,
+        workspace_tools_offered=bool(set(path_aliases or ()) & set(workspace_read_binding_ids or ())),
+    )
     profile_workspace_id = (
         None if workspace_id == CONSOLE_GLOBAL_WORKSPACE_ID else workspace_id
     )

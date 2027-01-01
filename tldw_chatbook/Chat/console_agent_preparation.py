@@ -607,6 +607,13 @@ def _prepare_native_reply(
                 _workflow_preparation.authorization.claim.launch_run_id
             )
 
+    if (
+        planning is None
+        and _workflow_preparation is None
+        and isinstance(self._gateway, native_host.ConsoleProviderGateway)
+        and isinstance(resolution, native_host.ConsoleProviderResolution)
+    ):
+        resolution = self._gateway.agent_planning_resolution(resolution)
     first_request_plan = native_host.build_console_first_request_plan(
         storage_provider=self._storage_provider,
         _catalog=catalog,

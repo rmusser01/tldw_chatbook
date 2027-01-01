@@ -876,6 +876,8 @@ class ModelTurn:
     assistant_message: dict | None = None
     tokens: int = 0
     provider_continuation: ProviderContinuationCheckpoint | None = None
+    tool_protocol: str = ""
+    finish_reason: str = ""
 
 
 DEFAULT_DENIAL_CIRCUIT_BREAKER_LIMIT = 3
@@ -1272,6 +1274,9 @@ class AgentStep:
     call_id: str = ""
     parent_step_index: int | None = None
     source_step_index: int | None = None
+    tool_protocol: str = ""
+    finish_reason: str = ""
+    tool_call_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1341,12 +1346,10 @@ class AgentConfig:
         budget: This run's caps (see ``RunBudget``).
         native_tools: Whether to use provider-native tool-calling when the
             endpoint supports it; ``False`` forces the fence protocol.
-        workspace_context_note: Optional environment note appended to the
-            system prompt each turn when the run is bound to a NON-default
-            workspace (built by ``workspace_file_roots.workspace_context_note``
-            with launch-relative, never absolute, paths). Empty for the default
-            workspace, so the common case adds nothing. Carried on the config
-            so it propagates verbatim onto spawned sub-agents' configs.
+        workspace_context_note: Environment note appended to the system
+            prompt, including the no-folders explanation for default chats.
+        workspace_tools_offered: Whether the Console advertises a path tool
+            for a bound folder. Used only for completion notices.
         personal_context_block: Immutable, already-authorized user-owned data
             block appended to every model request in this run tree. Empty by
             default so existing request bytes are unchanged.
@@ -1371,6 +1374,7 @@ class AgentConfig:
     reasoning_replay: ReasoningReplayPolicy | None = None
     review_binding: ReviewRunBinding | None = field(default=None, kw_only=True)
     workspace_context_note: str = ""
+    workspace_tools_offered: bool = field(default=False, kw_only=True)
     personal_context_block: str = ""
     response_reserve_tokens: int = 2048
     # ADR-344 (TASK-32477 Task 6): the spawn resolver's target for THIS run.
@@ -1434,6 +1438,7 @@ class RunOutcome:
     final_messages: list[dict] | None = None
     termination_reason: RunTerminationReason | None = None
     denial_count: int = 0
+    tool_notice: str = field(default="", repr=False, compare=False, kw_only=True)
     # ADR-211: current gateway-sanitized UI copy, never diagnostic persistence.
     console_copy: str | None = field(
         default=None, repr=False, compare=False, kw_only=True

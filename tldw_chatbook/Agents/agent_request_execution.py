@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Provider_Contract import ChatToolProtocolError
+
     from .agent_service import (
         AgentConfig,
         ContinuationOwnerGroup,
@@ -26,6 +29,49 @@ TOOL_ADMISSION_REFUSED = "tool call refused: "
 #: A custody-bearing call with no timeout still runs on a daemon
 #: tool worker under this unfireable deadline, never on the run thread.
 _CUSTODY_DEADLINE_SECONDS = 100 * 365 * 24 * 3600.0
+
+
+def _valid_vllm_batch(calls: object) -> bool:
+    """Reject the whole batch before malformed JSON can become empty arguments."""
+    if not isinstance(calls, list):
+        return False
+    for call in calls:
+        if not isinstance(call, dict) or call.get("type", "function") != "function":
+            return False
+        function = call.get("function")
+        if not isinstance(function, dict):
+            return False
+        name = function.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return False
+        args = function.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except (ValueError, RecursionError):
+                return False
+        if not isinstance(args, dict):
+            return False
+    return True
+
+
+def _tool_protocol_failure(
+    provider: str, protocol: str, reason: str
+) -> ChatToolProtocolError:
+    """Return a terminal, body-free failure for an explicit unusable call."""
+    from tldw_chatbook.Provider_Contract import ChatToolProtocolError
+
+    failure = ChatToolProtocolError(provider=provider, finish_reason=reason)
+    failure.tool_protocol = protocol
+    failure.console_copy = (
+        "The server could not deliver a usable tool call. Check its tool parser."
+    )
+    if provider.lower() in {"vllm", "local_vllm"}:
+        failure.console_copy += (
+            " Configure the vLLM tool and reasoning parsers for this model, then "
+            "check Native tool support in Settings for this endpoint and model."
+        )
+    return failure
 
 
 def make_call_model(
@@ -49,7 +95,9 @@ def make_call_model(
     run_id: str | None = None,
 ):
     from tldw_chatbook.Agents import agent_service as runtime
+    from tldw_chatbook.Provider_Contract import ChatToolProtocolError, safe_finish_reason
 
+    provider = config.execution_provider or api_endpoint or ""
     native = config.native_tools and runtime.provider_supports_native_tools(
         config.execution_provider or api_endpoint,
         reasoning_replay=config.reasoning_replay,
@@ -125,6 +173,7 @@ def make_call_model(
             if effective_log_active or schema.name not in run_log_schema_names
         ]
         schemas = effective_runtime_schemas + list(active_schemas)
+        protocol = ("native" if native else "fenced") if schemas else "none"
         runtime_names = {schema.name for schema in effective_runtime_schemas}
         runtime.logger.info(
             "agent schema request active={} runtime={} find_tools={} "
@@ -569,10 +618,28 @@ def make_call_model(
                     model=config.model,
                     **call_kwargs,
                 )
+        except ChatToolProtocolError as exc:
+            raise _tool_protocol_failure(provider, protocol, exc.finish_reason) from None
         finally:
             if suppress_cut:
                 self._primary_cut_suppress.discard(run_id)
         text = runtime._response_text(resp)
+        try:
+            reason = safe_finish_reason(resp["choices"][0]["finish_reason"])
+        except (KeyError, IndexError, TypeError):
+            reason = ""
+        message = runtime._response_message(resp)
+        proposed = message.get("tool_calls")
+        if (
+            (proposed and not native)
+            or (reason in {"tool_calls", "function_call"} and not proposed)
+            or (
+                proposed
+                and provider.lower() in {"vllm", "local_vllm"}
+                and not _valid_vllm_batch(proposed)
+            )
+        ):
+            raise _tool_protocol_failure(provider, protocol, reason or "parse_error")
         if review_capture is not None and run_id is not None:
             review_capture.capture_review_output(run_id, text, terminal=False)
         # TASK-18603: cache-aware. Identical to the flat sum whenever
@@ -628,11 +695,12 @@ def make_call_model(
         if not native:
             return runtime.ModelTurn(
                 text=text,
+                tool_protocol=protocol,
+                finish_reason=reason,
                 assistant_message=thinking_echo,
                 tokens=tokens,
                 provider_continuation=provider_continuation,
             )
-        message = runtime._response_message(resp)
         # Id-less entries get synthesized ids BEFORE parsing, and the
         # SAME normalized list feeds the assistant echo — the echo and
         # its role="tool" replies must always pair by id (PR #648
@@ -641,6 +709,8 @@ def make_call_model(
         if raw_calls:
             message = {**message, "tool_calls": raw_calls}
         tool_calls = runtime.parse_native_tool_calls(message)
+        if proposed and not tool_calls:
+            raise _tool_protocol_failure(provider, protocol, reason or "parse_error")
         assistant_message = thinking_echo
         if tool_calls:
             assistant_message = {
@@ -662,6 +732,8 @@ def make_call_model(
         return runtime.ModelTurn(
             text=text,
             tool_calls=tool_calls,
+            tool_protocol=protocol,
+            finish_reason=reason,
             assistant_message=assistant_message,
             tokens=tokens,
             provider_continuation=provider_continuation,

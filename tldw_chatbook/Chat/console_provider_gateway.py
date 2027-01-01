@@ -38,8 +38,14 @@ from tldw_chatbook.Provider_Contract import (
     ChatBadRequestError,
     ChatConfigurationError,
     ChatProviderError,
+    ChatToolProtocolError,
+    safe_finish_reason,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+from tldw_chatbook.Chat.console_tool_calls import (
+    ToolCallAccumulator as _ToolCallAccumulator,
+    check_tool_format_error as _check_tool_format_error,
+)
 from tldw_chatbook.Chat.console_dispatch_checkpoint import ConsoleResolvedDestination
 from tldw_chatbook.Chat.console_endpoint_provenance import (
     ConsoleEndpointProvenance,
@@ -1137,6 +1143,8 @@ class ConsoleProviderCallSignals:
     _retry_call: ConsoleProviderCallSignals | None = field(default=None, init=False, repr=False)
     _synthetic_pending: bool = field(default=False, init=False, repr=False)
     _synthetic_emitted: bool = field(default=False, init=False, repr=False)
+    _finish_reason: str | None = field(default=None, init=False, repr=False)
+    _saw_tool_calls: bool = field(default=False, init=False, repr=False)
     # A whole mapping or stream terminator arrived before cancellation (TASK-41636).
     reply_received: bool = field(default=False, init=False, repr=False)
     provider_dispatch_callback: Callable[[], None] | None = field(
@@ -1270,6 +1278,14 @@ class ConsoleProviderCallSignals:
                 raise RuntimeError("a fallback call already exists")
             self._retry_call = self._aggregate.new_usage_call()
             return self._retry_call
+
+    def logical_finish_reason(self) -> str | None:
+        """Use the final physical response only, including a non-stream retry."""
+        return (self._retry_call or self)._finish_reason
+
+    def saw_tool_calls(self) -> bool:
+        """Report structured tool output even on an unexpected fenced response."""
+        return (self._retry_call or self)._saw_tool_calls
 
     def logical_usage_snapshots(self) -> tuple[dict[str, Any] | None, ...]:
         """Return raw physical legs for strict normalization by the bridge."""
@@ -2747,126 +2763,6 @@ def _provider_turn_metadata(response: Any) -> ProviderTurnMetadata | None:
         provider_continuation=candidate,
         usage=usage,
     )
-
-
-_PRESERVED_FRAGMENT_EXTRAS = frozenset(
-    {
-        # Gemini 3 thought signatures — must round-trip verbatim (task-266).
-        "google_thought_signature",
-        # Cohere v2 tool_plan text, echoed back on the request's assistant
-        # tool_calls turn (task-267).
-        "cohere_tool_plan",
-    }
-)
-
-
-class _ToolCallAccumulator:
-    """Merges OpenAI streaming ``delta.tool_calls`` fragments (and
-    non-streaming ``message.tool_calls`` entries) into complete calls."""
-
-    def __init__(self) -> None:
-        self._by_index: dict[int, dict] = {}
-
-    def feed_payload(self, payload: Any, *, native: bool = False) -> None:
-        if not isinstance(payload, Mapping):
-            return
-        choices = payload.get("choices")
-        if not isinstance(choices, list) or not choices:
-            return
-        first = choices[0]
-        if not isinstance(first, Mapping):
-            return
-        if native:
-            for key in ("message", "delta"):
-                row = first.get(key)
-                calls = row.get("tool_calls") if isinstance(row, Mapping) else None
-                if calls is not None and (
-                    not isinstance(calls, list)
-                    or any(not isinstance(call, Mapping) for call in calls)
-                ):
-                    raise ChatProviderError(
-                        "Native local tool response is invalid.", provider="llama_cpp"
-                    )
-        message = first.get("message")
-        if isinstance(message, Mapping):
-            for i, raw in enumerate(message.get("tool_calls") or []):
-                if isinstance(raw, Mapping):
-                    self._merge(i, raw)
-        delta = first.get("delta")
-        if isinstance(delta, Mapping):
-            for raw in delta.get("tool_calls") or []:
-                if isinstance(raw, Mapping):
-                    try:
-                        index = int(raw.get("index", 0))
-                    except (TypeError, ValueError):
-                        index = 0
-                    self._merge(index, raw)
-
-    def _merge(self, index: int, fragment: Mapping[str, Any]) -> None:
-        if index not in self._by_index:
-            self._by_index[index] = {
-                "id": "",
-                "type": "function",
-                "function": {"name": "", "arguments": ""},
-            }
-        entry = self._by_index[index]
-        if fragment.get("id"):
-            entry["id"] = str(fragment["id"])
-        if fragment.get("type"):
-            entry["type"] = str(fragment["type"])
-        function = fragment.get("function")
-        if isinstance(function, Mapping):
-            if function.get("name"):
-                entry["function"]["name"] = str(function["name"])
-            arguments = function.get("arguments")
-            if isinstance(arguments, str):
-                entry["function"]["arguments"] += arguments
-            elif isinstance(arguments, Mapping):
-                entry["function"]["arguments"] = json.dumps(arguments)
-        # Preserve KNOWN provider-specific extra keys verbatim (last-wins;
-        # falsy-but-present survives, None drops) — e.g. Gemini 3 thought
-        # signatures, which the request converter must echo back (task-266
-        # live gate). Allow-listed rather than open-ended so a quirky
-        # provider can't inject arbitrary keys that get echoed into the
-        # next request (PR #662 final-review minor).
-        for key in _PRESERVED_FRAGMENT_EXTRAS:
-            if key in fragment and fragment[key] is not None:
-                entry[key] = fragment[key]
-
-    def validated_native_calls(self) -> tuple[dict, ...]:
-        """Refuse incomplete native output instead of treating it as empty."""
-        calls = self.calls()
-        valid = len(calls) == len(self._by_index)
-        ids = set()
-        for call in calls:
-            valid = (
-                valid
-                and bool(call["id"])
-                and call["id"] not in ids
-                and call["type"] == "function"
-            )
-            ids.add(call["id"])
-            try:
-                arguments = json.loads(call["function"]["arguments"])
-            except (ValueError, TypeError):
-                valid = False
-            else:
-                valid = valid and isinstance(arguments, dict)
-        if not valid:
-            raise ChatProviderError(
-                "Native local tool response is invalid.", provider="llama_cpp"
-            )
-        return calls
-
-    def calls(self) -> tuple[dict, ...]:
-        # Numeric index order, not first-seen order: the provider's index
-        # field defines the batch's array position, and fragments may arrive
-        # interleaved/out of order (PR #648 review).
-        return tuple(
-            self._by_index[i]
-            for i in sorted(self._by_index)
-            if self._by_index[i]["function"]["name"]
-        )
 
 
 def _decode_stream_item(item: Any) -> Any:
@@ -4418,6 +4314,30 @@ class ConsoleProviderGateway:
             resolution,
             resolved_destination=resolve_console_destination(resolution),
         )
+
+    def agent_planning_resolution(
+        self, resolution: ConsoleProviderResolution
+    ) -> ConsoleProviderResolution:
+        """Use an exact serving window learned while preparing this send.
+
+        Never probe, change a verified target, or consult the live selection.
+        The window is frozen once the agent has planned its first request.
+        """
+        if resolution.context_window is None or resolution.context_window.verified:
+            return resolution
+        from .console_context_window import ContextWindowTarget
+
+        target = ContextWindowTarget(
+            resolution.selected_provider or resolution.provider,
+            resolution.readiness_key or resolution.provider,
+            resolution.base_url,
+            resolution.model or "",
+            resolution.api_key,
+        )
+        window = self._get_context_windows().cached(target)
+        if window.verified and window.source == "server metadata":
+            return replace(resolution, context_window=window)
+        return resolution
 
     def _schedule_context_window_refresh(self, target: "ContextWindowTarget") -> None:
         """Warm serving metadata off the send path; never blocks the caller."""
@@ -7299,7 +7219,12 @@ class ConsoleProviderGateway:
                     self._commit_trace_dispatch_unknown(trace_call_boundary)
                     return
                 provider_response = response
-                accumulator = _ToolCallAccumulator() if request.tools else None
+                accumulator = (
+                    _ToolCallAccumulator(
+                        strict_vllm=resolution.execution_key in {"vllm", "local_vllm"}
+                    )
+                    if request.tools else None
+                )
                 if accumulator is not None:
                     response = _tee_tool_calls(response, accumulator)
                 if not retain_response(response) or stop_event.is_set():
@@ -7406,8 +7331,20 @@ class ConsoleProviderGateway:
                 )
                 if proprietary_evidence is not None:
                     enqueue(_QueueItem.thinking(proprietary_evidence))
+                calls = accumulator.calls() if accumulator is not None else ()
+                if (
+                    not calls
+                    and (accumulator is not None or resolution.execution_key in {"vllm", "local_vllm"})
+                    and isinstance(normalization_signals, ConsoleProviderCallSignals)
+                ):
+                    reason = normalization_signals.logical_finish_reason()
+                    if (
+                        reason in {"tool_calls", "function_call"}
+                        or normalization_signals.saw_tool_calls()
+                    ):
+                        # A missing call is not an empty stream to resend.
+                        raise ChatToolProtocolError(finish_reason=reason or "parse_error")
                 if accumulator is not None:
-                    calls = accumulator.calls()
                     if signals is not None and calls:
                         signals.record_exchange_tool_calls(calls)
                     metadata = _provider_turn_metadata(provider_response)
@@ -8051,6 +7988,7 @@ class ConsoleProviderGateway:
         except json.JSONDecodeError:
             return
         if isinstance(payload, Mapping) and "error" in payload:
+            _check_tool_format_error(payload)
             raise RuntimeError("Provider stream error.")
 
     @staticmethod
@@ -8251,6 +8189,16 @@ def _maybe_record_usage(
 ) -> None:
     if signals is None:
         return
+    if isinstance(signals, ConsoleProviderCallSignals):
+        choices = payload.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], Mapping):
+            first = choices[0]
+            if reason := safe_finish_reason(first.get("finish_reason")):
+                signals._finish_reason = reason
+            for key in ("message", "delta"):
+                row = first.get(key)
+                if isinstance(row, Mapping) and row.get("tool_calls"):
+                    signals._saw_tool_calls = True
     usage = payload.get("usage")
     if "usage" not in payload:
         choices = payload.get("choices")
@@ -8314,6 +8262,7 @@ def _content_from_provider_item(
             return _content_from_sse_data(decoded, signals=signals)
         return decoded
     if isinstance(item, Mapping):
+        _check_tool_format_error(item)
         _maybe_record_usage(item, signals)
         return _content_from_provider_mapping(item)
     return _UNSUPPORTED_RESPONSE
