@@ -113,6 +113,8 @@ from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
 from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.personas_screen import (
+    PERSONAS_INSPECTOR_RAIL_HANDLE_WIDTH,
+    PERSONAS_LIBRARY_RAIL_HANDLE_WIDTH,
     CharacterConversationLinkOutcome,
     PersonasScreen,
 )
@@ -7154,13 +7156,16 @@ class TestConversationsPanel:
             await pilot.pause()
             work = screen.query_one("#personas-work-area")
             assert work.display
-            for name in ("library", "inspector"):
+            for name, wide in (
+                ("library", PERSONAS_LIBRARY_RAIL_HANDLE_WIDTH),
+                ("inspector", PERSONAS_INSPECTOR_RAIL_HANDLE_WIDTH),
+            ):
                 pane = screen.query_one(f"#personas-{name}-pane")
                 assert not pane.styles._inline_styles.has_rule("width")
                 assert not pane.styles._inline_styles.has_rule("min_width")
                 handle = screen.query_one(f"#personas-{name}-rail-handle")
-                for rule in ("width", "min_width", "max_width"):
-                    assert not handle.styles._inline_styles.has_rule(rule)
+                assert handle.styles.min_width.value == wide
+                assert handle.styles.max_width.value == wide
             action = screen.query_one("#personas-card-conversations", Button)
             action.scroll_visible(immediate=True)
             await pilot.pause()

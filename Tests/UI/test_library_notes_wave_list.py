@@ -143,7 +143,9 @@ def assert_every_action_fits(app) -> None:
         or widget.region.right > canvas.region.right
         or widget.region.x < canvas.region.x
         # A row squeezed by its neighbour clips a button whose own region fits.
-        or widget.screen.find_widget(widget).visible_region.width < widget.region.width
+        or not widget.screen.find_widget(widget).clip.contains_region(
+            widget.content_region
+        )
     ]
     assert not offenders, f"actions painted off the {canvas.region.width}-column pane: {offenders}"
 

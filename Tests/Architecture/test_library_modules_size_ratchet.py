@@ -1287,7 +1287,9 @@ _BUDGETS: dict[str, int] = {
     # failed Apply names the stale review's own Check again, and a
     # re-projected review keeps its activated flag: 2604 -> 2627 (measured).
     # 2026-12-07, TASK-41605 (PR #3610 rebased onto dev): 2627 -> 2641 (+14 for lazy runtime imports).
-    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2641,
+    # 2026-12-31, wave 7 review: a step that raises leaves its page and reads the
+    # history again (PR #4669 took 7 lines out): 2641 -> 2644 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2644,
     "tldw_chatbook/UI/Library_Modules/library_prompt_browse_controller.py": 281,
     # 2026-09-05, wave-6 task 2 (prompts controller PR, series 2/3): born
     # governed the moment this file existed (task-31203 AC#4's glob-based

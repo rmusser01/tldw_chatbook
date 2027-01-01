@@ -22,6 +22,7 @@ import pytest
 from textual import on
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
+from textual.events import DescendantFocus
 from textual.widget import Widget
 from textual.widgets import Button, Input, Static
 
@@ -223,6 +224,24 @@ async def test_closing_a_focused_pane_moves_focus_to_its_grip() -> None:
         shell.sync_layout(_layout(nav_open=False))
         await pilot.pause()
         assert app.focused is shell.library_grip
+
+
+async def test_a_focus_event_that_arrives_with_no_screen_left_is_ignored() -> None:
+    """TASK-34000.72: closing the app empties the screen stack before it closes
+    the widgets of a screen that another tab had replaced. Focus still moves
+    there, and the shell then asked the app for a screen it no longer had."""
+    app = _FocusShellApp()
+    async with app.run_test(size=(160, 45)) as pilot:
+        await pilot.pause()
+        shell = app.query_one("#probe-shell", shared.AdaptivePaneShell)
+        button = app.query_one("#probe-items-action", Button)
+        stack = list(app._screen_stack)
+        app._screen_stack.clear()
+        try:
+            shell.on_descendant_focus(DescendantFocus(button))
+        finally:
+            app._screen_stack.extend(stack)
+        assert shell._last_focused_descendant["items"] is None
 
 
 class _WorkFocusShellApp(App):

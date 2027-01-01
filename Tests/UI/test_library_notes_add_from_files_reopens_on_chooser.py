@@ -698,13 +698,14 @@ async def test_leaving_a_running_check_by_the_rail_lets_go_of_its_folder(
         assert screen._notes_state.view == "list"
 
 
-@pytest.mark.parametrize("route", ("rail", "tab"))
+@pytest.mark.parametrize("route", ("rail", "tab", "gone"))
 async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
     tmp_path: Path, route: str
 ) -> None:
     """TASK-34000.72: Manage sync folders opened during an activation used to
     drop the "activating" phase, so the next ‹ Notes released the folder in the
-    middle of it. An activation that fails after the user left is reported."""
+    middle of it. An activation that fails after the user left is reported, and
+    its folder released: the rail, another tab, or a Library that was removed."""
 
     started = asyncio.Event()
     release = asyncio.Event()
@@ -768,10 +769,12 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
                 message="the rail's Notes row waited for the activation",
             )
         else:
-            # The app keeps the Library screen when another tab is opened.
-            host.install_screen(screen, name="library")
+            if route == "tab":
+                # The app keeps the Library screen when another tab is opened.
+                host.install_screen(screen, name="library")
             await asyncio.wait_for(host.switch_screen(Screen()), timeout=10)
-            assert screen.is_attached
+            assert screen.is_attached is (route == "tab")
+        left_on = screen._notes_state.view
         assert abandoned == []
         release.set()
         await _wait_for_condition(
@@ -784,6 +787,7 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
             lambda: abandoned == ["provisional-root"],
             message="the failed activation kept its folder",
         )
+        assert screen._notes_state.view == left_on
         assert notices[1:] == [
             "Activating the sync folder failed. Open Notes to check it or add it again."
         ]

@@ -758,10 +758,11 @@ large the folder is. The page names the running step. During a check or an
 activation **Escape** and **‹ Notes** do not leave the page, but the rail, the
 tabs and the command palette do. Leaving does not stop the step: an activation
 or an apply goes on, and the Notes list shows its notes when it ends; if an
-activation fails after you left, a notice says so. A first check that ends
-while you are on another page shows no review and lets go of its folder. Only
-one step runs at a time: another sync control pressed meanwhile does nothing
-but say "Wait for the current sync step to finish."
+activation fails after you left, a notice says so.
+A first check that ends while **Manage sync folders** is open shows its review
+there; one that ends while you are anywhere else shows no review and lets go of
+its folder. Only one step runs at a time: another sync control pressed meanwhile
+does nothing but say "Wait for the current sync step to finish."
 
 Each option names the difference that matters most and is easiest to miss:
 **Import once** reproduces your folder structure as Library folders, while
