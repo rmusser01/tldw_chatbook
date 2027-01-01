@@ -6859,7 +6859,8 @@ class ConsoleSessionController:
             card_owned_pause,
             clear_answered_draft,
             own_draft_takes_it_back,
-            return_cancelled_trace_text,
+            return_cancelled_trace_send,
+            saved_send_attachments,
             shelf_releasable,
             stop_cancelled_send,
             trace_card_returns_draft,
@@ -6880,6 +6881,7 @@ class ConsoleSessionController:
         # TASK-34350: before the action; its UI sync mirrors the (empty) composer.
         trace_card = trace_card_returns_draft(held, preparation_id)  # TASK-33621.6
         held_text = held.executed_draft if kept else ""  # a trace card is kept
+        files = saved_send_attachments(controller, preparation_id) if trace_card else ()
         original_inputs = None
         if held is not None and held.preparation_id == preparation_id:
             candidate = controller.store.session_input_snapshot(held.session_id)
@@ -6891,8 +6893,8 @@ class ConsoleSessionController:
             nonlocal completed_result
             completed_result = value
             if trace_card and action == "cancel":
-                return_cancelled_trace_text(
-                    runtime, controller.store, held, self._sync_console_session_draft
+                return_cancelled_trace_send(
+                    runtime, controller, held, files, self._sync_console_session_draft
                 )
 
         sync_ui = self._read_trace_recovery_finished()

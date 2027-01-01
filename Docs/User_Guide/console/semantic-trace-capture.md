@@ -149,14 +149,15 @@ contacted". On this callout:
   capture could not start** instead (TASK-42583); **Send without capture**
   sends it.
 - **Cancel send** ends the send, even when the trace reservation's state is
-  unknown, and puts your message back in the composer if the composer is
-  empty. If you have typed something else there, your message is kept on the
-  shelf above the composer as `Not sent: Send canceled; its text is kept here`,
-  with **Restore** and **Discard**, after any message already waiting there. If
-  you changed chats right after pressing the button, it goes back to the chat
-  it was sent from. Any reservation left behind is closed as not sent by
-  Console's startup trace maintenance, once it is a few minutes old. If the chat
-  database cannot be written at that moment, the callout says the
+  unknown, and puts your message back in the composer, with its attachments, if
+  the composer is empty. If you have typed something else there, your message
+  and its attachments are kept on the shelf above the composer as
+  `Not sent: Send canceled; your message is kept here`, with **Restore** and
+  **Discard**, after any message already waiting there. If you changed chats
+  right after pressing the button, it goes back to the chat it was sent from.
+  Any reservation left behind is closed as not sent by Console's startup trace
+  maintenance, once it is a few minutes old. If the chat database cannot be
+  written at that moment, the callout says the
   cancellation could not be saved and the send stays paused.
 
 A long chat can outgrow the model's context window when compaction is Off,

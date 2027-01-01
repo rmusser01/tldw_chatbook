@@ -64,7 +64,7 @@ TRACE_CARD_PAUSES = frozenset(
 #: as the controller's own refusal (``_submit_draft_body``).
 LAST_SEND_BLOCKED_REASON = "Last send is blocked; resolve it first."
 #: What it says about a send cancelled on its trace card over a follow-up.
-CANCELLED_TRACE_SEND_REASON = "Send canceled; its text is kept here."
+CANCELLED_TRACE_SEND_REASON = "Send canceled; your message is kept here."
 
 
 class ConsoleLastSendBlockedError(RuntimeError):
@@ -156,36 +156,58 @@ def shelve_send_behind_trace_card(runtime: Any, store: Any, intent: Any) -> bool
     return True
 
 
-def return_cancelled_trace_text(
-    runtime: Any, store: Any, held: Any, sync_draft: Callable[[], object]
+def saved_send_attachments(controller: Any, preparation_id: str) -> tuple[Any, ...]:
+    """Return the attachments a saved send took from its chat (TASK-79127).
+
+    Read before Cancel, which drops them with the send.
+
+    Args:
+        controller: The Console chat controller that saved the send.
+        preparation_id: The send's preparation id.
+
+    Returns:
+        The attachments as they were staged, in order; empty when it had none.
+    """
+    saved = controller._durable_postcommit_continuations.get(preparation_id)
+    return saved.prepared.attachments if saved and saved.prepared else ()
+
+
+def return_cancelled_trace_send(
+    runtime: Any,
+    controller: Any,
+    held: Any,
+    attachments: tuple[Any, ...],
+    sync_draft: Callable[[], object],
 ) -> None:
     """Give a send cancelled on its trace card back to its own chat, at once.
 
     TASK-68143: a trace pause comes after the save, so the composer is empty
     and no unsent turn is kept; Cancel deletes the question, the last copy.
-    Its text becomes the chat's draft again, or an unsent turn when another
-    text is there. Called before the card's repaint, which may be cut off or
-    find another chat in front.
+    Its text and attachments become the chat's draft again, or an unsent turn
+    when another text is there. Called before the card's repaint, which may be
+    cut off or find another chat in front.
 
     Args:
         runtime: The Console runtime owning the unsent-turn shelf, or None.
-        store: The Console chat store.
+        controller: The Console chat controller.
         held: The send's preparation, as it was on the card.
+        attachments: What `saved_send_attachments` read before the Cancel.
         sync_draft: Reconciles the composer with the active chat's draft. Run
             first, so a tab change still under way cannot save the emptied
             composer over the text; and last, so a shown chat's composer has it.
     """
-    text, session_id = held.executed_draft, held.session_id
-    if not text.strip() or trace_card_returns_draft(
+    store, text, session_id = controller.store, held.executed_draft, held.session_id
+    if not (text.strip() or attachments) or trace_card_returns_draft(
         store.preparation_by_id(held.preparation_id), held.preparation_id
     ):
-        return  # Nothing typed, or Cancel was refused: the card still has it.
+        return  # Nothing to give, or Cancel was refused: the card still has it.
     with suppress(Exception):
         sync_draft()
     if own_draft_takes_it_back(store, session_id, text):
+        store.restore_transferred_pending_attachments(session_id, attachments)
         store.set_session_draft(session_id, text)
     elif runtime is not None and any(row.id == session_id for row in store.sessions()):
-        from .console_runtime import _ConsoleTurnCustodyRecord
+        from .console_runtime import _ConsoleTurnCustodyInputs, _ConsoleTurnCustodyRecord
         from .console_turn_context import ConsoleTurnCustodyRequest
 
         turn_id = held.preparation_id  # its own turn ended with the save
@@ -193,7 +215,12 @@ def return_cancelled_trace_text(
             turn_id, session_id, text, configuration=None
         )
         runtime._record_turn_recovery(
-            _ConsoleTurnCustodyRecord(turn_id, session_id, request),
+            _ConsoleTurnCustodyRecord(
+                turn_id,
+                session_id,
+                request,
+                inputs=_ConsoleTurnCustodyInputs(attachments=attachments),
+            ),
             reason=CANCELLED_TRACE_SEND_REASON,
         )
     with suppress(Exception):
