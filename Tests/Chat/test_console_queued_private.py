@@ -19,6 +19,7 @@ from Tests.Chat.test_console_queued_dispatch import (
     _queue,
     _resume,
 )
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_queued_delegation import TemporarySaveBlocked
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 from tldw_chatbook.Chat.message_metadata import is_delegated_message
@@ -331,6 +332,62 @@ async def test_save_waits_for_the_wake(chat):
     assert await _settle(lambda: _delivered(chat, run_id))
     assert await _settle(lambda: _save_allowed(chat))
     assert chat.store.promote_ephemeral_session(chat.session.id)
+
+
+async def test_an_edit_above_the_request_waits_for_its_agent(chat, monkeypatch):
+    """The edit would remove the request, and its agent's result with it."""
+    _autowake(monkeypatch, False)
+    chat.gateway.child_gate = Event()
+    question = chat.store.append_message(
+        chat.session.id, role=ConsoleMessageRole.USER, content="old question"
+    )
+    _queue(chat, "@count the ducks")
+    await _resume(chat)
+    try:
+        before = _contents(chat)
+        assert before[-2:] == ["old question", "count the ducks"]
+        with pytest.raises(ValueError, match="background agent activity.*editing"):
+            chat.store.update_message_content(question.id, "new question")
+        assert _contents(chat) == before
+    finally:
+        chat.gateway.child_gate.set()
+    await _finish()
+    assert await _settle(lambda: _save_allowed(chat))
+    chat.store.update_message_content(question.id, "new question")
+    assert _contents(chat)[-1] == "new question"
+
+
+async def test_an_edit_waits_for_an_agent_its_wake_started(chat, monkeypatch):
+    """That agent's result answers the wake's reply, which the edit would remove."""
+    _autowake(monkeypatch, False)
+    chat.wake.wire()
+    run_id, gate = await _run_agent(chat), Event()
+    assert (
+        await chat.controller.submit_draft("second", session_id=chat.session.id)
+    ).accepted
+    [second] = [
+        row
+        for row in chat.store.messages_for_session(chat.session.id)
+        if row.content == "second"
+    ]
+    _scripted_main(
+        chat, monkeypatch, _fence("spawn_subagent", {"task": "check it"}),
+        "waiting for it", child_gate=gate,
+    )
+    _autowake(monkeypatch, True)
+    chat.wake.retry_soon()
+    try:
+        assert await _settle(lambda: _delivered(chat, run_id))
+        assert await _settle(lambda: not chat.wake.delivering_session_ids())
+        before = _contents(chat)
+        assert "waiting for it" in before
+        with pytest.raises(ValueError, match="background agent activity.*editing"):
+            chat.store.update_message_content(second.id, "changed")
+        assert _contents(chat) == before
+    finally:
+        gate.set()
+    await _finish()
+    assert await _settle(lambda: _save_allowed(chat))
 
 
 async def test_a_result_behind_a_held_question_does_not_block_save(chat, monkeypatch):

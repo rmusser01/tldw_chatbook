@@ -1704,10 +1704,11 @@ keeps the current choice. Agents are added and turned on in Settings, under Agen
 - Running, waiting and failed agents are listed in the Inspector's **Agents** section,
   whether or not anything is queued.
 - In a Temporary Chat such an agent and its result are kept in memory only. The chat
-  cannot be saved until the agent finishes. Saving it, also with **Save & Send**, keeps
-  the request but drops a result that Main has not read yet. **View agent** is not
-  offered there, nor on a copied request (a fork, a saved Temporary Chat or an imported
-  Chatbook).
+  cannot be saved until the agent finishes, and a message with others below it cannot be
+  edited until then. Saving it, also with **Save & Send**, keeps the request but drops a
+  result that Main has not read yet. Editing a message above the request removes the
+  request and drops such a result too. **View agent** is not offered there, nor on a
+  copied request (a fork, a saved Temporary Chat or an imported Chatbook).
 
 **Steering a running turn.** `/steer <guidance>` delivers text into the
 *currently running* agent turn — it is read before the next model call, after
