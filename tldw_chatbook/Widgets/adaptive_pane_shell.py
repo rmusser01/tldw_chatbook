@@ -433,12 +433,12 @@ class AdaptivePaneShell(Horizontal):
 
     def _pane_focus_chain(self, pane: Widget) -> list[Widget]:
         """Return currently reachable pane targets in Textual focus order."""
-        # Closing the app empties the stack before it closes a screen off it.
-        if not self.is_mounted or not self.app.screen_stack:
+        if not self.is_mounted:
             return []
         try:
             screen = self.app.screen
         except (NoActiveAppError, ScreenStackError):
+            # Closing the app empties the stack before it closes a screen off it.
             return []
         return [
             target

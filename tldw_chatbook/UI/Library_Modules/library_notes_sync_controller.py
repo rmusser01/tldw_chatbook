@@ -1072,7 +1072,12 @@ class LibraryNotesSyncController:
         if self._state.phase in _BUSY_PHASES:
             self._state = replace(self._state, phase="roots")
             await self.abandon_setup()
-            self.return_to_roots()
+            try:
+                self.return_to_roots()
+            except Exception as error:  # noqa: BLE001 -- it may have ended the step
+                logger.warning(
+                    "notes sync folders not read; error_type={}", type(error).__name__
+                )
         self._say("The sync step stopped unexpectedly. Check the folder again.")
         await self.refresh_receipts()  # or the list says it is reading for ever
 
@@ -1302,13 +1307,17 @@ class LibraryNotesSyncController:
             )
             self._publish()
             return
-        installed = await self._install_review(
-            plan,
-            expected_root_id=None,
-            epoch=epoch,
-            source="setup",
-            activation=True,
-        )
+        try:
+            installed = await self._install_review(
+                plan,
+                expected_root_id=None,
+                epoch=epoch,
+                source="setup",
+                activation=True,
+            )
+        except Exception:
+            await self._release_unseen_setup(plan)
+            raise
         if installed is None:
             await self._release_unseen_setup(plan)
             return
@@ -1326,7 +1335,7 @@ class LibraryNotesSyncController:
         self._publish()
 
     async def _release_unseen_setup(self, plan: object) -> None:
-        """Let go of a setup review whose reader left while it was checked.
+        """Let go of a setup review that was never shown.
 
         TASK-34000.72: no page holds it, so no exit would release its folder.
         """

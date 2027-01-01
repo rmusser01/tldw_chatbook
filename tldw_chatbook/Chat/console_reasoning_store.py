@@ -121,7 +121,6 @@ def prepare_provider_continuation_resume(
             or reader(message.persisted_message_id) != expected_message_version
         ):
             raise RuntimeError("Provider continuation owner changed before resume.")
-        message.remember_replaced_text()
         message.content = ""
         message.status = "pending"
         self._begin_new_terminal_attempt(message)

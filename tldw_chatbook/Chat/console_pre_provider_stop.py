@@ -699,8 +699,8 @@ async def save_stopped_replies(
 def _text_changed_elsewhere(message: Any, row: Any) -> bool:
     """Whether another writer finished this reply, or saved its own text in it.
 
-    The row of a retried or regenerated reply still holds the text that the new
-    attempt replaces; that text is not another writer's.
+    The row of a retried reply still holds the text that the new attempt replaces;
+    that text is not another writer's.
     """
     content, thinking_json = row.get("content"), row.get("thinking_blocks_json")
     if not content and not thinking_json:

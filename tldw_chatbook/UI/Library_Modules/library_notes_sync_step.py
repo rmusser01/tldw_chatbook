@@ -32,6 +32,14 @@ from .library_ux_helpers import focus_notes_sync_roots_control
 
 #: The app-owned worker group that holds the one running step.
 SYNC_STEP_GROUP = "library_notes_sync_step"
+#: What a user who left the page is told about an activation that did not work.
+ACTIVATION_FAILED = (
+    "Activating the sync folder failed. Open Notes to check it or add it again."
+)
+#: And about one that broke off: the folder may be active or not.
+ACTIVATION_STOPPED = (
+    "Activating the sync folder stopped unexpectedly. Open Notes to check it."
+)
 #: What a press that has to wait for that step is told.
 SYNC_STEP_RUNNING = "Wait for the current sync step to finish."
 
@@ -72,6 +80,7 @@ def run_lasting_sync_step(
     activation = step == host._library_notes_sync_controller.activate_root
 
     async def run() -> None:
+        notice = ""
         task = asyncio.create_task(step(*args, **kwargs))
         try:
             result = await asyncio.shield(task)
@@ -83,15 +92,18 @@ def run_lasting_sync_step(
         except Exception as error:  # noqa: BLE001 -- or the page waits for ever
             logger.warning("notes sync: step failed ({})", type(error).__name__)
             await host._library_notes_sync_controller.step_failed()
-            result = False
-        await _land(host, app, began_on, failed=activation and result is False)
+            notice = ACTIVATION_STOPPED if activation else ""
+        else:
+            if activation and result is False:
+                notice = ACTIVATION_FAILED
+        await _land(host, app, began_on, notice=notice)
 
     app.run_worker(
         run(), name=SYNC_STEP_GROUP, group=SYNC_STEP_GROUP, exit_on_error=False
     )
 
 
-async def _land(host: Any, app: Any, began_on: str, *, failed: bool) -> None:
+async def _land(host: Any, app: Any, began_on: str, *, notice: str) -> None:
     """Show the page a finished step ended on, if the user is still there.
 
     task-32604 AC#3: a folder check that found effects lands on its review
@@ -104,7 +116,7 @@ async def _land(host: Any, app: Any, began_on: str, *, failed: bool) -> None:
         host: The Notes controller.
         app: The running Textual application captured when the step began.
         began_on: The Notes view the step was started from.
-        failed: The step was an activation and the folder is not active.
+        notice: What to tell a user who left the page, or an empty string.
     """
 
     if app is None or not getattr(app, "is_running", True):
@@ -118,12 +130,8 @@ async def _land(host: Any, app: Any, began_on: str, *, failed: bool) -> None:
         or view not in {"lasting_add", "lasting_roots"}
     )
     if left:
-        if failed:
-            app.notify(
-                "Activating the sync folder failed. "
-                "Open Notes to check it or add it again.",
-                severity="warning",
-            )
+        if notice:
+            app.notify(notice, severity="warning")
         # No page is left to release a setup's folder, so that happens here.
         await host._library_notes_sync_controller.abandon_setup()
         return

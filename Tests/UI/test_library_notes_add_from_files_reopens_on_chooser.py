@@ -22,6 +22,7 @@ import asyncio
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from textual.screen import Screen
@@ -49,6 +50,7 @@ from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
 from tldw_chatbook.Notes.notes_sync_models import (
     NotesSyncAction,
     NotesSyncActionKind,
+    NotesSyncControlResult,
 )
 from tldw_chatbook.Notes.notes_sync_reconciler import ReconciliationPlan
 from tldw_chatbook.Notes.notes_sync_runtime import (
@@ -565,13 +567,21 @@ async def test_a_running_check_is_shown_not_discarded(tmp_path: Path) -> None:
         )
 
 
-async def test_a_step_that_raises_does_not_leave_the_page_waiting(tmp_path: Path) -> None:
-    """Nothing else ends the running phase, and it holds Escape and ‹ Notes."""
+@pytest.mark.parametrize("rows_fail_too", [False, True])
+async def test_a_step_that_raises_does_not_leave_the_page_waiting(
+    tmp_path: Path, rows_fail_too: bool
+) -> None:
+    """Nothing else ends the running phase, and it holds Escape and ‹ Notes.
+
+    Its folder is released, and the fault is named even when the folder list
+    cannot be read again either.
+    """
 
     started, release = asyncio.Event(), asyncio.Event()
+    abandoned: list[str] = []
     app = _build_test_app()
     _seed_conversations(app, [], notes=_two_notes())
-    app.notes_sync_runtime_owner = _held_setup_runtime(started, release, [])
+    app.notes_sync_runtime_owner = _held_setup_runtime(started, release, abandoned)
     host = _JourneyHarness(app)
     async with host.run_test(size=(120, 40)) as pilot:
         screen = _active_library_screen(host)
@@ -579,7 +589,15 @@ async def test_a_step_that_raises_does_not_leave_the_page_waiting(tmp_path: Path
         await _open_notes(screen, pilot)
         controller = screen._library_notes_sync_controller
 
+        refresh_roots = controller.refresh_roots
+
+        def unreadable_rows(**_kwargs):
+            controller.refresh_roots = refresh_roots
+            raise RuntimeError("the same fault")
+
         async def unexpected(*_args, **_kwargs):
+            if rows_fail_too:
+                controller.refresh_roots = unreadable_rows
             raise RuntimeError("a fault no handler expects")
 
         controller._install_review = unexpected
@@ -594,6 +612,7 @@ async def test_a_step_that_raises_does_not_leave_the_page_waiting(tmp_path: Path
             message=lambda: f"the fault was never named:\n{_painted_text(host)}",
         )
         assert controller.snapshot.phase == "roots"
+        assert abandoned == ["provisional-root"]
         await _wait_for_condition(
             pilot,
             lambda: screen.query("#notes-sync-roots-back")
@@ -698,15 +717,17 @@ async def test_leaving_a_running_check_by_the_rail_lets_go_of_its_folder(
         assert screen._notes_state.view == "list"
 
 
-@pytest.mark.parametrize("route", ("rail", "tab", "gone"))
+@pytest.mark.parametrize("route", ("rail", "tab", "gone", "rail-broken-off"))
 async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
     tmp_path: Path, route: str
 ) -> None:
     """TASK-34000.72: Manage sync folders opened during an activation used to
     drop the "activating" phase, so the next ‹ Notes released the folder in the
     middle of it. An activation that fails after the user left is reported, and
-    its folder released: the rail, another tab, or a Library that was removed."""
+    its folder released: the rail, another tab, or a Library that was removed.
+    One that broke off after the folder was active is not called a failure."""
 
+    broken_off = route == "rail-broken-off"
     started = asyncio.Event()
     release = asyncio.Event()
     checked = asyncio.Event()
@@ -719,6 +740,8 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
         async def activate_root(self, root_id: str, _token: str) -> object:
             started.set()
             await _held(release)
+            if broken_off:
+                return NotesSyncControlResult(True, "up_to_date", "sync_now")
             raise RuntimeError("stale_review")
 
         async def abandon_setup(self, root_id: str) -> None:
@@ -745,6 +768,8 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
             ),
             message="the running activation never painted",
         )
+        if broken_off:
+            controller._refresh_notes = Mock(side_effect=RuntimeError("no list"))
         notices: list[str] = []
         host.notify = lambda message, **_kwargs: notices.append(message)
 
@@ -761,7 +786,7 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
         assert screen._notes_state.view == "lasting_roots"
         assert abandoned == []
 
-        if route == "rail":
+        if route.startswith("rail"):
             screen.query_one("#library-row-browse-notes", Button).press()
             await _wait_for_condition(
                 pilot,
@@ -784,12 +809,15 @@ async def test_the_folder_list_does_not_let_go_of_a_folder_being_activated(
         )
         await _wait_for_condition(
             pilot,
-            lambda: abandoned == ["provisional-root"],
+            # The step and the page may both ask; the runtime ignores the second.
+            lambda: set(abandoned) == {"provisional-root"},
             message="the failed activation kept its folder",
         )
         assert screen._notes_state.view == left_on
         assert notices[1:] == [
-            "Activating the sync folder failed. Open Notes to check it or add it again."
+            "Activating the sync folder stopped unexpectedly. Open Notes to check it."
+            if broken_off
+            else "Activating the sync folder failed. Open Notes to check it or add it again."
         ]
 
 

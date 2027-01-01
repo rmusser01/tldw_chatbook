@@ -189,3 +189,43 @@ def test_failed_open_gives_a_notice_without_canvas_source(
     (line,) = [line for line in logged if "Canvas open failed" in line]
     assert ("CanvasServiceError" if failure == "service" else "ValueError") in line
     assert "secret source" not in "".join(logged)
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("switched", (False, True))
+def test_a_retry_opens_a_canvas_only_in_its_own_chat(monkeypatch, switched):
+    """The recovery card stays on show after a chat switch; Retry then refuses."""
+    from Tests.UI.test_destination_shells import _build_test_app
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.UI.Screens import chat_screen
+
+    screen = chat_screen.ChatScreen(_build_test_app())
+    store = screen._ensure_console_chat_store()
+    session = store.ensure_session(title="Canvas")
+    store.append_message(session.id, role=ConsoleMessageRole.USER, content="Draw")
+    screen._canvas_last_open_request = (session.id, _CANVAS_ID, None, True)
+    if switched:
+        other = store.create_session(title="Another chat")
+        store.append_message(other.id, role=ConsoleMessageRole.USER, content="Hello")
+        assert store.active_session_id == other.id
+    screen.app_instance = SimpleNamespace(notify=Mock())
+    # The authority's first step, and the only one that looks at the chat.
+    screen._console_canvas_authority = lambda: SimpleNamespace(
+        gateway_scope=lambda *, session_id, **_kwargs: screen._console_canvas_scope(
+            session_id
+        )
+    )
+    monkeypatch.setattr(
+        screen._console_runtime(), "ensure_canvas_gateway", lambda **_kwargs: object()
+    )
+    opened = []
+
+    async def open_canvas(_gateway, scope, _app):
+        opened.append(scope.session_id)
+        return SimpleNamespace(opened=True)
+
+    monkeypatch.setattr(chat_screen, "open_canvas_with_textual", open_canvas)
+    asyncio.run(screen.handle_console_canvas_open_retry(SimpleNamespace(stop=Mock())))
+
+    assert opened == ([] if switched else [session.id])
+    assert screen.app_instance.notify.call_count == int(switched)

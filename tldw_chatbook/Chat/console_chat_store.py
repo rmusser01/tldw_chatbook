@@ -18491,7 +18491,6 @@ class ConsoleChatStore(
         # A new generation starts here, so this message's next usage attach
         # is legitimate again even if an earlier regenerate was abandoned.
         self._variant_restored_message_ids.discard(message.id)
-        message.remember_replaced_text()
         message.content = ""
         message.thinking = None
         message.opaque_thinking_json = None

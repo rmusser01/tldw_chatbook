@@ -1534,10 +1534,11 @@ class ConsoleChatMessage:
     fork_copy: bool = False
 
     def remember_replaced_text(self) -> None:
-        """Keep what the saved row holds before a new attempt clears it here.
+        """Keep what the saved row holds before a Retry clears it here.
 
         A Stop that could not be saved compares the row to it later, to tell
-        another writer's text from the old attempt's (TASK-57812).
+        another writer's text from the old attempt's (TASK-57812). Regenerate and
+        Continue need no copy: their refused Stop has a recovery card.
         """
         self.replaced_text = (self.content, self.thinking, self.opaque_thinking_json)
 
