@@ -1938,6 +1938,11 @@ class ConsoleLeftRail(OwnScreenRefresh, Vertical):
         except (NoMatches, QueryError):
             return 0
         height = outer.content_region.height
+        if height <= 0:
+            # Not laid out yet, as when a hidden rail reopens. The hint's row
+            # would make that look like a viewport one row high, and a pass
+            # would then measure empty sections and drop the pending reveal.
+            return 0
         try:
             hint = self.query_one("#console-left-rail-outer-hint", Static)
         except (NoMatches, QueryError):
@@ -2269,6 +2274,13 @@ class ConsoleLeftRail(OwnScreenRefresh, Vertical):
                 immediate=True,
                 force=True,
             )
+            self._reveal_again_after_layout(
+                (outer, bounded.viewport),
+                generation,
+                section_id,
+                target_id,
+                target_required,
+            )
             return
         outer.scroll_to(
             y=max(0, outer.scroll_y + header.region.y - outer.content_region.y),
@@ -2278,6 +2290,31 @@ class ConsoleLeftRail(OwnScreenRefresh, Vertical):
         )
         self._update_outer_hint()
         self._refresh_workspace_tree_after_reflow()
+
+    def _reveal_again_after_layout(
+        self, scrollers: tuple[Widget, ...], *reveal: object
+    ) -> None:
+        """Keep a revealed Character control in view while layouts move it.
+
+        One scroll is not enough: a redraw focuses a box that has no size yet,
+        and a section above can still settle a row taller. So the reveal repeats
+        after each layout, until focus moves, another reveal starts, or one of
+        ``scrollers`` is not where this reveal left it (the user scrolled).
+        """
+
+        signal = self.screen.screen_layout_refresh_signal
+        offsets = [scroller.scroll_y for scroller in scrollers]
+
+        def repeat() -> None:
+            if offsets == [scroller.scroll_y for scroller in scrollers]:
+                self._reveal_active_section(*reveal)
+
+        def after_layout(_screen: object) -> None:
+            signal.unsubscribe(self)
+            self.call_after_refresh(repeat)
+
+        signal.unsubscribe(self)
+        signal.subscribe(self, after_layout, immediate=True)
 
     def sync_workspace_context(self, state: ConsoleWorkspaceContextState) -> None:
         """Push one context snapshot into every scoped rail projection.

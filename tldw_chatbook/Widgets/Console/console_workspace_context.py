@@ -1536,9 +1536,39 @@ class ConsoleWorkspaceContextTray(RecomposeCaptureGuard, _KeepsSearchBox, Vertic
         if scroll_y is None:
             return
         scroll_parent = self._nearest_scroll_parent()
-        scroll_to = getattr(scroll_parent, "scroll_to", None)
-        if callable(scroll_to):
-            scroll_to(y=max(0, scroll_y), animate=False)
+        if scroll_parent is None or not self.is_attached:
+            return
+
+        def shown_control() -> Widget | None:
+            """Return the focused control if it is in view beside this tray."""
+            focused = self.screen.focused
+            if focused is None or self in focused.ancestors:
+                return None
+            if scroll_parent not in focused.ancestors:
+                return None
+            return focused if self.screen.can_view_entire(focused) else None
+
+        # Asked now as well: this tray's new height may push the control down.
+        shown_before = shown_control()
+        offset_before = scroll_parent.scroll_y
+
+        def restore() -> None:
+            # A scroll made while this waited is newer than the offset to restore.
+            if not self.is_attached or scroll_parent.scroll_y != offset_before:
+                return
+            control = shown_control()
+            if control is None and shown_before is self.screen.focused:
+                control = shown_before
+            if control is not None:
+                # The rail may have scrolled to this control since the offset
+                # was read (Back to Console reveals the Character search).
+                moved = (0, int(scroll_parent.scroll_y) - scroll_y)
+                window = scroll_parent.scrollable_content_region
+                if control.region.translate(moved) not in window:
+                    return
+            scroll_parent.scroll_to(y=max(0, scroll_y), animate=False, immediate=True)
+
+        self.call_after_refresh(restore)
 
     def _should_relabel_at_width(self, measured: int) -> bool:
         """Return whether a measured content width warrants a rewrap recompose.

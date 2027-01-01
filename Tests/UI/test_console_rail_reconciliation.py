@@ -3636,3 +3636,180 @@ async def test_character_header_missing_during_prepare_does_not_latch_reconcilia
             35, rail._snapshot_outer_viewport_height() - header.outer_size.height
         )
         assert not rail._allocation_reconcile_scheduled
+
+
+@pytest.mark.asyncio
+async def test_a_pass_before_a_reopened_rail_has_layout_keeps_the_pending_reveal():
+    """Back to Console reopens the rail and reveals the Character search.
+
+    A pass that ran before the rail's first layout took the scroll hint's row for
+    a viewport, read empty sections and dropped that reveal: the search had focus
+    below the fold.
+    """
+    app = _RailHarness()
+    async with app.run_test(size=(60, 18)) as pilot:
+        await _settle(pilot, passes=8)
+        rail = app.query_one(ConsoleLeftRail)
+        outer = rail.query_one("#console-left-rail-body", VerticalScroll)
+        rail.display = False
+        await _settle(pilot)
+        rail.display = True
+        rail.activate_section("character")
+        pending = rail._pending_active_reveal
+
+        # No layout yet, and the hint still shown from before.
+        assert outer.content_region.height == 0
+        assert rail.query_one("#console-left-rail-outer-hint").display
+        rail._run_allocation_reconcile()
+
+        assert rail._active_section_id == "character"
+        assert rail._pending_active_reveal == pending
+        await _settle(pilot, passes=8)
+        header = rail.query_one("#console-rail-section-header-character")
+        assert app.screen.find_widget(header).clip.contains_region(header.region)
+
+
+def _fully_shown(app, widget: Widget) -> bool:
+    return app.screen.find_widget(widget).clip.contains_region(widget.region)
+
+
+async def _focus_new_character_control(app, rail) -> Button:
+    """Mount and focus a control in the Character section, as a list redraw does."""
+    control = Button("Probe", id="console-character-probe")
+    await rail.query_one("#console-character-context").mount(control, before=0)
+    app.screen.set_focus(control, scroll_visible=False)
+    return control
+
+
+@pytest.mark.asyncio
+async def test_a_character_reveal_that_runs_before_layout_still_shows_the_control():
+    """A list redraw focuses the new search box before the box has a size."""
+    app = _RailHarness()
+    async with app.run_test(size=(60, 18)) as pilot:
+        await _settle(pilot, passes=8)
+        rail = app.query_one(ConsoleLeftRail)
+        control = await _focus_new_character_control(app, rail)
+        rail._active_section_id = "character"
+        assert not control.size
+        rail._reveal_active_section(
+            rail._active_reveal_generation, "character", control.id, True
+        )
+        # Only that reveal may answer: drop the one the focus itself asks for.
+        rail._finish_focus_activation = lambda *_args: None
+        rail.activate_section = lambda *_args, **_kwargs: None
+        await _settle(pilot, passes=8)
+
+        assert app.focused is control
+        assert _fully_shown(app, control)
+
+
+async def _revealed_character_control(app, pilot) -> tuple[ConsoleLeftRail, Button]:
+    await _settle(pilot, passes=8)
+    rail = app.query_one(ConsoleLeftRail)
+    control = await _focus_new_character_control(app, rail)
+    await _settle(pilot, passes=8)
+    assert _fully_shown(app, control)
+    return rail, control
+
+
+@pytest.mark.parametrize("user_scrolls", [None, "rail", "just after a layout"])
+@pytest.mark.asyncio
+async def test_a_revealed_character_control_stays_in_view_until_the_user_scrolls(
+    user_scrolls: str | None,
+):
+    """Sections above settle taller after the reveal and push the control down."""
+    app = _RailHarness()
+    async with app.run_test(size=(60, 18)) as pilot:
+        rail, control = await _revealed_character_control(app, pilot)
+        outer = rail.query_one("#console-left-rail-body", VerticalScroll)
+
+        def scroll_away(_screen: object = None) -> None:
+            app.screen.screen_layout_refresh_signal.unsubscribe(outer)
+            outer.scroll_to(y=0, animate=False, immediate=True)
+
+        if user_scrolls == "rail":
+            scroll_away()
+        elif user_scrolls:
+            app.screen.screen_layout_refresh_signal.subscribe(
+                outer, scroll_away, immediate=True
+            )
+        header = rail.query_one("#console-rail-section-header-conversations")
+        header.styles.min_height = 5
+        header.styles.height = 5
+        await _settle(pilot, passes=8)
+
+        assert app.focused is control
+        assert _fully_shown(app, control) is not bool(user_scrolls)
+        assert (outer.scroll_y == 0) is bool(user_scrolls)
+
+
+@pytest.mark.asyncio
+async def test_a_revealed_character_control_lets_the_user_scroll_its_section():
+    app = _RailHarness()
+    async with app.run_test(size=(60, 18)) as pilot:
+        rail, _control = await _revealed_character_control(app, pilot)
+        rail.query_one("#console-character-avatar-frame").styles.height = 60
+        await _settle(pilot, passes=8)
+        viewport = rail.query_one("#console-bounded-section-character-viewport")
+        assert viewport.max_scroll_y > 5
+
+        viewport.scroll_to(y=5, animate=False, immediate=True)
+        await _settle(pilot, passes=8)
+
+        assert viewport.scroll_y == 5
+
+
+@pytest.mark.asyncio
+async def test_a_tray_refit_does_not_undo_the_reveal_of_a_character_control():
+    """The tray restores the rail offset it read before its redraw."""
+    app = _RailHarness()
+    async with app.run_test(size=(60, 18)) as pilot:
+        rail, control = await _revealed_character_control(app, pilot)
+        outer = rail.query_one("#console-left-rail-body", VerticalScroll)
+        tray = rail.query_one("#console-workspaces-context")
+        revealed_at = outer.scroll_y
+        assert 0 < revealed_at < outer.max_scroll_y
+
+        for stale in (0, outer.max_scroll_y):
+            tray._restore_parent_scroll(stale)
+            await _settle(pilot)
+            assert outer.scroll_y == revealed_at
+            assert _fully_shown(app, control)
+
+        # The same while a taller layout pushes the control down.
+        for rows in (3, 4, 8):
+            header = rail.query_one("#console-rail-section-header-conversations")
+            header.styles.min_height = header.styles.height = rows
+            tray._restore_parent_scroll(0)
+            await _settle(pilot, passes=8)
+            assert _fully_shown(app, control)
+
+        app.screen.set_focus(None)
+        tray._restore_parent_scroll(3)
+        await _settle(pilot)
+        assert outer.scroll_y == 3
+
+        # A scroll made before the restore runs is the newer one.
+        tray._restore_parent_scroll(0)
+        outer.scroll_to(y=5, animate=False, immediate=True)
+        await _settle(pilot)
+        assert outer.scroll_y == 5
+
+
+@pytest.mark.asyncio
+async def test_a_tray_refit_that_outlives_its_rail_does_nothing():
+    app = _RailHarness()
+    async with app.run_test(size=(60, 18)) as pilot:
+        await _settle(pilot, passes=8)
+        rail = app.query_one(ConsoleLeftRail)
+        tray = rail.query_one("#console-workspaces-context")
+        queued = []
+        tray.call_after_refresh = lambda callback: queued.append(callback)
+        tray._restore_parent_scroll(3)
+        outer = rail.query_one("#console-left-rail-body", VerticalScroll)
+        await rail.remove()
+        offset = outer.scroll_y
+
+        assert len(queued) == 1
+        queued[0]()
+        assert outer.scroll_y == offset != 3
