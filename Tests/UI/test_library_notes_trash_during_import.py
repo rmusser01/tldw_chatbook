@@ -488,6 +488,7 @@ def _settle_fake(*, owed: str, notice: str):
         _deleted_records(1, 21), total=37, page=2, now=NOW
     )
     fake = _ControllerShaped(
+        _screen=SimpleNamespace(is_attached=True),
         _notes_state=SimpleNamespace(mutation_in_flight=False),
         _library_notes_trash=dataclasses.replace(trash, notice=notice),
         _library_notes_trash_page=2,

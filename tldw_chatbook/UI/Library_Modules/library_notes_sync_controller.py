@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import datetime
 from typing import TYPE_CHECKING, Never, Protocol
 
 from loguru import logger
@@ -12,7 +11,6 @@ from loguru import logger
 from tldw_chatbook.Notes.note_import_discovery import folder_is_obsidian_vault
 
 from tldw_chatbook.Library.library_notes_lasting_sync_state import (
-    ITEM_LABEL_MAX_CHARS,
     LASTING_SYNC_HISTORY_PAGE_SIZE,
     LastingSyncApplyBlocker,
     LastingSyncHistory,
@@ -31,6 +29,7 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     check_failure_row,
     recovery_finished_line,
     initial_lasting_sync_snapshot,
+    project_write_receipt,
     set_setup_value,
     stopped_sync_row,  # noqa: F401 -- live root-projection owner dependency
     validate_lasting_sync_history_page,
@@ -55,7 +54,6 @@ from tldw_chatbook.Notes.notes_sync_models import (
     NotesSyncRootRuntimeSnapshot,
     NotesSyncRuntimeSnapshot,
 )
-from tldw_chatbook.Utils.Utils import elide_path_middle
 
 if TYPE_CHECKING:
     from tldw_chatbook.Notes.notes_sync_executor import NotesSyncExecutionResult
@@ -288,17 +286,10 @@ _ACTION_LABELS = {
     "finish_upgrade": "Finish upgrade",
     "close_other_process_and_restart": "Close other process and restart",
 }
-#: task-32534 AC#3: what one completed journal row did, in the user's terms.
-#: The journal names a direction ("update_file" = Notes -> disk); the row
-#: has to say which side ended up carrying the text.
-_RECEIPT_EFFECTS = {
-    "create_file": "Created file from note",
-    "update_file": "Wrote note to file",
-    "move_file": "Moved file",
-    "create_note": "Created note from file",
-    "update_note": "Updated note from file",
-}
 _ROOT_PAGE_SIZE = 20
+#: The phases of a running step: the page names it and offers nothing else.
+_BUSY_PHASES = frozenset({"checking", "activating"})
+_WORKING_LINE = "Working on the folder…"
 # TASK-21112: "not_configured" is the boot-deferred runtime — nothing is set
 # up yet, but first-time setup must be offered (review_setup live-starts the
 # machinery on demand), so it counts as available alongside "active".
@@ -316,26 +307,6 @@ _CHOICES_BY_LABEL = {
     "Keep both": NotesSyncConflictChoice.KEEP_BOTH,
     "Skip for now": NotesSyncConflictChoice.SKIP,
 }
-
-
-def _project_write_receipt(receipt: RuntimeWriteReceipt) -> LastingSyncWriteReceipt:
-    """One runtime write as a Receipts row, its labels shortened to fit.
-
-    TASK-34000.30 fix round 1 (Critical 1): a synced file's relative path may
-    run to 4096 characters, a row label to ``ITEM_LABEL_MAX_CHARS``. The path
-    keeps its start and its file name around a middle ellipsis; the title
-    (already bounded by the runtime) keeps its start.
-    """
-
-    title = receipt.note_title
-    if len(title) > ITEM_LABEL_MAX_CHARS:
-        title = f"{title[: ITEM_LABEL_MAX_CHARS - 1]}…"
-    return LastingSyncWriteReceipt(
-        datetime.fromtimestamp(receipt.completed_at / 1e9).strftime("%Y-%m-%d %H:%M"),
-        _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
-        elide_path_middle(receipt.relative_path, ITEM_LABEL_MAX_CHARS),
-        title,
-    )
 
 
 class LibraryNotesSyncController:
@@ -962,6 +933,28 @@ class LibraryNotesSyncController:
         self.refresh_roots(publish=False)
         return True
 
+    def _settled(self, root_id: str, epoch: int) -> bool:
+        """An action on a root ran: drop its last refusal, page or no page.
+
+        TASK-34000.72: the reader may have left while it ran. The row would
+        keep saying "Check failed" over a folder that is fine.
+
+        Returns:
+            Whether the page the action was started from is still current.
+        """
+
+        cleared = self._clear_root_failure(root_id)
+        current = self._lifecycle_is_current(root_id, epoch)
+        if cleared and not current:
+            self._publish()
+        return current
+
+    def _say(self, status_line: str) -> None:
+        """Publish what the page is doing; it stays live meanwhile."""
+
+        self._state = replace(self._state, status_line=status_line)
+        self._publish()
+
     def _restate_root(self, root_id: str) -> None:
         """Replace a cleared refusal's status line with the row's own truth.
 
@@ -1006,7 +999,7 @@ class LibraryNotesSyncController:
                 # leaving the list on "Reading sync history…" (or exiting the
                 # app from a worker); now its folder counts as unreadable.
                 projected = [
-                    (receipt.completed_at, _project_write_receipt(receipt))
+                    (receipt.completed_at, project_write_receipt(receipt))
                     for receipt in receipts
                 ]
             except Exception as error:  # noqa: BLE001 - bounded, metadata only
@@ -1041,7 +1034,8 @@ class LibraryNotesSyncController:
         start = (bounded - 1) * _ROOT_PAGE_SIZE
         self._state = replace(
             self._state,
-            phase="roots",
+            # TASK-34000.72: turning the page does not end a running step.
+            phase=self._state.phase if self._state.phase in _BUSY_PHASES else "roots",
             roots=self._all_roots[start : start + _ROOT_PAGE_SIZE],
             root_page=bounded,
         )
@@ -1054,8 +1048,13 @@ class LibraryNotesSyncController:
         Receipts again (both callers start that read), so until it answers
         nothing from the last read says "No writes yet" or "Couldn't read";
         the rows that were read stay.
+
+        TASK-34000.72: a running check or activation stays the page's step.
+        Dropping it here let the next ‹ Notes release a folder being activated.
         """
 
+        if self._state.phase in _BUSY_PHASES:
+            return
         self._begin_unbound_lifecycle()
         self.refresh_roots(publish=False)
         self._state = replace(
@@ -1084,7 +1083,7 @@ class LibraryNotesSyncController:
             own progress is what the canvas paints; nothing is published.
         """
 
-        if self._state.phase in {"checking", "activating"}:
+        if self._state.phase in _BUSY_PHASES:
             return False
         # The same epoch advance ``abandon_setup`` and ``return_to_roots``
         # make, so a late result from the abandoned walk cannot land on the
@@ -1283,6 +1282,7 @@ class LibraryNotesSyncController:
             self._publish()
             return
         if not self._lifecycle_is_current(None, epoch):
+            await self._release_unseen_setup(plan)
             return
         if type(plan) is not ReconciliationPlan:
             self._state = replace(
@@ -1300,6 +1300,7 @@ class LibraryNotesSyncController:
             activation=True,
         )
         if installed is None:
+            await self._release_unseen_setup(plan)
             return
         self._state = replace(
             self._state,
@@ -1313,6 +1314,26 @@ class LibraryNotesSyncController:
             ),
         )
         self._publish()
+
+    async def _release_unseen_setup(self, plan: object) -> None:
+        """Let go of a setup review whose reader left while it was checked.
+
+        TASK-34000.72: no page holds it, so no exit would release its folder.
+        """
+
+        if type(plan) is ReconciliationPlan:
+            await self._release_setup(plan.root_id)
+
+    async def _release_setup(self, root_id: str) -> None:
+        """Release a setup's folder. A refusal is final, so it is only logged."""
+
+        try:
+            await self._runtime.abandon_setup(root_id)
+        except Exception as error:  # noqa: BLE001 - bounded, metadata only
+            logger.warning(
+                "notes sync setup folder not released; error_type={}",
+                type(error).__name__,
+            )
 
     async def check_migration(self, root_id: str) -> None:
         """Build a current activation review for one paused migrated root."""
@@ -1355,10 +1376,7 @@ class LibraryNotesSyncController:
         self._begin_unbound_lifecycle()
         self._review_plan = None
         if provisional and activation and root_id:
-            try:
-                await self._runtime.abandon_setup(root_id)
-            except Exception:
-                pass
+            await self._release_setup(root_id)
 
     def set_review_page(self, page: int) -> None:
         """Page the controller-private reviewed plan without copying its IDs."""
@@ -1477,6 +1495,7 @@ class LibraryNotesSyncController:
             or action.kind is NotesSyncActionKind.NO_CHANGE
         )
         selections = self._current_selections()
+        self._say("Applying the reviewed changes…")
         try:
             result = await self._runtime.apply_reviewed(
                 root_id,
@@ -1492,11 +1511,7 @@ class LibraryNotesSyncController:
                     return
                 if not self._lifecycle_is_current(root_id, epoch):
                     return
-                self._state = replace(
-                    self._state,
-                    status_line="Apply returned an invalid review. Check again.",
-                )
-                self._publish()
+                self._say("Apply returned an invalid review. Check again.")
                 return
             if not self._lifecycle_is_current(root_id, epoch):
                 return
@@ -1518,18 +1533,15 @@ class LibraryNotesSyncController:
         if type(result) is not ConflictApplyResult:
             if not self._lifecycle_is_current(root_id, epoch):
                 return
-            self._state = replace(
-                self._state,
-                status_line="Apply returned an invalid result. Check again.",
-            )
-            self._publish()
+            self._say("Apply returned an invalid result. Check again.")
             return
         # task-32518: the write is durable by now, so the Notes list refreshes
         # before any lifecycle return -- Back during the apply would otherwise
         # skip it and re-create the stale list.
         if result.safe_completed + result.conflicts_resolved > 0:
             self._notes_changed()
-        if not self._lifecycle_is_current(root_id, epoch):
+        # Fix round 1: an apply that ran supersedes the last refusal too.
+        if not self._settled(root_id, epoch):
             return
         receipt_generation = self._start_receipt_request(root_id)
         receipts_unavailable = False
@@ -1615,10 +1627,7 @@ class LibraryNotesSyncController:
                 ),
                 receipt_line=f"{applied} applied · listed under Receipts",
             )
-        # Fix round 1: an apply that ran supersedes the last refusal too.
-        self._clear_root_failure(root_id)
-        self.refresh_roots(publish=False)
-        self._publish()
+        self.refresh_roots()
 
     async def sync_now(self, root_id: str) -> None:
         """Run the runtime's existing mutation-free manual reconciliation."""
@@ -1639,9 +1648,8 @@ class LibraryNotesSyncController:
             )
             self._publish()
             return
-        if not self._lifecycle_is_current(root_id, epoch):
+        if not self._settled(root_id, epoch):
             return
-        self._clear_root_failure(root_id)
         if type(plan) is not ReconciliationPlan or plan.root_id != root_id:
             self._state = replace(
                 self._state,
@@ -1720,6 +1728,7 @@ class LibraryNotesSyncController:
         """Forward one operation-specific recovery already exposed by the runtime."""
 
         epoch = self._begin_bound_control_lifecycle(root_id)
+        self._say(_WORKING_LINE)
         try:
             await self._runtime.resolve_cleanup(root_id, operation_id)
         except Exception as error:
@@ -1731,12 +1740,11 @@ class LibraryNotesSyncController:
             )
             self._publish()
             return
-        if not self._lifecycle_is_current(root_id, epoch):
+        if not self._settled(root_id, epoch):
             return
-        # Fix round 1: this route's success drops the refusal overlay. TASK-34000.2:
-        # Recovery settles the entry and re-checks the folder; the line reads the
-        # status that check published, never a healthy outcome it cannot vouch for.
-        self._clear_root_failure(root_id)
+        # TASK-34000.2: Recovery settles the entry and re-checks the folder; the
+        # line reads the status that check published, never a healthy outcome it
+        # cannot vouch for.
         self._state = replace(
             self._state,
             phase="roots",
@@ -2117,6 +2125,7 @@ class LibraryNotesSyncController:
             if history_page is not None
             else None
         )
+        self._say(_WORKING_LINE)
         try:
             result = await self._runtime.undo_resolution(root_id, operation_id)
             from tldw_chatbook.Notes.notes_sync_executor import NotesSyncExecutionResult
@@ -2185,10 +2194,14 @@ class LibraryNotesSyncController:
             and self._history_is_current(root_id, history_page, history_generation)
         )
         status = self._state.status_line
-        if history_page is None or (captured_history_current and not history_failed):
-            status = "Undo finished. Check changes before applying again."
-        elif captured_history_current:
+        if captured_history_current and history_failed:
             status = "Undo finished, but its fresh projection is unavailable."
+        elif (
+            history_page is None
+            or captured_history_current
+            or status == _WORKING_LINE
+        ):
+            status = "Undo finished. Check changes before applying again."
         if unavailable:
             status = "Undo finished; fresh receipts are unavailable."
         self.refresh_roots(publish=False)
@@ -2453,7 +2466,7 @@ class LibraryNotesSyncController:
             if type(result) is NotesSyncControlResult and result.accepted:
                 self._notes_changed()
             if not self._lifecycle_is_current(root_id, epoch):
-                return False
+                return type(result) is NotesSyncControlResult and result.accepted
             if type(result) is not NotesSyncControlResult:
                 self._state = replace(
                     self._state,
@@ -2573,6 +2586,7 @@ class LibraryNotesSyncController:
     ) -> bool:
         """Settle one control without exposing private exception text."""
 
+        self._say(_WORKING_LINE)
         try:
             result = await operation
         except Exception as error:
@@ -2584,7 +2598,11 @@ class LibraryNotesSyncController:
             )
             self._publish()
             return False
-        if not self._lifecycle_is_current(root_id, epoch):
+        # task-32534 AC#1: the control ran, so the runtime has re-published
+        # this root and the last refusal is history -- keeping the overlay
+        # left "Next: Resume" on the row beside a status line naming a
+        # different action (the live walk's Resume-after-a-failed-Check).
+        if not self._settled(root_id, epoch):
             return False
         if type(result) is not NotesSyncControlResult:
             self._state = replace(
@@ -2594,12 +2612,6 @@ class LibraryNotesSyncController:
             )
             self._publish()
             return False
-        # task-32534 AC#1: the control ran, so the runtime has re-published
-        # this root and the last refusal is history -- keeping the overlay
-        # left "Next: Resume" on the row beside a status line naming a
-        # different action (the live walk's Resume-after-a-failed-Check).
-        if self._clear_root_failure(root_id) and result.accepted:
-            self._restate_root(root_id)
         if result.accepted is False:
             self._state = replace(
                 self._state,
@@ -2608,8 +2620,10 @@ class LibraryNotesSyncController:
             )
             self.refresh_roots()
             return False
+        self.refresh_roots(publish=False)
+        self._restate_root(root_id)
         if refresh:
-            self.refresh_roots()
+            self._publish()
         return True
 
 
