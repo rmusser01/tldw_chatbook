@@ -422,3 +422,23 @@ def test_worker_chunk_during_activation_survives_the_session_change():
         store.switch_session(first.id)
         worker.result(timeout=5)
     assert store.pending_reply == (row.id, None)
+
+
+@pytest.mark.parametrize("milestone", ["reply_stored", "transcript_published"])
+def test_display_event_never_replaces_the_sends_failure_phase(milestone):
+    """A later provider event can race the UI recording a previous round."""
+    phases = []
+
+    def collect(component, event, **fields):
+        phases.append((fields["phase"], attempt.phase))
+        if fields["phase"] == milestone:
+            # Reproduce the interleaving without relying on thread timing.
+            attempt.record("provider_entry")
+
+    attempt = SendDiagnostic(SimpleNamespace(record_diagnostic=collect))
+    attempt.record_reply(milestone)
+    assert phases == [
+        (milestone, "controller_submit"),
+        ("provider_entry", "provider_entry"),
+    ]
+    assert attempt.phase == "provider_entry"
