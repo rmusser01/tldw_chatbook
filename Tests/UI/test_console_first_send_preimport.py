@@ -1636,5 +1636,7 @@ def test_manual_preparation_covers_live_first_send_imports(startup_outcome):
         "tldw_chatbook.Chat.console_tool_surface_preview",
         "tldw_chatbook.RAG_Search.scope_evidence",
         "tldw_chatbook.Chat.console_external_file_search",
+        "tldw_chatbook.Chat.console_local_review_hook",
+        "tldw_chatbook.Chat.console_agent_canvas",
         "tldw_chatbook.LLM_Management.llamacpp_connection",
     } <= set(startup_outcome["prepared"])
