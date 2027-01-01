@@ -6,6 +6,7 @@ from textual.widgets import Button, Input, ListView, Select, Static, TextArea
 from Tests.app_module_patches import patch_app_global
 from Tests.UI.library_quit_guard_support import _settings_without_splash, _until
 from Tests.UI.test_research_chat_region import build_research_app, open_chat
+from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.UI.Research_Workspace_Modules.chat_message import ResearchChatMessage
 
 
@@ -39,6 +40,44 @@ async def test_selected_answer_opens_existing_quick_note_editor_and_carries_prov
             ref, request = editor.capture_save_request()
             assert ref.workspace_id == "study"
             assert request.message_ids == (saved["id"],)
+
+
+async def test_a_request_sent_to_an_agent_is_named_and_not_linked_to_a_note(
+    tmp_path, monkeypatch
+):
+    """Chat sync leaves it out, so a note's link to it would not resolve elsewhere."""
+    app, db, _ = build_research_app(tmp_path, monkeypatch)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen, composer = await open_chat(app, pilot)
+            await send_question(screen, composer, pilot)
+            session_id = screen.query_one("#research-chat-session", Select).value
+            asked = db.add_message(
+                {
+                    "conversation_id": session_id,
+                    "sender": "user",
+                    "content": "For the agent",
+                    "metadata_json": MessageMetadata(
+                        origin="queued_delegation", delegated_agent="researcher"
+                    ).to_json(),
+                }
+            )
+            row = dict(db.get_message_by_id_without_blob(asked))
+            item = ResearchChatMessage(row)
+            await screen.query_one("#research-chat-transcript", ListView).append(item)
+            heading = item.query_one(".research-chat-message-heading", Static)
+            assert str(heading.render()) == "Delegated to researcher"
+
+            chat = screen.query_one("#research-chat-pane")
+            chat.post_message(chat.CaptureRequested(chat.ref, row))
+            note = screen.query_one("#research-quick-note-body", TextArea)
+            await _until(
+                pilot, lambda: note.text == "For the agent", "request in the note"
+            )
+            _, request = screen.query_one(
+                "#research-quick-notes-section"
+            ).capture_save_request()
+            assert (request.title, request.message_ids) == ("Request to an agent", ())
 
 
 async def test_local_message_delete_undo_and_branch_use_the_saved_transcript(

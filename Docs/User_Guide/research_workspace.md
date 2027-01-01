@@ -340,6 +340,10 @@ deleting an earlier message keeps your place in the conversation. When a
 Local speech provider resolves, **Read aloud** asks you to confirm its processing
 destination before it uses the selected message.
 
+A prompt you sent to a named agent from Console is headed **Delegated to** and the
+agent's name. It is not part of what the chat's model is sent, and it cannot be
+edited or regenerated. **Save to Note** copies its text without a link to the message.
+
 ### Saved workspace messages
 
 Open **Saved workspace messages** below the composer to read messages from

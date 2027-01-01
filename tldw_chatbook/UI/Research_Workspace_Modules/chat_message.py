@@ -13,6 +13,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, ListItem, Static, TextArea
 
+from ...Chat.message_metadata import MessageMetadata, handoff_speaker_label
 from ...Research_Workspace.chat_models import validate_chat_draft
 from ...Widgets.confirmation_dialog import (
     ConfirmationDialog,
@@ -49,7 +50,10 @@ class ResearchChatMessage(ListItem):
     def compose(self) -> ComposeResult:
         role = self.row.get("role") or self.row.get("sender")
         context = research_message_context(self.row)
-        heading = "You" if role == "user" else "Assistant"
+        heading = "Assistant"
+        if role == "user":
+            metadata = MessageMetadata.from_json(self.row.get("metadata_json"))
+            heading = handoff_speaker_label(metadata, "You")
         if (
             self.row.get("assistant_generation_state") == "stopped"
             or context.get("generation_state") == "cancelled"

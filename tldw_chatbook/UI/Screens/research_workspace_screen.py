@@ -1897,6 +1897,7 @@ class ResearchWorkspaceScreen(PruneSafeMountMixin, BaseAppScreen):
     async def _capture_research_chat_message(
         self, message: ResearchChatRegion.CaptureRequested
     ) -> None:
+        from ...Chat.message_metadata import is_delegated_message_json
         from ..Research_Workspace_Modules.chat_message import (
             context_rows,
             research_message_context,
@@ -1918,6 +1919,10 @@ class ResearchWorkspaceScreen(PruneSafeMountMixin, BaseAppScreen):
             if (row.get("role") or row.get("sender")) == "assistant"
             else "Research question"
         )
+        message_ids = (str(row["id"]),)
+        if is_delegated_message_json(row.get("metadata_json")):
+            # Chat sync leaves it out, so a link would not resolve elsewhere.
+            title, message_ids = "Request to an agent", ()
         context = research_message_context(row)
         citations = context_rows(context.get("citations"))
         source_associations = {
@@ -1944,7 +1949,7 @@ class ResearchWorkspaceScreen(PruneSafeMountMixin, BaseAppScreen):
         section.new_draft()
         title_field.value = title
         body.load_text(str(row.get("content") or ""))
-        section.set_message_provenance((str(row["id"]),))
+        section.set_message_provenance(message_ids)
         section.set_source_provenance(source_ids)
 
     async def _recent_operations(

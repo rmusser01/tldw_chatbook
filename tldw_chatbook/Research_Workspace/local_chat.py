@@ -21,6 +21,7 @@ from tldw_chatbook.Chat.console_provider_gateway import (
 )
 from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
 from tldw_chatbook.Chat.message_metadata import (
+    DELEGATED_REQUEST_COPY,
     copied_metadata_json,
     is_delegated_message_json,
 )
@@ -261,6 +262,7 @@ class LocalResearchChat:
         def edit():
             with self.persistence.db.transaction(immediate=True):
                 row = self._checked_message(ref, conversation_id, selected)
+                _refuse_agent_request(row)
                 if row[
                     "content"
                 ] != body and not self.persistence.update_message_content(
@@ -327,6 +329,8 @@ class LocalResearchChat:
                     or (row["role"] or row["sender"]) != "user"
                 ):
                     raise ValueError("Choose a saved question to regenerate")
+                if at_question:
+                    _refuse_agent_request(row)
                 anchor = row["id"]
                 ancestry = []
                 while (
@@ -497,7 +501,8 @@ class LocalResearchChat:
         history = await self.load_messages(
             request.workspace,
             request.conversation_id,
-            limit=max(1, request.retrieval.history_limit),
+            # Requests sent to agents are left out below, so read past them.
+            limit=100 if request.retrieval.history_limit else 1,
         )
         parent = history[-1] if history else None
         self._check_retry_parent(request, parent)
@@ -680,6 +685,8 @@ class LocalResearchChat:
             raise ValueError(
                 "The saved question changed. Select it again to regenerate"
             )
+        if request.retry_user_message_id:
+            _refuse_agent_request(parent)
 
     async def _drop_answers_without_conversation(self) -> None:
         """Forget kept answers whose conversation was deleted: no retry can save them."""
@@ -773,6 +780,12 @@ class LocalResearchChat:
         """
         if not request.retrieval.history_limit:
             return [], False, False
+        # What was sent to an agent was not said to this model.
+        history = [
+            row
+            for row in history
+            if not is_delegated_message_json(row.get("metadata_json"))
+        ][-request.retrieval.history_limit :]
         messages, remaining = [], _HISTORY_CHARS
         withheld = included = False
         for row in reversed(history):
@@ -786,8 +799,6 @@ class LocalResearchChat:
                 continue
             if not row.get("is_selected_variant", True):
                 continue
-            if is_delegated_message_json(row.get("metadata_json")):
-                continue  # Sent to an agent, not to this model.
             if role == "assistant" and not assistant_state_allows_provider_history(
                 state=row.get("assistant_generation_state"),
                 has_valid_continuation=bool(row.get("provider_continuation_json")),
@@ -957,6 +968,11 @@ def _with_document_title(row: object) -> object:
         " " if unicodedata.category(char).startswith("C") else char for char in title
     )
     return {**row, "title": " ".join(printable.split())[:300] or "Untitled source"}
+
+
+def _refuse_agent_request(row) -> None:
+    if is_delegated_message_json(row.get("metadata_json")):
+        raise ValueError(DELEGATED_REQUEST_COPY)
 
 
 def _metadata_without_citations(metadata: str | None) -> str | None:

@@ -21,7 +21,10 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Provider_Contract import ChatAuthenticationError
 from tldw_chatbook.RAG_Search import semantic_availability
-from tldw_chatbook.Research_Workspace.chat_models import ResearchChatSessionRequest
+from tldw_chatbook.Research_Workspace.chat_models import (
+    ResearchChatSessionRequest,
+    ResearchRetrievalSettings,
+)
 from tldw_chatbook.Research_Workspace.contracts import (
     QualifiedWorkspaceRef,
     RetrievalMode,
@@ -742,23 +745,30 @@ def test_an_answer_that_does_not_say_what_it_used_is_withheld(metadata):
     assert not withheld and not included
 
 
-@pytest.mark.asyncio
-async def test_a_request_sent_to_an_agent_is_not_sent_as_a_question(local_chat):
-    """It holds the user's words, but they did not say them to this model."""
-    chat, _, _, provider, *_ = local_chat
-    without_sources = {"mode": "general", "source_snapshot": ()}
+async def _with_agent_request(local_chat):
+    """A chat with one answered question, then a request sent to an agent."""
+    chat = local_chat[0]
     session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
-    await ask(local_chat, session, "First", **without_sources)
+    await ask(local_chat, session, "First", mode="general", source_snapshot=())
     rows = await chat.load_messages(LOCAL, session.conversation_id)
-    asked = MessageMetadata(origin="queued_delegation", delegated_run_id="run-1")
     chat.persistence.create_message(
         conversation_id=session.conversation_id,
         sender="user",
         parent_message_id=rows[-1]["id"],
         content="For the agent",
-        metadata_json=asked.to_json(),
+        metadata_json=MessageMetadata(
+            origin="queued_delegation", delegated_run_id="run-1"
+        ).to_json(),
     )
-    last = (await chat.load_messages(LOCAL, session.conversation_id))[-1]
+    return session, (await chat.load_messages(LOCAL, session.conversation_id))[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_request_sent_to_an_agent_is_not_sent_as_a_question(local_chat):
+    """It holds the user's words, but they did not say them to this model."""
+    chat, _, _, provider, *_ = local_chat
+    without_sources = {"mode": "general", "source_snapshot": ()}
+    session, last = await _with_agent_request(local_chat)
     branch = await chat.branch(LOCAL, session.conversation_id, last)
     copied = (await chat.load_messages(LOCAL, branch.conversation_id))[-1]
     metadata = json.loads(copied["metadata_json"])
@@ -769,6 +779,47 @@ async def test_a_request_sent_to_an_agent_is_not_sent_as_a_question(local_chat):
         await ask(local_chat, conversation, "Second", **without_sources)
         assert "First" in str(provider.messages[-1])
         assert "For the agent" not in str(provider.messages[-1])
+
+
+@pytest.mark.asyncio
+async def test_a_request_sent_to_an_agent_takes_no_place_in_the_history(local_chat):
+    chat, _, _, provider, *_ = local_chat
+    session, _ = await _with_agent_request(local_chat)
+    await ask(
+        local_chat,
+        session,
+        "Second",
+        mode="general",
+        source_snapshot=(),
+        retrieval=ResearchRetrievalSettings(history_limit=1),
+    )
+    # The newest real message is the answer above the agent's request.
+    assert [row["role"] for row in provider.messages[-1]] == ["assistant", "user"]
+
+
+@pytest.mark.asyncio
+async def test_a_request_sent_to_an_agent_is_not_edited_or_regenerated(local_chat):
+    chat, _, _, provider, *_ = local_chat
+    session, asked = await _with_agent_request(local_chat)
+    chat.persistence.create_message(
+        conversation_id=session.conversation_id,
+        sender="assistant",
+        parent_message_id=asked["id"],
+        content="The agent is done",
+    )
+    report = (await chat.load_messages(LOCAL, session.conversation_id))[-1]
+    sent, sessions = len(provider.messages), await chat.list_sessions(LOCAL)
+    for row in (asked, report):
+        with pytest.raises(ValueError, match="sent to an agent"):
+            await chat.branch(LOCAL, session.conversation_id, row, at_question=True)
+    with pytest.raises(ValueError, match="sent to an agent"):
+        await chat.edit(LOCAL, session.conversation_id, asked, "Changed")
+    with pytest.raises(ValueError, match="sent to an agent"):
+        LocalResearchChat._check_retry_parent(
+            turn(user_text=asked["content"], retry_user_message_id=asked["id"]), asked
+        )
+    assert len(provider.messages) == sent
+    assert await chat.list_sessions(LOCAL) == sessions
 
 
 SOURCES_OFF = {"mode": "general", "source_snapshot": ()}
