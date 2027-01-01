@@ -220,8 +220,14 @@ def _unfinished_path(core: ModelArtifactService, artifact_id: str) -> Path:
     return core.locks_path.parent / "unfinished" / core.active_path(artifact_id).name
 
 
-def _unfinished_roots(core: ModelArtifactService, artifact_id: str) -> list[object]:
-    """What the model's record lists; nothing when it is missing or damaged.
+def _unfinished_record(
+    core: ModelArtifactService, artifact_id: str
+) -> tuple[list[object], object]:
+    """What the model's record lists, and the selection it was written under.
+
+    Returns:
+        An empty list when the record is missing or damaged, and what
+        ``_selection_stamp`` gave at the time.
 
     Raises:
         OSError: There is a record, but it could not be read.
@@ -230,9 +236,23 @@ def _unfinished_roots(core: ModelArtifactService, artifact_id: str) -> list[obje
         text = _unfinished_path(core, artifact_id).read_text(encoding="utf-8")
         record = json.loads(text)
     except (FileNotFoundError, ValueError):
-        return []
-    roots = record.get("roots") if isinstance(record, dict) else None
-    return roots if isinstance(roots, list) else []
+        return [], None
+    if not isinstance(record, dict) or not isinstance(record.get("roots"), list):
+        return [], None
+    return record["roots"], record.get("selection")
+
+
+def _selection_stamp(core: ModelArtifactService, artifact_id: str) -> int | None:
+    """When a version of the model was last selected; None when none is.
+
+    Raises:
+        OSError: It could not be told.
+    """
+    try:
+        path = core.active_path(artifact_id)
+        return path.stat(follow_symlinks=False).st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 def _selected(core: ModelArtifactService, artifact_id: str) -> ArtifactRef | None:
@@ -245,23 +265,40 @@ def _selected(core: ModelArtifactService, artifact_id: str) -> ArtifactRef | Non
         return None
 
 
+def _selected_since(
+    core: ModelArtifactService, artifact_id: str, recorded: object
+) -> ArtifactRef | None:
+    """The selected version, if it was selected after the record was written.
+
+    A version stays selected when its files are deleted outside the app. That
+    older selection says nothing about an install that stores the files again.
+
+    Args:
+        core: The managed store.
+        artifact_id: The model.
+        recorded: The selection that the record was written under.
+
+    Raises:
+        OSError: When it was selected could not be told.
+    """
+    if recorded == _selection_stamp(core, artifact_id):
+        return None
+    return _selected(core, artifact_id)
+
+
 def _open_roots(core: ModelArtifactService, artifact_id: str) -> list[object]:
     """What the record lists, without the installs that a later one outranked.
 
     Selecting a version removes the record, unless the app is stopped in between
     or the file is in use. The record then still lists the version in use, and
-    what it lists before that version is answered. A version that is selected
-    but not stored (its files were deleted) answers nothing.
+    what it lists before that version is answered.
 
     Raises:
-        ArtifactPathError: Whether the selected version is stored is unknown.
-        OSError: There is a record, but it could not be read.
+        OSError: The record or the time of the selection could not be read.
     """
-    roots = _unfinished_roots(core, artifact_id)
-    selected = _selected(core, artifact_id)
+    roots, recorded = _unfinished_record(core, artifact_id)
+    selected = _selected_since(core, artifact_id, recorded)
     if selected is None or selected.to_dict() not in roots:
-        return roots
-    if not core._managed_path_exists(core.artifact_path(selected)):
         return roots
     return roots[roots.index(selected.to_dict()) :]
 
@@ -293,41 +330,43 @@ def remember_unfinished(core: ModelArtifactService, root: ArtifactRef) -> None:
 
     Like the active selector there is one record per model. It lists every
     version and precision whose install stopped, because this one may not get
-    stored either; the version in use is finished and drops out. It is written
-    before the model is stored: a retry skips a stored model, so nothing would
-    record it later. An entry for a model that is not stored means nothing.
+    stored either; a version that was selected since is finished and drops out.
+    It is written before the model is stored: a retry skips a stored model, so
+    nothing would record it later. An entry for a model that is not stored means
+    nothing.
 
     This model can be selected already, when its files were deleted outside the
-    app. That selection goes: once the files are back it would say that their
-    install is finished (``_open_roots``).
+    app. It stays selected, so it works again as soon as its files are back. The
+    record notes that selection, which finishes none of the installs it lists.
 
     Args:
         core: The managed store, which calls this under its writer leases.
         root: The model about to be stored.
 
     Raises:
-        ArtifactStateError: The record could not be read or written, or the old
-            selection not removed. The download is kept, so the user can retry.
+        ArtifactStateError: The record could not be read or written. The
+            download is kept, so the user can retry.
     """
     from .service import ArtifactError, ArtifactStateError
 
     path, chosen = _unfinished_path(core, root.artifact_id), root.to_dict()
-    selected = _selected(core, root.artifact_id)
-    left_out = [chosen, selected.to_dict() if selected is not None else None]
     try:
         core._ensure_state_parent(path.parent.parent, path.parent)
         with core._unfinished_record_lease():
+            _, recorded = _unfinished_record(core, root.artifact_id)
+            finished = _selected_since(core, root.artifact_id, recorded)
+            left_out = [chosen, finished.to_dict() if finished is not None else None]
             others = [
                 item
                 for item in _open_roots(core, root.artifact_id)
                 if isinstance(item, dict) and item not in left_out
             ]
-            atomic_write_json(path, {"schema_version": 1, "roots": [*others, chosen]})
-        if selected == root:
-            core._remove_state_path(
-                core.active_path(root.artifact_id),
-                "failed to remove the selector of a model that is gone",
-            )
+            record = {
+                "schema_version": 1,
+                "roots": [*others, chosen],
+                "selection": _selection_stamp(core, root.artifact_id),
+            }
+            atomic_write_json(path, record)
     except (ArtifactError, ArtifactLeaseError, OSError) as error:
         raise ArtifactStateError("failed to record an unfinished install") from error
 

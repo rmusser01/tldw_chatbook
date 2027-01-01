@@ -35,6 +35,7 @@ from tldw_chatbook.Model_Artifacts.leases import ArtifactOperationLease, LeaseMo
 from tldw_chatbook.Model_Artifacts.model_browser_state import install_failure_message
 from tldw_chatbook.Model_Artifacts.service import (
     _LIFECYCLE_LEASE_KEY,
+    ArtifactStateError,
     ModelArtifactService,
 )
 from tldw_chatbook.STT.parakeet_sources import (
@@ -993,30 +994,121 @@ async def test_a_stopped_reinstall_does_not_answer_an_older_install(
     assert not install_unfinished(store.core, f32)
 
 
-async def test_a_reinstall_stops_while_the_old_selection_cannot_be_removed(
+# -- fourteenth review of TASK-45163 -----------------------------------------------
+
+
+def _install_f32(store: Store, folder: Path):
+    """V2 in f32, finished and in use, made of the files of the int8 install."""
+    descriptor = artifact.ParakeetCatalog().descriptor(artifact.parakeet_v2_reference())
+    f32 = replace(descriptor.reference, variant="f32")
+    store.core.install(
+        replace(descriptor, reference=f32, precision="f32"),
+        _own_folder(store, folder, V2),
+    )
+    store.core.activate(f32)
+    return f32
+
+
+def _refuse_activation(*_args: object) -> None:
+    raise ArtifactStateError("failed to acquire artifact activation leases")
+
+
+def _in_use(store: Store) -> list[object]:
+    return [
+        item.descriptor.reference
+        for item in store.core.list_installed()
+        if item.active and item.descriptor is not None
+    ]
+
+
+async def test_a_stopped_reinstall_keeps_another_precision_from_taking_over(
+    store: Store, tmp_path: Path
+) -> None:
+    """Lab repairs f32 without selecting it while another version is in use."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import (
+        another_variant_active,
+        install_unfinished,
+    )
+
+    v2 = artifact.parakeet_v2_reference()
+    await store.install(V2)
+    f32 = _install_f32(store, tmp_path / "f32")
+    await store.install(V2)
+    shutil.rmtree(store.core.artifact_path(v2))
+    store.damage("altered")
+    store.server.serve(f"/v2/{VAD}", b"not the detector", etag='"x"')
+    with pytest.raises(TransferError):
+        await store.install(V2)
+    assert store.core.artifact_path(v2).is_dir()
+
+    assert _in_use(store) == [v2]
+    assert another_variant_active(store.core, f32)
+    assert not install_unfinished(store.core, f32)
+    assert install_unfinished(store.core, v2)
+
+
+async def test_a_model_in_use_works_once_its_files_are_back(
     store: Store, monkeypatch
 ) -> None:
-    """Storing the model would make the old selection count as a finished install."""
+    """Every file is there again, but the last step of the reinstall failed."""
+    v2 = artifact.parakeet_v2_reference()
+    await store.install(V2)
+    shutil.rmtree(store.core.artifact_path(v2))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ModelArtifactService, "activate", _refuse_activation)
+        with pytest.raises(TransferError):
+            await store.install(V2)
+
+    assert managed_vad_ready(store.core)
+    assert store.usable() == {V2: (True, True)}
+    assert artifact.active_managed_parakeet_dir(V2, service=store.core) is not None
+    assert _only_repairs(store, await store.plan(V2)) is False
+
+
+async def test_a_finished_reinstall_answers_an_older_install(
+    store: Store, monkeypatch
+) -> None:
+    """Also when the app stops before it removes the record."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    await store.install(V2)
+    shutil.rmtree(store.core.artifact_path(artifact.parakeet_v2_reference()))
+    f32 = _unfinished_f32(store)
+
+    await _select_without_settling(store, monkeypatch)
+
+    assert not install_unfinished(store.core, f32)
+
+
+async def test_a_stopped_reinstall_is_not_forgotten_for_a_later_install(
+    store: Store, monkeypatch
+) -> None:
+    """The version in use drops out of the record only when it is finished."""
     from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
 
     v2 = artifact.parakeet_v2_reference()
     await store.install(V2)
     shutil.rmtree(store.core.artifact_path(v2))
-    f32 = _unfinished_f32(store)
-    selector, real = store.core.active_path(v2.artifact_id), Path.unlink
-
-    def refused(path: Path, *args, **kwargs) -> None:
-        if path == selector:
-            raise PermissionError(13, "in use by another program")
-        real(path, *args, **kwargs)
-
     with monkeypatch.context() as patched:
-        patched.setattr(Path, "unlink", refused)
-        with pytest.raises(TransferError) as stopped:
+        patched.setattr(ModelArtifactService, "activate", _refuse_activation)
+        with pytest.raises(TransferError):
             await store.install(V2)
-    assert stopped.value.retryable
-    assert not store.core.artifact_path(v2).exists()
+
+    f32 = _unfinished_f32(store)
+
+    assert install_unfinished(store.core, v2)
     assert install_unfinished(store.core, f32)
 
-    await store.install(V2)
-    assert store.usable() == {V2: (True, True)}
+
+async def test_an_answered_install_stays_answered_when_the_model_in_use_is_gone(
+    store: Store, monkeypatch
+) -> None:
+    """A record left behind says the same as one that was removed."""
+    from tldw_chatbook.Model_Artifacts.dependency_repair import install_unfinished
+
+    f32 = _unfinished_f32(store)
+    await _select_without_settling(store, monkeypatch)
+    shutil.rmtree(store.core.artifact_path(artifact.parakeet_v2_reference()))
+
+    assert not install_unfinished(store.core, f32)
