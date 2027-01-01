@@ -79,6 +79,64 @@ def rig():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["hook", "native"])
+async def test_machine_entry_cannot_be_retargeted_or_mint_manual_chain(kind):
+    from tldw_chatbook.Agents.hooks_v2.engine import HookEventOutcome
+    from tldw_chatbook.Agents.hooks_v2.models import HookResult
+    from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+    from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
+
+    queue, session, origin, assessment = rig()
+    chain = queue._chains[session]
+    if kind == "hook":
+        hook = HookResult(continuation={"message": "follow up"})
+        lifecycle = SimpleNamespace(
+            live=True, current=lambda: True,
+            engine=SimpleNamespace(effects_current=lambda *_: True),
+            terminal_budgets={}, terminal_budget_times={}, inherited_budgets={},
+        )
+        event = SimpleNamespace(event_id="stop", turn_id=chain.request.turn_id)
+        key = (event.turn_id, event.event_id)
+        queue._stop_parents[key] = (
+            session, (lifecycle, "scope", event, origin.message_id, chain.request),
+        )
+        queue._stop_outcomes[key] = HookEventOutcome(accepted=(("handler", hook),))
+        assert await queue.schedule_continuation(*key, (hook,))
+    else:
+        assert await queue.admit_machine_followup(
+            session, source=origin, native=NativeCorrectionProposal(origin, assessment.assessment_id)
+        )
+    before = queue.registry.snapshot(session)
+    entry, = before.entries
+    receipt = queue._machine_entries[entry.entry_id][0]
+    assert entry.target_definition_id is None and not entry.can_edit_target
+    for owner in (queue, queue.registry):
+        result = owner.set_target(
+            session, entry_id=entry.entry_id, definition_id="named",
+            display_name="Researcher", expected_revision=before.revision,
+        )
+        assert result.status is QueueMutationStatus.INVALID
+    assert queue.registry.snapshot(session) is before
+    assert queue._machine_entries[entry.entry_id][0] == receipt
+
+    # Simulate a stale component corrupting one copy of the provenance.
+    state = queue.registry._states[session]
+    state.waiting[0] = replace(
+        state.waiting[0], entry_source="user", target_definition_id="named"
+    )
+    calls = []
+
+    async def submit(*args, **kwargs):
+        calls.append((args, kwargs))
+
+    queue.bind_runtime_submitter(submit)
+    await queue._drain_waiting(session, ConsoleRunStatus.COMPLETED)
+    assert not calls
+    assert queue.registry.snapshot(session).entries[0].entry_id == entry.entry_id
+    assert queue._machine_entries[entry.entry_id][0] == receipt
+
+
+@pytest.mark.asyncio
 async def test_unregistered_or_historical_assessment_cannot_admit_repair():
     queue, session, origin, assessment = rig()
     assert (

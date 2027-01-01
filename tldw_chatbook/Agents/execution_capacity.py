@@ -96,6 +96,7 @@ class RuntimeCapacity:
     ) -> None:
         self._lock = Lock()
         self._tool_observers: set[Callable[[], None]] = set()
+        self._child_observers: set[Callable[[], None]] = set()
         self._read_settings = False
         self.set_tool_limits(max_tool_workers, reserved_manual_tool_workers)
         self.set_child_limits(max_child_executions, reserved_manual_children)
@@ -130,23 +131,52 @@ class RuntimeCapacity:
         self, callback: Callable[[], None]
     ) -> Callable[[], None]:
         """Observe actual tool/child releases and limit increases outside the lock."""
+        return self._subscribe(self._tool_observers, callback)
+
+    def subscribe_child_availability(
+        self, callback: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Observe a freed or added child slot outside the lock.
+
+        A slot is free once its owner is gone, even if cleanup was never proved.
+        The callback runs on whichever thread released it, and is only a prompt
+        to try again: admission still decides.
+
+        Returns:
+            A function that stops the notifications.
+        """
+        return self._subscribe(self._child_observers, callback)
+
+    def _subscribe(
+        self, observers: set[Callable[[], None]], callback: Callable[[], None]
+    ) -> Callable[[], None]:
         with self._lock:
-            self._tool_observers.add(callback)
+            observers.add(callback)
 
         def unsubscribe() -> None:
             with self._lock:
-                self._tool_observers.discard(callback)
+                observers.discard(callback)
 
         return unsubscribe
 
-    def _notify_tool_available(self) -> None:
+    def _notify(self, observers: set[Callable[[], None]]) -> None:
         with self._lock:
-            observers = tuple(self._tool_observers)
-        for callback in observers:
+            current = tuple(observers)
+        for callback in current:
             try:
                 callback()
             except Exception:  # noqa: BLE001 - observers cannot prevent retirement
-                logger.warning("Tool availability observer failed")
+                logger.warning("Capacity availability observer failed")
+
+    def _notify_tool_available(self) -> None:
+        self._notify(self._tool_observers)
+
+    def _notify_child_removed(self, outcome: bool | None) -> None:
+        """Report a child owner's removal, which sets its drain outcome once."""
+        if outcome is True:
+            self._notify_tool_available()
+        if outcome is not None:
+            self._notify(self._child_observers)
 
     def _refresh_limits(self) -> None:
         if self._read_settings:
@@ -175,6 +205,7 @@ class RuntimeCapacity:
             self.reserved_manual_children = reserve
         if total > previous or total - reserve > previous_auto:
             self._notify_tool_available()
+            self._notify(self._child_observers)
 
     def begin_execution(
         self, *, origin: WorkOrigin, conversation_id: str, child: bool = False
@@ -413,8 +444,8 @@ class ExecutionOwner:
             self._root_finished = True
             callbacks, outcome = self._prune_if_finished()
         self._invoke_callbacks(callbacks, outcome)
-        if self.child and outcome is True:
-            self.capacity._notify_tool_available()
+        if self.child:
+            self.capacity._notify_child_removed(outcome)
 
     def on_drained(self, callback: Callable[[bool], None]) -> None:
         """Invoke callback once physical ownership drains, outside the lock."""
@@ -658,7 +689,9 @@ class OwnedOperation:
             self.owner._operations.discard(self)
             callbacks, outcome = self.owner._prune_if_finished()
         self.owner._invoke_callbacks(callbacks, outcome)
-        if released or self.owner.child and outcome is True:
+        if self.owner.child:
+            self.owner.capacity._notify_child_removed(outcome)
+        if released and not (self.owner.child and outcome is True):
             self.owner.capacity._notify_tool_available()
 
 

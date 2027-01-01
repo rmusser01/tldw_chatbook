@@ -488,3 +488,17 @@ def test_an_unmarked_record_keeps_the_bytes_it_had_before_the_marker() -> None:
         **json.loads(_PRE_MARKER_RECEIPT_JSON),
         "root_fork": True,
     }
+
+
+def test_delegated_run_id_is_bounded_and_only_for_delegated_rows():
+    row = MessageMetadata(origin="queued_delegation", delegated_run_id="run-1")
+    assert MessageMetadata.from_json(row.to_json()) == row
+    assert "delegated_run_id" not in MessageMetadata(origin="hook").to_json()
+    for bad in ("", "x" * 257, 7):
+        with pytest.raises(ValueError):
+            MessageMetadata(origin="queued_delegation", delegated_run_id=bad)
+    with pytest.raises(ValueError):
+        MessageMetadata(delegated_run_id="run-1")
+    # A damaged link loses the link, never the origin that keeps it from Main.
+    raw = json.dumps({"origin": "queued_delegation", "delegated_run_id": "x" * 257})
+    assert MessageMetadata.from_json(raw) == MessageMetadata(origin="queued_delegation")

@@ -36,6 +36,95 @@ def source_run(db, **limits):
     )
 
 
+@pytest.mark.parametrize("member", [False, True])
+def test_queued_lineage_cannot_prepare_native_chat_start(db, member):  # noqa: F811
+    from Tests.DB.test_queued_agent_delegation import accept
+
+    db.automatic_work.recover(current_owner_id="owner")
+    receipt, _ = accept(db, conversation_id="source")
+    chain_id = receipt.work_chain_id
+    if member:
+        chain_id = "queued-root-member"
+        with db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO automatic_work_chains
+                   (id, conversation_id, root_submission_id, limits_json,
+                    created_at, last_observed_at, allowance_root_chain_id)
+                   SELECT ?, 'member', 'legacy-member', limits_json,
+                          created_at, last_observed_at, id
+                   FROM automatic_work_chains WHERE id=?""",
+                (chain_id, receipt.work_chain_id),
+            )
+    source = db.create_run(
+        conversation_id="member" if member else "source",
+        agent_kind="primary",
+        work_chain_id=chain_id,
+    )
+    before = db.automatic_work.snapshot(receipt.work_chain_id)
+
+    with pytest.raises(AutomaticWorkRefused, match="queued_lineage_chat_start"):
+        prepare(db, source, "target", "attempt")
+
+    after = db.automatic_work.snapshot(receipt.work_chain_id)
+    assert (after.status, after.used, after.available) == (
+        before.status,
+        before.used,
+        before.available,
+    )
+    with db.connection() as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM automatic_chat_start_attempts"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute("SELECT COUNT(*) FROM automatic_work_reservations").fetchone()[
+                0
+            ]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM automatic_work_chains WHERE conversation_id='target'"
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_queued_lineage_cannot_accept_existing_chat_start(db, monkeypatch):  # noqa: F811
+    from Tests.DB.test_queued_agent_delegation import accept
+
+    db.automatic_work.recover(current_owner_id="owner")
+    receipt, _ = accept(db, conversation_id="source")
+    source = db.create_run(
+        conversation_id="source",
+        agent_kind="primary",
+        work_chain_id=receipt.work_chain_id,
+    )
+    with monkeypatch.context() as previous_version:
+        previous_version.setattr(
+            db.automatic_work, "_require_chat_start_root", lambda root: None
+        )
+        attempt = prepare(db, source, "target", "attempt")
+    before = db.automatic_work.snapshot(receipt.work_chain_id)
+
+    with pytest.raises(AutomaticWorkRefused, match="queued_lineage_chat_start"):
+        db.automatic_work.accept_chat_start(attempt.id, owner_id="owner")
+
+    assert (
+        db.automatic_work.read_chat_start_attempt(attempt.id, owner_id="owner")
+        == attempt
+    )
+    after = db.automatic_work.snapshot(receipt.work_chain_id)
+    assert (after.status, after.used, after.available) == (
+        before.status,
+        before.used,
+        before.available,
+    )
+    assert db.automatic_work.abort_chat_start(attempt.id, owner_id="owner")
+
+
 def test_two_targets_share_the_last_generation(db):
     root, source = source_run(db, generations=1)
     first = prepare(db, source, "target-a", "attempt-a")

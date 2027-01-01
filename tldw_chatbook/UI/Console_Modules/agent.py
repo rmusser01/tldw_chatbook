@@ -305,6 +305,8 @@ class _FleetResizeReplay:
 
 def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> str:
     """Explain body-free pause codes beside the existing history action."""
+    from ...Chat.console_queued_wake import REQUEST_MISSING
+
     limits = {
         "generation_budget": "turn limit",
         "child_launch_budget": "agent limit",
@@ -327,6 +329,9 @@ def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> 
     next_step = "Send a message to continue"
     if reason == "compaction_ask":  # TASK-33621.80: compacting lets it go on.
         explanation, next_step = "context limit", "Run /compact to continue"
+    elif reason == REQUEST_MISSING:
+        explanation = "Delegated request could not be restored"
+        next_step = "Review View all runs"
     elif reason == "history_unavailable":
         next_step = "Retry View all runs"
     elif reason not in limits:
@@ -2420,6 +2425,12 @@ class ConsoleAgentController:
         cancel_all = getattr(bridge, "cancel_all_subagents", None)
         if cancel_all is None:
             return 0
+        # First, or the slots this frees would start queued replacements.
+        controller = self._console_chat_controller
+        if controller is not None:
+            controller.prompt_queue_coordinator.delegations.pause_for_stop_all(
+                conversation_id
+            )
         return int(cancel_all(conversation_id))
 
     def _console_agent_steering_state(self) -> ConsoleAgentSteeringState:
@@ -2605,7 +2616,7 @@ class ConsoleAgentController:
             return row_id
         return None
 
-    def _drill_into_console_agent_subagent(self, row_id: str) -> None:
+    def _drill_into_console_agent_subagent(self, row_id: str) -> bool:
         """Drill into ONE specific sub-agent row's transcript (TASK-4).
 
         Replaces the old cycling toggle (``_toggle_console_agent_drilldown_
@@ -2619,11 +2630,11 @@ class ConsoleAgentController:
         No-ops when the row cannot be resolved to a run belonging to the
         active conversation -- the rail simply stays on whatever it was
         already showing, the same defensive posture the old cycling method
-        had for an empty run list.
+        had for an empty run list. Returns whether it drilled in.
         """
         target_run_id = self._console_agent_drilldown_target_run_id(row_id)
         if not target_run_id:
-            return
+            return False
         conversation_id = self._current_console_rail_conversation_id() or ""
         self._console_agent_drilldown_run_id = target_run_id
         self._console_agent_drilldown_conversation_id = conversation_id
@@ -2632,6 +2643,7 @@ class ConsoleAgentController:
             exclusive=True,
             group="console-sync",
         )
+        return True
 
     def open_fleet_section_for_rows(
         self, fleet_section: ConsoleInspectorSection, body: Any

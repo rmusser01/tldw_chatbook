@@ -3537,8 +3537,9 @@ class ConsoleTraceService:
     ) -> str | None:
         """Prove one exact closed parent pair without inferring delivery.
 
-        The current user's parent is its history parent: saved notices between
-        them are passed over (ADR-337 amendments 2026-11-29 and 2026-12-29).
+        The current user's parent is its history parent: saved notices and
+        requests to a named agent between them are passed over (ADR-337
+        amendments 2026-11-29, 2026-12-23 and 2026-12-29).
         """
         from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
 

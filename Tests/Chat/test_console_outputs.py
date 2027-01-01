@@ -148,6 +148,21 @@ def test_a_record_with_no_reply_id_is_kept_as_unknown(overrides):
     assert found.reply is None
 
 
+def test_a_queued_agents_files_belong_to_the_message_that_asked_for_them():
+    def queued(message_id):
+        return files(
+            change(
+                files_changed=1,
+                assistant_message_id=None,
+                queued_owner_message_id=message_id,
+            )
+        )
+
+    assert queued("elsewhere") == []
+    [found] = queued("here")
+    assert found.reply == HERE
+
+
 @pytest.mark.parametrize(
     ("fact", "temporary", "title", "status", "tone"),
     [

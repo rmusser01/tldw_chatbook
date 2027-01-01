@@ -1545,6 +1545,7 @@ def _legacy_workflow_upgrade(connection, *, read_catalog=_read_bounded_catalog):
     return 31, tuple(statements)
 
 
+from .agent_runs_schema import QUEUED_RUNS_SCHEMA_VERSION, queued_receipt_migration
 from .mobile_import_authority import AGENT_RUNS_MIGRATION, WORKSPACE_MIGRATION, CHAT_MIGRATION
 
 # Read the same installed DDL without importing Console receipt models
@@ -1572,6 +1573,14 @@ _AGENT_RUNS_SCHEMA += tuple(
     )
     for version, catalog in _AGENT_RUNS_SCHEMA
     if version == 32
+)
+_AGENT_RUNS_SCHEMA += tuple(
+    (
+        QUEUED_RUNS_SCHEMA_VERSION,
+        _migrate_installed_catalog(catalog, queued_receipt_migration()),
+    )
+    for version, catalog in _AGENT_RUNS_SCHEMA
+    if version == 33
 )
 _COMPAT_ADAPTER_EXPORTS = (
     "_AgentRunsAdapter",

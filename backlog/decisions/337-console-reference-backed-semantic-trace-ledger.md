@@ -1511,7 +1511,7 @@ added on 2026-11-29 follows; a bullet that adds to a point names it.
   parent. A run hook's SYSTEM row (the context it printed, that notice, or "Send
   blocked by hook: ...") is saved below the reply it follows, and the next user
   message below it; no request carries it. The proof passes over these three, and
-  over no other row (widened by the amendment of 2026-12-29). Before, every Regenerate,
+  over no other row (widened by the amendments of 2026-12-23 and 2026-12-29). Before, every Regenerate,
   Edit & resend, Continue and Retry was refused from the chat's second message on.
 
 - **A crash or a Stop during a Retry (owner decisions 2026-11-29: the documented
@@ -2715,6 +2715,15 @@ the deleted reply's call stays in the trace untouched.
    after a deleted message: AGENTS.md, mix-ins, both, refused 3 of 3, captured
    3 of 3; the bare agent chat was captured before and after.
 
+### Amendment recorded 2026-12-23: a request sent to a named agent is passed over (TASK-41282)
+
+ADR-137 (owner-approved) saves a queued request to a named agent as a user row
+that no Main request carries. It hangs between the rows a request does carry,
+like a run hook's row (2026-11-29), so the branch proof passes over it in the
+same way: an undeleted `user` row whose metadata origin is `queued_delegation`.
+Before, the next message was refused after a failed reply, Edit & resend,
+Continue, Regenerate or Compact now, in chats with AGENTS.md or prompt mix-ins.
+
 ### Amendment recorded 2026-12-29 (owner-approved): the proof passes over every ordinary saved notice (TASK-56408)
 
 The owner chose "All ordinary notices (Recommended)". The question, verbatim:
@@ -2735,8 +2744,9 @@ changed lines, no schema change."
    none, or that have no metadata. The rows must be undeleted and in the same
    conversation, as before.
 2. **Still refused.** A SYSTEM row with any other origin (`agent_wake`,
-   `goal_iteration` and the rest), or with metadata that cannot be read; a user or
-   assistant row; a deleted row; a row of another chat.
+   `goal_iteration` and the rest), or with metadata that cannot be read; a user row
+   that is not a request to a named agent (2026-12-23); an assistant row; a deleted
+   row; a row of another chat.
 3. **What the trace says.** Nothing about the notice, as for a hook's row: it is in
    no request. The call records exactly its request.
 4. **Measured** (real controller and store, agent path, only the provider faked; a

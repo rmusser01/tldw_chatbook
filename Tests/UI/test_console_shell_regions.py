@@ -58,6 +58,7 @@ import pytest
 from textual.errors import NoWidget
 from textual.widgets import Button, Static
 
+from Tests.UI.console_rail_section_helpers import _wait_for_right_rail_condition
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -362,24 +363,25 @@ async def test_fresh_console_composes_saved_rail_label_style(
         assert str(right_badge.renderable) == right._display_badge()
         assert right_badge.tooltip == right.badge
 
-        console.query_one("#console-context-rail-collapse", Button).press()
-        await pilot.pause()
-        assert left.display is True
-        assert console.query_one("#console-left-rail").display is False
-        console.query_one("#console-context-rail-open", Button).press()
-        await pilot.pause()
-        assert left.display is False
-        assert console.query_one("#console-left-rail").display is True
-
-        assert right.display is True
-        console.query_one("#console-inspector-rail-open", Button).press()
-        await pilot.pause()
-        assert right.display is False
-        assert console.query_one("#console-right-rail").display is True
-        console.query_one("#console-inspector-rail-collapse", Button).press()
-        await pilot.pause()
-        assert right.display is True
-        assert console.query_one("#console-right-rail").display is False
+        # A press reaches the screen through every widget between them, which one
+        # pause does not wait for on a busy machine, so wait for the swap itself.
+        for press, handle, rail, closes in (
+            ("#console-context-rail-collapse", left, "#console-left-rail", True),
+            ("#console-context-rail-open", left, "#console-left-rail", False),
+            ("#console-inspector-rail-open", right, "#console-right-rail", False),
+            ("#console-inspector-rail-collapse", right, "#console-right-rail", True),
+        ):
+            assert handle.display is not closes
+            console.query_one(press, Button).press()
+            await _wait_for_right_rail_condition(
+                pilot,
+                lambda handle=handle, rail=rail, closes=closes: (
+                    handle.display is closes
+                    and console.query_one(rail).display is not closes
+                ),
+                description=f"{press} to swap the rail and its handle",
+                timeout=15.0,
+            )
 
 
 @pytest.mark.asyncio

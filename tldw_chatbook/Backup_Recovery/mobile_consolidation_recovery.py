@@ -119,13 +119,17 @@ def _verify_terminal_owners(
 
     from tldw_chatbook.DB.mobile_consolidation_receipts import _read_owner_receipt
 
+    from . import journal as journal_module
     from .mobile_consolidation import _open_preview_read
     from .mobile_native_operation import _require_readers_retired
     from .mobile_preview_budget import _completion_observation
     from .sqlite_validation import _restrict_connection, _version
 
-    for target, family in zip(
-        terminal.targets, ("chat", "workspaces", "runs"), strict=True
+    for target, family, installed in zip(
+        terminal.targets,
+        ("chat", "workspaces", "runs"),
+        journal_module._MOBILE_TARGET_VERSIONS,
+        strict=True,
     ):
         budget.container(20)
         with (
@@ -144,7 +148,10 @@ def _verify_terminal_owners(
             # the unchanged authorizer grants no transaction statements.
             connection.execute("BEGIN")
             restrictions = _restrict_connection(connection, cancel)
-            if _version(connection, target.owner_id) != target.schema_version:
+            # An app update since the import may have raised the schema. An older
+            # store is not ours, and this app does not know a newer one.
+            version = _version(connection, target.owner_id)
+            if not target.schema_version <= version <= installed:
                 raise ValueError("mobile_terminal_schema_changed")
             result = _read_owner_receipt(
                 connection,

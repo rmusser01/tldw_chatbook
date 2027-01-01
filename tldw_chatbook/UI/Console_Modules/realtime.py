@@ -93,7 +93,7 @@ def _load_console_voice_input():
         if isinstance(current, _LazyVoiceFunction):
             module_globals[name] = getattr(_module, name)
     return _module
-from tldw_chatbook.Chat.message_metadata import MessageMetadata
+from tldw_chatbook.Chat.message_metadata import MessageMetadata, is_delegated_message
 from tldw_chatbook.Chat.provider_usage import ProviderUsage, as_seconds
 from tldw_chatbook.config import get_api_key, resolve_provider_api_key
 from tldw_chatbook.LLM_Calls.realtime import RealtimeCallbacks, RealtimeSessionConfig
@@ -546,6 +546,8 @@ class ConsoleRealtimeController:
                 continue
             metadata = message.metadata
             if metadata is not None and metadata.transcript_status == "empty":
+                continue
+            if is_delegated_message(message):
                 continue
             text = self._console_realtime_seed_text(message)
             if not text:
@@ -1211,7 +1213,7 @@ class ConsoleRealtimeController:
         blocked every later retry from ever reaching the status write
         again, permanently stranding a row whose content says "empty" but
         whose `transcript_status` never does (invisible to
-        `_is_empty_transcript_row`, and so reachable by a provider as a
+        `_is_kept_from_model`, and so reachable by a provider as a
         fabricated user turn: the exact leak the placeholder was written to
         avoid, reopened by a different route). So content and status are
         each retried independently: content is written only when the row

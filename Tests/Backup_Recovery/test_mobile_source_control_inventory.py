@@ -14,6 +14,9 @@ from tldw_chatbook.Backup_Recovery.mobile_consolidation_apply import (
 )
 from tldw_chatbook.Backup_Recovery.models import DiscoverySelections
 
+# The slowest test took 126 to 165 s in CI, and over 180 on a slow runner.
+pytestmark = pytest.mark.timeout(600)
+
 
 @contextmanager
 def _verify_member_schedule(monkeypatch, captured, archive_attr, verify):
@@ -395,7 +398,7 @@ def test_distinct_alias_capture_preserves_source_and_canonical_bytes(
                 ("legacy", "runs", 25),
                 ("canonical", "chat", 101),
                 ("canonical", "workspaces", 16),
-                ("canonical", "runs", 33),
+                ("canonical", "runs", 34),
             )
             columns, rows = reads.page("legacy", "chat", "messages")
             assert "private fixture prompt" in [

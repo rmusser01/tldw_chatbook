@@ -3985,6 +3985,7 @@ def test_context_repository_init_failure_is_observable_without_error_content(
             store=SimpleNamespace(
                 persistence=SimpleNamespace(db=object()),
                 sessions=lambda: (),
+                temporary_save_fence=SimpleNamespace(),
             ),
             provider_gateway=SimpleNamespace(),
         )

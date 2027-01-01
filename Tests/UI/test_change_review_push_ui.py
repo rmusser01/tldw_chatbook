@@ -766,12 +766,13 @@ async def test_the_push_worker_never_rides_the_status_read_group(monkeypatch, tm
     repo, _bare = _repo_with_remote(tmp_path)
     provider, _db, _service = _make_provider(tmp_path, "conv-group")
     app = _Harness(provider, workspace_roots=[str(repo)])
-    release = threading.Event()
+    started, release = threading.Event(), threading.Event()
     async with app.run_test(size=(160, 48)) as pilot:
         screen = await _enter_current_mode(pilot, app)
         real_push = provider.push_current
 
         def blocking_push(root, info, remote):
+            started.set()
             release.wait(15)
             return real_push(root, info, remote)
 
@@ -783,8 +784,11 @@ async def test_the_push_worker_never_rides_the_status_read_group(monkeypatch, tm
             modal.query_one("#change-git-push-yes", Button).press()
             live = await _wait_for(
                 pilot,
+                # The target check before it runs in the same group and may
+                # still be finishing here.
                 lambda: (
-                    [
+                    started.is_set()
+                    and [
                         w
                         for w in app.workers
                         if w.state.name == "RUNNING"

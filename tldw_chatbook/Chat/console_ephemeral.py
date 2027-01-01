@@ -254,9 +254,11 @@ def refuse_edit_above_running_turn(store, session_id: str, message_id: str) -> N
         message_id: The message about to be edited.
 
     Raises:
-        ValueError: If a turn below is running, or waits for the user's choice.
+        ValueError: If a turn below is running, or waits for the user's choice, or
+            an agent from the queue still works for this chat.
     """
     from .console_message_actions import is_pending_echo
+    from .console_queued_delegation import TemporarySaveBlocked
 
     if not store._sessions[session_id].ephemeral:
         return
@@ -266,6 +268,13 @@ def refuse_edit_above_running_turn(store, session_id: str, message_id: str) -> N
         raise ValueError("Wait for response to finish before editing this message.")
     if store.dispatch_recovery_for_session(session_id) is not None:
         raise ValueError("Resolve pending dispatch before editing this message.")
+    if len(subtree) > 1:  # the edit removes the rest; an agent may answer one of them
+        try:
+            store.temporary_save_fence.require_unheld(store._sessions[session_id])
+        except TemporarySaveBlocked:
+            raise ValueError(
+                "Wait for background agent activity to finish before editing this message."
+            ) from None
 
 
 def tool_blocked_reason(

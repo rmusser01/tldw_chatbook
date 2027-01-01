@@ -213,6 +213,9 @@ def test_runtime_owned_custody_tracks_only_lifetime_handles():
         "reasoning_prefill",
         "reasoning_prefill_target",
         "draft_revision",
+        # The agent picked for this prompt, and that pick's revision (TASK-41282).
+        "target_definition_id",
+        "target_revision",
         # Exact input and attachment witnesses for the originating composer.
         "_pressed_inputs",
         "_pressed_stash",

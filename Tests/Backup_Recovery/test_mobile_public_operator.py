@@ -175,6 +175,28 @@ try:
 finally:service.close()
 assert not preview.source_dir.exists()
 for _ in range(2):assert require_mobile_cutover(preview.source_dir,preview.destination) is None
+# A later app update raises a store's schema; the finished import still counts.
+import sqlite3
+from contextlib import closing
+def stamp(sql):
+ with closing(sqlite3.connect(preview.destination.run_path)) as conn:conn.execute(sql);conn.commit()
+from tldw_chatbook.Backup_Recovery import journal as journal_module
+def refused():
+ try:require_mobile_cutover(preview.source_dir,preview.destination)
+ except ValueError as error:return str(error)
+ return None
+stamp('INSERT INTO schema_version SELECT MAX(version)+1 FROM schema_version')
+# Without that update, this app does not know the schema.
+assert refused()=='mobile_terminal_schema_changed'
+installed=journal_module._MOBILE_TARGET_VERSIONS
+journal_module._MOBILE_TARGET_VERSIONS=(*installed[:2],installed[2]+1)
+assert require_mobile_cutover(preview.source_dir,preview.destination) is None
+# A store older than the one the import recorded is not the imported store.
+stamp('DELETE FROM schema_version WHERE version>(SELECT MAX(version)-2 FROM schema_version)')
+assert refused()=='mobile_terminal_schema_changed'
+stamp('INSERT INTO schema_version SELECT MAX(version)+1 FROM schema_version')
+journal_module._MOBILE_TARGET_VERSIONS=installed
+assert require_mobile_cutover(preview.source_dir,preview.destination) is None
 chat=CharactersRAGDB(preview.destination.chat_path,'ordinary-no-data-reader')
 try:
  assert chat.get_all_conversation_ids()==[]

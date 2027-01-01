@@ -66,7 +66,9 @@ _PINNED: dict[str, int] = {
     "tldw_chatbook/Chat/console_chat_controller.py::_project_instruction_excluded_dirs": 1,
     "tldw_chatbook/Chat/console_chat_controller.py::_remote_instruction_io_for_selection": 2,
     "tldw_chatbook/Chat/console_chat_controller.py::_resolve_remote_project_instruction_startup": 1,
-    "tldw_chatbook/Chat/console_agent_reply.py::_run_agent_reply": 4,
+    # Moved whole from console_agent_reply.py::_run_agent_reply, guards included.
+    "tldw_chatbook/Chat/console_provider_composition.py::compose_turn_tools": 2,
+    "tldw_chatbook/Chat/console_provider_composition.py::prepare_project_instructions": 2,
     "tldw_chatbook/Chat/console_chat_controller.py::_workspace_binding_authority_is_current": 1,
     "tldw_chatbook/Chat/console_chat_controller.py::capture_run_admitted_workspace_roots": 6,
     "tldw_chatbook/Chat/console_chat_controller.py::resolve_project_instruction_binding": 1,

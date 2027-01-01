@@ -373,6 +373,19 @@ def test_changed_files_say_whether_their_folder_is_still_linked(chat):
     assert {entry.reply for entry in snapshot.entries} == {ReplyRef(True, AT["a2"], 2)}
 
 
+def test_a_queued_agents_files_follow_its_branch(chat):
+    for folder, message_id in (("ours", "a2"), ("theirs", "a2b")):
+        chat.add_change(chat.add_folder(folder), reply=None)
+        with chat.runs.transaction() as conn:
+            conn.execute(
+                "UPDATE agent_runs SET queued_owner_message_id = ? WHERE id = "
+                "(SELECT run_id FROM change_snapshots ORDER BY id DESC LIMIT 1)",
+                (message_id,),
+            )
+
+    assert listed(chat.read()) == {"5 changed, ours": "on disk"}
+
+
 def test_a_folder_relinked_in_another_case_is_the_same_folder(chat):
     folder = chat.path.resolve() / "Proj"
     (folder / "nested").mkdir(parents=True)

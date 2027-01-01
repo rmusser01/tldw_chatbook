@@ -94,9 +94,12 @@ from tldw_chatbook.Persona_Buddy.controller import PersonaBuddyController
 from Tests.Chat.console_controller_factory import bind_fleet_marks, bind_runtime_app
 
 
-async def _settle(predicate, seconds: float = 5.0) -> bool:
+async def _settle(predicate, seconds: float = 60.0) -> bool:
     """Yield the loop until ``predicate()`` is true (delivery hops arrive
-    via ``call_soon_threadsafe`` and need the loop to run)."""
+    via ``call_soon_threadsafe`` and need the loop to run).
+
+    It returns at once when true, so the limit only has to outlast a slow
+    machine: one send took over 5 s here at a load of 110."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from tldw_chatbook.Chat import console_context_compaction as compaction
@@ -125,6 +127,44 @@ def test_a_notice_below_a_summary_keeps_its_boundary() -> None:
     [unit] = compaction.compactable_units_after(messages, boundary_message_id="a1")
 
     assert unit.boundary_message_id == "a2"
+
+
+@pytest.mark.parametrize("order", ["SDUAUA", "UASUDA", "UAUASD", "UAUADS"])
+def test_notices_and_requests_to_agents_end_no_exchange(order: str) -> None:
+    """Neither kind of row belongs to an exchange, wherever it stands (TASK-41282)."""
+    roles = {"U": "user", "A": "assistant", "S": "system", "D": "user"}
+    rows = []
+    for index, kind in enumerate(order):
+        row = _message(
+            f"{kind}{index}", roles[kind], provider_visible=kind not in "SD"
+        )
+        rows.append(
+            replace(row, content="a long text " * 20, delegated=kind == "D")
+        )
+    spoken = [row.message_id for row in rows if row.message_id[0] in "UA"]
+
+    units = compaction.complete_durable_units(rows)
+    assert [row.message_id for unit in units for row in unit.messages] == spoken
+
+    common = dict(
+        messages=rows,
+        selected_prompt_message_id=spoken[2],
+        system_messages=(),
+        prompt=compaction.CompactionPromptSnapshot("Preserve decisions."),
+        requested_output_cap=40,
+        candidate_memory="short memory",
+        prepare_projection=_prepare,
+        prepare_auxiliary=lambda messages, cap: _prepare(
+            PreparedConsoleRequest(active_request=messages), response_tokens=cap
+        ),
+    )
+    up_to = compaction.plan_manual_prefix(**common)
+    onward = compaction.plan_manual_range(
+        current_leaf_message_id=rows[-1].message_id, **common
+    )
+    assert (up_to.reason, onward.reason) == (None, None)
+    assert up_to.plan.boundary_message_id == spoken[1]
+    assert onward.plan.boundary_message_id == spoken[3]
 
 
 def test_manual_range_memory_accepts_trailing_notice_leaf_and_rejects_stale_leaf() -> None:

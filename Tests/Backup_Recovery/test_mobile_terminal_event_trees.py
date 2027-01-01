@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import pytest
 
 from tldw_chatbook.Backup_Recovery import mobile_terminal_pricing as pricing
-from tldw_chatbook.Backup_Recovery.journal import _Event, _MobileCommitted
+from tldw_chatbook.Backup_Recovery.journal import (
+    _MOBILE_RECORDED_VERSIONS,
+    _Event,
+    _MobileCommitted,
+)
 from tldw_chatbook.Chat.console_trace_read_budget import (
     _TraceReadBudget,
     _TraceReadLimit,
@@ -190,7 +194,7 @@ def test_each_actual_dump_has_independent_full_tree_reservation(
     first, second = seen["event_dumps"]
     assert tuple(
         target["schema_version"] for target in first["evidence"]["targets"]
-    ) == (101, 16, 33)
+    ) == (101, 16, 34)
     for stale_version in (87, 88, 89, 90, 91, 92):
         stale = {
             **first["evidence"],
@@ -201,6 +205,22 @@ def test_each_actual_dump_has_independent_full_tree_reservation(
         }
         with pytest.raises(ValueError):
             _MobileCommitted.model_validate(stale)
+    # An import finished before queued agents (runs schema 33) still reads back.
+    earlier = _MobileCommitted.model_validate(
+        {
+            **first["evidence"],
+            "targets": [
+                {**target, "schema_version": version}
+                for target, version in zip(
+                    first["evidence"]["targets"], (101, 16, 33), strict=True
+                )
+            ],
+        }
+    )
+    assert (
+        tuple(row.schema_version for row in earlier.targets)
+        in _MOBILE_RECORDED_VERSIONS
+    )
     assert first == second and first is not second
     assert first["evidence"] is not second["evidence"]
     raw, decoded = seen["roundtrips"][0]

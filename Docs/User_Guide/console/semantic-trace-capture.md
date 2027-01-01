@@ -493,9 +493,10 @@ transcript:
   the chat or turn Capture off first. If the trace refuses a later call of the
   Retry's run, after a tool, the reply stops with "Trace capture could not be
   saved, so this reply stopped." and keeps its Retry.
-- A failed reply with no message of yours before it, such as a goal's first
-  reply, cannot be retried, with Capture on or off: "Nothing to retry: no
-  message of yours comes before this reply."
+- A failed reply that answers no message of yours, such as a goal's first
+  reply, or a reply about an agent's result when you have only written to that
+  agent, cannot be retried, with Capture on or off: "Nothing to retry: this
+  reply answers no message of yours."
 - After a **Regenerate** of the latest reply sent with capture off (a one-time
   **Next send** choice), in a chat with project instructions (AGENTS.md, on the
   agent path) or a run hook's context, a new message stops at **Trace capture

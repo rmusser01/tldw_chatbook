@@ -84,6 +84,20 @@ class ConsoleSubmissionOrigin(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class QueuedChildReceipt:
+    """Persisted identity of one accepted user-delegated queue entry."""
+
+    entry_id: str
+    run_id: str
+    conversation_id: str
+    work_chain_id: str
+    runtime_owner_id: str
+    definition_id: str
+    owner_message_id: str
+    source_parent_message_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ToolPathTarget:
     """One provider-validated path relevant to instruction discovery."""
 

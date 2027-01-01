@@ -335,6 +335,14 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "ConsolePromptQueueModal._apply_snapshot",
         "state",
     ): "NEEDS-LAYOUT: modal state block is height:auto.",
+    (
+        "tldw_chatbook/Widgets/Console/console_prompt_queue_modal.py",
+        "ConsolePromptQueueModal._apply_snapshot",
+        "hint",
+    ): (
+        "NEEDS-LAYOUT: the notices under the list are height:auto and shown or "
+        "hidden in the same call; the render key makes an unchanged tick a no-op."
+    ),
     # -- tldw_chatbook/Widgets/Console/console_session_surface.py
     (
         "tldw_chatbook/Widgets/Console/console_session_surface.py",
@@ -1598,6 +1606,14 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "tldw_chatbook/UI/Research_Window.py",
             "ResearchWindow",
             "_auto_refresh_selected_run",
+        ),
+        # TASK-78214: projects waiting reply text only, through the transcript
+        # sync that _poll_transcript already runs; idle without a reply.
+        (
+            "set_interval",
+            "tldw_chatbook/UI/Screens/chat_screen.py",
+            "ChatScreen",
+            "_poll_reply",
         ),
         (
             "set_interval",

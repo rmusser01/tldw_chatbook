@@ -313,7 +313,11 @@ def file_entries(
     entries = []
     for (run_id, root), windows in groups.items():
         first = windows[0]
-        reply = _find_reply(replies, first.get("assistant_message_id"))
+        # A queued agent has no reply of its own, only the message that asked it.
+        reply = _find_reply(
+            replies,
+            first.get("assistant_message_id") or first.get("queued_owner_message_id"),
+        )
         if reply is not None and not reply.on_branch:
             continue  # Before folder_state, which may look at the disk.
         own = [row for row in windows if row.get("kind") != _SUBAGENT_POST_TURN]

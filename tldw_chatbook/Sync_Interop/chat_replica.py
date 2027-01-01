@@ -40,9 +40,10 @@ def _head(cursor: sqlite3.Cursor, domain: str, key: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def _exclude_workspace_intents(cursor: sqlite3.Cursor, intent_id: int | None = None) -> bool:
+def _exclude_local_intents(cursor: sqlite3.Cursor, intent_id: int | None = None) -> bool:
     """Leave unclaimed workspace rows to Research Chat, including old inventory holds.
 
+    A request sent to a named agent never syncs (ADR-137), so it holds nothing.
     Preserve frozen requests and acknowledged global identities for scope-change review.
     """
     # The single-intent trigger path must use the primary key, even during a large first link.
@@ -54,11 +55,13 @@ def _exclude_workspace_intents(cursor: sqlite3.Cursor, intent_id: int | None = N
                 THEN m.conversation_id ELSE i.object_id END
             WHERE i.intent_id BETWEEN COALESCE(?1, 0)
                   AND COALESCE(?1, (SELECT max(intent_id) FROM chat_sync_intents))
-              AND i.request_json IS NULL AND c.scope_type='workspace'
-              AND c.workspace_id IS NOT NULL AND NOT EXISTS (
+              AND i.request_json IS NULL AND (
+                CASE WHEN json_valid(m.metadata_json)
+                  THEN json_extract(m.metadata_json,'$.origin') END='queued_delegation'
+                OR c.scope_type='workspace' AND c.workspace_id IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM chat_sync_heads h WHERE h.domain=i.domain AND h.object_id=i.object_id
                 UNION ALL SELECT 1 FROM chat_sync_heads h WHERE h.domain='chat.conversation'
-                  AND h.object_id=c.id))""",
+                  AND h.object_id=c.id)))""",
         (intent_id,),
     )
     return cursor.rowcount > 0
@@ -109,13 +112,13 @@ class ChatReplicaOwner:
                 (*self.scope, *self.identity),
             )
             self.check_authority(cursor)
-            _exclude_workspace_intents(cursor)
+            _exclude_local_intents(cursor)
         self.db._chat_replica = self
         remember_writer(self)
 
     def capture_intent(self, cursor: sqlite3.Cursor, intent_id: int) -> None:
         """Freeze an authenticated native mutation within its original transaction."""
-        if not _exclude_workspace_intents(cursor, intent_id):
+        if not _exclude_local_intents(cursor, intent_id):
             fill_intent(cursor, intent_id, include_attachments=self.include_attachments)
 
     def check_authority(self, cursor: sqlite3.Cursor) -> None:
@@ -668,11 +671,15 @@ class ChatReplicaOwner:
             ):
                 raise ChatSyncHold("chat_invalid_parent")
             ancestry = (key, None) if env.domain == CONVERSATION else (None, key)
-            # A remote parent cannot hide an unclaimed or locally edited reply.
+            # A remote parent cannot hide an unclaimed or locally edited reply. A
+            # request sent to an agent never syncs, so it goes with its chat.
             if cursor.execute(
                 """SELECT 1 FROM messages AS m LEFT JOIN chat_sync_heads AS h
                    ON h.domain='chat.message' AND h.object_id=m.id
-                   WHERE (m.conversation_id=? OR m.parent_message_id=?)
+                   WHERE (m.conversation_id=?1 OR m.parent_message_id=?2)
+                   AND (?1 IS NULL OR CASE WHEN json_valid(m.metadata_json)
+                     THEN json_extract(m.metadata_json,'$.origin') END
+                     IS NOT 'queued_delegation')
                    AND ((m.deleted=0 AND h.object_id IS NULL) OR EXISTS(
                    SELECT 1 FROM chat_sync_intents WHERE domain='chat.message' AND object_id=m.id)) LIMIT 1""",
                 ancestry,

@@ -335,12 +335,17 @@ async def test_a_refused_child_launch_names_the_tool_the_model_called(
         ),
         conversation_id="refused-launch",
         sub_agent_spawns=1,
+        _outside_queued_scope=lambda _run_id: False,
     )
     tools._reserve_child_execution = MethodType(
         AgentRunTools._reserve_child_execution, tools
     )
     handle, failure = AgentRunTools._launch_fleet_child(
-        tools, "task", None, {}, resumed_managed=object() if resumed else None
+        tools,
+        "task",
+        None,
+        {},
+        resumed_managed=SimpleNamespace(run_id="earlier") if resumed else None,
     )
     assert handle is None and len(finished) == 1
     name = "send_to_agent" if resumed else "spawn_subagent"

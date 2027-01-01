@@ -55,6 +55,31 @@ def native_row(cursor: sqlite3.Cursor, domain: str, key: str) -> sqlite3.Row | N
     return cursor.execute(query, (key,)).fetchone()
 
 
+def portable_parent_id(
+    connection: sqlite3.Connection | sqlite3.Cursor, row: sqlite3.Row
+) -> str | None:
+    """The nearest ancestor that syncs.
+
+    A request sent to a named agent stays on this device (ADR-137), so a reply
+    below one is joined to the row above it.
+    """
+    from tldw_chatbook.Chat.message_metadata import is_delegated_message_json
+
+    parent_id = row["parent_message_id"]
+    seen = {row["id"]}
+    while parent_id is not None and parent_id not in seen:
+        seen.add(parent_id)
+        parent = connection.execute(
+            "SELECT parent_message_id, metadata_json FROM messages "
+            "WHERE id=? AND conversation_id=?",
+            (parent_id, row["conversation_id"]),
+        ).fetchone()
+        if parent is None or not is_delegated_message_json(parent["metadata_json"]):
+            return parent_id
+        parent_id = parent["parent_message_id"]
+    return None
+
+
 def sender_role(sender: str) -> str:
     normalized = sender.lower()
     return normalized if normalized in {"user", "system", "tool"} else "assistant"
@@ -224,6 +249,7 @@ def snapshot(
     payload = {
         k: row["wire_timestamp"] if k == "timestamp" else row[k] for k in MESSAGE_FIELDS
     }
+    payload["parent_message_id"] = portable_parent_id(cursor, row)
     if files:
         payload["attachments"] = files
         payload["content"] = payload["content"] or ""

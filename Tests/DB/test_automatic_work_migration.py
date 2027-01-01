@@ -8,6 +8,17 @@ import pytest
 from Tests.agent_runs_owner import owned_agent_runs_db
 
 
+_QUEUED_RUN_COLUMNS = (
+    "launch_origin",
+    "queued_entry_id",
+    "queued_runtime_owner_id",
+    "queued_definition_id",
+    "queued_owner_message_id",
+    "queued_source_parent_message_id",
+    "queued_settled_at",
+)
+
+
 def _drop_later_history(conn):
     """Remove later review, Goal and workflow tables from the fixture."""
     from tldw_chatbook.DB.recovery_goal_schema import GOAL_TABLES
@@ -23,6 +34,16 @@ def _drop_later_history(conn):
         conn.execute(f'DROP TABLE IF EXISTS "{quoted}"')
     conn.execute("DROP TABLE IF EXISTS automatic_review_boundary_claims")
     conn.execute("DROP TABLE IF EXISTS automatic_progress_wake_claims")
+    # A store this old never held the phone tables; the preview check refuses them.
+    for table in (
+        "console_command_receipts",
+        "mobile_import_authority_holds",
+        "mobile_consolidation_batches",
+    ):
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+    conn.execute("DROP INDEX idx_agent_runs_queued_entry")
+    for column in _QUEUED_RUN_COLUMNS:
+        conn.execute(f"ALTER TABLE agent_runs DROP COLUMN {column}")
 
 
 def v16_database(path):
@@ -180,6 +201,9 @@ def test_v21_upgrade_preserves_roots_reservations_and_wake_scope(tmp_path, stand
                 ]
                 for row in result[table]:
                     row.pop("allowance_root_chain_id", None)
+                    if table == "agent_runs":
+                        for column in _QUEUED_RUN_COLUMNS:
+                            assert row.pop(column, None) is None
             return result
 
     predecessor = rows()

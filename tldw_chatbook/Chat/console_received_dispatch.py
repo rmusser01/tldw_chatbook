@@ -409,15 +409,19 @@ def intake_refusal_copy(error: BaseException) -> str:
 
     Returns:
         The notice copy: a pending tools check's (TASK-43755), a paused send's
-        (TASK-33621.56) or a mix-in refusal's (TASK-42657), else that the draft
-        or chat changed.
+        (TASK-33621.56), a named agent's without a queue (ADR-137) or a mix-in
+        refusal's (TASK-42657), else that the draft or chat changed.
     """
     from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
 
     from .console_prompt_mixin_models import mixin_refusal_copy
+    from .console_prompt_queue import NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
     from .console_unsent_turn import ConsoleLastSendBlockedError
 
-    if isinstance(error, (FullAgentToolsCheckPending, ConsoleLastSendBlockedError)):
+    if (
+        isinstance(error, (FullAgentToolsCheckPending, ConsoleLastSendBlockedError))
+        or str(error) == NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
+    ):
         return str(error)
     return mixin_refusal_copy(error) or "Draft or chat changed; Send again."
 
@@ -589,6 +593,8 @@ async def _run_received_intent_bound(runtime, record, source):
         raise RuntimeError(ATTACHMENT_REFUSAL_COPY)
 
     if intent.queue_revision is not None:
+        from .console_prompt_queue import NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
+
         # ADR-356 rule 4 (TASK-41643): a wrapped class method is stock; an
         # override on this controller is refused before it is called.
         method = controller.queue_prompt
@@ -616,11 +622,15 @@ async def _run_received_intent_bound(runtime, record, source):
         kwargs["_before_admission"] = before_admission
         if intent.inputs.input_origin == "command":
             kwargs["_command_inputs"] = intent.inputs
+        if intent.inputs.target_definition_id is not None:
+            kwargs["_captured_inputs"] = intent.inputs
         queued = await method(record.session_id, **kwargs)
         if queued.applied:
             try:
                 if intent.inputs.input_origin == "composer":
-                    committed = store.commit_session_input_draft(intent.inputs)
+                    committed = store.commit_session_input_draft(
+                        intent.inputs, queued=True
+                    )
                     if committed or intent._pressed_inputs is not None:
                         runtime._project_received_input(
                             record, draft_committed=committed
@@ -634,6 +644,8 @@ async def _run_received_intent_bound(runtime, record, source):
             from .console_prompt_queue import queue_refusal_copy
 
             raise RuntimeError(queue_refusal_copy(queued))  # TASK-33621.230
+        if intent.inputs.target_definition_id is not None:
+            raise RuntimeError(NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE)
         claim = store.claim_received_turn(
             record.session_id,
             record.turn_id,
@@ -744,6 +756,10 @@ def accept_received_intent(
             tool_override_send_refusal_reason(intent.inputs.tool_overrides)
             or "Tool overrides prevent sending."
         )
+    if intent.queue_revision is None and intent.inputs.target_definition_id is not None:
+        from .console_prompt_queue import NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE
+
+        raise RuntimeError(NAMED_QUEUE_REQUIRES_ACTIVE_QUEUE)
     if _configuration_preparation is not None:
         from .console_configuration_preparation import (
             require_received_configuration_preparation,
