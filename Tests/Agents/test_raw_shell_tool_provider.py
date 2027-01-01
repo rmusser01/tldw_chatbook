@@ -791,3 +791,204 @@ def test_console_raw_shell_known_unbound_workspace_can_still_request_approval(
 
     assert row is not None
     assert row.arguments["command"] == "echo hello"
+
+
+def test_one_way_door_command_never_bypasses_approval_via_prefix_allowlist(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.Agents.agent_models import ToolCall
+    from tldw_chatbook.Agents.run_context import use_run_id, use_tool_call_id
+    from tldw_chatbook.MCP.one_way_door import ONE_WAY_DOOR_REASON
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import (
+        RawShellHostConfig,
+        command_matches_prefix_allowlist,
+        normalize_prefix_allowlist,
+    )
+
+    # Choose an OWD command that IS matched by prefix_allowlist on its own so the
+    # test specifically proves the OWD gate overrides prefix_allowlist.
+    cmd = "curl -X DELETE https://api.example.com/v1/item"
+    allowlist = normalize_prefix_allowlist(("curl",))
+    assert command_matches_prefix_allowlist(cmd, allowlist, posix=True) is True
+
+    provider = _provider(
+        tmp_path,
+        host_config=RawShellHostConfig(
+            prefix_allowlist=("curl",),
+            background_processes_enabled=True,
+        ),
+    )
+    row = provider.pending_gate_for(
+        ToolCall("shell_exec", {"command": cmd, "shell": "bash"}, "owd-1")
+    )
+    assert row is not None
+    assert row.reason == ONE_WAY_DOOR_REASON
+    with use_run_id("run-owd"), use_tool_call_id("owd-1"):
+        res = provider.invoke("raw_shell:shell_exec", {"command": cmd, "shell": "bash"})
+    assert res.outcome == "blocked"
+
+
+def test_shell_start_enforces_one_way_door_even_when_session_granted(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.Agents.agent_models import ToolCall
+    from tldw_chatbook.Agents.run_context import use_run_id, use_tool_call_id
+    from tldw_chatbook.MCP.one_way_door import (
+        ONE_WAY_DOOR_REASON,
+        classify_invocation_one_way_door,
+    )
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import RawShellHostConfig
+
+    cmd = "git push --force origin main"
+    assert (
+        classify_invocation_one_way_door(RAW_SHELL_SERVER_KEY, "shell_start", {"command": cmd})
+        is not None
+    )
+
+    class _SessionGrantedRuntime(_RuntimeProbe):
+        def __init__(self, granted: bool) -> None:
+            super().__init__(permitted=True, armed=True)
+            self._granted = granted
+
+        def model_session_granted(self, session_id):
+            return self._granted
+
+    class _FakeBgManager:
+        def __init__(self) -> None:
+            self.started: list[str] = []
+
+        def start(self, argv, *, command: str, cwd, env):
+            self.started.append(command)
+            return "proc-1"
+
+    # (a) With model_session_granted=True, direct OWD shell_start AND explicitly
+    # denied OWD shell_start must BOTH be blocked and never spawn.
+    bg_a = _FakeBgManager()
+    provider_a = _provider(
+        tmp_path,
+        runtime=_SessionGrantedRuntime(granted=True),
+        host_config=RawShellHostConfig(background_processes_enabled=True),
+        background_manager=bg_a,
+    )
+    row_a = provider_a.pending_gate_for(ToolCall("shell_start", {"command": cmd}, "c-deny"))
+    assert row_a is not None
+    assert row_a.reason == ONE_WAY_DOOR_REASON
+    assert "timeout_seconds" not in row_a.arguments
+    with use_run_id("run-a"), use_tool_call_id("c-unstamped"):
+        res_unstamped = provider_a.invoke("raw_shell:shell_start", {"command": cmd})
+    assert res_unstamped.outcome == "blocked"
+    provider_a.apply_batch_decisions("run-a", {"c-deny": "deny"}, [row_a])
+    with use_run_id("run-a"), use_tool_call_id("c-deny"):
+        res_denied = provider_a.invoke("raw_shell:shell_start", {"command": cmd})
+    assert res_denied.outcome == "blocked"
+    assert res_denied.approval_decision == "denied"
+    assert bg_a.started == []
+
+    # (b) With model_session_granted=False, approve_once on shell_start succeeds,
+    # and cannot be cross-replayed onto shell_exec.
+    bg_b = _FakeBgManager()
+    provider_b = _provider(
+        tmp_path,
+        runtime=_SessionGrantedRuntime(granted=False),
+        host_config=RawShellHostConfig(background_processes_enabled=True),
+        background_manager=bg_b,
+    )
+    row_b = provider_b.pending_gate_for(ToolCall("shell_start", {"command": cmd}, "c-ok"))
+    assert row_b is not None
+    provider_b.apply_batch_decisions("run-b", {"c-ok": "approve_once"}, [row_b])
+    # Cross-replay onto shell_exec must fail (stamp is bound to shell_start):
+    with use_run_id("run-b"), use_tool_call_id("c-ok"):
+        res_replay = provider_b.invoke("raw_shell:shell_exec", {"command": cmd})
+    assert res_replay.outcome == "blocked"
+    # Fresh approve_once for shell_start actually starts the process:
+    provider_b.apply_batch_decisions("run-b", {"c-ok": "approve_once"}, [row_b])
+    with use_run_id("run-b"), use_tool_call_id("c-ok"):
+        res_ok = provider_b.invoke("raw_shell:shell_start", {"command": cmd})
+    assert res_ok.ok is True, res_ok
+    assert bg_b.started == [cmd]
+
+
+def test_max_timeout_below_300_allows_default_shell_exec_and_shell_start(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.Agents.agent_models import ToolCall
+    from tldw_chatbook.Agents.raw_shell_tool_provider import raw_shell_schema
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import RawShellHostConfig
+
+    schema = raw_shell_schema("raw_shell:shell_exec", max_timeout_seconds=60.0)
+    timeout_prop = schema.parameters["properties"]["timeout_seconds"]
+    assert timeout_prop["maximum"] == 60.0
+    assert timeout_prop["default"] == 60.0
+
+    provider = _provider(
+        tmp_path,
+        host_config=RawShellHostConfig(
+            max_timeout_seconds=60.0,
+            background_processes_enabled=True,
+        ),
+    )
+    row_exec = provider.pending_gate_for(
+        ToolCall("shell_exec", {"command": "echo hi"}, "t1")
+    )
+    assert row_exec is not None
+    assert row_exec.arguments["timeout_seconds"] == 60.0
+
+    row_start = provider.pending_gate_for(
+        ToolCall("shell_start", {"command": "echo hi"}, "t2")
+    )
+    assert row_start is not None
+    assert "timeout_seconds" not in row_start.arguments
+
+    # shell_start with forbidden extra field must not produce a bogus approval card:
+    assert (
+        provider.pending_gate_for(
+            ToolCall("shell_start", {"command": "echo hi", "timeout_seconds": 10}, "t3")
+        )
+        is None
+    )
+
+
+def test_session_disable_raw_shell_hides_background_tools(tmp_path: Path) -> None:
+    from tldw_chatbook.Agents.plain_chat_tool_surface import light_surface_allowed_tools
+    from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
+    from tldw_chatbook.Chat.console_tool_override_enforcement import (
+        catalog_entry_is_disabled,
+        narrow_catalog_names_by_disabled_tools,
+    )
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import RawShellHostConfig
+
+    provider = _provider(
+        tmp_path,
+        host_config=RawShellHostConfig(background_processes_enabled=True),
+    )
+    registry = ToolCatalogRegistry()
+    registry.register_provider(provider)
+    all_names = tuple(row.name for row in provider.list_catalog())
+    assert set(all_names) == {"shell_exec", "shell_start", "shell_poll", "shell_stop"}
+
+    filtered, _, _, _, _ = narrow_catalog_names_by_disabled_tools(
+        registry,
+        all_names,
+        (),
+        (),
+        ("raw_shell:shell_exec",),
+    )
+    assert filtered == ()
+    for name in all_names:
+        assert catalog_entry_is_disabled(
+            f"raw_shell:{name}",
+            name,
+            "raw_shell",
+            valid_disabled=frozenset({"raw_shell:shell_exec"}),
+            disabled_mcp_ids=frozenset(),
+            disabled_runtime=frozenset(),
+        )
+
+    light = light_surface_allowed_tools(
+        all_names,
+        builtin_names=(),
+        local_names=(),
+        user_source_names=all_names,
+        disabled_tools=("raw_shell:shell_exec",),
+    )
+    assert light == ()

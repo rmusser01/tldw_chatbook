@@ -3959,3 +3959,68 @@ async def test_only_a_live_plugin_requirement_ceiling_makes_the_claim_opaque(
     result = await h.controller.submit_draft("ceiling send", session_id=h.session.id)
     assert result.accepted
     assert opaque == [ceiling == "truthy"]
+
+
+async def test_armed_raw_shell_with_background_tools_passes_ordinary_tree_admission(
+    ordinary_host,
+):
+    """Armed raw_shell with background tools enabled must not widen ordinary_tree."""
+    from Tests.Chat.test_console_skill_substitution import _RecordingGateway
+    from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
+    from tldw_chatbook.MCP.permission_store import MCPPermissionStore
+    from tldw_chatbook.MCP.unified_control_plane_service import (
+        UnifiedMCPControlPlaneService,
+    )
+
+    h = ordinary_host
+    runtime = RawCliRuntime(lambda: True)
+    assert runtime.arm().armed is True
+    h.app.raw_cli_runtime = runtime
+    h.app.app_config = {
+        "console": {"local_tools_enabled": True, "raw_cli_permitted": True},
+        "tools": {"raw_shell": {"background_processes_enabled": True}},
+    }
+    perm_store = MCPPermissionStore(h.tmp_path / "mcp_permissions.json")
+    service = UnifiedMCPControlPlaneService(
+        target_store=None,
+        context_store=None,
+        local_service=None,
+        server_service=None,
+    )
+    service._permission_store = perm_store
+    h.app.unified_mcp_service = service
+    h.controller._confirm_project_instruction_dispatch = lambda notice: "proceed"
+
+    from tldw_chatbook.Chat.console_ordinary_tree import current_ordinary_tree
+
+    observed_trees = []
+
+    class Gateway(_RecordingGateway):
+        async def stream_chat(self, resolution, messages, **kwargs):
+            observed_trees.append(current_ordinary_tree())
+            self.payloads.append(messages)
+            yield "shell reply"
+
+    gateway = Gateway()
+    h.controller.provider_gateway = gateway
+    h.bridge._gateway = gateway
+    result = await h.controller.submit_draft(
+        "hello with armed raw shell",
+        session_id=h.session.id,
+    )
+    assert result.accepted, result
+    await until(lambda: not h.runtime.execution_capacity.snapshot().executions)
+    assert len(gateway.payloads) == 1
+    assert observed_trees and observed_trees[0] is not None
+    assert observed_trees[0].footprint.opaque is True
+    assert observed_trees[0].raw_projection is not None
+    assert observed_trees[0].raw_projection[1] is True
+    assert observed_trees[0].other_maximum.get("raw_shell") == frozenset(
+        {"shell_exec", "shell_start", "shell_poll", "shell_stop"}
+    )
+    assert any(
+        {"shell_exec", "shell_start", "shell_poll", "shell_stop"} <= set(records)
+        for records in observed_trees[0].catalogs.values()
+    ), observed_trees[0].catalogs
+    runs = h.database.list_runs(h.session.persisted_conversation_id)
+    assert runs and runs[0]["status"] == "done", runs

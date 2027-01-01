@@ -104,6 +104,12 @@ def test_raw_cli_value_objects_are_frozen_slotted_contracts(raw_cli, tmp_path):
         "console_session_id",
         "transcript_anchor_id",
         "protected_roots",
+        "pty",
+        "env_include_dev_toolchains",
+        "env_passthrough",
+        "env_denylist",
+        "max_timeout_seconds",
+        "direct_argv",
     ]
     with pytest.raises(FrozenInstanceError):
         request.command = "changed"

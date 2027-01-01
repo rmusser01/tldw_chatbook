@@ -68,6 +68,7 @@ Windows `cmd /D /S /C` receives an explicitly constructed command line rather
 than applying CRT argument escaping to the command body (ADR-254).
 Raw executor finalization skips abort signaling once its worker has died;
 termination can strand the worker-owned multiprocessing event lock.
+`Tools/raw_shell_host_ergonomics.py` (TASK-48305, ADR-426) adds opt-in host-mode ergonomics while preserving the ADR-094 safety floors: developer-toolchain & proxy environment passthrough (`build_host_dev_environment`, wired via `build_scrubbed_environment(..., include_dev_toolchains=True)`) with non-overridable secret/injector scrubbing; reviewed non-chained command-prefix allowlists on `RawShellToolProvider(prefix_allowlist=...)` (rejecting all shell metacharacters and still subordinate to Off/deny, hardline, and workspace-deletion floors); configurable timeout ceilings up to 3,600 s on `validate_raw_cli_request`; POSIX PTY execution (`run_pty_command`); and `BackgroundShellManager` for bounded background dev servers/watchers with `ExecutorProcessTree` cleanup proof.
 
 `VirtualCliProvider` discloses shared `VIRTUAL_CLI_USAGE` forms. `ls` supports
 all/long aliases and combined `-la`; optional `fs_list.long_format` is validated

@@ -145,6 +145,7 @@ _CANONICAL_PROVIDER_KEYS = frozenset(
         "openrouter",
         "qwencloud",
         "tabbyapi",
+        "tldw_server",
         "vllm",
         "zai",
     }
@@ -203,6 +204,8 @@ _ALIASES = {
     "OpenRouter": "openrouter",
     "QwenCloud": "qwencloud",
     "TabbyAPI": "tabbyapi",
+    "tldw_server Gateway": "tldw_server",
+    "tldw-server": "tldw_server",
     "vLLM": "vllm",
     "ZAI": "zai",
     # Engine presets' display config keys ("Together", "OllamaCloud", ...).

@@ -691,6 +691,38 @@ class RawCliRuntime:
         self._active_invocations: dict[str, _ActiveInvocation] = {}
         self._model_session_grants: set[str] = set()
         self._model_authority_revoker: Callable[[], None] | None = None
+        self._background_managers: dict[str, Any] = {}
+
+    def background_shell_manager_for(self, console_session_id: str) -> Any:
+        """Return the runtime-owned background shell manager for one session."""
+        if not isinstance(console_session_id, str) or not console_session_id.strip():
+            raise ValueError("console_session_id must be a nonblank string")
+        with self._lock:
+            existing = self._background_managers.get(console_session_id)
+            if existing is not None:
+                return existing
+        from tldw_chatbook.Tools.raw_shell_host_ergonomics import BackgroundShellManager
+
+        with self._lock:
+            mgr = self._background_managers.get(console_session_id)
+            if mgr is None:
+                mgr = BackgroundShellManager()
+                self._background_managers[console_session_id] = mgr
+            return mgr
+
+    def _close_background_managers(self, session_id: str | None = None) -> None:
+        with self._lock:
+            if session_id is None:
+                managers = tuple(self._background_managers.values())
+                self._background_managers.clear()
+            else:
+                mgr = self._background_managers.pop(session_id, None)
+                managers = (mgr,) if mgr is not None else ()
+        for mgr in managers:
+            try:
+                mgr.close_all()
+            except Exception:
+                pass
 
     @property
     def permitted(self) -> bool:
@@ -721,6 +753,7 @@ class RawCliRuntime:
             self._clear_model_session_grants_locked()
             revoker = self._model_authority_revoker
         self._invoke_model_authority_revoker(revoker)
+        self._close_background_managers()
         with self._lock:
             active = tuple(sorted(self._active_invocations.items()))
         for _invocation_id, invocation in active:
@@ -936,6 +969,7 @@ class RawCliRuntime:
             )
             for _invocation_id, invocation in active:
                 invocation.cancel_event.set()
+        self._close_background_managers(session_id)
         return tuple(invocation_id for invocation_id, _invocation in active)
 
     def shutdown(self) -> RawCliShutdownResult:
@@ -950,6 +984,7 @@ class RawCliRuntime:
                 revoker = self._model_authority_revoker
 
             self._invoke_model_authority_revoker(revoker)
+            self._close_background_managers()
 
             with self._lock:
                 active = tuple(sorted(self._active_invocations.items()))

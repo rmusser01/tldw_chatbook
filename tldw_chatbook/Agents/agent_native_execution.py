@@ -761,13 +761,13 @@ def _compose_native_child(
         # can never reintroduce either name for an isolated
         # child -- the exclusion is unconditional whenever
         # isolation is requested.
-        from .raw_shell_tool_provider import RAW_SHELL_TOOL_NAME
+        from .raw_shell_tool_provider import RAW_SHELL_ALL_TOOL_NAMES
         from .virtual_cli_provider import VIRTUAL_CLI_TOOL_NAME
 
         child_allowed_tools = tuple(
             n
             for n in child_allowed_tools
-            if n not in (RAW_SHELL_TOOL_NAME, VIRTUAL_CLI_TOOL_NAME)
+            if n not in RAW_SHELL_ALL_TOOL_NAMES and n != VIRTUAL_CLI_TOOL_NAME
         )
     child_system_prompt = native_host.get_internal_prompt("agents.subagent_system")
     # The resolver owns model/provider selection now (ADR-344): the
