@@ -3346,6 +3346,21 @@ class LibraryNotesController:
                     init=False,
                 )
         self._record_library_notes_presented_focus(expected, guard)
+    def _return_to_library_notes_row(self, identity: LibraryNotesFocusIdentity) -> None:
+        """Focus the row a note was opened from now, and scroll once the list has layout.
+
+        TASK-49587: until then the offset clamps to 0, and the list stayed at its
+        top until the notes had been read again. A newer move or scroll wins.
+        """
+        self._screen._restore_library_notes_focus_identity(identity)
+        self._install_library_notes_scroll_observers()  # so a wheel counts at once
+        guard = _LibraryNotesRestoreGuard(
+            scroll_generation=self._library_notes_scroll_intent_generation,
+            focus_generation=self._library_notes_focus_intent_generation,
+        )
+        self.call_after_refresh(
+            self._restore_library_notes_scroll_after_layout, identity, guard
+        )
     def _retry_library_notes_scroll_on_layout(self, owner: Widget) -> None:
         """Rerun a clamped after-layout restore once its owner lays out."""
         retry, owner._library_notes_layout_retry = owner._library_notes_layout_retry, None
@@ -7086,28 +7101,32 @@ class LibraryNotesController:
             self._library_note_import_controller.set_destination(event.destination)
         except (TypeError, ValueError):
             self._notify_library_note_import_failure()
-    async def _run_library_note_import_check(
+    def _run_library_note_import_check(
         self, *, obsidian_mode: bool | None = None
     ) -> None:
+        async def settle() -> None:
+            try:
+                await check
+            except Exception as exc:  # noqa: BLE001 - controller publishes safe recovery
+                logger.warning(
+                    "Notes import check failed; error_type={}", type(exc).__name__
+                )
+                self._notify_library_note_import_failure()
+
         try:
-            await self._library_note_import_controller.check(
+            check = self._library_note_import_controller.check(
                 obsidian_mode=obsidian_mode
             )
-        except Exception as exc:  # noqa: BLE001 - controller publishes safe recovery
-            logger.warning(
-                "Notes import check failed; error_type={}", type(exc).__name__
-            )
+        except (TypeError, ValueError):
             self._notify_library_note_import_failure()
+            return
+        self.run_worker(settle, exclusive=True, group="library_note_import_check")
     @on(LibraryNoteImportCanvas.CheckRequested)
     def handle_library_note_import_check(
         self, event: LibraryNoteImportCanvas.CheckRequested
     ) -> None:
         event.stop()
-        self.run_worker(
-            self._run_library_note_import_check(),
-            exclusive=True,
-            group="library_note_import_check",
-        )
+        self._run_library_note_import_check()
     @on(LibraryNoteImportCanvas.ObsidianModeToggled)
     def handle_library_note_import_obsidian_mode(
         self, event: LibraryNoteImportCanvas.ObsidianModeToggled
@@ -7118,11 +7137,7 @@ class LibraryNotesController:
             event: The canvas toggle carrying the requested `enabled` mode.
         """
         event.stop()
-        self.run_worker(
-            self._run_library_note_import_check(obsidian_mode=event.enabled),
-            exclusive=True,
-            group="library_note_import_check",
-        )
+        self._run_library_note_import_check(obsidian_mode=event.enabled)
     @on(LibraryNoteImportCanvas.CollisionNameChanged)
     def handle_library_note_import_collision_name(
         self, event: LibraryNoteImportCanvas.CollisionNameChanged

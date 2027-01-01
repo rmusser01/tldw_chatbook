@@ -33138,8 +33138,15 @@ async def test_library_note_wide_browse_collapses_library_when_work_begins() -> 
 
 
 @pytest.mark.asyncio
-async def test_library_note_editor_back_restores_exact_wide_browse_context() -> None:
-    """Editor Back returns to the same scope, row, and two scroll owners."""
+@pytest.mark.parametrize("reloaded", [True, False])
+async def test_library_note_editor_back_restores_exact_wide_browse_context(
+    monkeypatch: pytest.MonkeyPatch, reloaded: bool
+) -> None:
+    """Editor Back returns to the same scope, row, and two scroll owners.
+
+    TASK-49587: also before the notes have been read again. The row got focus
+    while the list had no layout, so the list stayed at its top until then.
+    """
     notes = [
         {
             "id": f"n-{index:02d}",
@@ -33215,11 +33222,18 @@ async def test_library_note_editor_back_restores_exact_wide_browse_context() -> 
 
         target.press()
         await _wait_for_selector(screen, pilot, "#library-note-body")
+        if not reloaded:
+            never = asyncio.Event().wait
+            monkeypatch.setattr(screen, "_list_local_source_snapshot", never)
         screen.query_one("#library-note-back", Button).press()
         await _wait_for_selector(screen, pilot, "#library-notes-filter")
         await _wait_for_condition(
             pilot,
-            lambda: getattr(screen.focused, "note_id", None) == target_note_id,
+            lambda: (
+                getattr(screen.focused, "note_id", None) == target_note_id
+                and int(screen.query_one("#library-notes-list").scroll_y)
+                == before_list_scroll
+            ),
             message=lambda: (
                 "Editor Back did not restore the selected note row: "
                 f"focused={screen.focused!r}, "
@@ -33244,6 +33258,103 @@ async def test_library_note_editor_back_restores_exact_wide_browse_context() -> 
         assert screen.query_one("#library-rail").display is True
         assert screen.query_one("#library-notes-task-return", Button).display is False
         assert screen.query_one("#library-note-work-empty").display is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("newer", ["focus", "scroll"])
+async def test_library_note_editor_back_yields_to_a_newer_move_or_scroll(
+    monkeypatch: pytest.MonkeyPatch, newer: str
+) -> None:
+    """TASK-49587: the scroll that waits for the layout must not undo the user's own."""
+    notes = [
+        {
+            "id": f"n-{index:02d}",
+            "title": f"Scope note {index:02d}",
+            "content": f"scope body {index}",
+            "last_modified": f"2026-07-{(index % 28) + 1:02d}T12:00:00+00:00",
+            "version": 1,
+            "keywords": [],
+        }
+        for index in range(32)
+    ]
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=notes)
+    host = LibraryProductionCSSHarness(app)
+
+    async with host.run_test(size=(170, 24)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_library_notes_compact(screen, pilot, False)
+        screen.query_one("#library-row-browse-notes").press()
+        await _wait_for_selector(screen, pilot, "#library-notes-filter")
+        notes_filter = screen.query_one("#library-notes-filter", Input)
+        notes_filter.value = "scope"
+        notes_filter.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen._notes_state.filter == "scope"
+                and screen._notes_state.filter_records is not None
+                and len(screen.query(".library-notes-row")) >= 20
+            ),
+            message="The filtered Notes rows did not settle.",
+        )
+        target = list(screen.query(".library-notes-row"))[18]
+        notes_list = screen.query_one("#library-notes-list")
+        notes_list.scroll_to(y=7, animate=False, force=True, immediate=True)
+        screen.set_focus(target, scroll_visible=False)
+        await pilot.pause()
+        assert int(notes_list.scroll_y) == 7
+        target.press()
+        await _wait_for_selector(screen, pilot, "#library-note-body")
+
+        never = asyncio.Event().wait
+        monkeypatch.setattr(screen, "_list_local_source_snapshot", never)
+        controller = screen._notes_controller
+        restore = controller._restore_library_notes_scroll_after_layout
+        held: list[tuple] = []
+
+        def user_first(*late) -> None:
+            """The user acts in the frame right before the waiting scroll."""
+            if int(screen.query_one("#library-notes-list").max_scroll_y) <= 7:
+                screen.call_after_refresh(user_first, *late)  # no layout yet
+                return
+            held.append(late)
+            if len(held) > 1:
+                return
+            screen._mark_library_notes_user_interaction()
+            if newer == "focus":
+                screen.query_one("#library-notes-filter", Input).focus()
+            else:
+                screen.query_one("#library-notes-list").scroll_to(
+                    y=3, animate=False, force=True, immediate=True
+                )
+
+        monkeypatch.setattr(
+            controller, "_restore_library_notes_scroll_after_layout", user_first
+        )
+        screen.query_one("#library-note-back", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(held),
+            message="Back did not ask for the scroll after the layout.",
+        )
+        await pilot.pause()
+        focused = screen.focused
+        place = int(screen.query_one("#library-notes-list").scroll_y)
+        assert held[0][0].scroll_offset[1] == 7
+        if newer == "focus":
+            assert focused is screen.query_one("#library-notes-filter", Input)
+        else:
+            assert place == 3
+
+        restore(*held[0])
+        await pilot.pause()
+
+        assert screen.focused is focused
+        assert int(screen.query_one("#library-notes-list").scroll_y) == place
 
 
 @pytest.mark.asyncio

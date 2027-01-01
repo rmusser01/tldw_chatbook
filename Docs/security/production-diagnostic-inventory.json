@@ -3803,7 +3803,7 @@
     },
     {
       "call_count": 20,
-      "diagnostic_digest": "bb7bb7e9306f05a45283",
+      "diagnostic_digest": "bb818bff323aab048be9",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Library_Modules/library_notes_controller.py",
       "reason": "remaining Chatbook production diagnostic owner"

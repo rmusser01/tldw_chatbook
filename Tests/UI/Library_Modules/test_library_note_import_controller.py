@@ -653,6 +653,80 @@ async def test_the_vault_setting_shown_is_the_one_the_list_was_read_with(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reading", [False, True], ids=["before the read", "reading"])
+async def test_a_second_press_of_the_vault_switch_keeps_the_reviewed_list(
+    tmp_path: Path, reading: bool
+) -> None:
+    """TASK-54217: the check leaves the review at the press, not when its task runs."""
+    source = tmp_path / "one.md"
+    controller = _controller(
+        plan=_plan(source), calls=[], repository=_FolderRepository()
+    )
+    controller.begin_selection()
+    controller.accept_selected_path(source, is_folder=False)
+    controller.set_destination("Inbox")
+    await controller.check()
+    reviewed = controller.snapshot
+
+    first = asyncio.ensure_future(controller.check(obsidian_mode=False))
+    assert controller.admit_execution(retry=False) is None  # its list is gone
+    if reading:
+        await asyncio.sleep(0)
+    second = asyncio.ensure_future(controller.check(obsidian_mode=False))
+    await asyncio.sleep(0)
+    controller.cancel_check()
+    await asyncio.wait({first, second})
+
+    assert controller.snapshot.phase.value == "review"
+    assert controller.snapshot.plan is reviewed.plan
+    assert controller.snapshot.obsidian_mode is True
+    await controller.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["cancelled", "failed"])
+async def test_an_older_check_that_ends_late_leaves_the_newer_one_its_way_back(
+    tmp_path: Path, ends: str
+) -> None:
+    """TASK-54217: it dropped what the newer one goes back to, which then never ended."""
+    source, other = tmp_path / "one.md", tmp_path / "two.md"
+    controller = _controller(
+        plan=_plan(source), calls=[], repository=_FolderRepository()
+    )
+    controller.begin_selection()
+    controller.accept_selected_path(source, is_folder=False)
+    controller.set_destination("Inbox")
+    release = threading.Event()
+
+    def read(selected):
+        release.wait(15)
+        raise OSError
+
+    controller._plan_selection = read  # noqa: SLF001 - hold both reads on purpose
+    first = asyncio.ensure_future(controller.check())
+    await asyncio.sleep(0)
+    # A path picked while the first read still runs leaves CHECKING by itself.
+    controller.accept_selected_path(other, is_folder=False, replace=True)
+    controller.set_destination("Inbox")
+    before = controller.snapshot
+    assert before.phase.value == "destination"
+
+    rest = controller.check()
+    first.cancel()  # as the exclusive worker does, before the newer one starts
+    second = asyncio.ensure_future(rest)
+    await asyncio.wait({first})
+    await asyncio.sleep(0)
+    if ends == "cancelled":
+        controller.cancel_check()
+    release.set()
+    await asyncio.wait({second})
+
+    assert controller.snapshot.phase is before.phase
+    assert controller.snapshot.selected_paths == before.selected_paths
+    await controller.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_review_mutation_preserves_the_current_bounded_page(
     tmp_path: Path,
 ) -> None:
