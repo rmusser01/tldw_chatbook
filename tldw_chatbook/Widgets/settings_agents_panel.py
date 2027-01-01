@@ -876,7 +876,7 @@ class AgentsSettingsPanel(Vertical):
             str(chat_defaults.get("provider") or "").strip()
             if isinstance(chat_defaults, Mapping)
             else ""
-        ) or str(app_config.get("default_api_endpoint") or "").strip()
+        )
         orch_model = (
             str(chat_defaults.get("model") or "").strip()
             if isinstance(chat_defaults, Mapping)
