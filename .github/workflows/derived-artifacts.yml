@@ -1164,8 +1164,9 @@ jobs:
     # 450 test-minutes a run (525 at each entry's worst recorded run). The
     # heaviest of 17 shards recorded 29.2 worst-case serial test-minutes (30.9
     # min a job): 76% of the 38.25 min the then 45-min cap left after the fixed
-    # 1.75 and 5 min for a hung test's report (TASK-48340, below, has today's
-    # figures); Tests/CI keeps 15% of it free
+    # 1.75 and 5 min for a hung test's report (TASK-48340, below, has the
+    # 2026-12-22 figures, TASK-74219's amendment in ADR-103 later ones);
+    # Tests/CI keeps 15% of it free
     # (GROWTH_MARGIN), about 570 new entries at 6 s then (about 1,260 at 55 on
     # TASK-48340's figures). Untimed entries never count
     # against the cap (Tests/CI/test_ui_lane_durations.py). All 17 run at once:

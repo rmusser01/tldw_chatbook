@@ -78,7 +78,7 @@ DURATIONS_PATH = REPO_ROOT / "scripts" / "ui_lane_durations.json"
 #: recording (6.08 s, 2026-11-30). Only the deal uses it; the cap pins count
 #: recorded seconds only, so new entries never fail a PR the PR cannot fix.
 UNTIMED_SECONDS = 6.0
-#: The most seconds one entry may record (the slowest is about 330 s); a
+#: The most seconds one entry may record (the slowest is about 475 s); a
 #: larger, infinite or NaN value means the file is damaged.
 MAX_ENTRY_SECONDS = 2400.0
 #: The share of each UI job's test budget (its cap less fixed setup and
@@ -91,7 +91,8 @@ GROWTH_MARGIN = 0.15
 #: The serial lane's shard count (ui-fast-lane's matrix; Tests/CI pins it).
 #: 17 since the review of 2026-11-30: at 16 the heaviest shard recorded 81% of
 #: its budget, 4 points under the pin's 85%; at 17 it recorded 76% (70% since
-#: TASK-48340 raised the cap to 55 minutes and re-recorded the durations).
+#: TASK-48340 raised the cap to 55 minutes and re-recorded the durations;
+#: 77% at TASK-74219's recording).
 SERIAL_SHARDS = 17
 #: The runs durations may come from: dev's or main's own code, never a pull
 #: request, so a test that hangs or slows on a PR cannot raise its own
