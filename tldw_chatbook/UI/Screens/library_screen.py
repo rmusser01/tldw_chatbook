@@ -29803,7 +29803,7 @@ class LibraryScreen(BaseAppScreen):
                 self._restore_library_notes_browse_return_receipt(receipt, guard)
             # Textual's reset made the guard stale: right for folders, not for focus.
             if receipt is None or self.focused is not self.focus_place:
-                self._restore_library_notes_focus_identity(newer)
+                self._notes_controller._return_to_library_notes_row(newer)
             self._refresh_local_source_snapshot()
             # TASK-34000.14: every editor-to-list return (a create, a deep
             # link, a media "Note" action) shows a list that owes its root

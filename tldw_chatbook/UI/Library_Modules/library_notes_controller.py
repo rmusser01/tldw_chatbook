@@ -3346,6 +3346,20 @@ class LibraryNotesController:
                     init=False,
                 )
         self._record_library_notes_presented_focus(expected, guard)
+    def _return_to_library_notes_row(self, identity: LibraryNotesFocusIdentity) -> None:
+        """Focus the row a note was opened from now, and scroll once the list has layout.
+
+        TASK-49587: until then the offset clamps to 0, and the list stayed at its
+        top until the notes had been read again. A newer move or scroll wins.
+        """
+        self._screen._restore_library_notes_focus_identity(identity)
+        guard = _LibraryNotesRestoreGuard(
+            scroll_generation=self._library_notes_scroll_intent_generation,
+            focus_generation=self._library_notes_focus_intent_generation,
+        )
+        self.call_after_refresh(
+            self._restore_library_notes_scroll_after_layout, identity, guard
+        )
     def _retry_library_notes_scroll_on_layout(self, owner: Widget) -> None:
         """Rerun a clamped after-layout restore once its owner lays out."""
         retry, owner._library_notes_layout_retry = owner._library_notes_layout_retry, None

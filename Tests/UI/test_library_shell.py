@@ -33138,8 +33138,15 @@ async def test_library_note_wide_browse_collapses_library_when_work_begins() -> 
 
 
 @pytest.mark.asyncio
-async def test_library_note_editor_back_restores_exact_wide_browse_context() -> None:
-    """Editor Back returns to the same scope, row, and two scroll owners."""
+@pytest.mark.parametrize("reloaded", [True, False])
+async def test_library_note_editor_back_restores_exact_wide_browse_context(
+    monkeypatch: pytest.MonkeyPatch, reloaded: bool
+) -> None:
+    """Editor Back returns to the same scope, row, and two scroll owners.
+
+    TASK-49587: also before the notes have been read again. The row got focus
+    while the list had no layout, so the list stayed at its top until then.
+    """
     notes = [
         {
             "id": f"n-{index:02d}",
@@ -33215,11 +33222,18 @@ async def test_library_note_editor_back_restores_exact_wide_browse_context() -> 
 
         target.press()
         await _wait_for_selector(screen, pilot, "#library-note-body")
+        if not reloaded:
+            never = asyncio.Event().wait
+            monkeypatch.setattr(screen, "_list_local_source_snapshot", never)
         screen.query_one("#library-note-back", Button).press()
         await _wait_for_selector(screen, pilot, "#library-notes-filter")
         await _wait_for_condition(
             pilot,
-            lambda: getattr(screen.focused, "note_id", None) == target_note_id,
+            lambda: (
+                getattr(screen.focused, "note_id", None) == target_note_id
+                and int(screen.query_one("#library-notes-list").scroll_y)
+                == before_list_scroll
+            ),
             message=lambda: (
                 "Editor Back did not restore the selected note row: "
                 f"focused={screen.focused!r}, "
