@@ -323,11 +323,16 @@ Streaming details, transforms (skills → chat dictionaries → world info), swi
 
 ### Reading Console send diagnostics
 
-Follow one `attempt_id` across `console_send_stage` events. For a native
-composer send, `ui_dispatch` and `ui_action` finish with `preparing` once
-the runtime has the draft. The `preparation` phase starts at receipt. Only
-a request for hook consent emits `awaiting_review`. Approval emits `resumed`
-before the permissions are checked again.
+Follow one `attempt_id` across `console_send_stage` events. If the visible
+action ends before handoff, for example because admission refused the
+draft, `ui_action` reports `not_dispatched`.
+
+When Enter or Send hands a draft to the native runtime, `ui_dispatch` and
+`ui_action` close with `preparing`. If the runtime then requests hook
+consent, the **preparation** phase reports `awaiting_review`, followed by
+`resumed` on approval before permissions are checked again. On the legacy
+path, the **UI** phases themselves can close with `awaiting_review` and
+`hook_review_continuation` reports the result.
 
 A continuous 10 seconds of preparation schedules one `pending` event. The
 timer pauses for review and starts fresh on resume. It never cancels the
@@ -337,8 +342,7 @@ attempt started, including any review time.
 Before `controller_submit`, look for `cancelled`, `refused`, `failed` or
 `queued` to explain why this attempt did not reach the provider. Once
 `controller_submit` starts, it owns the outcome. `provider_entry` records
-the start of provider work. The legacy review path continues to report
-its result through `hook_review_continuation`.
+the start of provider work.
 
 ## First-send onboarding persistence (ADR-285)
 
