@@ -1210,7 +1210,8 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
         assert prior in {session.id for session in store.sessions()}
         # Nothing provisional is left behind: the same chat still opens.
         assert await workspace.open_console_workspace_conversation("exact")
-        assert workspace._character_conversation_target_ready(request)
+        # The opener itself does not wait for the composer's focus.
+        await _until(lambda: workspace._character_conversation_target_ready(request))
 
 
 @pytest.mark.asyncio

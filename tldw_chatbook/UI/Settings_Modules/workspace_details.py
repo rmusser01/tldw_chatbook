@@ -140,7 +140,8 @@ def take_unsaved_text(region: SettingsRegion) -> _UnsavedText | None:
     kept = _UnsavedText(card.name, editor.original_workspace if editor else None)
     for control in card.query("Input, TextArea").results((Input, TextArea)):
         opened = region.saved_values.get(control.id or "")
-        if isinstance(opened, str) and _text(control).strip() != opened.strip():
+        # Raw: a space just typed is not unsaved work, but the next word needs it.
+        if isinstance(opened, str) and _text(control) != opened:
             kept.fields[control.id] = (_text(control), control.selection)
     for index in card.query(ProjectIndexBindingCard):
         with suppress(QueryError):  # not composed yet: nothing typed

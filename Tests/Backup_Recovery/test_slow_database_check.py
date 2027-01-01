@@ -150,7 +150,7 @@ def test_a_replace_stopped_by_a_slow_check_keeps_the_data_and_can_run_again(
     ("error", "code"),
     [
         (process.HelperTimeoutError, "replacement_check_timeout"),
-        (RuntimeError, "backup_operation_failed"),
+        (RuntimeError, "replacement_rolled_back"),
     ],
     ids=["check-timeout", "other-fault"],
 )
@@ -193,6 +193,7 @@ def test_finishing_a_replacement_later_names_a_slow_check(
             # The previous data is back: nothing is left to recover.
             assert (state["state"], state["phase"]) == ("failed", "rolled_back")
             assert state["issues"] == (code,)
+            assert "previous data back" in recovery_service.issue_message(code)
             assert not service.pending_operations()
         finally:
             service.close()

@@ -2894,8 +2894,11 @@ async def test_navigation_to_fresh_models_screen_preserves_exact_ready_handoff(
 
 
 @pytest.fixture
-def release_load():
-    """Free a held load's thread however the test ends: the loop waits for it."""
+async def release_load():
+    """Free a held load's thread however the test ends.
+
+    Async, so that it ends before its event loop, whose close waits for the thread.
+    """
     event = threading.Event()
     yield event
     event.set()

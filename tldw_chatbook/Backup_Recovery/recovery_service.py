@@ -239,6 +239,10 @@ _ISSUE_MESSAGES = {
         "Chatbook put your previous data back. When the computer is less busy, "
         "review it again and start again."
     ),
+    "replacement_rolled_back": (
+        "The restored data did not pass its last check, so Chatbook put your "
+        "previous data back. Nothing you had saved was lost."
+    ),
     # TASK-43700: the app refused to pause; the line above names what it is.
     "needs_user_save_discard": "Chatbook cannot pause while work may be unsaved. Save or discard it, or close any open dialog, then try again.",
     "speech_model_in_use": "Chatbook could not pause a speech model in use.",

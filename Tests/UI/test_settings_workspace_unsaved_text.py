@@ -167,6 +167,14 @@ async def test_actions_on_the_same_workspace_keep_unsaved_text(request, tmp_path
         assert str(row.label).startswith("(archived)")
         assert _shown(screen) == TYPED
 
+        # So does a space typed a moment before the rebuild.
+        await _type(pilot, screen, {"description": "Earlier "})
+        screen._refresh_settings_workspaces_pane()
+        await pilot.pause()
+        await _settle(host, pilot)
+        assert _shown(screen, ["description"]) == {"description": "Earlier "}
+        await _type(pilot, screen)
+
         # What an action used is cleared; the rest stays.
         folder = tmp_path / "bound"
         folder.mkdir()
