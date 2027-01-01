@@ -12,6 +12,7 @@ file-backed database. Only the token count and the provider call are doubles.
 from __future__ import annotations
 
 import contextlib
+import functools
 import threading
 
 import pytest
@@ -110,8 +111,15 @@ async def _speak(case, typed: str = TYPED) -> None:
     case.controller.submit_accepted_voice_turn(SPOKEN, context)
 
 
+async def _send_feedback(case, typed: str = TYPED) -> None:
+    """Send selection feedback, written in its own box, over ``typed``."""
+    await _type(case, typed)
+    case.draft = "Feedback on the reply"
+    await case.console._review_selection._dispatch_prompt(case.draft)
+
+
 @contextlib.asynccontextmanager
-async def _held_case(monkeypatch, name: str, follow_up: bool, *, voice: bool = False):
+async def _held_case(monkeypatch, name: str, follow_up: bool, *, send=None):
     """Hold a send with an image; yield ``(case, image)`` with its card shown."""
     async with _received_console_case(monkeypatch, name, durable=True) as case:
         assert config_module.save_setting_to_cli_config(
@@ -136,14 +144,14 @@ async def _held_case(monkeypatch, name: str, follow_up: bool, *, voice: bool = F
             mime_type="image/png",
         )
         assert store.add_pending_attachment(session_id, image)
-        if voice:
-            await _speak(case)
+        if send is not None:
+            await send(case)
         else:
             _send(case, "enter")
         kind = ConsolePreparationPauseKind.CONTEXT_COMPACTION
         assert await _until(lambda: _paused_for(case, kind), 20)
         assert await _until(lambda: _turn_ended(case), 15)
-        if voice:  # admitted without the composer's own repaint: draw the card
+        if send is not None:  # admitted without the composer's own repaint
             await case.console._sync_native_console_chat_ui()
         # The send took the image; its card, not the shelf, offers the turn.
         assert store.pending_attachments(session_id) == []
@@ -152,9 +160,7 @@ async def _held_case(monkeypatch, name: str, follow_up: bool, *, voice: bool = F
         assert (kept.draft, kept.attachments) == (case.draft, (image,))
         if follow_up:
             case.composer.load_draft(FOLLOW_UP)
-            assert await _until(
-                lambda: store.session_draft(session_id) == FOLLOW_UP, 5
-            )
+            assert await _until(lambda: store.session_draft(session_id) == FOLLOW_UP, 5)
         yield case, image
 
 
@@ -209,14 +215,21 @@ async def test_a_held_send_refused_on_its_way_out_is_on_the_shelf(
 
 
 @follow_ups
+@pytest.mark.parametrize(
+    "send",
+    [None, functools.partial(_send_feedback, typed="")],
+    ids=["composer", "feedback-empty-composer"],
+)
 async def test_cancel_on_the_hold_card_gives_back_the_message_and_its_image(
-    monkeypatch, follow_up
+    monkeypatch, send, follow_up
 ):
-    """Back in the composer, or on the shelf when a follow-up is there."""
-    async with _held_case(monkeypatch, f"hold-cancel-{follow_up}", follow_up) as (
-        case,
-        image,
-    ):
+    """Back in the composer, or on the shelf when a follow-up is there.
+
+    TASK-67538: so is review feedback sent while the composer was empty.
+    """
+    async with _held_case(
+        monkeypatch, f"hold-cancel-{bool(send)}-{follow_up}", follow_up, send=send
+    ) as (case, image):
         store, session_id = case.store, case.session.id
         await _press(case, "cancel")
         if follow_up:
@@ -377,18 +390,20 @@ async def test_cancel_pressed_just_before_a_tab_switch_loses_nothing(monkeypatch
 
 @pytest.mark.parametrize("composer_text", [TYPED, FOLLOW_UP], ids=["before", "after"])
 @pytest.mark.parametrize("button", ["send-uncompacted", "cancel"])
-async def test_a_held_voice_send_never_replaces_typed_text(
-    monkeypatch, button, composer_text
+@pytest.mark.parametrize("send", [_speak, _send_feedback], ids=["voice", "feedback"])
+async def test_a_held_send_from_elsewhere_never_replaces_typed_text(
+    monkeypatch, send, button, composer_text
 ):
-    """TASK-67512: speech sent over typed text owns no draft to go back to.
+    """TASK-67512, TASK-67538: speech and review feedback own no typed draft.
 
-    The refused send wrote its transcript over what the user had typed, before
-    or after speaking. The shelf offers it instead, once.
+    The refused send wrote its own text over what the user had typed, before
+    or after sending. The shelf offers it instead, once.
     """
     async with _held_case(
-        monkeypatch, f"hold-voice-{button}-{composer_text}", False, voice=True
+        monkeypatch, f"hold-{send.__name__}-{button}-{composer_text}", False, send=send
     ) as (case, image):
-        await _type(case, composer_text)
+        if composer_text != TYPED:  # retyping moves the revision, hiding the loss
+            await _type(case, composer_text)
         path = emergency_stop.resolved_emergency_stop_path()
         emergency_stop.set_emergency_stop(path)
         try:
@@ -434,13 +449,19 @@ async def test_a_send_from_elsewhere_refused_at_once_keeps_typed_text(
 
 @pytest.mark.parametrize(
     ("send", "left"),
-    [(_speak, TYPED), (_speak, ""), (_send_from_phone, TYPED)],
-    ids=["voice", "voice-emptied", "phone"],
+    [
+        (_speak, TYPED),
+        (_speak, ""),
+        (_send_from_phone, TYPED),
+        (_send_feedback, TYPED),
+        (_send_feedback, ""),
+    ],
+    ids=["voice", "voice-emptied", "phone", "feedback", "feedback-emptied"],
 )
 async def test_stop_during_a_failed_save_never_replaces_typed_text(
     monkeypatch, send, left
 ):
-    """TASK-67512: beside typed text on the shelf; else back in the composer."""
+    """TASK-67512, -67538: beside typed text on the shelf; else in the composer."""
     async with _received_console_case(
         monkeypatch, f"stop-save-{send.__name__}-{left}", durable=True
     ) as case:
@@ -455,7 +476,8 @@ async def test_stop_during_a_failed_save_never_replaces_typed_text(
         try:
             await send(case)
             assert await _until(entered.is_set, 20)
-            await _type(case, left)
+            if left != TYPED:  # retyping moves the revision, hiding the loss
+                await _type(case, left)
             await case.console.action_stop_console_run()
         finally:
             release.set()

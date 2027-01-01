@@ -173,6 +173,30 @@ async def _shelved(screen: Any, text: str) -> bool:
     return True
 
 
+def owned_draft_revision(
+    store: Any, session_id: str, draft: str, stash: ConsoleDraftStash | None
+) -> int | None:
+    """The draft revision a send may write its text back over, if refused.
+
+    TASK-67538: review feedback is sent without a capture. It owns an empty
+    draft, as a voice send does, but never text typed in the composer.
+
+    Args:
+        store: The Console chat store.
+        session_id: The chat the send is for.
+        draft: The text being sent.
+        stash: The composer capture it came from; ``None`` when it has none.
+
+    Returns:
+        The chat's current draft revision, or ``None`` when the draft there is
+        not this send's.
+    """
+    inputs = store.session_input_snapshot(session_id)
+    if draft and stash is None and inputs.draft:
+        return None
+    return inputs.draft_revision
+
+
 def as_typed(stash: ConsoleDraftStash | None) -> ConsoleDraftStash | None:
     """``stash`` as the composer shows it: an escaped chat send keeps its ``\\``."""
     if stash is None or not stash.escape_removed:

@@ -211,7 +211,10 @@ the chat's draft when that is empty, and otherwise goes to the **Draft Shelf**
 in **Prompts**. A Temporary chat's message is never saved: it is added after
 the draft you have, as it is when the shelf cannot take it. If you are typing a
 `!` command, or closed the chat, the message is copied to the clipboard. If you
-have moved to another chat, a notice names the chat whose draft holds it.
+have moved to another chat, a notice names the chat whose draft holds it. If the
+message is refused or stopped only later (for example while it is held for
+compaction or being saved) and the composer holds text you typed, that text
+stays and the message is offered above the composer as an unsent turn.
 
 **Comment** always opens a box for your note. **Request changes** and **LGTM**
 also let you add one, and cancelling that box (Escape, or **Cancel**)
