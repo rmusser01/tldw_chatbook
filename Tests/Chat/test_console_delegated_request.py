@@ -608,6 +608,41 @@ def test_saving_a_temporary_chat_drops_the_private_run_link(rig):  # noqa: F811
         assert rows[1].metadata.delegated_run_id is None
 
 
+@pytest.mark.parametrize("rig", ["temporary"], indirect=True)
+def test_a_request_made_in_a_temporary_fork_is_saved_with_it(rig):  # noqa: F811
+    """Copied or new, a request keeps its mark and agent, not its private run."""
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.console_conversation_hydration import (
+        console_messages_from_conversation_tree,
+    )
+
+    store, db = rig.store, rig.store.persistence.db
+    source = store._sessions[rig.session.id]
+    source.settings = ConsoleSessionSettings(provider="openai", model="gpt-test")
+    source.library_policy_hydrated = True
+    copied = _delegated(rig)
+    last = _add(rig, USER, "a later question")
+    fork = store.register_fork_snapshot(
+        store.stage_fork_snapshot(
+            store.issue_fork_fence(last.id), title="Fork",
+            fork_session_id="fork-session", fork_conversation_id=None,
+        ),
+        activate=True,
+    )
+    made_here = _delegated(SimpleNamespace(store=store, session=fork))
+    conversation = store.promote_ephemeral_session(fork.id)
+    tree = ChatConversationService(db).get_conversation_tree(conversation)
+    for rows in (
+        store.messages_for_session(fork.id),
+        console_messages_from_conversation_tree(tree, db=db),
+    ):
+        requests = [row for row in rows if is_delegated_message(row)]
+        assert [row.content for row in requests] == [TASK, TASK]
+        for row, original in zip(requests, (copied, made_here), strict=True):
+            assert row.metadata.delegated_run_id is None
+            assert row.metadata.delegated_agent == original.metadata.delegated_agent
+
+
 def test_an_agents_own_fork_drops_the_run_link(rig):  # noqa: F811
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 

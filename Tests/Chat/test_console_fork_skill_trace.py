@@ -1231,6 +1231,28 @@ def test_a_greeting_or_a_deleted_message_is_no_history(after_fork, change):
     assert case.plan() is None
 
 
+def test_a_request_to_an_agent_is_no_history(after_fork):
+    """Main never sees one, so a turn below it left nothing out (TASK-41282)."""
+    case = after_fork
+    first, second = case.path[:2]
+    case.db.execute("UPDATE console_trace_calls SET turn_id = ?", (second,))
+    case.rows = case.rows[1:]
+    case.db.execute(
+        "UPDATE messages SET metadata_json = ? WHERE id = ?",
+        ('{"origin": "queued_delegation"}', first),
+    )
+    assert case.plan() is None
+    # The history above such a request still counts.
+    case.db.execute("UPDATE messages SET metadata_json = NULL")
+    case.db.execute(
+        "UPDATE messages SET metadata_json = ? WHERE id = ?",
+        ('{"origin": "queued_delegation"}', case.path[-1]),
+    )
+    case.db.execute("UPDATE console_trace_calls SET turn_id = ?", (case.fork,))
+    case.rows = [row for row in (first, *case.rows) if row != case.path[-1]]
+    assert case.plan().after_fork
+
+
 def test_an_action_or_a_kept_message_row_keeps_the_limit(after_fork):
     case = after_fork
     case.options = {"user_index": len(case.rows) - 1}

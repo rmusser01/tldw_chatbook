@@ -557,17 +557,21 @@ _ROW_TURN_SQL = """SELECT c.turn_id, m.conversation_id
        AND (o.reference_kind <> 'artifact' OR o.component_kind NOT IN (
          'project_instruction', 'hook_context', 'rendered_system')))"""
 
+# A request sent to a named agent is no turn of Main's (TASK-41282).
+_MAIN_USER = """(m.role IS 'user' AND m.deleted = 0
+  AND CASE WHEN json_valid(m.metadata_json)
+   THEN json_extract(m.metadata_json, '$.origin') END IS NOT 'queued_delegation')"""
 #: The nearest user message above one, unless a conversation memory stands for
 #: it. A greeting is not enough: a request folds it into the system row.
-_LEFT_OUT_SQL = """WITH RECURSIVE up(id) AS (
+_LEFT_OUT_SQL = f"""WITH RECURSIVE up(id) AS (
   SELECT parent_message_id FROM messages WHERE id = ?1 AND conversation_id = ?2
   UNION
   SELECT m.parent_message_id FROM up JOIN messages m ON m.id = up.id
-   WHERE m.conversation_id = ?2 AND NOT (m.role IS 'user' AND m.deleted = 0)
+   WHERE m.conversation_id = ?2 AND NOT {_MAIN_USER}
      AND NOT EXISTS (SELECT 1 FROM console_conversation_memories
        WHERE conversation_id = ?2 AND boundary_message_id = m.id))
 SELECT m.id FROM up JOIN messages m ON m.id = up.id
- WHERE m.conversation_id = ?2 AND m.role IS 'user' AND m.deleted = 0
+ WHERE m.conversation_id = ?2 AND {_MAIN_USER}
    AND NOT EXISTS (SELECT 1 FROM console_conversation_memories
      WHERE conversation_id = ?2 AND boundary_message_id = m.id)"""
 

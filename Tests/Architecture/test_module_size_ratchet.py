@@ -646,9 +646,9 @@ _BUDGETS: dict[str, int] = {
     # question is off the branch shown, and its refused retry ends: 29,115, exact.
     # 2026-12-30 batch 5 merge (#4490 + #4527 + #4658): 29,116, exact.
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
-    # lines): 29116 -> 29193, exact.
+    # lines): 29116 -> 29194, exact.
     # A queued prompt keeps the agent picked for it.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29193,
+    "tldw_chatbook/Chat/console_chat_controller.py": 29194,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -786,9 +786,9 @@ _BUDGETS: dict[str, int] = {
     # temporary chat's edits and ratings are kept, and wait for its save: 22,431, exact.
     # 2026-12-31 batch merge (PR #4670 re-anchored after PR #4699): the merged file measures 22,427, exact.
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
-    # lines): 22427 -> 22501, exact.
+    # lines): 22427 -> 22502, exact.
     # A queued request, its agent and its wakes keep their branch.
-    "tldw_chatbook/Chat/console_chat_store.py": 22501,
+    "tldw_chatbook/Chat/console_chat_store.py": 22502,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -2062,9 +2062,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
     # 2026-12-24, queued delegation on dev a594361877 (owner rule: raise by the
-    # change's own lines): 4062 -> 4066, exact.
+    # change's own lines): 4060 -> 4069, exact.
     # The agent picker's callbacks.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4066,
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4069,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
