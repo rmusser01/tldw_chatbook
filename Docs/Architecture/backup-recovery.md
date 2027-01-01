@@ -328,7 +328,7 @@ compatibility exports.
 private SQLite inspection validates exact legacy catalogs (ChaChaNotes v81–v92,
 Workspaces v8–v10, AgentRuns v24–v25 including both ADR-147 and ADR-344 SQL
 variants) against the installed canonical heads (**ChaChaNotes v101, Workspaces
-v16, AgentRuns v34**). A finished import keeps the schema versions it was recorded
+v18, AgentRuns v34**). A finished import keeps the schema versions it was recorded
 with: the startup recheck accepts a store that a later app version has upgraded and
 refuses one that is older. Notes, Chat and Research sync state stays with the
 canonical profile. Legacy imports cannot create sync bindings. Unknown content, unsupported schemas, unresolved artifact

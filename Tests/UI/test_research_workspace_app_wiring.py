@@ -35,9 +35,6 @@ from tldw_chatbook.app import TldwCli
 pytestmark = pytest.mark.bootstrap_profile
 
 
-pytestmark = pytest.mark.bootstrap_profile
-
-
 class _LocalWorkspaceService:
     db: WorkspaceDB
 
@@ -356,7 +353,7 @@ class _ResearchHarness(ConsolidatedCSSApp):
 
 
 class _ProductionResearchHarness(_ResearchHarness):
-    CSS_PATH = list(APP_STYLESHEETS)
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
 
 @pytest.mark.asyncio

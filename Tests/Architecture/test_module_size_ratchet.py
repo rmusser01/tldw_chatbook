@@ -2076,7 +2076,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation on dev a594361877 (owner rule: raise by the
     # change's own lines): 4060 -> 4069, exact.
     # The agent picker's callbacks.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4069,
+    # 2027-01-01, PR #3771 +1 (same rule): a new character chat replaces the
+    # workspace Research asked for.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4070,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
