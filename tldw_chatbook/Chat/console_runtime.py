@@ -1057,8 +1057,8 @@ _RUNTIME_MAINTENANCE_SOURCE = _maintenance_source_sys.modules[__name__]
 def attachment_stash(app: Any, default: Any = None) -> Any:
     """ChatScreen's stash of staged, unsent attachments, or ``default``.
 
-    The app keeps it across screen recreation. Full PendingAttachment objects
-    (bytes included, so clipboard grabs survive too) live in process memory
+    A copy for the backup probe, taken on leaving; the store keeps the staged
+    ones (TASK-80347). Full PendingAttachment objects live in process memory
     ONLY: the stash never enters screen-state serialization (the
     no-bytes-in-screen-state spec constraint) and dies with the app (restart
     drops pendings; accepted trade, TASK-218). Only these two functions name it.

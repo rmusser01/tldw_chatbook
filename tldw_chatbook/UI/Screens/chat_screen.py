@@ -220,7 +220,6 @@ from ...Chat.console_context_compaction import (
     complete_durable_units,
 )
 from ...Chat.console_runtime import (
-    attachment_stash,
     ensure_console_runtime,
     keep_attachment_stash,
 )
@@ -15933,8 +15932,8 @@ class ChatScreen(BaseAppScreen):
         """Snapshot every session's staged attachments onto the app object.
 
         Overwrites the whole stash each save, so cleared/sent attachments and
-        closed sessions never leave stale entries behind. Bounded by the
-        staging cap (5/session) times the live session count.
+        closed sessions never leave stale entries behind. Holds what the store
+        holds: up to the staging cap (5) per live session, more after a Restore.
         """
         app = getattr(self, "app_instance", None)
         if app is None:
@@ -15954,49 +15953,20 @@ class ChatScreen(BaseAppScreen):
             )
 
     def _adopt_console_pending_attachments(self, store: ConsoleChatStore) -> None:
-        """Re-stage stashed attachments into the restored store, then empty
-        the stash. Entries for sessions that no longer exist are dropped.
+        """Release the stash on a rebuilt screen; the store keeps what is staged.
 
-        The stash attribute is reset the moment it is read — every adopt
-        attempt releases the byte references, even when the stash turned out
-        malformed or nothing could be adopted (self-healing; the bytes must
-        never outlive their one restore opportunity).
+        The store outlives the screen (task-15860), so its staged attachments
+        are the current ones. Refilling it from the stash dropped those past
+        the attach limit, which a Restore may exceed, and those staged after
+        the stash was taken, and staged sent ones again (TASK-80347).
 
-        task-15860 (Task 3): the store now SURVIVES the navigation, so the
-        session this re-stages into still holds the very pendings the stash
-        was copied from. Each adopted session is therefore cleared first —
-        without it every navigation would DOUBLE the staged attachments
-        (up to the cap) instead of restoring them. The stash stays
-        authoritative for exactly one thing the store cannot know: an H3
-        image edit that completed while Console was away has already been
-        filtered out of it.
+        The reset releases the stash's byte references. An H3 image edit that
+        completed while Console was away is settled in the store here.
         """
         app = getattr(self, "app_instance", None)
         if app is None:
             return
-        stash = attachment_stash(app)
         keep_attachment_stash(app, {})
-        if not isinstance(stash, dict) or not stash:
-            self._image._reconcile_h3_image_edit_completions(store)
-            return
-        live_ids = {session.id for session in store.sessions()}
-        completed_attachment_ids = {
-            completion.session_id: completion.attachment_id
-            for completion in self._image._h3_image_edit_registry().completions()
-        }
-        for session_id, pendings in stash.items():
-            if session_id not in live_ids:
-                continue
-            if not isinstance(pendings, (list, tuple)):
-                continue
-            store.clear_pending_attachments(session_id)
-            for pending in pendings:
-                if getattr(
-                    pending, "attachment_id", None
-                ) == completed_attachment_ids.get(session_id):
-                    continue
-                if not store.add_pending_attachment(session_id, pending):
-                    break  # staging cap reached — matches live staging semantics
         self._image._reconcile_h3_image_edit_completions(store)
 
     def _serialize_native_console_state(self) -> dict[str, Any] | None:
@@ -16022,10 +15992,9 @@ class ChatScreen(BaseAppScreen):
         is written back into the store that will outlive it.
 
         The pending-attachment stash also stays. It never travelled in this
-        payload (bytes are forbidden here; it lives on the APP object), so
-        it is not a second source of truth for message state -- and it is
-        what `_adopt_console_pending_attachments` re-stages the H3-filtered
-        set from.
+        payload (bytes are forbidden here; it lives on the APP object), and
+        nothing is staged from it again (TASK-80347): the backup probe reads
+        it (`ConsoleRuntime.has_unsaved_attachment_stash`).
         """
         store = self._console_chat_store
         if store is None or not store.sessions():
