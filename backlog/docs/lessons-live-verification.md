@@ -4,6 +4,11 @@
 - Full historical incident archive (verbatim): [lessons-live-verification-archive.md](lessons-archive/lessons-live-verification-archive.md)
 - See also: [lessons-testing-evidence.md](lessons-testing-evidence.md), [lessons-textual-ui-verification.md](lessons-textual-ui-verification.md)
 
+## Sync enrollment and backup recovery
+
+- Test with the runtime credential provider. A fixture that gave both peers the same account ID hid a first-link stall on a fresh installation (TASK-1602.5).
+- Keep a device online while restoring the home databases. The external deletion decision survived a rollback that lost the home’s acknowledgement and blocked unrelated Notes (TASK-1602.7).
+
 ## Host Load, Clocks & Paired Benchmarking
 
 - **Measure merged code, not a pre-rebase head (TASK-33620.15.51, TASK-34100.5.3).** Regressions filed against an earlier head can vanish after merge, and schema/prompt growth on `dev` shifts size-sensitive checks — re-run after rebase.
