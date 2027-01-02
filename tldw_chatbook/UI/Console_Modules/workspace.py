@@ -6516,6 +6516,10 @@ class ConsoleWorkspaceController:
             # transient disclosure afterwards, without persisting a gesture.
             screen.query_one("#console-left-rail").sync_sections(rail_state)
             focus_id = "console-character-search"
+            browsers = screen.query("#console-character-context")
+            if any(browser.claim_search_focus() for browser in browsers):
+                screen._pending_character_return_focus_id = None
+                return
         try:
             target = screen.query_one(f"#{focus_id}")
             screen.set_focus(target)
