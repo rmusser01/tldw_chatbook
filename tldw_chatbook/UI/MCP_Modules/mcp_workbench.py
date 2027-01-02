@@ -2848,8 +2848,12 @@ class MCPWorkbench(Container):
 
         read_store = ReadApprovals.for_service(service)
         if read_store is not None:
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
             try:
-                read_rows = await asyncio.to_thread(read_store.settings_rows, payload, kill_switch)
+                read_rows = await asyncio.to_thread(
+                    run_finite_local_worker, read_store.settings_rows, payload, kill_switch
+                )
             except (OSError, ValueError, OverflowError):
                 read_rows = ()
                 self.app.notify("Could not load saved file reads.", severity="warning")
