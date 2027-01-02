@@ -100,6 +100,9 @@ class WorkspaceChangeReviewPanel(Vertical):
 
     def on_mount(self) -> None:
         """Paint current consent and start polling unfinished preparation."""
+        # Removed before compose: Textual still sends Mount, without children.
+        if not self.children:
+            return
         self._paint_status()
         self.set_interval(0.5, self._poll_preparing)
 
