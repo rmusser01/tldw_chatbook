@@ -405,3 +405,34 @@ def test_console_environment_state_imports_without_textual() -> None:
         capture_output=True, text=True, env=dict(os.environ), timeout=120,
     )
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+STATIC_CHECKS = (
+    test_no_new_upward_import,
+    test_allowlist_has_no_stale_rows,
+    test_chachanotes_db_imports_no_chat_module,
+    test_widgets_import_nothing_from_ui_screens,
+)
+
+
+def main() -> int:
+    """Run all pure-AST layer-direction guards (stdlib-only CLI for preflight.sh)."""
+    failed = 0
+    for check in STATIC_CHECKS:
+        try:
+            check()
+        except AssertionError as exc:
+            failed += 1
+            print(f"FAIL {check.__name__}:\n{exc}", file=sys.stderr)
+    if failed:
+        print(
+            f"layer-direction guard: {failed}/{len(STATIC_CHECKS)} check(s) failed.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"layer-direction guard OK ({len(STATIC_CHECKS)} static checks passed).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

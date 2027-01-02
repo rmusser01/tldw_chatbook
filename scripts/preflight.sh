@@ -129,6 +129,21 @@ run_check "markup interpolation census" \
   "$PYTHON" scripts/check_markup_interpolation.py
 run_check "gated Tests/UI census" \
   "$PYTHON" scripts/check_ui_pr_gate_census.py
+if [ "${PREFLIGHT_REQUIRE_RUFF:-0}" = "1" ] || "$PYTHON" -c \
+  "import sys; from pathlib import Path; sys.path.insert(0, '.'); from Tests.lint.ruff_gate import find_ruff; sys.exit(0 if find_ruff(Path('.')) else 1)" \
+  >/dev/null 2>&1
+then
+  run_check "ruff per-file ratchet (and zero-F gate)" \
+    "$PYTHON" Tests/lint/ruff_gate.py
+else
+  echo
+  echo "=== ruff per-file ratchet (and zero-F gate) ==="
+  echo "SKIP: ruff not found locally (install pinned version: pip install ruff==0.16.6; set PREFLIGHT_REQUIRE_RUFF=1 to require it). CI always runs this gate."
+fi
+run_check "inline suppression ratchet" \
+  "$PYTHON" Tests/lint/suppression_gate.py
+run_check "layer direction guard" \
+  "$PYTHON" Tests/Architecture/test_layer_direction.py
 if [ "${PREFLIGHT_REQUIRE_MYPY:-0}" = "1" ] || "$PYTHON" -c \
   "import sys; from pathlib import Path; sys.path.insert(0, '.'); from Tests.lint.mypy_gate import find_mypy; sys.exit(0 if find_mypy(Path('.')) else 1)" \
   >/dev/null 2>&1
@@ -143,7 +158,7 @@ fi
 
 echo
 if [ ${#failed[@]} -eq 0 ]; then
-  echo "preflight: all derived-artifact checks passed."
+  echo "preflight: all derived-artifact and static checks passed."
   exit 0
 fi
 echo "preflight: ${#failed[@]} check(s) FAILED:"
