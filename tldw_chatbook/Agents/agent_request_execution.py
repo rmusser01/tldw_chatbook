@@ -330,7 +330,7 @@ def make_call_model(
             runtime.count_model_messages(
                 accounting_rows(raw_payload),
                 config.model,
-                api_endpoint,
+                config.execution_provider or api_endpoint,
                 reasoning_replay=config.reasoning_replay,
                 continuation_groups=effective_groups,
             )
@@ -340,7 +340,7 @@ def make_call_model(
             return runtime.count_model_messages(
                 accounting_rows(rows) if groups else rows,
                 config.model,
-                api_endpoint,
+                config.execution_provider or api_endpoint,
                 reasoning_replay=config.reasoning_replay,
                 **({"continuation_groups": groups} if groups else {}),
             )
@@ -604,7 +604,7 @@ def make_call_model(
                 input_tokens = runtime.count_model_messages(
                     accounting_rows(payload) if selected_groups else payload,
                     config.model,
-                    api_endpoint,
+                    config.execution_provider or api_endpoint,
                     reasoning_replay=config.reasoning_replay,
                     tokenizer_model=est_model,
                     **({"continuation_groups": selected_groups} if selected_groups else {}),

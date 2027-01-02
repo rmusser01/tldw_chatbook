@@ -3123,7 +3123,7 @@ class AgentService:
             count_fn=lambda rows, _model: count_model_messages(
                 rows,
                 config.model,
-                api_endpoint,
+                config.execution_provider or api_endpoint,
                 reasoning_replay=config.reasoning_replay,
             ),
         )
@@ -3170,7 +3170,7 @@ class AgentService:
             used = count_model_messages(
                 list(request.messages),
                 config.model,
-                api_endpoint,
+                config.execution_provider or api_endpoint,
                 reasoning_replay=config.reasoning_replay,
             )
             if request.tools:
@@ -3219,7 +3219,7 @@ class AgentService:
             used = count_model_messages(
                 list(request.messages),
                 config.model,
-                api_endpoint,
+                config.execution_provider or api_endpoint,
                 reasoning_replay=config.reasoning_replay,
             )
             if type(used) is not int or used <= 0:

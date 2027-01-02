@@ -267,6 +267,19 @@ def supports_local_reasoning(provider: str, model: str) -> bool:
     return provider.lower() in _LOCAL_FAMILIES and bool(model.strip())
 
 
+def records_structured_thinking(provider: str, model: str) -> bool:
+    """Whether the gateway records a model's separate reasoning field.
+
+    Args:
+        provider: Provider key or supported local alias.
+        model: Selected model identifier.
+
+    Returns:
+        True on a supported local transport, except for Kimi models.
+    """
+    return supports_local_reasoning(provider, model) and "kimi" not in model.lower()
+
+
 def project_agent_history_for_count(
     messages: Sequence[Mapping[str, Any]],
     provider: str,

@@ -184,6 +184,50 @@ def test_agent_budget_counts_exact_model_projected_reasoning():
     assert included > excluded + 100
 
 
+def test_agent_budget_counts_reasoning_on_a_custom_endpoint(tmp_path):
+    """TASK-84203: a child on a saved endpoint is counted by the server behind it."""
+    from Tests.Agents.test_agent_service import make_service
+    from tldw_chatbook.Agents.agent_models import AgentConfig
+    from tldw_chatbook.Agents.agent_service import ModelRequest
+    from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
+
+    capture = ThinkingCapture(assistant_owner_id="tool")
+    capture.observe(_delta("a long thought " * 40))
+    envelope = capture.settle("complete").envelope
+    messages = [
+        {"role": "user", "content": "task"},
+        {"role": "assistant", "content": "call", "_tldw_call_thinking": envelope},
+        {"role": "user", "content": "result"},
+    ]
+    request = ModelRequest(messages=tuple(messages), tools=())
+    endpoint = "custom-ep:box"
+    sent, free, fits = {}, {}, {}
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="count")
+    try:
+        for mode in ("all", "off"):
+            service, _ = make_service(db, ["done"])
+            config = AgentConfig(
+                model="reasoner",
+                system_prompt="s",
+                native_tools=False,
+                execution_provider="llama_cpp",
+                reasoning_replay=ReasoningReplayPolicy(mode, "override"),
+            )
+            call = service._make_call_model(config, endpoint, [])
+            sent[mode] = call(list(messages), ()).tokens
+            free[mode] = service.safe_project_instruction_tokens(
+                config, endpoint, request, []
+            )
+            fits[mode] = service._project_instruction_request_fits(
+                config, endpoint, request, input_budget_tokens=100
+            )
+    finally:
+        db.close()
+    assert sent["all"] > sent["off"] + 100
+    assert free["off"] > free["all"] + 100
+    assert fits == {"all": False, "off": True}
+
+
 @pytest.mark.parametrize(
     "conversation_policy,expected",
     [("auto", None), ("include", "first tool"), ("exclude", None)],

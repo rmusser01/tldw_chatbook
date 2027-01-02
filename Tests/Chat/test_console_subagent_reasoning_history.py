@@ -8,6 +8,7 @@ import asyncio
 import json
 import re
 
+import httpx
 import pytest
 
 from Tests.Agents.test_agent_service import fence
@@ -112,12 +113,14 @@ def _resume(messages):
     ]
 
 
-def _run_parent(tmp_path, gateway, console, definition, thinking_policy="auto"):
+def _run_parent(
+    tmp_path, gateway, console, definition, thinking_policy="auto", **parent
+):
     bridge, db, store, session, aid = _bridge_with_gateway(tmp_path, gateway)
     bridge._app_config = {
         "api_settings": {
             **_SPAWN_TEST_APP_CONFIG["api_settings"],
-            "llama_cpp": {"api_base_url": ENDPOINT},
+            parent.get("provider", "llama_cpp"): {"api_base_url": ENDPOINT},
         },
         "console": console,
     }
@@ -131,16 +134,19 @@ def _run_parent(tmp_path, gateway, console, definition, thinking_policy="auto"):
             model=PARENT,
             thinking_policy=thinking_policy,
             resolution=_test_resolution(
-                base_url=ENDPOINT,
-                model=PARENT,
-                local_structured_thinking=True,
-                thinking_stream_disposition="displayable",
-                thinking_round_trip_version=1,
-                # Never the child's answer: every case saves another mode or
-                # leaves the child without the parent's template facts.
-                reasoning_replay=ReasoningReplayPolicy(
-                    "all", "parent", template_family="parent", native_tools=True
-                ),
+                **{
+                    "base_url": ENDPOINT,
+                    "model": PARENT,
+                    "local_structured_thinking": True,
+                    "thinking_stream_disposition": "displayable",
+                    "thinking_round_trip_version": 1,
+                    # Never the child's answer: every case saves another mode or
+                    # leaves the child without the parent's template facts.
+                    "reasoning_replay": ReasoningReplayPolicy(
+                        "all", "parent", template_family="parent", native_tools=True
+                    ),
+                    **parent,
+                }
             ),
         )
         _join_fleet_threads()
@@ -278,3 +284,153 @@ def test_child_fallback_model_follows_saved_reasoning_history(
     assert gateway.child_tools[1:] == [None, None]
     assert {r.reasoning_replay.mode for r, _ in gateway.child_requests[1:]} == {mode}
     assert counted[SPARE] == {mode}
+
+
+# What a local parent gets with no reviewed template, effort or model hint.
+DEFAULT_CAPTURE = {
+    "thinking_stream_disposition": "ignored",
+    "thinking_round_trip_version": None,
+}
+
+
+class _ServerGateway(ConsoleProviderGateway):
+    """The real gateway in front of a scripted local server."""
+
+    def __init__(self, turns):
+        self.turns = turns
+        self.sent = []
+        self.records = {}
+        super().__init__(
+            config_provider=dict,
+            environ={},
+            chat_api_call_fn=lambda **kwargs: iter(
+                self._answer(kwargs["model"], kwargs["messages_payload"])
+            ),
+        )
+
+    def stream_chat(self, resolution, *args, **kwargs):
+        self.records[resolution.model] = resolution.local_structured_thinking
+        return super().stream_chat(resolution, *args, **kwargs)
+
+    def _new_owned_http_client(self):
+        def respond(request):
+            if request.method == "GET":
+                return httpx.Response(404)
+            body = json.loads(request.content)
+            lines = self._answer(body["model"], body["messages"])
+            return httpx.Response(200, text="\n\n".join(lines) + "\n\n")
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+    def _answer(self, model, messages):
+        self.sent.append((model, messages))
+        deltas = self.turns[model].pop(0)
+        return [
+            *("data: " + json.dumps({"choices": [{"delta": d}]}) for d in deltas),
+            "data: [DONE]",
+        ]
+
+    def close(self):
+        asyncio.run(self.aclose())
+
+
+def _tool_delta(name, args, call_id):
+    call = _native_calls(name, args, call_id).tool_calls[0]
+    return {"tool_calls": [{"index": 0, **call}]}
+
+
+@pytest.mark.parametrize(
+    ("provider", "field"),
+    [
+        ("llama_cpp", "reasoning_content"),
+        ("local_vllm", "reasoning_content"),
+        ("local_ollama", "reasoning"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("saved", "child", "replayed"),
+    [
+        ("auto", CHILD, ["child thought"]),
+        ("all", CHILD, ["child thought"]),
+        ("current", CHILD, ["child thought"]),
+        ("off", CHILD, []),
+        # The gateway never records a local Kimi model's separate field.
+        ("all", "kimi-child", []),
+    ],
+)
+def test_child_thinking_is_recorded_under_a_default_parent(
+    tmp_path, provider, field, saved, child, replayed
+):
+    gateway = _ServerGateway(
+        {
+            PARENT: [
+                [
+                    {field: "parent thought"},
+                    _tool_delta(SPAWN_TOOL_NAME, {"task": "add", "agent": "w"}, "p1"),
+                ],
+                [_tool_delta(WAIT_AGENTS_TOOL_NAME, {}, "p2")],
+                [{"content": "parent done"}],
+            ],
+            child: [
+                [
+                    {field: "child thought"},
+                    _tool_delta("calculator", {"expression": "1+1"}, "k1"),
+                ],
+                [{"content": "child done"}],
+            ],
+        }
+    )
+    key = reasoning_override_key(provider, ENDPOINT, child)
+
+    _run_parent(
+        tmp_path,
+        gateway,
+        {
+            "reasoning_history": saved,
+            "reasoning_native_tool_overrides": {key: True},
+        },
+        AgentDefinition(name="w", instructions="Add.", model=child),
+        provider=provider,
+        execution_key=provider,
+        readiness_key=provider,
+        **DEFAULT_CAPTURE,
+    )
+
+    assert gateway.records == {PARENT: True, child: child == CHILD}
+    thoughts = {PARENT: [], child: []}
+    for model, rows in gateway.sent:
+        thoughts[model].append([row[field] for row in rows if field in row])
+    assert thoughts[child] == [[], replayed]
+    assert thoughts[PARENT] == [[], ["parent thought"], ["parent thought"]]
+
+
+def test_child_fallback_thinking_is_recorded_under_a_default_parent(tmp_path):
+    gateway = _Gateway(
+        parent=[
+            [_native_calls(SPAWN_TOOL_NAME, {"task": "add", "agent": "worker"})],
+            [_native_calls(WAIT_AGENTS_TOOL_NAME, {}, "p2")],
+            ["parent done"],
+        ],
+        child=[
+            ChatModelUnavailableError(provider="llama_cpp"),
+            [_thought("spare", SPARE), fence("calculator", {"expression": "2+2"})],
+            ["child done"],
+        ],
+    )
+
+    _run_parent(
+        tmp_path,
+        gateway,
+        {"reasoning_history": "all"},
+        AgentDefinition(
+            name="worker",
+            instructions="Add.",
+            provider="llama_cpp",
+            model=CHILD,
+            fallback_models=(("llama_cpp", SPARE),),
+        ),
+        **DEFAULT_CAPTURE,
+    )
+
+    assert [r.model for r, _ in gateway.child_requests] == [CHILD, SPARE, SPARE]
+    assert gateway.child_thoughts() == [[], [], ["spare"]]
