@@ -29,7 +29,7 @@ from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .bulk_sources_modal import OpenBulkSourcesRequested
 from .humane_time import humane_timestamp
-from .inspector_pane import CheckNowRequested, PreviewRequested
+from .inspector_pane import CheckNowRequested, PreviewRequested, can_preview
 from .table_selection import IdSelectionModel, highlight_is_user_driven, row_with_id
 from .watchlists_help import SOURCE_HINT
 
@@ -697,6 +697,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     variant="default",
                     disabled=self.create_runtime_backend != "local",
                 )
+                if self.create_runtime_backend == "local":
+                    yield Button("New radar", id="sources-new-radar", compact=True)
                 yield Button("Filters", id="sources-filter-toggle", variant="default")
             if self.show_filter_editor:
                 with Horizontal(
@@ -737,7 +739,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 yield Button(
                     "Preview",
                     id="sources-preview-button",
-                    disabled=self.selected_source is None,
+                    disabled=not can_preview(self.selected_source),
                 )
                 # TASK-2309: busy state read at compose time too, not only via
                 # the surgical `_update_action_buttons` repaint below -- this
@@ -753,6 +755,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     id="sources-check-now-button",
                     disabled=self.selected_source is None or check_now_busy,
                 )
+                if self.create_runtime_backend == "local":
+                    yield Button("Edit radar", id="sources-edit-radar", compact=True)
                 yield Button("Import OPML", id="sources-import-opml-button")
                 yield Button("Export OPML", id="sources-export-opml-button")
 
@@ -1826,6 +1830,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(event.button.id)
+        if button_id in {"sources-new-radar", "sources-edit-radar"}:
+            return
         if button_id == "sources-new-button":
             self.show_create_form = True
         elif button_id == "sources-add-several-button":
@@ -2324,7 +2330,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         except NoMatches:
             return
         disabled = self.selected_source is None
-        preview_button.disabled = disabled
+        preview_button.disabled = not can_preview(self.selected_source)
         # TASK-2309: Check now additionally disables, and relabels, while the
         # selected source has a check in flight -- the busy state a second,
         # confused click must see rather than silently queuing a duplicate

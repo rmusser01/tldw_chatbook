@@ -344,6 +344,10 @@ def sanitize_watchlist_failure_stats(
 
     if failure is not None:
         safe_stats.update(watchlist_failure_stats(failure))
+    if "radar" in stats:
+        from .radar_collection import safe_coverage
+
+        safe_stats.update(safe_coverage(stats))
     return safe_stats, failure
 
 

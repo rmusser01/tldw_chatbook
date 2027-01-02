@@ -513,6 +513,8 @@ def test_priority_adjustment_is_reversed_for_reopening_candidates():
 @pytest.mark.parametrize(
     ("read_mode", "priority_target", "width", "expected_collapsed"),
     [
+        (True, Region.ITEMS, 80, frozenset({Region.LEFT_RAIL, Region.RIGHT_RAIL})),
+        (True, Region.ITEMS, 76, frozenset(region_layout.COLLAPSIBLE_REGIONS)),
         (True, None, 155, frozenset()),
         (True, None, 154, frozenset({Region.RIGHT_RAIL})),
         (

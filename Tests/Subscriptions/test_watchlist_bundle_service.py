@@ -9,6 +9,10 @@ from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundle
 pytestmark = pytest.mark.bootstrap_profile
 
 
+# add_subscription reads the auto-pause threshold from the admitted profile.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 @pytest.fixture
 def db(tmp_path):
     return SubscriptionsDB(str(tmp_path / "subs.db"), client_id="test")

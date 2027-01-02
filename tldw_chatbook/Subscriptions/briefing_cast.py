@@ -564,6 +564,9 @@ def _start_script(
             f"briefing {briefing_id} is {briefing['status']!r}, not complete; "
             "a script can only be cast from a complete briefing"
         )
+    from .radar_briefing import with_warning
+
+    briefing = with_warning(db, briefing)
 
     preset = db.get_briefing_preset(preset_id)
     if preset is None:
@@ -1134,6 +1137,14 @@ def _start_cast_from_text(
     if kept is None:
         raise ScriptCastError(f"kept briefing {kept_briefing_id} does not exist")
 
+    # Notices can be newer than the kept copy. Match the body as well as the id:
+    # an imported copy can carry the id of a different local report.
+    from .radar_briefing import same_report, with_warning
+
+    # Kept Briefings also opens without a Subscriptions database.
+    source = subs_db and subs_db.get_briefing(kept.get("source_briefing_id"))
+    if source and same_report(source, kept):
+        kept = with_warning(subs_db, source)
     body = (kept.get("body_markdown") or "").strip()
     if not body:
         raise ScriptCastError(

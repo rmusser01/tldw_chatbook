@@ -65,6 +65,8 @@ PANE_MINIMUM_WIDTHS: dict[Region, int] = {
 
 #: Preferred comfort width for the permanent Reader or management canvas.
 CENTRE_COMFORT_WIDTH = 44
+# A deliberate Feed Items open can temporarily narrow the adjacent reader.
+COMPACT_READER_WIDTH = 20
 
 #: Extra columns a responsively collapsed pane must clear before it
 #: re-expands (TASK-22211). Same value and role as the Library reader's
@@ -140,6 +142,65 @@ class RegionLayout:
         return RegionLayout(collapsed=frozenset(collapsed))
 
 
+def needs_compact_reader(layout: RegionLayout, *, width: int, read_mode: bool) -> bool:
+    """Whether a deliberate Feed Items open leaves less than the comfort width.
+
+    Args:
+        layout: The effective layout on screen.
+        width: Workbench width in terminal columns, or 0 before the first layout.
+        read_mode: Whether Read's Feed Items pane is mounted.
+
+    Returns:
+        True only where `resolve_effective_layout` kept Feed Items open at
+        the reader's expense.
+    """
+    return (
+        read_mode
+        and not layout.is_collapsed(Region.ITEMS)
+        and 0
+        < width
+        < CENTRE_COMFORT_WIDTH
+        + len(READ_SIDE_PANE_ORDER) * PANE_GRIP_WIDTH
+        + sum(
+            PANE_MINIMUM_WIDTHS[region]
+            for region in READ_SIDE_PANE_ORDER
+            if not layout.is_collapsed(region)
+        )
+    )
+
+
+@dataclass(frozen=True)
+class ResponsivePriorityLease:
+    """A manually prioritized pane and the mode where it originated."""
+
+    target: Region
+    read_mode: bool
+    #: Feed Items was opened where the reader could not keep its comfort width.
+    compact_reader: bool = False
+
+    @classmethod
+    def opened(
+        cls, target: Region, *, read_mode: bool, width: int
+    ) -> ResponsivePriorityLease:
+        """Record a deliberate open at the current workbench width.
+
+        Args:
+            target: The pane the user opened.
+            read_mode: Whether Read's Feed Items pane is mounted.
+            width: Workbench width in terminal columns.
+
+        Returns:
+            A lease that lets only a narrow Feed Items open compact the reader.
+        """
+        alone = RegionLayout(frozenset(COLLAPSIBLE_REGIONS) - {Region.ITEMS})
+        return cls(
+            target,
+            read_mode,
+            target is Region.ITEMS
+            and needs_compact_reader(alone, width=width, read_mode=read_mode),
+        )
+
+
 def resolve_effective_layout(
     preferred: RegionLayout,
     *,
@@ -148,6 +209,7 @@ def resolve_effective_layout(
     article_focus: bool,
     priority_target: Region | None,
     previous: RegionLayout | None = None,
+    compact_reader: bool = True,
 ) -> RegionLayout:
     """Derive mounted side-pane collapses without changing ``preferred``.
 
@@ -158,6 +220,8 @@ def resolve_effective_layout(
         article_focus: Whether every mounted side pane is temporarily hidden.
         priority_target: An expanded mounted pane to collapse last, if any.
         previous: Previously resolved effective layout used for hysteresis.
+        compact_reader: Whether a prioritized Feed Items pane may narrow the
+            reader below its comfort width.
 
     Returns:
         A new effective layout with no solo or restore state.
@@ -190,6 +254,20 @@ def resolve_effective_layout(
         nominal_collapsed.add(region)
         required_width -= PANE_MINIMUM_WIDTHS[region]
 
+    if (
+        read_mode
+        and compact_reader
+        and priority_target is Region.ITEMS
+        and Region.ITEMS in nominal_collapsed - preferred_collapsed
+        and width
+        >= COMPACT_READER_WIDTH
+        + len(mounted) * PANE_GRIP_WIDTH
+        + PANE_MINIMUM_WIDTHS[Region.ITEMS]
+    ):
+        # At 80 columns even closing both rails cannot fit the usual reader.
+        # Keep the grip usable without changing automatic collapse or preferences.
+        nominal_collapsed.remove(Region.ITEMS)
+        return RegionLayout(collapsed=frozenset(nominal_collapsed))
     if previous is None:
         return RegionLayout(collapsed=frozenset(nominal_collapsed))
 

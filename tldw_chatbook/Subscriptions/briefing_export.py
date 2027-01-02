@@ -144,16 +144,7 @@ from .briefing_feed import FeedEpisode, build_feed_xml
 
 
 class BriefingExportError(RuntimeError):
-    """Raised when a briefing has nothing worth exporting.
-
-    The only raise site today is a `complete` row whose `body_markdown` is
-    NULL or blank -- `briefing_service.generate_briefing` never records an
-    empty body as `complete` (an empty provider response is recorded
-    `failed` instead), so reaching this is a hand-edited or otherwise
-    corrupted row, not a code path the service can produce. An empty file
-    is not an export, so this refuses rather than writing nothing and
-    calling it done.
-    """
+    """Raised for an empty briefing or a Radar preview that cannot be rechecked."""
 
 
 def safe_export_stem(text: str, *, fallback: str) -> str:

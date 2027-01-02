@@ -94,6 +94,12 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     # TASK-47810: a briefing schedule's revision-checked save.
     "tldw_chatbook/UI/Watchlists_Modules/briefing_schedule_dialog.py:"
     "BriefingScheduleDialog._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/UI/Watchlists_Modules/radar_details.py:"
+    "AnalysisDialog._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/UI/Watchlists_Modules/radar_dialog.py:"
+    "RadarDialog._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py:"
+    "ReviewDialog._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_session_switcher_modal.py:"
     "ConsoleSessionSwitcherModal._perform_safe_cancel": CONFIRM_QUIT,
     # TASK-38747 / TASK-45500.7: a goal launch, and a portrait-region save.

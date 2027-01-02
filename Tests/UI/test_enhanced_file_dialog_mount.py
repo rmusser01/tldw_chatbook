@@ -20,7 +20,7 @@ import toml
 from rich.style import Style
 from textual import events
 from textual.app import App, ComposeResult
-from textual.widgets import Input, Static
+from textual.widgets import Input, Select, Static
 
 from tldw_chatbook.config import _get_effective_config_path
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
@@ -1618,3 +1618,21 @@ async def test_search_keystrokes_debounce_into_one_filtered_repopulation(tmp_pat
             for index in range(dir_nav.option_count)
         }
         assert {"alpha.txt", "beta.txt", "gamma.txt"} <= restored
+
+
+@pytest.mark.asyncio
+async def test_sort_menus_survive_a_dialog_dismissed_while_it_opens(
+    tmp_path, monkeypatch
+):
+    """A prune that lands mid-mount leaves the sort menus without their children."""
+    compose = Select.compose
+
+    def compose_as_prune_lands(select):
+        select._pruning = True  # What App._prune sets. mount() then adds nothing.
+        return compose(select)
+
+    monkeypatch.setattr(Select, "compose", compose_as_prune_lands)
+    dialog = EnhancedFileOpen(location=str(tmp_path), filters=_make_filters())
+    async with _DialogHost(dialog).run_test() as pilot:
+        await pilot.pause()
+        assert not dialog.query_one("#listing-sort").children

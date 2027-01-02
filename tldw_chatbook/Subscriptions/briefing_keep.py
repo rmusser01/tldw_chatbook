@@ -169,8 +169,12 @@ def _ensure_compatible_kept_briefing(
     origin, and keep time describe mutable labels or keep provenance, not
     the original content, and must not prevent an additive re-keep.
     """
-    fields = ("body_markdown", "covers_through_item_id", "selection_mode", "model_used")
+    from .radar_briefing import same_report
+
+    fields = ("covers_through_item_id", "selection_mode", "model_used")
     compatible = all(briefing.get(field) == existing.get(field) for field in fields)
+    # A Radar report is kept with the notices known at that moment above its body.
+    compatible = compatible and same_report(briefing, existing)
     compatible = compatible and all(
         (briefing.get(field) or 0) == (existing.get(field) or 0)
         for field in ("item_count", "featured_count", "overflow_count")
@@ -382,6 +386,8 @@ def keep_briefing(
             function losing the create race and re-querying for it --
             not a state this function can recover from silently.
     """
+    from .radar_briefing import with_warning
+
     with subs_db.artifact_read_snapshot():
         briefing = subs_db.get_briefing(briefing_id)
         if briefing is None:
@@ -407,7 +413,7 @@ def keep_briefing(
                         watchlist_name=_watchlist_name(
                             subs_db, briefing["watchlist_id"]
                         ),
-                        body_markdown=briefing["body_markdown"],
+                        body_markdown=with_warning(subs_db, briefing)["body_markdown"],
                         covers_through_item_id=briefing.get("covers_through_item_id"),
                         covers_from_ts=_to_chacha_datetime(
                             briefing.get("covers_from_ts")

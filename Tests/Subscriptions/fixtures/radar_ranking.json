@@ -1,0 +1,26 @@
+{
+  "question": "memory retrieval agents",
+  "seed": "episodic recall and memory retrieval in autonomous agents",
+  "held_out": [
+    ["memory retrieval in human sleep studies", false],
+    ["drug delivery agents in memory disorders", false],
+    ["retrieval agents for library indexing", false],
+    ["memory retrieval for conversational agents", true],
+    ["episodic recall in autonomous agents", true],
+    ["episodic memory for embodied agents", true],
+    ["working memory retrieval in infants", false],
+    ["image retrieval by color", false],
+    ["memory management in autonomous agents", true],
+    ["retrieval augmented memory for planning agents", true],
+    ["episodic recall for autonomous robots", true],
+    ["retrieval of past actions in autonomous agents", true],
+    ["planning agents with long term memory", true],
+    ["distributed memory in parallel databases", false],
+    ["episodic recall strategies for conversational agents", true],
+    ["retrieval and indexing in autonomous archives", false],
+    ["memory retrieval in autonomous agents", true],
+    ["language agents with persistent episodic memory", true],
+    ["retrieval of personal documents by agents", false],
+    ["measuring recall in autonomous embodied agents", true]
+  ]
+}

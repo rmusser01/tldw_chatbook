@@ -44,6 +44,11 @@
 - **When one stage predicts a later one, call the later stage's own selection code (TASK-34100.16.1.3).** A hand-made copy missed an input that fresh-profile fixtures never have. Prove it end to end: acknowledge exactly what was predicted and require the later stage to pass, on a profile that holds every kind of input.
 - **End a live check with the next thing the user would do: send, save, switch (TASK-41285).** 17 focused and 1,000 neighbouring tests passed while a queued agent's wake left its Temporary Chat unable to save or send until a restart. The rig had no canvas controller or execution runtime, so neither release path ran; give at least one test the real runtime.
 
+- **Test read snapshots with a second SQLite connection (TASK-48083).** `SubscriptionsDB.transaction()` does not start a SQLite read transaction. Remove the row from another connection between the two reads, and assert the permission check still holds.
+- **Drive restored work through the real dispatcher (TASK-48023).** Restore a generation with pending work, run the timer and handler against recording providers, and check that nothing is sent before approval.
+- **Give each first-page comparison a fresh watch or database (TASK-48089).** A stored watch may be retrying only one provider's gap, so a preview and a saved check are not comparable.
+- **Upgrade a populated backup, not only an empty one (TASK-48216).** Migration checks that scan the whole file passed on two-row fixtures and refused a real backup with 5,000 articles. Restore thousands of rows on `dev` and on the branch, and compare the SQLite steps.
+
 ## UI, Layout & State Evidence
 
 - **Load `CSS_PATH = BUNDLED_STYLESHEET` before asserting geometry or `.display`.** Without real CSS, dimensions and visibility measure nothing.
@@ -55,6 +60,10 @@
 - **Textual's button ignores a press for 0.2 s after the last one, so a test that presses twice in a row can lose the second press (TASK-56219).** While the button has the class `-active`, Enter and clicks do nothing; only a direct `Button.press()` call still goes through. One test presses Export twice. In a normal run on a busy Mac the second press was lost, and the dialog it should open never came; CI probably failed the same way. Wait for `not button.has_class("-active")` before the press.
 - **Do not let temp-path length leak into UI geometry tests (TASK-40318).** Short fixed labels or controlled temp dirs prevent `basetemp` length from flipping wrapping or truncation between local runs and CI.
 - **Hidden placeholders, teardown exception chains, and region widths are not visual proof (PR3496, TASK-7867).** Verify rendered text/paint and check whether a button's label actually fits its box.
+
+- **Hold a periodic refresh open across the keypress (TASK-48214).** Gate the background read with an event, press the key while it is pending, and assert the action still runs exactly once. Waiting for workers afterwards cannot recover a dropped press.
+- **Open stacked modals from their real launcher (TASK-47574).** Pushing the child dialog directly hid a `DuplicateIds` crash. Close it too, and check the parent's controls come back.
+- **Watchlists mounts Read before any section switch (TASK-47567).** When a section fails to mount, check the first worker exception; the test's services need a typed Read page and an arrival count.
 
 ## Isolation, Teardown & Diagnostics
 
@@ -82,6 +91,7 @@
 - **Choose the tests to run by what reaches the changed code, not by their names (TASK-49587).** Two tests in `test_screen_navigation.py` call `LibraryScreen.on_key` with a stand-in for the key, and a change that read one more attribute of it broke them. The pull request was green, because the light CI tier does not run them; only a reviewer's search of the whole test tree found it. The next change, to the focus of "Load more", passed its own tests and all of the tree's key tests, and broke four paging tests in `test_library_notes_folder_navigator.py`. Search `Tests/` for the changed names and also for the ids and classes of the controls, and run every file that comes up.
 - **A static census that matches only literal names misses dynamic lookups and scheduled references (TASK-36953.1, TASK-1378.2, TASK-39053).** When a census row "disappears", verify the code path actually retired rather than becoming invisible to the scanner.
 - **Keep predictive checks coupled to the real oracle's ceiling and inputs (TASK-34100.5.3, PR3496).** A matching manifest hash cannot reconcile an obsolete semantic oracle, and an operation counter cannot see inside regex backtracking (TASK-38226).
+- **Count calls at the boundary a fixture actually reaches (TASK-48133).** An earlier adapter rejected the malformed row, so the spy recorded zero calls while the visible failure looked right. Pair the call count with the outcome at each boundary.
 - **Do not trust idle single-shard timings as universal lane budgets (TASK-40724, TASK-36532).** Check current CI job durations and time reclaim/cleanup cost as well as steady-state leaks (TASK-33620.15.3).
 - **Never batch fixture DDL via `with conn:` alone (TASK-40726).** Python's `sqlite3` connection context commits/rolls back DML; it does not batch implicit DDL commits.
 - **A sleeping loopback server handler is paid in full on `async with server` exit (TASK-38965).** Abort or unblock sleeping handlers before closing the test server.

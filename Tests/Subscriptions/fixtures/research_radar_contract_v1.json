@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "server_revision": "58c5dfc6344b371fec84745339685b35d8676d5a",
+  "doi": [
+    {"input":"10.1234/X","expected":"10.1234/x"},
+    {"input":"DOI: 10.1234/X","expected":"10.1234/x"},
+    {"input":"10.1234%2FX","expected":"10.1234/x"},
+    {"input":"https://doi.org/10.1234%2FX","expected":"10.1234/x"},
+    {"input":"http://dx.doi.org/10.1234/X?ref=feed#section","expected":"10.1234/x"},
+    {"input":"doi:10.1234/x.","expected":"10.1234/x.","server":"10.1234/x"},
+    {"input":"<https://doi.org/10.1234/X>.","expected":"10.1234/x","server":"10.1234/x>"},
+    {"input":"10.1234/a(b).c;d","expected":"10.1234/a(b).c;d"},
+    {"input":"https://doi.org/10.1234/a%3Fq%23f?src=1","expected":"10.1234/a?q#f","server":"10.1234/a"},
+    {"input":"https://doi.org/10.1234/x%2E","expected":"10.1234/x.","server":"10.1234/x"},
+    {"input":"https://doi.org/10.1234/x%252Fy","expected":"10.1234/x%252fy","server":"10.1234/x%2fy"}
+  ],
+  "arxiv": [
+    {"ids":["2601.01234v1","2601.01234v2"],"expected":true},
+    {"ids":["hep-th/9901001v1","hep-th/9901001v2"],"expected":true},
+    {"ids":["math.GT/0309136v1","math.gt/0309136v2"],"expected":true},
+    {"ids":["2601.01234v1","2601.01235v1"],"expected":false}
+  ],
+  "openalex": [
+    {"ids":["W1","https://openalex.org/W1"],"expected":true},
+    {"ids":["https://openalex.org/W1","W2"],"expected":false}
+  ],
+  "passage": [
+    {"abstract":"Recall increased by 0.1, below our threshold.","quote":"Recall increased","expected":false},
+    {"abstract":"Recall increased? No.","quote":"Recall increased","expected":false},
+    {"abstract":"Recall increased by 0.1, below our threshold.","quote":"Recall increased by 0.1, below our threshold.","expected":true},
+    {"abstract":"We found no evidence that recall increased.","quote":"recall increased.","expected":false},
+    {"abstract":"Recall increased only in controls.","quote":"Recall increased","expected":false},
+    {"abstract":"Randomized trial. Recall improved. Follow up.","quote":"Recall improved.","expected":true},
+    {"abstract":"Recall increased. Recall increased.","quote":"Recall increased.","expected":false,"server":true}
+  ]
+}

@@ -103,6 +103,7 @@ def quick_help(section: str, focused: object) -> str:
         " ".join(f"{key}={label}" for key, label in SOURCE_SHORTCUTS)
         if source_table_focused(section, focused)
         else "Read: j/k=move space=next-unread m=read/unread s=star o=open "
+        "v=paper-history "
         "a=mark-all-read u=undo /=search r=refresh-all"
     )
     return (
