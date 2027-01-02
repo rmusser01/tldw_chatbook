@@ -655,7 +655,7 @@ _MEDIA_CARRY = ("7", "media-row:7", True)
     ],
 )
 async def test_input_on_key_never_sees_withdraws_a_pending_down(
-    site, event, media_carry_after, monkeypatch
+    site, event, media_carry_after
 ) -> None:
     """R2-2 (screen-level): the note fields' PRIORITY Tab/Shift+Tab and Shift+F6
     reach the screen's focus actions without passing ``on_key``, and the wheel
@@ -668,11 +668,6 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(
     focus off it, but a wheel scroll chooses nothing and keeps it (#3569
     review r2 N1).
     """
-    import tldw_chatbook.UI.Screens.library_screen as library_screen_module
-
-    monkeypatch.setattr(
-        library_screen_module, "focus_relative_workbench_pane", lambda *_a, **_kw: None
-    )
     screen = SimpleNamespace(
         _library_notes_filter_row_handoff=("thes", True),
         _media_state=LibraryMediaState(

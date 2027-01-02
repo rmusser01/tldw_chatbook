@@ -22,6 +22,7 @@ from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.library_media_rows import summary_row
 from textual.color import Color
 from textual.containers import VerticalScroll
+from textual.widget import Widget
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
@@ -61,6 +62,9 @@ from tldw_chatbook.UI.Library_Modules.library_media_trash_browse_controller impo
     MediaTrashMutationClaim,
 )
 from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT, _contrast_ratio
+
+# TASK-41772: `_build_test_app` reads config, so a run of this file alone needs it.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _canonical_trash_items(count: int = 45) -> list[dict[str, object]]:
@@ -1573,6 +1577,379 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("moment", "selector"),
+    [
+        ("before_opening_focus", "#library-media-trash-search"),
+        ("after_opening_focus", "#library-media-trash-search"),
+        ("before_page_result", "#library-media-trash-search"),
+        ("in_page_rebuild", "#library-media-trash-search"),
+        ("in_page_rebuild_unhandled", "#library-media-trash-search"),
+        ("before_new_request", "#library-media-trash-search"),
+        # Loading disables Next, so focus has to wait elsewhere for the result.
+        ("before_new_request", "#library-media-trash-next"),
+        ("while_loading", "#library-media-trash-type-choices"),
+        ("while_loading_fails", "#library-media-trash-type-choices"),
+        ("while_loading_fails_reopened", "#library-media-trash-type-filter"),
+        ("on_return", "#library-media-trash-search"),
+        ("before_opening_focus", "#library-search-input"),
+        ("before_page_result", "#library-search-input"),
+        ("after_choosing_search", "#library-search-input"),
+        ("on_parked_grip", "#library-browse-library-grip"),
+    ],
+)
+async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted(
+    monkeypatch, moment, selector
+):
+    """The control the user chose keeps focus through Trash's own focus moves.
+
+    The app's move or claim comes before the screen has handled the user's focus
+    event (``before_*``, ``after_opening_focus``), or a rebuild removes the
+    control the user just chose, with its event handled or not
+    (``in_page_rebuild*``). ``on_return`` is the refresh a return to the Library
+    makes, which claims no focus of its own. ``while_loading`` opens the type
+    chooser before the page it asked for earlier comes back, or fails to;
+    ``_reopened`` also closes it, which returns focus to that request's target.
+    ``after_choosing_search`` leaves Trash again: the choice made there must not
+    bring focus back. ``on_parked_grip`` clicks the grip a rebuild has just
+    parked focus on, before the screen handles the parking.
+    """
+    from textual.events import DescendantFocus
+
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_library_shell import (
+        LibraryHarness,
+        _active_library_screen,
+        _seed_conversations,
+        _two_media_items,
+        _wait_for_condition,
+        _wait_for_library_shell,
+    )
+
+    app = _build_test_app()
+    app.library_new_profile_admission = False
+    _seed_conversations(app, [], media=_two_media_items())
+    feed = _MountedTrashFeed(_canonical_trash_items(21), gate_first=True)
+    feed.install(app.media_reading_scope_service)
+    host = LibraryHarness(app)
+    moved_to: list[Widget] = []
+
+    try:
+        async with host.run_test(size=(235, 52)) as pilot:
+            screen = _active_library_screen(host)
+            media = screen._media_controller
+            trash = screen._library_media_trash_browse_controller
+            await _wait_for_library_shell(screen, pilot)
+            screen.query_one("#library-row-browse-media", Button).press()
+            await _wait_for_first_media_page(screen, pilot)
+
+            def user_moves(to: str = selector, *, event_handled: bool = False) -> None:
+                """Move focus as a click or Tab does, up to its queued event."""
+                target = screen.query_one(to)
+                screen._mark_library_notes_user_interaction()
+                screen._library_input_focus = target
+                screen.set_focus(target)
+                assert screen.focused is target
+                if event_handled:
+                    screen.on_descendant_focus(DescendantFocus(target))
+                moved_to.append(target)
+
+            async def settle_with_focus_on(expected: str) -> None:
+                await _wait_for_condition(
+                    pilot,
+                    lambda: f"#{getattr(screen.focused, 'id', None)}" == expected,
+                    message=lambda: f"{expected} lacks focus: {screen.focused!r}.",
+                )
+                for _ in range(5):
+                    await pilot.pause(0.05)
+                assert screen.focused is screen.query_one(expected)
+
+            after_paint = media._focus_library_media_trash_after_paint
+            sync = media._sync_library_media_trash_state
+
+            def forced_after_paint(identity, generation):
+                if moment == "before_opening_focus" and not moved_to:
+                    user_moves()
+                if moment == "after_choosing_search" and not moved_to:
+                    user_moves("#library-media-trash-search")
+                after_paint(identity, generation)
+                if moment == "after_opening_focus" and not moved_to:
+                    user_moves()
+
+            def forced_sync(focus_identity):
+                in_rebuild = moment.startswith("in_page_rebuild")
+                if moment == "before_new_request":
+                    due = trash.state.loading and trash.state.applied_result is not None
+                else:
+                    due = not trash.state.loading and (
+                        in_rebuild or moment == "before_page_result"
+                    )
+                due = due and not moved_to
+                if due and not in_rebuild:
+                    user_moves()
+                sync(focus_identity)
+                if due and in_rebuild:
+                    user_moves(event_handled=moment == "in_page_rebuild")
+
+            monkeypatch.setattr(
+                media, "_focus_library_media_trash_after_paint", forced_after_paint
+            )
+            monkeypatch.setattr(media, "_sync_library_media_trash_state", forced_sync)
+            reset_focus = screen._reset_focus
+
+            def forced_reset(widget, avoiding=None):
+                reset_focus(widget, avoiding)
+                parked = f"#{getattr(screen.focused, 'id', None)}" == selector
+                if moment == "on_parked_grip" and parked and not moved_to:
+                    if trash.state.applied_result is not None:
+                        user_moves()
+
+            monkeypatch.setattr(screen, "_reset_focus", forced_reset)
+
+            screen.query_one("#library-media-trash-open", Button).press()
+            await _wait_for_condition(
+                pilot,
+                feed.entered.is_set,
+                message="Initial Trash request never reached its gate.",
+            )
+            if moment.endswith("_opening_focus"):
+                await _wait_for_condition(
+                    pilot,
+                    lambda: bool(moved_to),
+                    message="The app's opening focus move never ran.",
+                )
+                await pilot.press("d", "r", "a", "f", "t")
+                await pilot.pause()
+                assert screen.focused is moved_to[0]
+                assert moved_to[0].value == "draft"
+            elif moment == "after_choosing_search":
+                await _wait_for_condition(
+                    pilot,
+                    lambda: bool(moved_to),
+                    message="The app's opening focus move never ran.",
+                )
+                await settle_with_focus_on("#library-media-trash-search")
+                user_moves()
+                await pilot.pause()
+            else:
+                await settle_with_focus_on("#library-media-trash-back")
+
+            feed.release.set()
+            loading_moment = moment.startswith("while_loading")
+            if moment in ("before_new_request", "on_return") or loading_moment:
+                await settle_with_focus_on("#library-media-trash-row-0")
+                feed.calls.clear()
+                feed.entered.clear()
+                feed.release.clear()
+                feed.fail_counts[("", 0)] = int("_fails" in moment)
+                reopened = moment.endswith("_reopened")
+                target = selector if reopened else "#library-media-trash-back"
+                if moment == "on_return":
+                    user_moves()
+                    await pilot.pause()
+                    trash.request(
+                        MediaTrashScope(), origin="entry", focus_identity=None
+                    )
+                else:
+                    trash.retry(focus_identity=target)
+                if loading_moment:
+                    await settle_with_focus_on(target)
+                    user_moves("#library-media-trash-type-filter")
+                    await pilot.press("enter")
+                    await settle_with_focus_on("#library-media-trash-type-choices")
+                if reopened:
+                    await pilot.press("escape")
+                    await settle_with_focus_on(selector)
+                await _wait_for_condition(
+                    pilot,
+                    lambda: (
+                        feed.entered.is_set()
+                        and bool(screen.query(selector))
+                        and screen.query_one(selector) is not moved_to[0]
+                    ),
+                    message="The new request never rebuilt Trash.",
+                )
+                for _ in range(5):
+                    await pilot.pause(0.05)
+                feed.release.set()
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    bool(moved_to)
+                    and not trash.state.loading
+                    and bool(screen.query("#library-media-trash-row-0"))
+                ),
+                message="The page result never rebuilt Trash.",
+            )
+            await settle_with_focus_on(selector)
+            if "_fails" in moment:
+                assert screen.query("#library-media-trash-retry")
+            if moment == "while_loading_fails":
+                await pilot.press("escape")
+                await settle_with_focus_on("#library-media-trash-type-filter")
+    finally:
+        feed.release.set()
+
+
+@pytest.mark.asyncio
+async def test_media_trash_app_focus_does_not_yield_to_its_own_earlier_move(
+    monkeypatch,
+):
+    """A control the app itself just focused does not block the first row."""
+    from Tests.UI.test_library_shell import (
+        _active_library_screen,
+        _wait_for_condition,
+        _wait_for_library_shell,
+    )
+
+    host = _trash_production_host()
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        media = screen._media_controller
+        await _wait_for_library_shell(screen, pilot)
+        _MountedTrashFeed(_one_trash_item()).install(
+            host.app_instance.media_reading_scope_service
+        )
+        screen.query_one("#library-row-browse-media", Button).press()
+        await _wait_for_first_media_page(screen, pilot)
+        after_paint = media._focus_library_media_trash_after_paint
+        forced: list[bool] = []
+
+        def forced_after_paint(identity, generation):
+            if not forced and screen.query("#library-media-trash-row-0"):
+                forced.append(True)
+                back = screen.query_one("#library-media-trash-back", Button)
+                screen._library_notes_programmatic_focus_target = back
+                screen.set_focus(back)
+            after_paint(identity, generation)
+
+        monkeypatch.setattr(
+            media, "_focus_library_media_trash_after_paint", forced_after_paint
+        )
+        # As the click or key that opens Trash does; a move counts only then.
+        screen._mark_library_notes_user_interaction()
+        screen.query_one("#library-media-trash-open", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                bool(forced)
+                and getattr(screen.focused, "id", None) == "library-media-trash-row-0"
+            ),
+            message=lambda: f"The first row never took focus: {screen.focused!r}.",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["delete", "restore"])
+@pytest.mark.parametrize("succeeds", [True, False])
+async def test_media_trash_finished_action_leaves_focus_where_the_user_went(
+    action, succeeds
+):
+    """A delete or restore that ends while the user types elsewhere takes no focus."""
+    from Tests.UI.test_library_shell import (
+        _active_library_screen,
+        _wait_for_condition,
+        _wait_for_library_shell,
+        _wait_for_selector,
+    )
+
+    host = _trash_production_host()
+    service = host.app_instance.media_reading_scope_service
+    feed = _MountedTrashFeed(_canonical_trash_items(3))
+    feed.install(service)
+    started, release = threading.Event(), threading.Event()
+
+    async def finish(_service, *, mode, media_id, **_kwargs):
+        started.set()
+        await asyncio.to_thread(release.wait, 10.0)
+        if not succeeds:
+            return None
+        item = next(i for i in feed.items if i["backing_media_id"] == media_id)
+        feed.items.remove(item)
+        if action == "delete":
+            return {"ok": True, "media_id": media_id}
+        return {
+            "id": media_id,
+            "title": item["title"],
+            "type": item["media_type"],
+            "deleted": 0,
+            "is_trash": 0,
+            "last_modified": "2026-08-30T00:00:00+00:00",
+        }
+
+    finisher = types.MethodType(finish, service)
+    service.permanently_delete_media_item = service.restore_media_item = finisher
+    try:
+        async with host.run_test(size=(235, 52)) as pilot:
+            screen = _active_library_screen(host)
+            trash = screen._library_media_trash_browse_controller
+            await _wait_for_library_shell(screen, pilot)
+            screen.query_one("#library-row-browse-media", Button).press()
+            await _wait_for_first_media_page(screen, pilot)
+            screen.query_one("#library-media-trash-open", Button).press()
+            await _wait_for_selector(screen, pilot, "#library-media-trash-row-0")
+            await pilot.pause()
+            screen.query_one(f"#library-media-trash-{action}", Button).press()
+            if action == "delete":
+                confirm = "#library-media-trash-delete-confirm"
+                await _wait_for_selector(screen, pilot, confirm)
+                await pilot.pause()
+                screen.query_one(confirm, Button).press()
+            await _wait_for_condition(
+                pilot, started.is_set, message=f"The {action} never started."
+            )
+            await pilot.pause()
+
+            await pilot.click("#library-search-input")
+            await pilot.press("d", "r", "a", "f", "t")
+            loads = len(feed.calls)
+            release.set()
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    not trash.state.mutation_pending
+                    and not trash.state.loading
+                    and len(feed.calls) == loads + succeeds
+                ),
+                message=f"The {action} never finished.",
+            )
+            for _ in range(5):
+                await pilot.pause(0.05)
+            await pilot.press("x")
+            search = screen.query_one("#library-search-input", Input)
+            assert screen.focused is search
+            # A restored item changes the rail's counts, which rebuilds the box
+            # without its unsubmitted text; the new key must still land there.
+            rebuilt = succeeds and action == "restore"
+            assert search.value == ("x" if rebuilt else "draftx")
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key_action", ["next", "previous"])
+async def test_library_pane_keys_move_focus_at_once_as_the_users_own(key_action):
+    """F6 and Shift+F6 count like Tab, so no older app move undoes them."""
+    from Tests.UI.test_library_shell import (
+        _active_library_screen,
+        _wait_for_library_shell,
+    )
+
+    host = _trash_production_host()
+    async with host.run_test(size=(235, 52)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media", Button).press()
+        await _wait_for_first_media_page(screen, pilot)
+        screen._notes_state.resize_settling = True
+        before = screen.focused
+        getattr(screen, f"action_focus_{key_action}_workbench_pane")()
+        assert screen.focused is not before
+        assert screen.focused is screen._library_input_focus
+        assert screen._notes_state.resize_settling is False
+
+
+@pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_render_retry_matches_recoverable_browse_authority():
     """Retry copy, control, and focus exist only for a retryable browse."""
@@ -1645,8 +2022,9 @@ async def test_media_trash_render_retry_matches_recoverable_browse_authority():
             failed_origin=None,
         )
         controller.state = stale_loading
-        screen._media_state.trash_focus_identity = "#library-media-trash-row-0"
-        screen._media_controller._sync_library_media_trash_state(None)
+        screen._media_controller._sync_library_media_trash_state(
+            "#library-media-trash-row-0"
+        )
         await pilot.pause()
         loading_status = str(
             screen.query_one("#library-media-trash-status", Static).renderable
@@ -1661,7 +2039,9 @@ async def test_media_trash_render_retry_matches_recoverable_browse_authority():
             copy="List may be out of date.",
         )
         controller.state = stale_failure
-        screen._media_controller._sync_library_media_trash_state(None)
+        screen._media_controller._sync_library_media_trash_state(
+            screen._media_state.trash_focus_identity
+        )
         await pilot.pause()
         assert (
             screen.query_one("#library-media-trash-status", Static).renderable
@@ -3905,14 +4285,45 @@ def test_media_trash_mutation_focus_falls_to_same_position_then_previous_then_ba
     ) == (
         "#library-media-trash-row-3",
         "#library-media-trash-row-2",
+        "#library-media-trash-retry",
         "#library-media-trash-back",
     )
     assert LibraryMediaController._library_media_trash_focus_selectors(
         fake, "#library-media-trash-row-0"
     ) == (
         "#library-media-trash-row-0",
+        "#library-media-trash-retry",
         "#library-media-trash-back",
     )
+
+
+@pytest.mark.parametrize(
+    ("generation", "focused", "held", "chosen_at", "moved"),
+    [
+        (4, "search", True, None, False),  # nothing counted since
+        (5, "search", True, None, True),
+        (5, "grip", False, None, False),  # parked, then refocused with the window
+        (5, None, False, None, True),  # moved, then left for another window
+        (5, "grip", False, 5, True),  # the chosen row is being rebuilt
+        (5, "grip", False, 3, False),  # an older choice says nothing
+    ],
+)
+def test_user_moved_since_tells_a_move_from_parked_focus(
+    generation, focused, held, chosen_at, moved
+):
+    """A finished delete or restore claims focus only when the user stayed put."""
+    from tldw_chatbook.UI.Library_Modules.library_media_focus_preservation import (
+        user_moved_since,
+    )
+
+    chosen = None if chosen_at is None else ("#library-media-trash-row-1", chosen_at)
+    owner = SimpleNamespace(
+        focused=focused,
+        _notes_state=SimpleNamespace(focus_intent_generation=generation),
+        _media_state=SimpleNamespace(trash_chosen=chosen),
+        _library_focus_is_held=lambda: held,
+    )
+    assert user_moved_since(owner, 4) is moved
 
 
 def test_trash_open_enters_view_resets_state_and_kicks_fetch():
@@ -4239,6 +4650,7 @@ async def test_media_trash_permanent_delete_uses_only_scope_service_target_seam(
             mutation_authority=7,
             lifecycle_generation=7,
         ),
+        _notes_state=SimpleNamespace(focus_intent_generation=0),
         _library_selected_row_id=LIBRARY_ROW_BROWSE_MEDIA,
         _library_media_browse_controller=SimpleNamespace(
             mutation_refresh_scope=MediaBrowseScope(page=2),
