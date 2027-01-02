@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 
+from tldw_chatbook.Canvas.compiler import compile_canvas_document
 from tldw_chatbook.Canvas.gateway import (
     BridgeConfirmationRequest,
     CanvasGatewayScope,
@@ -489,6 +490,25 @@ def test_temporary_import_rename_previous_and_promotion_share_one_history():
     assert [row.actor_kind for row in rows] == ["user_import", "user_rename"]
     assert rows[0].source == rows[1].source
     assert rows[1].info.parent_revision_id == rows[0].info.revision_id
+
+
+def test_document_title_survives_markup_only_the_compiler_accepts():
+    """TASK-74633: Python's HTMLParser raises on ``<![name``, quoting the source."""
+    from tldw_chatbook.Canvas.native_authority import _document_title
+
+    after_title = (
+        "<!doctype html><html><head><title>Notes</title></head>"
+        "<body><textarea><![foo[ b</textarea></body></html>"
+    )
+    in_title = (
+        "<!doctype html><html><head><title><![foo</title></head><body></body></html>"
+    )
+    for source in (after_title, in_title):
+        compile_canvas_document(source)
+
+    assert _document_title(after_title) == "Notes"
+    # Newer Python patch releases read a title as plain text and do not raise.
+    assert _document_title(in_title) in {"Canvas", "<![foo"}
 
 
 def test_parsed_block_identity_is_idempotent_branch_bound_and_preserves_origin():

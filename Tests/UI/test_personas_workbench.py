@@ -62,7 +62,10 @@ from tldw_chatbook.Chat.console_conversation_activation import (
     ConsoleConversationActivationResult,
 )
 from tldw_chatbook.Chat.chat_handoff_models import ChatHandoffPayload
-from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_chat_store import (
+    ConsoleChatStore,
+    ConsoleSavedSessionCleanup,
+)
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Constants import (
     CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
@@ -110,6 +113,8 @@ from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
 from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.personas_screen import (
+    PERSONAS_INSPECTOR_RAIL_HANDLE_WIDTH,
+    PERSONAS_LIBRARY_RAIL_HANDLE_WIDTH,
     CharacterConversationLinkOutcome,
     PersonasScreen,
 )
@@ -4425,11 +4430,16 @@ async def test_app_promotion_fault_restores_exact_roleplay_runtime_and_lane() ->
         return None
 
     async def open_target(_request):
-        owned = store.restore_persisted_session(
-            title="Target",
-            workspace_id=None,
-            persisted_conversation_id="conversation-X",
-            all_nodes=[],
+        cleanup_owner = object()
+        owned = ConsoleSavedSessionCleanup(
+            store.restore_persisted_session(
+                title="Target",
+                workspace_id=None,
+                persisted_conversation_id="conversation-X",
+                all_nodes=[],
+                cleanup_owner=cleanup_owner,
+            ),
+            cleanup_owner,
         )
         return ConsoleActivationCommit(True, owned)
 
@@ -4539,11 +4549,16 @@ async def test_named_post_commit_cancellation_restores_exact_screen_and_runtime(
         return None
 
     async def open_target(_request):
-        owned = store.restore_persisted_session(
-            title="Target",
-            workspace_id=None,
-            persisted_conversation_id="conversation-X",
-            all_nodes=[],
+        cleanup_owner = object()
+        owned = ConsoleSavedSessionCleanup(
+            store.restore_persisted_session(
+                title="Target",
+                workspace_id=None,
+                persisted_conversation_id="conversation-X",
+                all_nodes=[],
+                cleanup_owner=cleanup_owner,
+            ),
+            cleanup_owner,
         )
         return ConsoleActivationCommit(True, owned)
 
@@ -4717,11 +4732,16 @@ async def test_app_owner_cancellation_after_commit_waits_for_atomic_settlement(
             await stage_release.wait()
 
     async def open_target(_request):
-        owned = store.restore_persisted_session(
-            title="Target",
-            workspace_id=None,
-            persisted_conversation_id="conversation-X",
-            all_nodes=[],
+        cleanup_owner = object()
+        owned = ConsoleSavedSessionCleanup(
+            store.restore_persisted_session(
+                title="Target",
+                workspace_id=None,
+                persisted_conversation_id="conversation-X",
+                all_nodes=[],
+                cleanup_owner=cleanup_owner,
+            ),
+            cleanup_owner,
         )
         await hold_stage("hydrate")
         return ConsoleActivationCommit(True, owned)
@@ -6814,7 +6834,25 @@ class TestConversationsPanel:
             assert screen._pending_character_conversation_link is link
             assert screen.query_one("#personas-character-link-recovery").display
             await pilot.pause()
+            # Retry reads the profile, card, revision and link on threads before
+            # it starts the page worker, so an idle worker list does not mean
+            # that it has finished.
+            retried = asyncio.Event()
+            apply_link = screen._apply_pending_character_conversation_link
+
+            async def apply_and_signal(**kwargs):
+                try:
+                    return await apply_link(**kwargs)
+                finally:
+                    retried.set()
+
+            monkeypatch.setattr(
+                screen,
+                "_apply_pending_character_conversation_link",
+                apply_and_signal,
+            )
             assert await pilot.click("#personas-character-link-retry")
+            await asyncio.wait_for(retried.wait(), 10)
             await app.workers.wait_for_complete()
             await pilot.pause()
             if mutation == "stale":
@@ -7118,13 +7156,16 @@ class TestConversationsPanel:
             await pilot.pause()
             work = screen.query_one("#personas-work-area")
             assert work.display
-            for name in ("library", "inspector"):
+            for name, wide in (
+                ("library", PERSONAS_LIBRARY_RAIL_HANDLE_WIDTH),
+                ("inspector", PERSONAS_INSPECTOR_RAIL_HANDLE_WIDTH),
+            ):
                 pane = screen.query_one(f"#personas-{name}-pane")
                 assert not pane.styles._inline_styles.has_rule("width")
                 assert not pane.styles._inline_styles.has_rule("min_width")
                 handle = screen.query_one(f"#personas-{name}-rail-handle")
-                for rule in ("width", "min_width", "max_width"):
-                    assert not handle.styles._inline_styles.has_rule(rule)
+                assert handle.styles.min_width.value == wide
+                assert handle.styles.max_width.value == wide
             action = screen.query_one("#personas-card-conversations", Button)
             action.scroll_visible(immediate=True)
             await pilot.pause()

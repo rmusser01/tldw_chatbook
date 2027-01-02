@@ -196,6 +196,7 @@ def _assert_bootstrap_import_inventory(tree):
             ("<module>", "Import", 0, None, (("re", None),)): 1,
             ("<module>", "Import", 0, None, (("stat", None),)): 1,
             ("<module>", "Import", 0, None, (("threading", None),)): 1,
+            ("<module>", "Import", 0, None, (("time", None),)): 1,
             ("<module>", "ImportFrom", 0, "__future__", (("annotations", None),)): 1,
             (
                 "<module>",

@@ -225,7 +225,7 @@ from ...Library.library_media_reader_state import (
     MediaReaderLayoutPreferences,
     resolve_media_reader_layout,
 )
-from ...Library.library_media_state import MediaBrowseScope, MediaTrashScope
+from ...Library.library_media_state import MediaBrowseScope
 from ...Library.row_selection import RowSelection
 from ...Widgets.Library.library_media_canvas import LibraryMediaRowScroll
 from .screen_support_types import (
@@ -549,7 +549,6 @@ class LibraryMediaState:
     trash_type_choices_visible: bool = False
     trash_focus_identity: str = "#library-media-trash-row-0"
     trash_focus_authority_generation: int = 0
-    trash_focus_request_key: tuple[MediaTrashScope, str] | None = None
     trash_mounted_authority: bool = False
     detail: Mapping[str, Any] | None = None
 
@@ -708,6 +707,16 @@ class LibraryMediaState:
     #: now the user's (r1 M2); a wheel or a dialog chooses nothing (r2 N1).
     pending_row_focus: tuple[str | None, str, bool] | None = None
     pending_row_focus_reset_target: Any | None = None
+    #: The control whose focus event the screen last handled, or the one the
+    #: app's own Trash move just chose. Focus elsewhere is not counted yet.
+    counted_focus: Any | None = None
+    #: The Trash control the user last chose, and the focus generation of that
+    #: move. It outranks an older app claim until a later move is counted.
+    trash_chosen: tuple[str, int] | None = None
+    #: Whether the latest page request's claim on ``trash_focus_identity`` still
+    #: stands. A press in Trash, a delete or restore step, or a return to the
+    #: Library ends it; the request finishing does not.
+    trash_request_owns_focus: bool = False
 
     def clear_pending_row_focus(self, landing: Any = True) -> None:
         """Withdraw the carry for a key or write (True) or a click on the target."""

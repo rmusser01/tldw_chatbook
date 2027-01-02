@@ -504,7 +504,15 @@ class SpeechTTSCategoryPanel(SettingsCategoryPanel):
             ),
             profiles=screen._speech_tts_profile_choices,
             profiles_unavailable=screen._speech_tts_profile_choices_unavailable,
-            config_snapshot=speech_tts_config,
+            # `[realtime]` and `[dictation]` are only in the raw config.
+            config_snapshot=(
+                raw_config
+                if isinstance(
+                    raw_config := speech_tts_config.get("COMPREHENSIVE_CONFIG_RAW"),
+                    Mapping,
+                )
+                else speech_tts_config
+            ),
             audio_cpp_observation=audio_cpp_observation,
             audio_cpp_configuration_revision=provider_runtime_revisions.get(
                 "audio_cpp"

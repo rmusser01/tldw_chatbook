@@ -902,7 +902,7 @@ def _settle_unsent_question(
     controller._set_run_state(state, session_id=session_id)
 
 
-def refuse_stale_continuation(controller, shown_question, queue_entry_id):
+def refuse_stale_continuation(controller, session_id, shown_question, queue_entry_id):
     """Refuse a hook continuation that is no longer current.
 
     The question is settled first: removing it later would also remove the
@@ -910,6 +910,7 @@ def refuse_stale_continuation(controller, shown_question, queue_entry_id):
 
     Args:
         controller: The Console chat controller.
+        session_id: The session whose continuation went stale.
         shown_question: As for ``settle_unsent_question``.
         queue_entry_id: The claimed queue entry.
 
@@ -922,4 +923,4 @@ def refuse_stale_continuation(controller, shown_question, queue_entry_id):
     settle_unsent_question(
         controller, shown_question, queue_entry_id, ConsoleSubmitResult(False, False, copy)
     )
-    return controller._block(shown_question[0][0], copy)
+    return controller._block(session_id, copy)

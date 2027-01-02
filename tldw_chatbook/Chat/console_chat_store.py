@@ -14379,10 +14379,10 @@ class ConsoleChatStore(
         nodes = self._nodes_by_session.get(session_id, {})
         if message_id is not None and message_id not in nodes:
             raise KeyError(f"Unknown Console message: {message_id}")
-        if message_id != self._active_leaf_by_session.get(session_id):
-            self.invalidate_response_rule_source(session_id, "branch_changed")
         if not self._persist_active_leaf(session_id, message_id):
             raise RuntimeError("Conversation cursor change was refused.")
+        if message_id != self._active_leaf_by_session.get(session_id):
+            self.invalidate_response_rule_source(session_id, "branch_changed")
         self._apply_active_leaf(session_id, message_id)
 
     def _apply_active_leaf(self, session_id: str, message_id: str | None) -> None:
@@ -17538,6 +17538,7 @@ class ConsoleChatStore(
                 "This conversation contains unreadable thinking data; "
                 "upgrade before retrying it."
             )
+        message.remember_replaced_text()
         message.content = ""
         message.thinking = None
         message.opaque_thinking_json = None
@@ -18982,12 +18983,11 @@ class ConsoleChatStore(
         # notes under it stay unsaved: a saved one would become the reply's
         # parent, and cut the question off after a restore. Notes under a refused
         # question stay saved (TASK-52593), re-parented via staged_id().
-        pending = {
+        left_out = {
             message.id
             for message in all_messages
             if is_pending_echo(message) and message.id not in accepted
         }
-        left_out = set(pending)
         for message in all_messages:  # parents come first
             if (
                 message.role is ConsoleMessageRole.SYSTEM
@@ -19295,16 +19295,6 @@ class ConsoleChatStore(
                         reservation,
                         canvas_contribution,
                     )
-
-        for message in all_messages:
-            # Accepted while the save was writing, when it could not be saved.
-            if message.id in pending and not (
-                is_pending_echo(message) or is_refused_echo(message)
-            ):
-                try:
-                    self.persist_message_if_needed(message.id)
-                except Exception as exc:  # the chat itself is saved by now
-                    logger.warning(f"Accepted question not saved: {type(exc).__name__}")
 
         if activity_contribution is not None:
             self._library_activity_buffer.confirm_contribution(

@@ -116,6 +116,25 @@ async def _open_switcher(chat, host):
     return host.screen
 
 
+async def _settle_reloads(owner, host, modal, pilot):
+    """Wait for the reloads that opening the switcher leaves behind."""
+    hydration = owner.console_runtime.ensure_activity_hydration()
+    if hydration is not None:
+        await hydration
+    await pilot.pause()
+    modal._poll_active_projection()
+    await _until(
+        lambda: (
+            not modal._query_pending
+            and all(
+                worker.is_finished
+                for worker in host.workers
+                if worker.group == "console-session-switcher-reconcile"
+            )
+        )
+    )
+
+
 @pytest.mark.asyncio
 async def test_installed_owner_opens_cold_reuses_warm_and_keeps_composer_focus(
     activation_library,
@@ -533,10 +552,107 @@ async def test_character_open_under_quit_question_explains_only_owned_interrupti
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("gesture", ["retry", "enter"])
+@pytest.mark.parametrize("cause", ["failed-open", "other-chat-write"])
+async def test_retry_after_failed_open_uses_the_current_search_revision(
+    activation_library, monkeypatch, cause, gesture
+):
+    """TASK-50213: any write, even the failed open's own, moved the revision."""
+    from tldw_chatbook.Chat.console_conversation_activation import (
+        ConsoleActivationCommit,
+    )
+
+    # Its 0.2 s poll may reload the list first, and then the open succeeds.
+    monkeypatch.setattr(
+        "tldw_chatbook.Widgets.Console.console_session_switcher_modal"
+        ".ACTIVE_PROJECTION_POLL_SECONDS",
+        3600,
+    )
+    owner, _, db = activation_library
+    _seed(owner, db)
+
+    def revision():
+        return (
+            db.get_connection()
+            .execute("SELECT data_revision FROM character_conversation_search_revision")
+            .fetchone()[0]
+        )
+
+    host = ConsoleHarness(owner)
+    async with host.run_test(size=(120, 50)) as pilot:
+        chat = host.screen
+        await _until(lambda: chat.query("#console-native-composer"))
+        modal = await _open_switcher(chat, host)
+        # One that lands after the write below would already show the new revision.
+        await _settle_reloads(owner, host, modal, pilot)
+        selected = modal._entries[modal._candidate_index].target
+        loaded = modal._character_data_revision
+        assert loaded == revision()
+        original = chat._workspace._open_character_conversation_activation
+
+        attempts = 0
+
+        async def fail_first_open(request):
+            # The coordinator keeps this opener, so it must recover by itself.
+            nonlocal attempts
+            attempts += 1
+            opened = await original(request)
+            if attempts == 1:
+                return ConsoleActivationCommit(False, opened.owned_runtime_token)
+            return opened
+
+        if cause == "failed-open":
+            monkeypatch.setattr(
+                chat._workspace,
+                "_open_character_conversation_activation",
+                fail_first_open,
+            )
+        else:
+            db.add_conversation({"id": "other", "title": "Unrelated"})
+        await pilot.press("enter")
+        await _until(lambda: modal._activation_task is not None)
+        await asyncio.wait_for(modal._activation_task, 15)
+        assert modal._activation_failure_kind is ConsoleActivationResultKind.FAILED
+        assert revision() > loaded
+
+        # The rolled-back session changed the live projection: Retry outlives it.
+        modal._poll_active_projection()
+        await pilot.pause()
+        assert modal.query_one("#console-switcher-recovery", Button).display
+        assert modal._character_data_revision == loaded
+
+        failed_attempt = modal._activation_task
+        if gesture == "retry":
+            await pilot.click("#console-switcher-recovery")
+        else:
+            modal.query_one("#console-switcher-query", Input).focus()
+            await pilot.press("enter")
+        await _until(lambda: modal._activation_task is not failed_attempt)
+        await asyncio.wait_for(modal._activation_task, 15)
+
+        assert host.screen is chat, str(
+            modal.query_one("#console-switcher-status", Static).renderable
+        )
+        assert chat._workspace._character_conversation_target_visible(selected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupted", [True, False])
 @pytest.mark.parametrize(
-    "change", [None, "deleted", "deleted-enter", "query", "mode", "overlay", "close"]
+    "change",
+    [
+        None,
+        "deleted",
+        "deleted-enter",
+        "reload-error",
+        "query",
+        "mode",
+        "overlay",
+        "close",
+        "open-agents",
+    ],
 )
-async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
+async def test_failed_retry_refreshes_only_the_same_live_target(change, interrupted):
     """A refreshed neighbor or a changed visit cannot inherit the Retry action."""
     from textual.screen import Screen
 
@@ -563,6 +679,8 @@ async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
         if calls > 1:
             entered.set()
             await asyncio.wait_for(release.wait(), WAIT_SECONDS)
+            if change == "reload-error":
+                raise RuntimeError("reload failed")
         rows = (
             (neighbor,)
             if calls > 1 and change in ("deleted", "deleted-enter")
@@ -586,7 +704,7 @@ async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
         modal = host.screen
         await _until(lambda: modal._entries and not modal._query_pending)
         modal._committed_character_result = modal._entries[0]
-        modal._activation_interrupted_by_quit = True
+        modal._activation_interrupted_by_quit = interrupted
         modal._show_activation_failure(ConsoleActivationResultKind.FAILED)
         submitted = None
         if change == "deleted-enter":
@@ -611,24 +729,101 @@ async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
                 await host.push_screen(Screen())
             elif change == "close":
                 modal.dismiss_safe_once(None)
+            elif change == "open-agents":
+                # The live list moved on; no poll has seen it yet.
+                now = (modal._profile_authority, modal._authority_token, 1)
+                modal._authority_snapshot = lambda: now
+                modal._active_projection_loader = lambda: ((), *now, "ready")
             release.set()
             await asyncio.wait_for(retry, WAIT_SECONDS)
             await asyncio.wait_for(refresh_attempt, WAIT_SECONDS)
             if submitted is not None:
                 await asyncio.wait_for(submitted, WAIT_SECONDS)
             await pilot.pause()
-            if change is None:
+            if change in (None, "open-agents"):
+                # With "open-agents" the poll's reload takes the retry over.
+                await _until(lambda: opened)
                 await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
                 assert len(opened) == 1
                 assert opened[0].target == exact.target
-                assert opened[0].data_revision == 2
+                assert opened[0].data_revision == calls == (2 if change is None else 3)
             else:
                 assert not opened
+            # Only a toast or the divider is on screen; the status line is hidden.
+            gone = [
+                n for n in host._notifications if "no longer available" in n.message
+            ]
+            assert len(gone) == (change in ("deleted", "deleted-enter"))
+            if change == "reload-error":
+                assert "Keyword search unavailable" in str(
+                    modal.query_one("#console-switcher-empty", Static).renderable
+                )
         finally:
             release.set()
             await asyncio.gather(retry, return_exceptions=True)
             if submitted is not None:
                 await asyncio.gather(submitted, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_a_second_failure_keeps_the_highlight_on_the_retried_chat():
+    """A reload highlights row 0; Enter must still mean the chat that failed."""
+    from Tests.UI.test_console_character_switcher import (
+        _character_row,
+        _CharacterSwitcherApp,
+    )
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        CharacterConversationPage,
+    )
+    from tldw_chatbook.Chat.console_conversation_activation import (
+        ConsoleConversationActivationResult,
+    )
+
+    first = _character_row("first", "Exact first", "2026-09-01T12:00:00Z")
+    second = _character_row("second", "Exact second", "2026-09-01T12:00:00Z")
+    loads = 0
+    opened = []
+
+    async def load(**_kwargs):
+        nonlocal loads
+        loads += 1
+        return CharacterConversationPage((first, second), 2, None, loads)
+
+    async def activate(request, _cancellation):
+        opened.append(request)
+        return ConsoleConversationActivationResult(
+            ConsoleActivationResultKind.FAILED, request.target, False
+        )
+
+    host = _CharacterSwitcherApp(
+        character_loader=load,
+        character_activate=activate,
+        initial_mode=SwitcherMode.CHARACTER_CHATS,
+        initial_character_query="Exact",
+    )
+    async with host.run_test() as pilot:
+        modal = host.screen
+        await _until(lambda: modal._entries and not modal._query_pending)
+        assert modal._entries[1].target == second.target
+        modal._result_buttons()[1].focus()
+        await pilot.pause()
+        for attempt in range(1, 4):
+            if attempt == 2:
+                await pilot.click("#console-switcher-recovery")
+            else:
+                await pilot.press("enter")
+            await _until(
+                lambda attempt=attempt: (
+                    len(opened) == attempt
+                    and modal._activation_phase
+                    is ConsoleActivationPhase.FAILURE_VISIBLE
+                )
+            )
+            await pilot.pause()
+            assert opened[-1].target == second.target
+            assert opened[-1].data_revision == attempt
+            assert modal._entries[modal._candidate_index].target == second.target
+            assert modal.query_one("#console-switcher-recovery", Button).display
 
 
 @pytest.mark.asyncio
@@ -668,21 +863,7 @@ async def test_ordinary_caller_cannot_claim_underlay_and_source_consumes_once(
         # The refused open can reload the list and change the database. Wait for
         # those reloads, because an Enter whose own refresh is overtaken is
         # dropped (TASK-50118). Then refresh: a stale revision is refused.
-        hydration = owner.console_runtime.ensure_activity_hydration()
-        if hydration is not None:
-            await hydration
-        await pilot.pause()
-        modal._poll_active_projection()
-        await _until(
-            lambda: (
-                not modal._query_pending
-                and all(
-                    worker.is_finished
-                    for worker in host.workers
-                    if worker.group == "console-session-switcher-reconcile"
-                )
-            )
-        )
+        await _settle_reloads(owner, host, modal, pilot)
         assert await modal._refresh_results("Exact")
         await pilot.press("enter")
         await _until(
@@ -1029,7 +1210,8 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
         assert prior in {session.id for session in store.sessions()}
         # Nothing provisional is left behind: the same chat still opens.
         assert await workspace.open_console_workspace_conversation("exact")
-        assert workspace._character_conversation_target_ready(request)
+        # The opener itself does not wait for the composer's focus.
+        await _until(lambda: workspace._character_conversation_target_ready(request))
 
 
 @pytest.mark.asyncio

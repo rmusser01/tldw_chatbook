@@ -1274,7 +1274,7 @@ class ConsoleRuntime:
         # duplicate terminal toasts inside this app process.
         self._attention_lock = threading.RLock()
         self._attention_operation_lock = threading.RLock()
-        self._attention_revision = 0
+        self._attention_revision = self._attention_settled = 0  # Newest reserved; newest done.
         self._attention_refresh_task: asyncio.Task[None] | None = None
         self._attention_refresh_request: tuple | None = None
         self._attention_refresh_force = False
@@ -1947,6 +1947,7 @@ class ConsoleRuntime:
                     self._notified_terminal_receipts.intersection_update(
                         active_receipts
                     )
+                self._attention_settled = revision
                 previous = self._console_needs_attention
                 if marks_known or self._last_known_terminal_marks is not None:
                     needs_attention = bool(hidden_marks or hidden_decisions)
@@ -2019,7 +2020,14 @@ class ConsoleRuntime:
         acknowledge = getattr(service, "acknowledge_console_unseen", None)
         if not callable(acknowledge):
             return ()
-        self._reserve_attention_revision()
+        with self._attention_lock:
+            known = frozenset(self._last_known_terminal_marks) if self._last_known_terminal_marks is not None else None
+            done = frozenset(self._acknowledged_receipt_pairs)
+        rendered = tuple(p for p in rendered if all(p) and (known is None or p in known or p not in done))
+        if not rendered:
+            return ()  # All acknowledged before: a mark read under way stays valid.
+        revision = self._reserve_attention_revision()
+        voided = revision - 1 != self._attention_settled  # By this, on any thread.
         with self._attention_operation_lock:
             if self.host_presentation_hidden:
                 return ()
@@ -2030,19 +2038,8 @@ class ConsoleRuntime:
                 return ()
             acknowledged: list[str] = []
             removed_pairs: set[tuple[str, str]] = set()
-            with self._attention_lock:
-                known = self._last_known_terminal_marks
-            known_marks = None if known is None else frozenset(known)
             for conversation_id, receipt_id in rendered:
-                if not conversation_id or not receipt_id:
-                    continue
                 pair = (conversation_id, receipt_id)
-                if (
-                    known_marks is not None
-                    and pair not in known_marks
-                    and pair in self._acknowledged_receipt_pairs
-                ):
-                    continue
                 try:
                     removed = acknowledge(conversation_id, receipt_id) is True
                 except Exception as exc:  # noqa: BLE001 -- mark remains retryable
@@ -2052,7 +2049,8 @@ class ConsoleRuntime:
                         type(exc).__name__,
                     )
                     continue
-                self._acknowledged_receipt_pairs.add(pair)
+                with self._attention_lock:
+                    self._acknowledged_receipt_pairs.add(pair)
                 if removed:
                     acknowledged.append(receipt_id)
                     removed_pairs.add((conversation_id, receipt_id))
@@ -2061,11 +2059,11 @@ class ConsoleRuntime:
                     self._notified_terminal_receipts.difference_update(acknowledged)
                     if self._last_known_terminal_marks is not None:
                         self._last_known_terminal_marks = tuple(
-                            pair
-                            for pair in self._last_known_terminal_marks
-                            if pair not in removed_pairs
+                            p for p in self._last_known_terminal_marks if p not in removed_pairs
                         )
-                self.request_console_attention_refresh()
+            self._attention_settled = revision
+            if acknowledged or voided:
+                self.request_console_attention_refresh()  # Any read under way is void.
             return tuple(acknowledged)
 
     # -- handle writes (the screen's properties, and 59 test sites) --------
@@ -6153,8 +6151,10 @@ class ConsoleRuntime:
             raise RuntimeError(
                 "Draft custody must be confirmed before closing this chat."
             )
+        from .console_pre_provider_stop import discard_stopped_replies, save_stopped_replies
         self._admission_fenced_sessions.add(session_id)
         try:
+            await save_stopped_replies(controller, session_id, closing=True)
             ticket = controller.begin_session_close(
                 session_id,
                 expected_revision=expected_revision,
@@ -6175,6 +6175,7 @@ class ConsoleRuntime:
 
         # The exact close ticket makes this owner's fence irreversible. Keep
         # recoveries on a refused/provisional close, but not through its drain.
+        discard_stopped_replies(controller, session_id)
         for turn_id in tuple(self._recovery_turns_by_session.get(session_id, ())):
             self.discard_turn_recovery(turn_id, release=False)
 

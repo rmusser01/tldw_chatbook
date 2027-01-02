@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         acoustic_barge_in_enabled,  # noqa: TC004
         realtime_idle_timeout_seconds,  # noqa: TC004
         realtime_model,  # noqa: TC004
+        realtime_model_end_notice,  # noqa: TC004
         realtime_provider,  # noqa: TC004
         realtime_turn_detection,  # noqa: TC004
         realtime_vad_silence_ms,  # noqa: TC004
@@ -45,6 +46,7 @@ _CONSOLE_VOICE_INPUT_NAMES = (
     "acoustic_barge_in_enabled",
     "realtime_idle_timeout_seconds",
     "realtime_model",
+    "realtime_model_end_notice",
     "realtime_provider",
     "realtime_turn_detection",
     "realtime_vad_silence_ms",
@@ -248,6 +250,8 @@ class ConsoleRealtimeSession:
             for `on_ready` (see `ready`).
         adopt_capture: True while a live pipeline capture is being stopped
             so its transcript can become this loop's first turn.
+        requested_model: The model the last attempt asked the provider for;
+            empty while nothing has been asked (no microphone, no key).
         failure_text: Why the last connect attempt failed, in user-facing
             words -- consumed by the fallback toast.
         transcript_dirty: Set by every continuity write; consumed by the
@@ -287,6 +291,7 @@ class ConsoleRealtimeSession:
     pending_text_turn: str | None = None
     adopt_capture: bool = False
     failure_text: str = ""
+    requested_model: str = ""
     transcript_dirty: bool = False
 
 
@@ -796,6 +801,7 @@ class ConsoleRealtimeController:
         drop takes.
         """
         session.connect_attempt += 1
+        session.requested_model = ""
         # No credential, no connect (fix round 1): dispatching one anyway
         # would spend the connect timeout to come back with whatever 401
         # text the provider chose, and the fallback toast would quote THAT
@@ -853,6 +859,7 @@ class ConsoleRealtimeController:
             # a live transport nobody owns.
             await self._close_console_realtime_session(provider_session)
             return
+        session.requested_model = config.model
         session.session = provider_session
         try:
             await asyncio.wait_for(
@@ -990,6 +997,11 @@ class ConsoleRealtimeController:
         session.failure_text = self._sanitize_console_realtime_failure(
             str(exc) or type(exc).__name__
         )
+        # OpenAI's refusal does not say why, so the end date is added to it.
+        if ended := realtime_model_end_notice(
+            session.requested_model, ended_only=True
+        ):
+            session.failure_text += f"; {ended}, in Settings ▸ Speech & TTS"
         self._persist_console_realtime_event(
             "realtime_connect_failed",
             level=logging.ERROR,

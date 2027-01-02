@@ -127,12 +127,10 @@ SAVE_WORKER_GROUPS = frozenset(
 
 
 def value_of(control: Widget) -> Any:
-    """What an editable control shows now."""
-    if isinstance(control, TextArea):
-        return control.text
+    """What an editable control shows now, without the outer spaces a save drops."""
     if isinstance(control, SelectionList):
         return tuple(control.selected)
-    value = control.value
+    value = control.text if isinstance(control, TextArea) else control.value
     return value.strip() if isinstance(value, str) else value
 
 
@@ -622,7 +620,7 @@ def has_unsaved_editor_state(screen: SettingsScreen) -> bool:
     if _kept_edits(screen):
         return True
     _refuse_unsettled(screen)
-    return _pane_dirty(screen, pane)
+    return pane_dirty(screen, pane)
 
 
 def _panel_states_dirty(screen: SettingsScreen) -> bool:
@@ -724,8 +722,21 @@ def _form_changed(control: Widget) -> bool:
     return value_of(control) != region.saved_values[control.id]
 
 
-def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
-    """The showing pane's own values: what no draft or save has heard of yet."""
+def pane_dirty(screen: SettingsScreen, pane: Pane, *, delivered: bool = True) -> bool:
+    """The showing pane's own values: what no draft or save has heard of yet.
+
+    Args:
+        screen: The live Settings screen.
+        pane: The showing category's row in ``PANES``.
+        delivered: False skips the delivery check: a rebuild drops a field's
+            text whether its edit landed or not.
+
+    Returns:
+        True when an owner, the pane's check or a form field holds such work.
+
+    Raises:
+        TypeError: The state cannot be proved either way.
+    """
     dirty = False
     for selector in pane.owners:
         if selector.startswith("#"):
@@ -749,7 +760,7 @@ def _pane_dirty(screen: SettingsScreen, pane: Pane) -> bool:
                 return True
         elif not _matches(control, pane.staged):
             raise TypeError("a settings control has no unsaved answer")
-        if not _delivered(control, screen):
+        if delivered and not _delivered(control, screen):
             raise TypeError("a settings edit is not delivered yet")
     return False
 

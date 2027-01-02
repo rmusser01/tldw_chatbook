@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -671,6 +672,8 @@ async def test_async_profile_validation_routes_to_adjacent_recovery(
     app = _build_test_app()
     async with app.run_test(size=(120, 40)) as pilot:
         screen, _, view = await _mount_vllm_screen(app, pilot)
+        # The first load repaints the pane, which clears a refusal shown before it.
+        await _wait_for_profile_mutation_idle(screen, pilot)
 
         await screen._run_vllm_profile_mutation(fail_profile_change)
         await pilot.pause()
@@ -775,14 +778,15 @@ async def _wait_for_profile_confirmation(app, pilot) -> ConfirmationDialog:
 async def _wait_for_profile_mutation_idle(screen: LLMScreen, pilot) -> None:
     for _ in range(4):
         await pilot.pause()
-    for _ in range(80):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
         worker = screen._vllm_profile_worker
         if worker is None or worker.is_finished:
             await pilot.pause()
             worker = screen._vllm_profile_worker
             if worker is None or worker.is_finished:
                 return
-        await pilot.pause()
+        await pilot.pause(0.02)
     raise AssertionError("profile mutation did not settle")
 
 
@@ -1473,7 +1477,7 @@ async def test_profile_delete_cancel_or_escape_preserves_exact_document(
         baseline = screen._vllm_profiles
         before = repo.path.read_bytes()
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         dialog = await _wait_for_profile_confirmation(app, pilot)
         assert repo.path.read_bytes() == before
         assert calls == []
@@ -1539,7 +1543,7 @@ async def test_confirmed_profile_delete_executes_selected_claim_once_and_recreat
         await _wait_for_profile_mutation_idle(screen, pilot)
         claim = screen._vllm_profiles
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         await _wait_for_profile_confirmation(app, pilot)
         assert calls == []
         await pilot.click("#confirm-button")
@@ -1601,7 +1605,7 @@ async def test_profile_delete_queued_terminal_actions_settle_once(
         before = repo.path.read_bytes()
         underlying_stack = tuple(app.screen_stack)
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         dialog = await _wait_for_profile_confirmation(app, pilot)
         callback_calls = []
         real_confirm = screen._confirm_vllm_profile_delete
@@ -1694,7 +1698,7 @@ async def test_profile_delete_confirmation_rejects_stale_selection_claim(
         await _wait_for_profile_mutation_idle(screen, pilot)
         claim = screen._vllm_profiles
 
-        await pilot.click("#vllm-profile-delete-button")
+        screen.query_one("#vllm-profile-delete-button", Button).press()
         await _wait_for_profile_confirmation(app, pilot)
         newer = repo.select(
             second.profile.profile_id,
@@ -2573,7 +2577,7 @@ async def test_mounted_activity_renders_ready_and_expands_bounded_failure(
 
 
 async def _mount_vllm_screen(
-    app, pilot
+    app, pilot, *, wait_for_profiles: bool = True
 ) -> tuple[LLMScreen, LLMManagementWindow, VllmSetupView]:
     screen = LLMScreen(app)
     await app.push_screen(screen)
@@ -2585,6 +2589,9 @@ async def _mount_vllm_screen(
         await pilot.pause()
         views = list(screen.query(VllmSetupView))
         if views and views[0].is_mounted:  # It takes no edits before (TASK-68391).
+            # The first profile load repaints the pane and enables its buttons.
+            if wait_for_profiles:
+                await _wait_for_profile_mutation_idle(screen, pilot)
             return screen, window, views[0]
     raise AssertionError("vLLM setup view did not mount")
 
@@ -2615,7 +2622,7 @@ async def test_fresh_screen_initial_hydration_preserves_exact_live_ready_target(
 
     async with app.run_test(size=(235, 52)) as pilot:
         screen, _, view = await _mount_vllm_screen(app, pilot)
-
+        await _wait_for_profile_mutation_idle(screen, pilot)
         assert screen._vllm_profiles_loaded
         snapshot = owner.snapshot()
         assert snapshot.current_token == token
@@ -2785,7 +2792,9 @@ async def test_navigation_to_fresh_models_screen_preserves_exact_ready_handoff(
             # before querying it.
             for _ in range(_LAZY_MOUNT_POLL_ITERATIONS):
                 await pilot.pause()
-                if second_load_entered.is_set() and list(fresh_screen.query(VllmSetupView)):
+                if second_load_entered.is_set() and list(
+                    fresh_screen.query(VllmSetupView)
+                ):
                     break
             assert second_load_entered.is_set()
             assert not fresh_screen._vllm_profiles_loaded
@@ -2831,7 +2840,9 @@ async def test_navigation_to_fresh_models_screen_preserves_exact_ready_handoff(
             assert not fresh_view.query_one("#vllm-recovery-primary", Button).display
             assert not fresh_view.query_one("#vllm-stop", Button).disabled
             assert "Next: Stop vLLM" in str(
-                fresh_screen.query_one("#lab-status-chip-model-install", Static).renderable
+                fresh_screen.query_one(
+                    "#lab-status-chip-model-install", Static
+                ).renderable
             )
 
             from tldw_chatbook.UI.Navigation.vllm_handoff import VllmConsoleIntent
@@ -2885,23 +2896,34 @@ async def test_navigation_to_fresh_models_screen_preserves_exact_ready_handoff(
             release_second_load.set()
 
 
+@pytest.fixture
+async def release_load():
+    """Free a held load's thread however the test ends.
+
+    Async, so that it ends before its event loop, whose close waits for the thread.
+    """
+    event = threading.Event()
+    yield event
+    event.set()
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_delayed_profile_hydration_interaction_fence_preserves_exact_ready(
     request,
     monkeypatch,
     tmp_path: Path,
+    release_load,
 ):
     """Pending profile reconciliation rejects mounted and forged draft actions."""
 
     repository = VllmProfileRepository(tmp_path / "profiles.json")
     load_entered = threading.Event()
-    release_load = threading.Event()
 
     class _DelayedRepository:
         def load(self):
             load_entered.set()
-            release_load.wait(5)
+            release_load.wait(60)
             return repository.load()
 
         def __getattr__(self, name):
@@ -2939,7 +2961,9 @@ async def test_delayed_profile_hydration_interaction_fence_preserves_exact_ready
     assert owner.settle(token, expected_ready)
 
     async with app.run_test(size=(235, 52)) as pilot:
-        screen, _, view = await _mount_vllm_screen(app, pilot)
+        screen, _, view = await _mount_vllm_screen(
+            app, pilot, wait_for_profiles=False
+        )
         assert load_entered.wait(1)
         assert not screen._vllm_profiles_loaded
         before = owner.snapshot()
@@ -3059,6 +3083,7 @@ async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
     monkeypatch,
     tmp_path: Path,
     removal,
+    release_load,
 ):
     """TASK-47106: a removal drops the setup view's controls before Textual
     unmounts it. The screen's profile load that finished in between passed the
@@ -3067,12 +3092,12 @@ async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
     from textual.worker import WorkerState
 
     repository = VllmProfileRepository(tmp_path / "profiles.json")
-    load_entered, release_load = threading.Event(), threading.Event()
+    load_entered = threading.Event()
 
     class _DelayedRepository:
         def load(self):
             load_entered.set()
-            release_load.wait(5)
+            release_load.wait(60)
             return repository.load()
 
         def __getattr__(self, name):
@@ -3091,7 +3116,9 @@ async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
     )
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
-        screen, _, view = await _mount_vllm_screen(app, pilot)
+        screen, _, view = await _mount_vllm_screen(
+            app, pilot, wait_for_profiles=False
+        )
         worker = await _finish_in_removal_window(
             app, screen, view, removal, load_entered, release_load
         )
@@ -3114,7 +3141,7 @@ async def test_profile_change_refused_while_the_view_leaves_shows_nothing(
 
     def refused_change():
         entered.set()
-        release.wait(5)
+        release.wait(60)
         raise VllmProfileValidationError("profile store is capped at 32")
 
     app = _build_test_app()
@@ -3133,16 +3160,16 @@ async def test_profile_change_refused_while_the_view_leaves_shows_nothing(
 async def test_fresh_screen_profile_load_failure_invalidates_ready_with_recovery(
     request,
     monkeypatch,
+    release_load,
 ):
     """An unreadable profile store cannot leave inherited READY actions usable."""
 
     load_entered = threading.Event()
-    release_load = threading.Event()
 
     class _FailingRepository:
         def load(self):
             load_entered.set()
-            release_load.wait(5)
+            release_load.wait(60)
             raise VllmProfileCorrupt("profile document is unavailable")
 
     monkeypatch.setattr(
@@ -3167,7 +3194,9 @@ async def test_fresh_screen_profile_load_failure_invalidates_ready_with_recovery
     assert owner.settle(token, _ready_result(token))
 
     async with app.run_test(size=(235, 52)) as pilot:
-        screen, _, view = await _mount_vllm_screen(app, pilot)
+        screen, _, view = await _mount_vllm_screen(
+            app, pilot, wait_for_profiles=False
+        )
         assert load_entered.wait(1)
         focused = view.query_one("#vllm-stop", Button)
         focused.focus()
@@ -3946,6 +3975,8 @@ async def test_mounted_profile_validation_error_is_field_adjacent(
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
         screen, _, view = await _mount_vllm_screen(app, pilot)
+        # Create is ignored until the saved profiles are loaded.
+        await _wait_for_profile_mutation_idle(screen, pilot)
         screen._on_vllm_create_profile(
             VllmSetupView.CreateProfileRequested("", screen._vllm_draft)
         )

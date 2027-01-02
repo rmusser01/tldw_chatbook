@@ -126,6 +126,13 @@ pipeline engine too):
 - **Hands-free engine** — Auto / Pipeline / Realtime (the optional
   low-latency provider-hosted engine; see
   [Settings](../settings.md) for its privacy/cost notes).
+- **Model** — the Realtime engine's model, `gpt-realtime-2.1` unless you chose
+  another. **OpenAI ends `gpt-realtime` and `gpt-realtime-mini` on 20 January
+  2027** ([OpenAI's list](https://developers.openai.com/api/docs/deprecations)).
+  If you saved one of them, a line under the field names the model to choose
+  instead; Chatbook does not change your setting. After that date the Realtime
+  engine cannot start with the old model: the message gives this as a reason,
+  and hands-free uses the pipeline engine if it can.
 
 ## Speak replies: consent and failures
 

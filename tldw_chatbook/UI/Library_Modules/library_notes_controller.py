@@ -631,6 +631,7 @@ from .canvas_sync import (
 )
 from .library_notes_state import LibraryNotesState, notes_state_shim_attr, uses_server_notes_source
 from . import library_notes_sync_attention as notes_sync_attention
+from .library_notes_sync_step import SYNC_STEP_RUNNING, run_lasting_sync_step
 from .library_notes_work_session import (
     NotesWorkSessionEvent,
     NotesWorkSessionPhase,
@@ -6523,7 +6524,21 @@ class LibraryNotesController:
         tree reload itself), so a Trash page read queued under a Restore
         runs once and the Trash's busy reason ("Restore waits…" or "Delete
         forever waits…") clears without the user pressing anything.
+
+        TASK-34000.72: a sync step can outlive the Library it was started
+        from. The Library that is open then re-reads, not the one that is gone.
         """
+        if not self._screen.is_attached:
+            try:
+                app = self.app
+            except Exception:
+                return
+            if not getattr(app, "is_running", True):
+                return
+            for screen in app.screen_stack:
+                if isinstance(screen, type(self._screen)) and screen.is_attached:
+                    screen._refresh_after_library_note_import()
+            return
         self._refresh_local_source_snapshot()
         self._request_library_notes_tree_initial_load()
         # A writer that was already in flight when the import began owns its
@@ -6744,38 +6759,39 @@ class LibraryNotesController:
         self, event: LibraryNotesAddFromFilesCanvas.CheckRequested
     ) -> None:
         event.stop()
+        controller = self._library_notes_sync_controller
         if event.source is None:
-            await self._library_notes_sync_controller.check_setup()
+            run_lasting_sync_step(self, controller.check_setup)
             return
-        await self._library_notes_sync_controller.recheck_review(
-            event.root_id, event.observation_token, event.source
+        run_lasting_sync_step(
+            self,
+            controller.recheck_review,
+            event.root_id,
+            event.observation_token,
+            event.source,
         )
     @on(LibraryNotesAddFromFilesCanvas.ApplyRequested)
     async def handle_library_notes_lasting_apply(
         self, event: LibraryNotesAddFromFilesCanvas.ApplyRequested
     ) -> None:
         event.stop()
-        await self._library_notes_sync_controller.apply_reviewed(
-            event.root_id, event.observation_token
+        run_lasting_sync_step(
+            self,
+            self._library_notes_sync_controller.apply_reviewed,
+            event.root_id,
+            event.observation_token,
         )
-        if self._library_notes_sync_controller.snapshot.phase == "roots":
-            self._library_notes_lasting_origin = None
-            self._library_notes_view = "lasting_roots"
-            self._apply_library_notes_footer_context()
-            from .library_ux_helpers import focus_notes_sync_roots_control
-            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ActivateRequested)
     async def handle_library_notes_lasting_activate(
         self, event: LibraryNotesAddFromFilesCanvas.ActivateRequested
     ) -> None:
         event.stop()
-        await self._library_notes_sync_controller.activate_root(
-            event.root_id, event.observation_token
+        run_lasting_sync_step(
+            self,
+            self._library_notes_sync_controller.activate_root,
+            event.root_id,
+            event.observation_token,
         )
-        if self._library_notes_sync_controller.snapshot.phase == "roots":
-            self._library_notes_view = "lasting_roots"
-            from .library_ux_helpers import focus_notes_sync_roots_control
-            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ChoiceRequested)
     def handle_library_notes_lasting_choice(
         self, event: LibraryNotesAddFromFilesCanvas.ChoiceRequested
@@ -6818,40 +6834,45 @@ class LibraryNotesController:
         self, event: LibraryNotesAddFromFilesCanvas.UndoRequested
     ) -> None:
         event.stop()
-        await self._library_notes_sync_controller.undo_conflict_resolution(
+        run_lasting_sync_step(
+            self,
+            self._library_notes_sync_controller.undo_conflict_resolution,
             event.root_id,
             event.observation_token,
             event.operation_id,
             history_page=event.page,
         )
-        if self._library_notes_sync_controller.snapshot.phase == "roots":
-            self._library_notes_lasting_origin = None
-            self._library_notes_view = "lasting_roots"
-            self._apply_library_notes_footer_context()
-            from .library_ux_helpers import focus_notes_sync_roots_control
-            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.DismissRequested)
     async def handle_library_notes_lasting_dismiss(
         self, event: LibraryNotesAddFromFilesCanvas.DismissRequested
     ) -> None:
         event.stop()
-        await self._library_notes_sync_controller.dismiss_conflict_receipt(
-            event.root_id, event.observation_token, event.operation_id
+        run_lasting_sync_step(
+            self,
+            self._library_notes_sync_controller.dismiss_conflict_receipt,
+            event.root_id,
+            event.observation_token,
+            event.operation_id,
         )
     @on(LibraryNotesAddFromFilesCanvas.HistoryRequested)
     async def handle_library_notes_lasting_history(
         self, event: LibraryNotesAddFromFilesCanvas.HistoryRequested
     ) -> None:
         event.stop()
-        await self._library_notes_sync_controller.open_resolution_history(
-            event.root_id, event.observation_token
+        run_lasting_sync_step(
+            self,
+            self._library_notes_sync_controller.open_resolution_history,
+            event.root_id,
+            event.observation_token,
         )
     @on(LibraryNotesAddFromFilesCanvas.HistoryPageRequested)
     async def handle_library_notes_lasting_history_page(
         self, event: LibraryNotesAddFromFilesCanvas.HistoryPageRequested
     ) -> None:
         event.stop()
-        await self._library_notes_sync_controller.page_resolution_history(
+        run_lasting_sync_step(
+            self,
+            self._library_notes_sync_controller.page_resolution_history,
             event.root_id,
             event.observation_token,
             event.from_page,
@@ -6895,33 +6916,23 @@ class LibraryNotesController:
         self, event: LibraryNotesSyncRootsCanvas.RootActionRequested
     ) -> None:
         event.stop()
+        run_lasting_sync_step(
+            self,
+            self._run_library_notes_root_action,
+            event,
+            on_review_page=event.action in {"migration", "review"},
+        )
+    async def _run_library_notes_root_action(
+        self, event: LibraryNotesSyncRootsCanvas.RootActionRequested
+    ) -> None:
+        """Run one folder row's action as a lasting-sync step."""
         controller = self._library_notes_sync_controller
         if event.action == "check":
             await controller.sync_now(event.root_id)
-            # task-32604 AC#3: the check builds a complete review and used to
-            # leave the user on the roots list looking at it through a
-            # closed door. A check that found effects lands on them; one
-            # that found none says so and stays put. The row keeps the
-            # Review the runtime's own ``review_changes`` now offers, so a
-            # later visit reaches the same review without re-checking.
-            if (
-                self.is_mounted
-                and self._library_notes_view == "lasting_roots"
-                and controller.snapshot.phase == "review"
-            ):
-                self._library_notes_lasting_origin = "roots"
-                self._library_notes_view = "lasting_add"
-                self._apply_library_notes_footer_context()
-                _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control)
-        elif event.action in {"migration", "review"}:
-            self._library_notes_lasting_origin = "roots"
-            self._library_notes_view = "lasting_add"
-            self._apply_library_notes_footer_context()
-            _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control)
-            if event.action == "migration":
-                await controller.check_migration(event.root_id)
-            else:
-                await controller.check_root(event.root_id)
+        elif event.action == "migration":
+            await controller.check_migration(event.root_id)
+        elif event.action == "review":
+            await controller.check_root(event.root_id)
         elif event.action == "pause":
             await controller.pause_root(event.root_id)
         elif event.action == "resume":
@@ -6951,6 +6962,10 @@ class LibraryNotesController:
         """Return from a directly mounted inert surface without mutation."""
 
         event.stop()
+        phase = self._library_notes_sync_controller.snapshot.phase
+        if phase in {"checking", "activating"}:
+            self.app.notify(SYNC_STEP_RUNNING, severity="warning")
+            return
         if isinstance(
             event, LibraryNotesAddFromFilesCanvas.BackRequested
         ) and LibraryNotesController._library_notes_lasting_back_returns_to_roots(self):

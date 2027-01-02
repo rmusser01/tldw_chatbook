@@ -744,6 +744,14 @@ statistics tools.
   has already streamed in, marks the reply "Stopped", and adds a System row:
   "Response stopped by user." A reply that is not streaming has no text
   until it completes, so stopping it keeps none.
+  If the chat database refuses to save the stopped reply, a message you sent
+  shows its recovery card. A retried reply, or one the app started itself,
+  keeps its text on screen, and a System row says "The stopped reply could not
+  be saved yet. Your next message tries again." Closing the tab saves it too,
+  if the database takes it by then. If you quit first, the text is lost. If the
+  reply was changed elsewhere in the meantime, the chat shows that version and
+  says so. If it was deleted elsewhere, the chat says that too; close and
+  reopen the chat to go on.
 - **Redirect** shows beside Stop only where the row has room for it whole;
   at narrower widths use `/redirect <correction>` or **Ctrl+P → Console:
   Redirect this tab's run** (both take the correction from the composer the

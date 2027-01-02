@@ -12,6 +12,7 @@ import json
 import re
 import stat
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -81,6 +82,16 @@ def identity_view(tokens: Iterable[str]) -> set[str]:
 
 MAX_RECORD = 1048576
 MAX_RECORDS = 4096
+
+#: How long a start waits for another process that is creating the control
+#: folder. On a busy Mac 15 creations took 0.3 s (median) to 0.8 s.
+CREATION_WAIT_SECONDS = 10.0
+_CREATION_POLL_SECONDS = 0.01
+#: All that folder holds until its first registration is published.
+_CREATION_NAMES = frozenset({"ancestry-settled.json", "unbound-owner", "admission"})
+#: Roots whose creation failed in this process, or for which its wait ran out.
+#: Nobody is left to finish them, so this process does not wait for them again.
+_given_up: set[Path] = set()
 
 
 class RecoveryRequired(RuntimeError):
@@ -716,19 +727,89 @@ def _startup_permission_from_records(
     return True, "startup_allowed"
 
 
-def startup_permission(config_selector: Path, bootstrap_root: Path) -> tuple[bool, str]:
-    """Return admission without loading config or creating any default state."""
+def _half_created(root: Path) -> bool:
+    """Whether the control folder looks as it does during its first creation."""
     try:
-        selector = lexical_path(config_selector)
-        pending, profiles = _records(bootstrap_root)
-        registry = _registry(bootstrap_root)
-        return _startup_permission_from_records(
-            selector, bootstrap_root, pending, profiles, registry
-        )
-    except _TraceReadLimit:
-        raise
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
-        return False, "recovery_scope_uncertain"
+        with pinned_directory(root) as root_fd:
+            names = set(os.listdir(root_fd))
+    except (OSError, ValueError):
+        return False
+    if not names <= _CREATION_NAMES:
+        return False
+    if "admission" not in names:
+        return True
+    if "unbound-owner" not in names:
+        return False  # The marker comes first, so this one was lost.
+    try:
+        with pinned_directory(root / "admission") as parent:
+            if "registry.json" not in os.listdir(parent):
+                return True
+            # Locked, because Windows cannot replace a file that is open here.
+            with _registry_read_lock(parent):
+                return _read(parent, "registry.json")["entries"] == {}
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return False
+
+
+class CreationWait:
+    """Decide after a refusal whether another process may still be creating the root.
+
+    Two processes that start together on a new profile both find no control
+    folder. One creates it; the other meets it half made and used to be refused
+    for that. It now looks again until the creation has finished. Waiting
+    repairs and removes nothing: what is still unfinished at the deadline is
+    refused as before (ADR-126).
+    """
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        patience = 0.0 if root in _given_up else CREATION_WAIT_SECONDS
+        self._deadline = time.monotonic() + patience
+        # The creation may have finished between the refused look and the first
+        # question here, so one more look is always worth it.
+        self._seen = True
+
+    def look_again(self, *, creating: bool = False) -> bool:
+        """Pause and return True when the refused look should be repeated.
+
+        Args:
+            creating: The refusal itself showed another process's creation.
+        """
+        now = creating or _half_created(self._root)
+        if not (now or self._seen):
+            return False
+        if time.monotonic() >= self._deadline:
+            self.give_up()
+            return False
+        self._seen = now
+        time.sleep(_CREATION_POLL_SECONDS)
+        return True
+
+    def give_up(self) -> None:
+        """Refuse this root without another wait from now on in this process."""
+        _given_up.add(self._root)
+
+
+def startup_permission(config_selector: Path, bootstrap_root: Path) -> tuple[bool, str]:
+    """Return admission without loading config or creating any default state.
+
+    Waits, up to ``CREATION_WAIT_SECONDS``, while another process creates the root.
+    """
+    wait = CreationWait(bootstrap_root)
+    while True:
+        try:
+            selector = lexical_path(config_selector)
+            pending, profiles = _records(bootstrap_root)
+            registry = _registry(bootstrap_root)
+            result = _startup_permission_from_records(
+                selector, bootstrap_root, pending, profiles, registry
+            )
+        except _TraceReadLimit:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
+            result = False, "recovery_scope_uncertain"
+        if result != (False, "recovery_scope_uncertain") or not wait.look_again():
+            return result
 
 
 def require_startup_permission() -> None:

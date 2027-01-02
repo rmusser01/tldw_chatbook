@@ -12,6 +12,8 @@ default, never raise).
 
 from __future__ import annotations
 
+from datetime import date
+
 import tldw_chatbook.Chat.console_voice_input as cvi
 
 
@@ -86,13 +88,42 @@ def test_realtime_provider_accepts_configured_value(monkeypatch):
 
 def test_realtime_model_reads_exact_key_and_defaults(monkeypatch):
     calls = _patch_setting(monkeypatch, {})
-    assert cvi.realtime_model() == "gpt-realtime"
-    assert ("realtime", "model", "gpt-realtime") in calls
+    assert cvi.realtime_model() == "gpt-realtime-2.1"
+    assert ("realtime", "model", "gpt-realtime-2.1") in calls
 
 
 def test_realtime_model_accepts_configured_value(monkeypatch):
     _patch_setting(monkeypatch, {("realtime", "model"): "gpt-realtime-mini"})
     assert cvi.realtime_model() == "gpt-realtime-mini"
+
+
+def _on(monkeypatch, year, month, day):
+    monkeypatch.setattr(cvi, "_utc_today", lambda: date(year, month, day))
+
+
+def test_the_default_realtime_model_has_no_end_date(monkeypatch):
+    _on(monkeypatch, 2030, 1, 1)
+    assert cvi.realtime_model_end_notice(cvi.DEFAULT_REALTIME_MODEL) == ""
+
+
+def test_a_saved_model_openai_ends_is_named_with_its_date_and_replacement(monkeypatch):
+    _on(monkeypatch, 2027, 1, 19)
+    assert cvi.realtime_model_end_notice(" gpt-realtime ") == (
+        "OpenAI will end gpt-realtime on 20 January 2027: "
+        "choose gpt-realtime-2.1 instead"
+    )
+    assert cvi.realtime_model_end_notice("gpt-realtime", ended_only=True) == ""
+
+    _on(monkeypatch, 2027, 1, 20)
+    assert cvi.realtime_model_end_notice("gpt-realtime-mini", ended_only=True) == (
+        "OpenAI ended gpt-realtime-mini on 20 January 2027: "
+        "choose gpt-realtime-2.1-mini instead"
+    )
+
+
+def test_every_named_replacement_outlives_the_model_it_replaces():
+    for model, (_end, replacement) in cvi._ENDING_REALTIME_MODELS.items():
+        assert replacement not in cvi._ENDING_REALTIME_MODELS, model
 
 
 # ---------------------------------------------------------------------------

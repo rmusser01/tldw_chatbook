@@ -36,10 +36,14 @@ from __future__ import annotations
 import asyncio
 import threading
 from contextlib import ExitStack
+from functools import partial
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
+
+from tldw_chatbook.Provider_Contract.thinking_blocks import read_thinking_blocks_json
+from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 
 from .console_chat_models import (
     ConsoleDispatchRecoveryKind,
@@ -56,6 +60,18 @@ if TYPE_CHECKING:
 STOPPED_COPY = "Response stopped."
 #: The transcript record an explicit user Stop leaves (TASK-337 AC3).
 USER_STOP_RECORD = "Response stopped by user."
+#: Beside it when the database refused to save the stopped reply.
+STOP_NOT_SAVED_COPY = (
+    "The stopped reply could not be saved yet. Your next message tries again."
+)
+#: When it cannot be, because another writer changed or deleted that row first.
+STOP_CHANGED_COPY = (
+    "The stopped reply was not saved: it was changed elsewhere. That version is kept."
+)
+STOP_DELETED_COPY = (
+    "The stopped reply was not saved: it was deleted elsewhere. "
+    "Close and reopen this chat to go on."
+)
 
 
 class AcceptedStopAuthority:
@@ -539,6 +555,234 @@ async def settle_accepted_pre_stream_stop(
         ):
             controller._active_cancel_events.pop(session_id, None)
             controller._active_stop_reasons.pop(session_id, None)
+
+
+def _was_saved(message: Any, version: Any) -> bool:
+    """Whether a save that raised had been committed all the same."""
+    return (
+        message.generation_projection_quarantined
+        or message.provider_continuation_message_version != version
+    )
+
+
+def stop_reply(controller: Any, reply_id: str, *, must_save: bool = False) -> Any:
+    """Mark a reply stopped, and stop it on screen even if that is not saved.
+
+    The next send in the chat saves it, see :func:`save_stopped_replies`. A
+    recovery card's reply still raises, and so does any refused save with
+    ``must_save``: closing a tab reports it and keeps the tab (TASK-57812).
+
+    Args:
+        controller: The ``ConsoleChatController`` that ran the reply.
+        reply_id: The reply's assistant row.
+        must_save: Raise instead of keeping the text on screen only.
+
+    Returns:
+        A snapshot of the stopped reply.
+    """
+    from .console_action_capture import end_unsaved_reply
+    from .console_chat_store import ConsoleDispatchSettlementError
+
+    store = controller.store
+    notify_unsaved = False
+    notify_session_id: str | None = None
+    with store._generation_owner_scope(reply_id):
+        message = store._message_or_raise(reply_id)
+        # First, because the store refuses a quarantined reply before it looks.
+        store._validate_can_mark_terminal(message)
+        version = message.provider_continuation_message_version
+        try:
+            return store.mark_message_stopped(reply_id)
+        except (ConsoleDispatchSettlementError, ValueError):
+            raise  # a recovery card owns it, or it had ended already
+        except Exception as exc:
+            if must_save:
+                raise
+            # A store that cannot read either may call the reply stopped although
+            # nothing was saved, so its status decides nothing here.
+            session_id = store.session_id_for_message(reply_id)
+            owner = store.dispatch_recovery_for_session(session_id)
+            if owner is not None and owner.assistant_message_id == reply_id:
+                raise ConsoleDispatchSettlementError(
+                    "The stopped reply could not be saved."
+                ) from exc
+            if _was_saved(message, version):
+                persist_failure("console", "stop_saved_then_failed", exc)
+            else:
+                persist_failure("console", "stop_not_saved", exc)
+                controller._unsaved_stopped_replies.add(reply_id)
+                end_unsaved_reply(store, reply_id, "stopped")
+                notify_unsaved = True
+                notify_session_id = session_id
+    if notify_unsaved and notify_session_id is not None:
+        store.append_message(
+            notify_session_id,
+            role=ConsoleMessageRole.SYSTEM,
+            content=STOP_NOT_SAVED_COPY,
+        )
+    return store.get_message(reply_id)
+
+
+def discard_stopped_replies(controller: Any, session_id: str | None) -> None:
+    """Drop unsaved stopped reply ids for a session whose close fence is irreversible."""
+    unsaved_stopped = getattr(controller, "_unsaved_stopped_replies", None)
+    if not isinstance(unsaved_stopped, set):
+        return
+    msg_sessions = getattr(controller.store, "_message_session_index", {})
+    for reply_id in tuple(unsaved_stopped):
+        if msg_sessions.get(reply_id) == session_id:
+            unsaved_stopped.discard(reply_id)
+
+
+async def save_stopped_replies(
+    controller: Any,
+    session_id: str | None,
+    preparation_id: str | None = None,
+    *,
+    closing: bool = False,
+) -> None:
+    """Save this chat's stopped replies that the database refused before.
+
+    A captured request is built from the saved rows, so without this the next
+    one would carry an empty reply, or be refused; and closing the tab would
+    lose the text (TASK-57812). Off the event loop: a locked database is
+    waited for. Stop cancels a send that waits here, but not a tab close. A
+    cancelled Retry of a prepared send gets its card back.
+
+    A deleted reply stays queued while Undo may bring it back. One that was
+    changed or deleted elsewhere is given up, and the chat says so.
+    """
+    store = controller.store
+    reply_ids = [
+        reply_id
+        for reply_id in tuple(getattr(controller, "_unsaved_stopped_replies", ()))
+        if store._message_session_index.get(reply_id) == session_id
+    ]
+    if not reply_ids:
+        return
+    save = partial(_save_stopped_replies, controller, reply_ids)
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+    from .console_preparation_reads import run_preparation_read
+
+    try:
+        if closing:
+            await controller._run_durable_db_call(save)
+            return  # a new row would change the chat that is being closed
+        if not controller._durable_db_call_offloadable():
+            changed = await controller._run_durable_db_call(save)
+        else:
+            changed = await run_preparation_read(
+                partial(run_finite_local_worker, save),
+                creator=controller,
+                session_id=session_id,
+                reads=controller._preparation_reads,
+                require_current=lambda: None,
+            )
+    except asyncio.CancelledError:
+        if preparation_id is not None:
+            from .console_turn_preparation import ConsolePreparationPauseKind
+
+            controller._pause_prepared_commit(
+                preparation_id, ConsolePreparationPauseKind.PERSISTENCE
+            )
+        raise
+    for reply_id, row in changed.items():
+        # Not deleted here meanwhile, nor told by another send.
+        if (
+            reply_id in store._message_session_index
+            and reply_id in controller._unsaved_stopped_replies
+        ):
+            _give_up_reply(controller, session_id, reply_id, row)
+
+
+def _text_changed_elsewhere(message: Any, row: Any) -> bool:
+    """Whether another writer finished this reply, or saved its own text in it.
+
+    The row of a retried reply still holds the text that the new attempt replaces;
+    that text is not another writer's.
+    """
+    content, thinking_json = row.get("content"), row.get("thinking_blocks_json")
+    if not content and not thinking_json:
+        state = row.get("assistant_generation_state")
+        return state not in {None, "pending", "streaming", "failed"}
+    thinking = read_thinking_blocks_json(thinking_json)
+    held = (content or "", thinking.envelope, thinking.opaque_json)
+    return held != message.replaced_text
+
+
+def _save_stopped_replies(controller: Any, reply_ids: list[str]) -> dict[str, Any]:
+    """Save what still can be.
+
+    Returns:
+        The saved row (``None``: deleted) of each reply another writer changed.
+    """
+    from tldw_chatbook.DB.ChaChaNotes_DB import ConflictError
+
+    store, changed = controller.store, {}
+    for reply_id in reply_ids:
+        message = version = None
+        try:
+            with store._generation_owner_scope(reply_id):
+                if reply_id not in controller._unsaved_stopped_replies:
+                    continue
+                message = store._message_or_raise(reply_id)
+                version = message.provider_continuation_message_version
+                if (
+                    message.status == "stopped"
+                    and not message.generation_projection_quarantined
+                ):
+                    try:
+                        store._persist_terminal_generation(message)
+                    except ConflictError:
+                        if message.persisted_message_id is None:
+                            changed[reply_id] = None
+                            continue
+                        row = store.persistence.db.get_message_by_id(
+                            message.persisted_message_id
+                        )
+                        if row is None or _text_changed_elsewhere(message, row):
+                            changed[reply_id] = row
+                            continue
+                        # The other writer saved no text of its own, so none is lost.
+                        version = row["version"]
+                        message.provider_continuation_message_version = version
+                        store._persist_terminal_generation(message)
+                controller._unsaved_stopped_replies.discard(reply_id)
+        except KeyError:
+            controller._unsaved_stopped_replies.discard(reply_id)
+            continue  # deleted meanwhile
+        except Exception as exc:  # noqa: BLE001 -- the send meets the same fault
+            if message is None or not _was_saved(message, version):
+                persist_failure("console", "stop_not_saved", exc)
+                continue
+            persist_failure("console", "stop_saved_then_failed", exc)
+            controller._unsaved_stopped_replies.discard(reply_id)
+    return changed
+
+
+def _give_up_reply(
+    controller: Any, session_id: str | None, reply_id: str, row: Any
+) -> None:
+    """Show what another writer saved over a stopped reply, and say so.
+
+    A deleted one stays on screen: a question that waits unsent may hang below it.
+    """
+    store = controller.store
+    if row is not None:
+        with store._generation_owner_scope(reply_id):
+            store._reconcile_terminal_message_from_row(
+                store._message_or_raise(reply_id), row
+            )
+            store._recompute_active_path(session_id)
+            store._bump_payload_revision(session_id)
+            store._bump_conversation_context_epoch(session_id)
+    controller._unsaved_stopped_replies.discard(reply_id)
+    store.append_message(
+        session_id,
+        role=ConsoleMessageRole.SYSTEM,
+        content=STOP_DELETED_COPY if row is None else STOP_CHANGED_COPY,
+    )
 
 
 def publish_stopped_run(

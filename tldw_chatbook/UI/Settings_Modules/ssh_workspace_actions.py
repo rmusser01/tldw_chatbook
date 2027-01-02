@@ -10,7 +10,9 @@ from textual.css.query import QueryError
 from textual.widgets import Button, Input, Static
 
 from ...app_services import read_workspace_registry
+from ...state.settings_config_models import SettingsCategoryId
 from ...Workspaces.registry_service import WorkspaceRegistryServiceError
+from .workspace_details import clear_added_ssh_fields
 
 if TYPE_CHECKING:
     from ..Screens.settings_screen import SettingsScreen
@@ -133,7 +135,10 @@ def render_workspace_ssh_bindings(
             compact=True,
         )
         yield Button(
-            "Add SSH folder", id="settings-workspace-ssh-add", compact=True
+            "Add SSH folder",
+            id="settings-workspace-ssh-add",
+            compact=True,
+            disabled=screen._settings_workspace_ssh_adding is not None,
         )
     yield screen._workspace_ssh_result_widget(workspace_id)
 
@@ -188,33 +193,48 @@ def handle_workspace_ssh_add_finished(
     error: str | None,
 ) -> None:
     """UI-thread tail of SSH folder add: re-enable, report, refresh, probe."""
+    added = screen._settings_workspace_ssh_adding
+    screen._settings_workspace_ssh_adding = None
     if not screen.is_attached:
         return
-    old_add_buttons = list(screen.query("#settings-workspace-ssh-add"))
+
+    def _reenable() -> None:
+        # Not while a later add runs: this can wait behind a pane swap.
+        if screen.is_attached and screen._settings_workspace_ssh_adding is None:
+            for button in screen.query("#settings-workspace-ssh-add"):
+                button.disabled = False
+
+    _reenable()
+    if screen._category_pane_swap_pending:
+        # The card being built may hold a disabled button no query finds yet.
+        screen._after_category_panes(_reenable)
     if screen._settings_selected_workspace_id != workspace_id:
-        for button in old_add_buttons:
-            button.disabled = False
         return
     if error is not None or binding is None:
-        for button in old_add_buttons:
-            button.disabled = False
         screen._set_workspace_ssh_result(error or "Could not add the SSH folder.")
         return
     access_word = "read-write" if allow_write else "read-only"
     screen._set_workspace_ssh_result(
         f"SSH folder added ({access_word}). Probing host…"
     )
-    screen._refresh_settings_workspaces_pane()
 
-    def _finish_add_reenable(buttons: list[Any]) -> None:
+    def _clear_and_refresh() -> None:
         if not screen.is_attached:
             return
-        for button in buttons:
-            button.disabled = False
-        for button in screen.query("#settings-workspace-ssh-add"):
-            button.disabled = False
+        if (
+            screen._active_category_id() is not SettingsCategoryId.WORKSPACES
+            or screen._settings_selected_workspace_id != workspace_id
+        ):
+            return
+        # Not while a later add runs: if it fails, its text must still be there.
+        if screen._settings_workspace_ssh_adding is None:
+            clear_added_ssh_fields(screen, added or ())
+        screen._refresh_settings_workspaces_pane()
 
-    screen._after_category_panes(_finish_add_reenable, old_add_buttons)
+    if screen._category_pane_swap_pending:
+        screen._after_category_panes(_clear_and_refresh)
+    else:
+        _clear_and_refresh()
     screen._probe_settings_workspace_ssh_binding(
         workspace_id,
         str(binding.binding_id),

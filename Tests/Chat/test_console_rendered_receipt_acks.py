@@ -16,6 +16,8 @@ render acknowledges, as before.
 
 from __future__ import annotations
 
+import threading
+
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 
 RECEIPT_A = "11111111-1111-4111-8111-111111111111"
@@ -104,3 +106,43 @@ def test_a_failed_acknowledgement_is_retried_on_the_next_render():
     marks.acknowledge_console_unseen = flaky
     assert runtime.acknowledge_rendered_terminal_receipts(RENDERED[:1]) == ()
     assert runtime.acknowledge_rendered_terminal_receipts(RENDERED[:1]) == (RECEIPT_A,)
+
+
+def test_a_read_on_another_thread_that_an_acknowledgement_voids_is_done_again():
+    """An approval round reads the marks on its own thread, not in the refresh task."""
+    marks = _Marks()
+    runtime = ConsoleRuntime(_App(marks))
+    runtime.recompute_console_attention()
+    assert runtime.console_needs_attention is False
+    marks.pairs.append(("conv-b", RECEIPT_B))
+    lock, reserve = runtime._attention_operation_lock, runtime._reserve_attention_revision
+    reserved = threading.Event()
+
+    def reserve_and_tell():
+        revision = reserve()
+        reserved.set()
+        return revision
+
+    runtime._reserve_attention_revision = reserve_and_tell
+    reader = threading.Thread(target=runtime.recompute_console_attention)
+    with lock:  # the read has its revision and waits for its turn
+        reader.start()
+        assert reserved.wait(5)
+        # An old chat is painted: nothing to clear, but the read is void now.
+        assert runtime.acknowledge_rendered_terminal_receipts(RENDERED[:1]) == ()
+    reader.join(5)
+
+    assert not reader.is_alive()
+    assert runtime.console_needs_attention is True
+
+
+def test_acknowledging_nothing_reads_the_marks_only_when_it_voided_a_read():
+    """Else a mark that cannot be cleared would repaint and read for ever."""
+    marks = _Marks()
+    runtime = ConsoleRuntime(_App(marks))
+    runtime.recompute_console_attention()
+    reads = []
+    runtime.request_console_attention_refresh = lambda: reads.append(1)
+    for pair in RENDERED:
+        assert runtime.acknowledge_rendered_terminal_receipts((pair,)) == ()
+    assert reads == []

@@ -1425,7 +1425,7 @@ Speech Lab for connection tests, discovery, generation, and playback."
 | **Global defaults** | A status line ("Default voice setup: …"), the default voice-profile row, **Default TTS provider** (audio.cpp, OpenAI, ElevenLabs, Kokoro, Chatterbox, Higgs, AllTalk), model policy (**Exact** / **First available**), **Model value** — a dropdown of the provider's known models plus **Custom…** for an exact ID (a saved unknown ID stays selectable as "(custom)"), voice policy (**Exact** / **Server default**), **Voice value** — a dropdown of the provider's known labeled voices plus **Custom…**, with a **Browse in Speech Lab** button beside it to preview voices first, **Output format** (MP3 / Opus / AAC / FLAC / WAV), and **Speed (0.25-4.0)**. Capability limits are stated inline — "audio.cpp requires WAV output and speed 1.0." — and validated before Save. Save also refuses a format other than WAV while OpenAI is the default provider and its Base URL ends in `/tts` (pocket-tts's own API, which returns WAV only; see [OpenAI-compatible TTS](openai-compatible-tts.md)). |
 | **Provider setup** | A **Configure provider** picker for editing any provider's setup without switching the default ("Configure provider does not change the Default TTS provider."), plus a "Current status: …" readiness line. Local providers (Kokoro, Chatterbox, Higgs) open with their install/readiness fact inline — "Local Kokoro: not installed — install the extra 'tldw_chatbook[local_tts]' and restart Chatbook first." — and the Kokoro form names its model files ("kokoro-v0_19.onnx (~300 MB) plus voices.json") with a pointer to the download utility. Credentials get Set / Replace / Clear dialogs: the editor "starts empty", stores "a local config secret; an environment variable is safer and more portable", and Clear "removes only the local-config value. It cannot change a process environment variable." A saved OpenAI or ElevenLabs key that is still encrypted is not counted as a credential: its row reads "Saved API key is still encrypted — re-enter or clear it.", the inspector's provenance reads "Saved API key is still encrypted", and the provider reads as incomplete; **Replace credential** and **Clear saved credential** still work on it. When the provider's environment variable is set, the inspector adds "Saved API key is still encrypted — re-enter or clear it." instead of calling the saved key a shadowed fallback. Chatterbox and Higgs group their fields into collapsible sections (Compute and generation / Voice and processing / Streaming, and Model and voice / Compute / Generation). |
 | **Configuration inspector** | Read-out of the selected setup and where each value comes from ("Selected provider setup source: …"). |
-| **Realtime engine** | "Optional low-latency voice engine for the Console's hands-free loop (Ctrl+Shift+H)." — a switch plus its engine fields; off means the record → transcribe → reply → speak pipeline is used as before. Also the pipeline loop's tuning knobs: **Send delay (seconds)** (blank keeps the 1.5s default) and **Acoustic barge-in (headphones)** (voice-interrupt a spoken reply; no echo cancellation, headphones expected) — see [Voice & hands-free](console/voice-and-hands-free.md). |
+| **Realtime engine** | "Optional low-latency voice engine for the Console's hands-free loop (Ctrl+Shift+H)." — a switch plus its engine fields; off means the record → transcribe → reply → speak pipeline is used as before. A line under **Model** says so when OpenAI ends the model you saved, and names the one to choose. Also the pipeline loop's tuning knobs: **Send delay (seconds)** (blank keeps the 1.5s default) and **Acoustic barge-in (headphones)** (voice-interrupt a spoken reply; no echo cancellation, headphones expected) — see [Voice & hands-free](console/voice-and-hands-free.md). |
 
 Buttons: **Save**, **Revert**, **Restore Non-secret Defaults** (draft-only;
 its tooltip and the result line name exactly what resets — global defaults
@@ -1929,8 +1929,23 @@ picker), and a "Switch to this workspace" checkbox, checked by default —
 here, unlike the old inline row, checking it activates the workspace
 immediately on Create. Escape cancels the dialog with nothing created.
 **Show archived** widens the list; each row shows the workspace's name and
-its bound-folder count ("N folders"); click a row to open its card. A
-folder you add that contains a `.SKILLS/` project skills folder is
+its bound-folder count ("N folders"); click a row to open its card.
+
+Text you have typed on a card and not saved, added or applied yet (the name,
+the description, a folder path, the SSH fields, the keyword index choices)
+stays when you come back to Settings from another screen opened over it, such
+as **Backup & Restore**, or from a dialog, and when you use **Show archived**,
+**Set active** or a folder's buttons. Coming back with such text unsaved, the
+page does not pick up workspace changes made elsewhere; it does the next time
+you come back with nothing unsaved. If someone changed the same name or description
+meanwhile, **Save details** refuses rather than replace it. Opening a workspace
+from the list, or pressing **View archived**, asks first: **Stay** (focused, and
+what **Esc** does) keeps the text, **Discard** opens the card you chose. To drop
+the text on the card you are on, click its own row and choose **Discard**.
+Switching to another category, or to another tab such as Console, still drops
+it without asking.
+
+A folder you add that contains a `.SKILLS/` project skills folder is
 annotated "— contains N project skill(s)" in the list, and creation is
 followed by a chained import prompt for it — see
 [Project skills](library/skills.md#project-skills-skills).

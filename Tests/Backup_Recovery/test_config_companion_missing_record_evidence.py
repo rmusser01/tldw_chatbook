@@ -85,8 +85,10 @@ def _companion_record_calls(source):
     # The integrated _records still passes the existing bounded read options.
     # ADR-244 (#3345) adds bounded mobile trace-read refusal handling in
     # bootstrap.py; _records stays untouched and keeps bounded read options.
+    # TASK-66273 lets startup_permission look again while another process creates
+    # the control folder; _records is untouched.
     assert hashlib.sha256(defining_source).hexdigest() == (
-        "d15203f7602d8384a8ad323663b059ef1f1c114f5f54379cc3ffc9bbf9f83b48"
+        "559c748a503793be0f1dd7f4152e0bfa26d737d76f59d5aabdd473a9e2f63441"
     )
     assert bootstrap.__spec__.name == bootstrap.__name__
     assert Path(bootstrap.__spec__.origin).resolve() == defining_path

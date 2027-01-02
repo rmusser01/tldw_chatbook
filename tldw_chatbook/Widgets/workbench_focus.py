@@ -27,6 +27,7 @@ def focus_relative_workbench_pane(
     targets: Iterable[WorkbenchPaneTarget],
     *,
     direction: int,
+    immediate: bool = False,
 ) -> Widget | None:
     """Focus the next available workbench pane target.
 
@@ -34,6 +35,8 @@ def focus_relative_workbench_pane(
         screen: Mounted screen that owns the workbench panes.
         targets: Ordered pane targets for the screen.
         direction: Positive for next, negative for previous.
+        immediate: When True, focus synchronously via ``screen.set_focus``
+            instead of queueing ``Widget.focus()``.
 
     Returns:
         The focused widget, or ``None`` when no available target exists.
@@ -53,7 +56,10 @@ def focus_relative_workbench_pane(
         )
 
     _pane, focus_target = available_targets[next_index]
-    focus_target.focus()
+    if immediate and hasattr(screen, "set_focus"):
+        screen.set_focus(focus_target)
+    else:
+        focus_target.focus()
     return focus_target
 
 

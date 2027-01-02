@@ -4316,6 +4316,7 @@ class ConsoleChatController:
         self._maintenance_background: set[asyncio.Task] = set()
         self._pending_dispatch_transitions: dict[str, asyncio.Task[None]] = {}
         self._deferred_user_stop_markers: set[str] = set()
+        self._unsaved_stopped_replies: set[str] = set()  # saved by the next send
         self._replies_in_pre_provider_setup: set[str] = set()  # TASK-33621.22
         # Physical SQLite maintenance sets this process-local gate before its
         # final provider-idle check. New runs may prepare normally but cannot
@@ -8157,6 +8158,7 @@ class ConsoleChatController:
         if not committed and (
             preparation_id in self._durable_postcommit_continuations
             or current is None
+            or current.attempt_id != preparation.attempt_id
             or current.state
             not in {
                 ConsoleTurnPreparationState.PAUSED,
@@ -10020,7 +10022,9 @@ class ConsoleChatController:
         ):
             return ConsoleSubmitResult(False, False, "Console is shutting down.")
         from .console_hook_preparation import bind_hook_preparation_session
+        from .console_pre_provider_stop import save_stopped_replies
 
+        await save_stopped_replies(self, owner_key, _resume_preparation_id)
         mixin_service = None
         pending = self._prepared_send_continuations.get(_resume_preparation_id)
         mixin_capture = pending.prompt_mixin_capture if pending is not None else None
@@ -10544,9 +10548,9 @@ class ConsoleChatController:
 
         active_rejection = self._active_run_rejection(
             session_id=session_id,
-            # A raced wake refusal is machine-internal (retried later);
-            # only user-facing origins get the explanatory SYSTEM row.
-            append_row=origin
+            # SYSTEM row for a refused user send: a wake retries, a resume goes on.
+            append_row=resumed_preparation is None
+            and origin
             not in (
                 ConsoleSubmissionOrigin.AGENT_WAKE,
                 ConsoleSubmissionOrigin.GOAL_ITERATION,
@@ -12099,10 +12103,18 @@ class ConsoleChatController:
             )
             if stop is not None:
                 return stop
-        if library_authority.policy.source == "temporary" and not session.ephemeral:
+        from .console_ephemeral import (
+            temporary_save_running,
+            wait_for_temporary_save,
+        )
+
+        if library_authority.policy.source == "temporary" and (
+            not session.ephemeral or temporary_save_running(self.store, session.id)
+        ):
             # The chat was saved since this send began: commit it as a saved
             # chat's send, with that chat's authority under the same attempt.
             try:
+                await wait_for_temporary_save(self.store, session.id)  # TASK-58637
                 saved_authority = await self._capture_turn_library_authority(
                     session.id, configuration
                 )
@@ -12118,7 +12130,7 @@ class ConsoleChatController:
                 ),
             )
             staged_title = session.title
-            durable_turn = origin in {
+            durable_turn = not session.ephemeral and origin in {
                 ConsoleSubmissionOrigin.MANUAL,
                 ConsoleSubmissionOrigin.QUEUED,
                 ConsoleSubmissionOrigin.AGENT_CHAT_START,
@@ -12154,7 +12166,7 @@ class ConsoleChatController:
         ):
             from .console_automatic_submission import refuse_stale_continuation
 
-            return refuse_stale_continuation(self, _shown_question, queue_entry_id)
+            return refuse_stale_continuation(self, session.id, _shown_question, queue_entry_id)
         committed_context_epoch = self.store.conversation_context_epoch(session.id)
         if durable_turn and preparation is not None and echoed_user is not None:
             return await self._accept_durable_turn(
@@ -12194,16 +12206,24 @@ class ConsoleChatController:
         # returns before this point, and `_record_prompt_history` itself
         # skips empty (attachment-only) drafts. A wake notice is not a
         # prompt the user typed and never enters their prompt history.
-        if (
-            origin
-            not in (
-                ConsoleSubmissionOrigin.AGENT_WAKE,
-                ConsoleSubmissionOrigin.GOAL_ITERATION,
-                ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
-            )
-            and machine_input is None
-        ):
-            await self._record_prompt_history(clean_draft, session.id)
+        try:
+            if (
+                origin
+                not in (
+                    ConsoleSubmissionOrigin.AGENT_WAKE,
+                    ConsoleSubmissionOrigin.GOAL_ITERATION,
+                    ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
+                )
+                and machine_input is None
+            ):
+                await self._record_prompt_history(clean_draft, session.id)
+            await wait_for_temporary_save(self.store, session.id)  # TASK-58637
+        except BaseException:
+            if echoed_user is None:  # else settle_unsent_question ends the send
+                self._release_send_cancelled_before_acceptance(
+                    session.id, None, preparation, origin
+                )
+            raise
         if self._disposed or (
             self._shutdown_requested.is_set()
             and origin
@@ -12258,7 +12278,7 @@ class ConsoleChatController:
             except PermissionError:
                 from .console_automatic_submission import refuse_stale_continuation
 
-                return refuse_stale_continuation(self, _shown_question, queue_entry_id)
+                return refuse_stale_continuation(self, session.id, _shown_question, queue_entry_id)
         # TASK-485: the turn is confirmed to proceed — flush the deferred USER
         # echo to durable storage now (creating the conversation), BEFORE the
         # assistant row, so a reload shows the user's prompt ahead of its reply.
@@ -15677,6 +15697,7 @@ class ConsoleChatController:
                     self._mark_stream_stopped(
                         active_assistant_message_id,
                         visible_copy="Session closed.",
+                        must_save=True,
                     )
                 except ConsoleDispatchSettlementError:
                     self._restore_dispatch_recovery_after_settlement_failure(
@@ -18278,7 +18299,6 @@ class ConsoleChatController:
         review_stopped = self._interrupt_host.pending_round_count(session_id, kind="hook_review") > 0
         library_search = self._library_search_tasks.get(session_id)  # TASK-33621.20
         searching = library_search is not None and not library_search.done()
-        review_stopped = self._interrupt_host.pending_round_count(session_id, kind="hook_review") > 0
         received_cancelled = bool(
             not searching  # its send is in custody: Stop pauses only the search
             and runtime is not None
@@ -18991,6 +19011,9 @@ class ConsoleChatController:
         earlier = resend_cleanup is None and continues_earlier_message(
             self, session_id, message_id
         )
+        from .console_ephemeral import wait_for_temporary_save
+
+        await wait_for_temporary_save(self.store, session_id)
         capture, trace_refusal = freeze_action_capture(
             self, session_id, resolution, prefill, earlier=earlier
         )
@@ -19202,6 +19225,9 @@ class ConsoleChatController:
                 return admitted
             turn_context = admitted
             prefill = self._pinned_prefill_for_session(session_id)
+            from .console_ephemeral import wait_for_temporary_save
+
+            await wait_for_temporary_save(self.store, session_id)
             capture, trace_refusal = freeze_action_capture(
                 self, session_id, resolution, prefill
             )
@@ -20351,6 +20377,9 @@ class ConsoleChatController:
                 return admitted
             turn_context = admitted
             prefill = self._pinned_prefill_for_session(session_id)
+            from .console_ephemeral import wait_for_temporary_save
+
+            await wait_for_temporary_save(self.store, session_id)
             capture, trace_refusal = freeze_action_capture(
                 self, session_id, resolution, prefill
             )
@@ -28496,6 +28525,7 @@ class ConsoleChatController:
         visible_copy: str,
         prepare_retry: bool = False,
         retry_prepared: bool = True,
+        must_save: bool = False,
     ) -> ConsoleChatMessage:
         """Mark a streaming assistant message stopped, tolerating an earlier stop request.
 
@@ -28503,10 +28533,8 @@ class ConsoleChatController:
         cancels the active stream task; that task's own ``CancelledError``
         handler in ``_stream_assistant_response`` calls this a second,
         redundant time. ``store.mark_message_stopped`` raises ``ValueError``
-        for that redundant call because the message is no longer pending/
-        streaming -- i.e. some earlier call already finalized it -- so any
-        such error here is tolerated by simply reading back the
-        already-finalized message rather than re-raising. Before Plan-B
+        for that redundant call because some earlier call already finalized
+        the message, so it is simply read back. Before Plan-B
         final-review Medium-2, the only reachable terminal status from this
         path was "stopped" itself; a mid-regenerate stop now legitimately
         settles the message at its pre-regenerate status instead (e.g.
@@ -28534,26 +28562,24 @@ class ConsoleChatController:
             raise ConsoleDispatchSettlementError(
                 "Dispatch terminal settlement previously failed."
             )
+        from .console_pre_provider_stop import publish_stopped_run, stop_reply
+
         if prepare_retry and not retry_prepared:
             stopped = self.store.get_message(assistant_message_id)
         else:
             try:
-                stopped = self.store.mark_message_stopped(assistant_message_id)
+                stopped = stop_reply(self, assistant_message_id, must_save=must_save)
             except ValueError:
-                # Another terminal owner won the store gate first. Reading
-                # that immutable outcome is idempotent; publishing STOPPED
-                # in the controller after a durable COMPLETE/FAILED winner
-                # would create two contradictory terminal projections.
-                stopped = self.store.get_message(assistant_message_id)
-                return stopped
+                # Another terminal owner won the store gate first. Read its
+                # outcome: publishing STOPPED after a durable COMPLETE/FAILED
+                # winner would create two contradictory projections.
+                return self.store.get_message(assistant_message_id)
         # Derive the owning session the same way `_active_stream_belongs_to_
         # session`/`streaming_session_id` do, rather than requiring every
         # caller to thread it through -- `assistant_message_id` is stable
         # even once the run finishes, so this is always resolvable unless
         # the session was closed out from under the run (in which case
         # there is nothing left to attribute the STOPPED stamp to).
-        from .console_pre_provider_stop import publish_stopped_run
-
         publish_stopped_run(self, assistant_message_id, owner_id, visible_copy)
         return stopped
 

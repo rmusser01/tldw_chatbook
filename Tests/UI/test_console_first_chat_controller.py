@@ -92,6 +92,9 @@ def _controller(
             ("controls", provider, model)
         ),
         restore_first_chat_focus=lambda token: events.append(("focus", token)),
+        set_active_workspace_for_session=lambda session_id: events.append(
+            ("workspace", session_id)
+        ),
     )
 
 

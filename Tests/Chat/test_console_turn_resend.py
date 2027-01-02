@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -112,6 +113,18 @@ class _Gateway:
             await self.release.wait()
         if self.mode == "ok":
             yield REPLY
+
+
+def _slow_reply(gateway: _Gateway, reply: str = REPLY):
+    """A reply that shows its first words, then waits for ``release``."""
+
+    async def stream_chat(_resolution, messages, **_kwargs):
+        gateway.seen.append(list(messages))
+        yield reply[:5]
+        await gateway.release.wait()
+        yield reply[5:]
+
+    return stream_chat
 
 
 class _NoThinkingPersistence:
@@ -664,45 +677,227 @@ async def test_a_temporary_chat_saved_while_a_send_is_checked(
     assert (draft in str(restored.gateway.seen)) is accepted
 
 
-@pytest.mark.parametrize("fails", [False, True], ids=["saved", "write fails"])
-def test_a_question_accepted_while_the_save_is_writing_is_saved(
-    tmp_path, databases, monkeypatch, fails
+async def _turn_across_a_save(
+    console,
+    monkeypatch,
+    start,
+    *,
+    save_fails=False,
+    cancel=False,
+    in_history=False,
+    asks=True,
 ):
-    console = _console(tmp_path, databases)
-    store = console.store
-    session = store.create_session(title="Temporary", ephemeral=True)
-    console.session_id = session.id
-    store.append_message(session.id, role=USER, content="hello")
-    reply = store.append_message(session.id, role=ASSISTANT, content="hi")
-    question = store.append_message(
-        session.id, role=USER, content="new question", awaits_acceptance=True
-    )
+    """Start a turn while the save of its temporary chat writes on its own thread.
+
+    The write goes on once the turn is over, or a second after its question
+    appeared (``asks``): a turn that waits for the save never ends before it.
+    With ``in_history`` the save starts while the turn records its prompt, which
+    is after the turn's first look for a running save.
+    """
+    store, controller = console.store, console.controller
     write = store.persistence.promote_console_conversation_bundle
+    loop, writing, go_on = asyncio.get_running_loop(), asyncio.Event(), threading.Event()
 
-    def refuse_write(**_kwargs):
-        raise RuntimeError("database is locked")
-
-    def accepted_meanwhile(**kwargs):
-        store.persist_message_if_needed(question.id)
-        if fails:
-            monkeypatch.setattr(store, "_persist_new_message_or_defer", refuse_write)
+    def slow_write(**kwargs):
+        loop.call_soon_threadsafe(writing.set)
+        assert go_on.wait(30)
+        if save_fails:
+            raise RuntimeError("disk full")
         return write(**kwargs)
 
     monkeypatch.setattr(
-        store.persistence, "promote_console_conversation_bundle", accepted_meanwhile
+        store.persistence, "promote_console_conversation_bundle", slow_write
     )
+    saving, record = None, controller._record_prompt_history
 
-    # The chat is saved either way, so the save never reports a failure.
-    assert store.promote_ephemeral_session(session.id)
+    async def save(*_args):
+        nonlocal saving
+        monkeypatch.setattr(controller, "_record_prompt_history", record)
+        saving = asyncio.create_task(
+            asyncio.to_thread(store.promote_ephemeral_session, console.session_id)
+        )
+        await asyncio.wait_for(writing.wait(), 10)
 
-    question = store.get_message(question.id)
-    if fails:
-        assert question.persisted_message_id is None
+    rows = len(store.messages_for_session(console.session_id))
+    if in_history:
+        monkeypatch.setattr(controller, "_record_prompt_history", save)
+    else:
+        await save()
+    turn = asyncio.create_task(start())
+    await asyncio.wait_for(writing.wait(), 10)
+    for _ in range(1000):
+        if not asks or len(store.messages_for_session(console.session_id)) > rows:
+            break
+        await asyncio.sleep(0.01)
+    else:
+        pytest.fail("the question never appeared")
+    await asyncio.wait({turn}, timeout=1)
+    if cancel:
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(turn, 10)
+    go_on.set()
+    if save_fails:
+        with pytest.raises(RuntimeError, match="disk full"):
+            await asyncio.wait_for(saving, 10)
+    else:
+        assert await asyncio.wait_for(saving, 10)
+    console.gateway.release.set()
+    if cancel:
         return
-    assert question.parent_message_id == store.get_message(reply.id).persisted_message_id
-    assert (question.persisted_message_id, question.parent_message_id) in _live_db_rows(
-        console
+    result = await asyncio.wait_for(turn, 10)
+    assert result.accepted, result.visible_copy
+
+
+async def _temporary_chat(tmp_path, databases) -> SimpleNamespace:
+    console = _console(tmp_path, databases)
+    session = console.store.create_session(title="Temporary", ephemeral=True)
+    console.session_id = session.id
+    assert (await console.controller.submit_draft("hello there")).accepted
+    return console
+
+
+def _assert_restored(restored, *contents: str) -> ConsoleChatMessage:
+    """The restored chat shows these rows, each under the row above it."""
+    path = _path(restored)
+    assert [(row.content, row.status) for row in path] == [
+        (content, "complete") for content in contents
+    ]
+    assert [row.parent_message_id for row in path] == [
+        None,
+        *(row.persisted_message_id for row in path[:-1]),
+    ]
+    # Retry and Regenerate read the reply's mix-in attempt.
+    attempt = restored.store.persistence.get_conversation_mixin_attempt(
+        restored.store._sessions[restored.session_id].persisted_conversation_id,
+        assistant_message_id=path[-1].persisted_message_id,
     )
+    assert attempt.status == "recorded"
+    return path[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deferred", [False, True], ids=["plain", "deferred dispatch"])
+@pytest.mark.parametrize("slow", [False, True], ids=["quick reply", "slow reply"])
+async def test_a_send_started_while_the_save_is_writing_is_saved(
+    tmp_path, databases, monkeypatch, slow, deferred
+):
+    """The real gateway enters the provider late (``deferred_dispatch_boundary``)."""
+    console = await _temporary_chat(tmp_path, databases)
+    gateway = console.gateway
+    if slow:
+        monkeypatch.setattr(gateway, "stream_chat", _slow_reply(gateway))
+    if deferred:
+        stream = gateway.stream_chat
+
+        async def enter_late(resolution, messages, before_provider_dispatch=None, **kwargs):
+            if before_provider_dispatch is not None:
+                await before_provider_dispatch()
+            async for chunk in stream(resolution, messages, **kwargs):
+                yield chunk
+
+        gateway.deferred_dispatch_boundary = True
+        monkeypatch.setattr(gateway, "stream_chat", enter_late)
+
+    await _turn_across_a_save(
+        console, monkeypatch, lambda: console.controller.submit_draft("new question")
+    )
+
+    turns = ["hello there", REPLY, "new question", REPLY]
+    assert [row.content for row in _path(console)] == turns
+    restored = _restart(console)
+    reply = _assert_restored(restored, *turns)
+    continued = await restored.controller.continue_from_message(reply.id)
+    assert continued.accepted, continued.visible_copy
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["continue_from_message", "regenerate_message"])
+async def test_a_replay_started_while_the_save_is_writing_is_saved(
+    tmp_path, databases, monkeypatch, action
+):
+    from tldw_chatbook.Chat import console_chat_controller
+    from tldw_chatbook.Chat.console_ephemeral import temporary_save_running
+
+    console = await _temporary_chat(tmp_path, databases)
+    reply = _path(console)[-1]
+    monkeypatch.setattr(console.gateway, "stream_chat", _slow_reply(console.gateway, "new reply"))
+    freeze, saving = console_chat_controller.freeze_action_capture, []
+
+    def frozen(*args, **kwargs):
+        saving.append(temporary_save_running(console.store, console.session_id))
+        return freeze(*args, **kwargs)
+
+    monkeypatch.setattr(console_chat_controller, "freeze_action_capture", frozen)
+
+    await _turn_across_a_save(
+        console,
+        monkeypatch,
+        lambda: getattr(console.controller, action)(reply.id),
+        asks=False,
+    )
+
+    assert saving == [False]  # Else its trace would describe the temporary chat.
+    kept = [REPLY] if action == "continue_from_message" else []
+    _assert_restored(_restart(console), "hello there", *kept, "new reply")
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_waited_for_a_failed_save_runs_in_the_temporary_chat(
+    tmp_path, databases, monkeypatch
+):
+    console = await _temporary_chat(tmp_path, databases)
+
+    await _turn_across_a_save(
+        console,
+        monkeypatch,
+        lambda: console.controller.submit_draft("new question"),
+        save_fails=True,
+    )
+
+    assert console.store.session_is_ephemeral(console.session_id)
+    assert [row.content for row in _path(console)] == [
+        "hello there", REPLY, "new question", REPLY,
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("draft", ["new question", "$new question"])
+async def test_a_save_that_starts_while_the_prompt_is_recorded_keeps_the_turn(
+    tmp_path, databases, monkeypatch, draft
+):
+    console = await _temporary_chat(tmp_path, databases)
+
+    await _turn_across_a_save(
+        console,
+        monkeypatch,
+        lambda: console.controller.submit_draft(draft),
+        in_history=True,
+    )
+
+    _assert_restored(_restart(console), "hello there", REPLY, draft, REPLY)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_history", [False, True], ids=["early", "late"])
+@pytest.mark.parametrize("draft", ["cancelled question", "$cancelled question"])
+async def test_a_send_cancelled_while_it_waits_for_the_save_was_not_sent(
+    tmp_path, databases, monkeypatch, draft, in_history
+):
+    console = await _temporary_chat(tmp_path, databases)
+
+    await _turn_across_a_save(
+        console,
+        monkeypatch,
+        lambda: console.controller.submit_draft(draft),
+        cancel=True,
+        in_history=in_history,
+    )
+
+    assert not console.store.session_is_ephemeral(console.session_id)
+    assert (await console.controller.submit_draft("next question")).accepted
+    assert "cancelled question" not in str(console.gateway.seen)
+    _assert_restored(_restart(console), "hello there", REPLY, "next question", REPLY)
 
 
 @pytest.mark.asyncio

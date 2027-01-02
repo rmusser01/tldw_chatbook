@@ -177,14 +177,8 @@ def build_shortcut_context(
         transcript_open = bool(screen.query_one(conversation_view_id).display)
     except QueryError:
         transcript_open = False
-    new_action = ShortcutAction(
-        "ctrl+n",
-        "new",
-        available=(
-            screen.state.active_mode != "characters"
-            or screen._local_character_actions_allowed()
-        ),
-    )
+    # Never off: the New chooser opens in every mode and source (RP-22).
+    new_action = ShortcutAction("ctrl+n", "new")
     search_action = ShortcutAction("ctrl+f", "search")
     save_action = ShortcutAction("ctrl+s", "save", available=can_save)
     back_action = ShortcutAction("esc", "back", available=editing or transcript_open)

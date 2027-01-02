@@ -149,7 +149,12 @@ def _recovery_host(registry):
         tasks.append(asyncio.create_task(work() if callable(work) else work))
 
     app.run_worker = run_worker
-    screen = SimpleNamespace(is_mounted=True, app=app)
+    screen = SimpleNamespace(
+        is_mounted=True,
+        app=app,
+        _active_category_id=lambda: None,  # no Workspaces card, so no unsaved text
+        _category_pane_swap_pending=False,
+    )
     app.screen = screen
     controller = SimpleNamespace(
         app_instance=app,
@@ -288,6 +293,31 @@ async def test_settings_undo_storage_runs_offloop_and_keeps_receipt_on_failure(f
         )
     else:
         assert settings._settings_workspace_archive_receipt is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rebuilding", [False, True])
+async def test_settings_undo_keeps_a_card_that_is_being_rebuilt(rebuilding):
+    """Its fields cannot tell then whether they hold unsaved text."""
+    receipt = SimpleNamespace(workspace_id="back", name="Back", archive_revision=1)
+    controller, tasks = _recovery_host(
+        SimpleNamespace(
+            get_workspace=lambda _: receipt,
+            unarchive_workspace=lambda *_, **__: receipt,
+        )
+    )
+    settings = controller._screen
+    settings.app_instance = controller.app_instance
+    settings._category_pane_swap_pending = rebuilding
+    settings._settings_workspace_archive_receipt = receipt
+    settings._settings_selected_workspace_id = "open"
+    settings._set_settings_workspaces_result = Mock()
+    settings._refresh_settings_workspaces_pane = Mock()
+    SettingsScreen.handle_workspace_archive_undo(settings, SimpleNamespace(stop=Mock()))
+    for task in tasks:
+        await task
+    shown = settings._settings_selected_workspace_id
+    assert shown == ("open" if rebuilding else "back")
 
 
 @pytest.mark.asyncio

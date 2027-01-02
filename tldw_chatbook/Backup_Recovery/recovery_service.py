@@ -228,6 +228,21 @@ _ISSUE_MESSAGES = {
         "rollback again."
     ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
+    # TASK-49520: the private SQLite helper ran out of time on a loaded computer.
+    "database_check_timeout": (
+        "The computer was too busy: checking a database took too long, so this was "
+        "stopped. Nothing you have saved was changed. Try again when the computer "
+        "is less busy."
+    ),
+    "replacement_check_timeout": (
+        "The computer was too busy: checking the restored data took too long, so "
+        "Chatbook put your previous data back. When the computer is less busy, "
+        "review it again and start again."
+    ),
+    "replacement_rolled_back": (
+        "The restored data did not pass its last check, so Chatbook put your "
+        "previous data back. Nothing you had saved was lost."
+    ),
     # TASK-43700: the app refused to pause; the line above names what it is.
     "needs_user_save_discard": "Chatbook cannot pause while work may be unsaved. Save or discard it, or close any open dialog, then try again.",
     "speech_model_in_use": "Chatbook could not pause a speech model in use.",
@@ -526,6 +541,10 @@ def _retention_installs_keys(candidate, plan) -> bool:
         return False
 
 
+#: TASK-49520: the command line prints these in words, not only as a code.
+BUSY_COMPUTER_CODES = ("database_check_timeout", "replacement_check_timeout")
+
+
 def issue_message(code: str) -> str:
     """Explain bounded local failures without rendering arbitrary exception text."""
     if code == "password_required":
@@ -550,6 +569,7 @@ def issue_message(code: str) -> str:
 def issue_code(error: Exception, *, kind: str = "") -> str:
     """Only fixed local codes cross into a view; arbitrary exception text stays out."""
     from tldw_chatbook.Backup_Recovery.limits import _TraceReadLimit
+    from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 
     from .admission import AdmissionTimeout
     from .bootstrap import RecoveryRequired
@@ -560,6 +580,11 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
         return "mobile_materialization_limit"
     if isinstance(error, AdmissionTimeout):
         return "admission_timeout"
+    if isinstance(error, HelperTimeoutError):
+        # TASK-49520. "Nothing was changed" holds: once a Replace or later rollback
+        # has swapped data, replace() puts it back and raises
+        # replacement_check_timeout, or the operation ends in recovery_required.
+        return "database_check_timeout"
     if type(error) is RecoveryRequired and error.args in (
         ("needs_user_save_discard",),
         ("speech_model_in_use",),
@@ -1574,13 +1599,21 @@ class RecoveryService:
                 )
                 outcome = "committed"
             else:
-                outcome = recover_replacement(
-                    operation_id,
-                    control_root=self.control_root,
-                    action=action,
-                    rollback_password=rollback_password,
-                    cancel=cancel,
-                )
+                try:
+                    outcome = recover_replacement(
+                        operation_id,
+                        control_root=self.control_root,
+                        action=action,
+                        rollback_password=rollback_password,
+                        cancel=cancel,
+                    )
+                except ValueError as error:
+                    if str(error) in {
+                        "replacement_check_timeout",
+                        "replacement_rolled_back",
+                    }:  # raised once the previous data is back: nothing to recover
+                        self._update(operation, phase="rolled_back")
+                    raise
             if outcome == "committed" and state["mode"] != "isolated":
                 from .plan_records import load_plan
                 from .recovery_copies import _journal

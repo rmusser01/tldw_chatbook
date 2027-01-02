@@ -109,6 +109,7 @@ import sqlite3
 import uuid
 
 from loguru import logger
+from tldw_chatbook.app_keep_alive import _raise_site
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.widgets import Button
 
@@ -1719,9 +1720,22 @@ class ConsoleMessageController:
                     "Canvas repair is unavailable in this Console.", severity="warning"
                 )
                 return True
-            applied = self._prefill_canvas_repair_fn(repair)
-            if inspect.isawaitable(applied):
-                await applied
+            try:
+                applied = self._prefill_canvas_repair_fn(repair)
+                if inspect.isawaitable(applied):
+                    await applied
+            except Exception as exc:  # noqa: BLE001 - leaving this handler ends the app
+                logger.warning(
+                    "Canvas repair prefill failed: {} at {}",
+                    type(exc).__name__,
+                    _raise_site(exc),
+                )
+                self.app_instance.notify(
+                    "Canvas repair is unavailable in this Console.",
+                    severity="warning",
+                    markup=False,
+                )
+                return True
             self._last_console_action = replace(result, target_content=None)
             return True
         if result.status == "canvas_open_requested":
@@ -1737,26 +1751,45 @@ class ConsoleMessageController:
                 )
                 return True
             from ...Canvas.compiler import CanvasCompileError
+            from ...Canvas.service import CanvasServiceError
 
             try:
-                opened = self._open_canvas_block_fn(reference, block.html)
-                if inspect.isawaitable(opened):
-                    await opened
-            except CanvasCompileError as exc:
-                result = canvas_compile_repair_result(
-                    action_id, message, reference, exc
-                )
-                repair = result.target_content
-                if repair is None or self._prefill_canvas_repair_fn is None:
-                    self.app_instance.notify(
-                        "Canvas repair is unavailable in this Console.",
-                        severity="warning",
+                try:
+                    opened = self._open_canvas_block_fn(reference, block.html)
+                    if inspect.isawaitable(opened):
+                        await opened
+                except CanvasCompileError as exc:
+                    result = canvas_compile_repair_result(
+                        action_id, message, reference, exc
                     )
-                    return True
-                applied = self._prefill_canvas_repair_fn(repair)
-                if inspect.isawaitable(applied):
-                    await applied
-                result = replace(result, target_content=None)
+                    repair = result.target_content
+                    if repair is None or self._prefill_canvas_repair_fn is None:
+                        self.app_instance.notify(
+                            "Canvas repair is unavailable in this Console.",
+                            severity="warning",
+                        )
+                        return True
+                    applied = self._prefill_canvas_repair_fn(repair)
+                    if inspect.isawaitable(applied):
+                        await applied
+                    result = replace(result, target_content=None)
+            except Exception as exc:  # noqa: BLE001 - leaving this handler ends the app
+                # TASK-74633: only the service's messages are written to be shown;
+                # any other may quote Canvas source.
+                logger.warning(
+                    "Canvas block open failed: {} at {}",
+                    type(exc).__name__,
+                    _raise_site(exc),
+                )
+                self.app_instance.notify(
+                    str(exc)
+                    if isinstance(exc, CanvasServiceError)
+                    else "Canvas could not open that block. The chat may have "
+                    "changed, or Canvas may be turned off.",
+                    severity="warning",
+                    markup=False,
+                )
+                return True
             self._last_console_action = result
             return True
         self._last_console_action = result
@@ -3423,7 +3456,7 @@ class ConsoleMessageController:
         message_id: str,
         active_path: Sequence[str],
         index: int,
-    ) -> None:
+    ) -> bool:
         """Move the active cursor immediately before a selected prompt.
 
         Args:
@@ -3431,6 +3464,10 @@ class ConsoleMessageController:
             message_id: Selected prompt before which to place the cursor.
             active_path: Ordered message identifiers on the current active path.
             index: Position of ``message_id`` within ``active_path``.
+
+        Returns:
+            Whether the cursor moved. A pending reply refuses the move: the
+            user is told, and the branch and the earlier undo state stay.
         """
         store = self._ensure_console_chat_store()
         previous_leaf_id = active_path[-1] if active_path else None
@@ -3447,24 +3484,58 @@ class ConsoleMessageController:
                 None,
             )
             previous_draft = session.draft if session is not None else ""
-        self._last_rewind_undo_state = (session_id, previous_leaf_id, previous_draft)
+        undo_state = (session_id, previous_leaf_id, previous_draft)
         if index > 0:
-            store.set_active_leaf(session_id, active_path[index - 1])
-            self.app_instance.notify(
-                "Rewound to selected prompt — run 'Console: Undo last rewind' (Ctrl+P) to restore previous position.",
-                markup=False,
-            )
-            return
-        if not store.set_active_path_before(session_id, message_id):
+            if self._branch_move_refused(session_id, active_path[index - 1]):
+                return False
+        elif not store.set_active_path_before(session_id, message_id):
+            # False with the path still there: the move was refused, not made.
+            if store.active_leaf(session_id) is not None:
+                self._warn_branch_move_refused(session_id)
+                return False
+            self._last_rewind_undo_state = undo_state
             self.app_instance.notify(
                 "Rewound for this session, but the restart position could not be saved.",
                 severity="warning",
                 markup=False,
             )
-            return
+            return True
+        self._last_rewind_undo_state = undo_state
         self.app_instance.notify(
             "Rewound to selected prompt — run 'Console: Undo last rewind' (Ctrl+P) to restore previous position.",
             markup=False,
+        )
+        return True
+
+    def _branch_move_refused(self, session_id: str, leaf_id: str) -> bool:
+        """Move the active leaf; warn and return True when a pending reply refuses."""
+        from ...Chat.console_dispatch_repository import branch_move_refused
+
+        store = self._ensure_console_chat_store()
+        if not branch_move_refused(store.set_active_leaf, session_id, leaf_id):
+            return False
+        self._warn_branch_move_refused(session_id)
+        return True
+
+    def _warn_branch_move_refused(self, session_id: str) -> None:
+        """Say why the chat's branch cannot change now."""
+        from ...Chat.console_dispatch_repository import pending_dispatch_refusal_copy
+
+        controller = self._ensure_console_chat_controller()
+        if controller.run_state_for(session_id).is_send_allowed:
+            copy = pending_dispatch_refusal_copy(
+                controller, session_id, before="changing branch"
+            )
+        else:  # a turn being saved may have no owner to look at yet
+            copy = (
+                "This chat is still working, here or in another window. "
+                "Stop it or wait for it before changing branch."
+            )
+        self.app_instance.notify(copy, severity="warning", markup=False)
+        self.run_worker(  # shows the other window's card
+            self._sync_native_console_chat_ui(),
+            exclusive=True,
+            group="console-sync",
         )
 
     def undo_last_rewind(self) -> bool:
@@ -3493,7 +3564,8 @@ class ConsoleMessageController:
             return False
         if previous_leaf_id is not None:
             try:
-                store.set_active_leaf(session_id, previous_leaf_id)
+                if self._branch_move_refused(session_id, previous_leaf_id):
+                    return False
             except (KeyError, ValueError):
                 self._last_rewind_undo_state = None
                 self.app_instance.notify(
@@ -3548,7 +3620,8 @@ class ConsoleMessageController:
         deepest turn rather than snapping back to the fork point. A no-op at
         either end of the sibling list (nothing before the first / after the
         last) leaves the active leaf untouched -- the caller re-syncs the UI
-        either way, which is harmless when nothing moved.
+        either way, which is harmless when nothing moved. A move a pending
+        reply refuses warns the user and is a no-op too.
         """
         store = self._ensure_console_chat_store()
         siblings, index, count = store.siblings_at(message_id)
@@ -3562,7 +3635,8 @@ class ConsoleMessageController:
             return None
         target_sibling_id = siblings[target_index].id
         session_id = store.session_id_for_message(message_id)
-        store.set_active_leaf(session_id, store._leaf_under(target_sibling_id))
+        if self._branch_move_refused(session_id, store._leaf_under(target_sibling_id)):
+            return None
         return target_sibling_id
 
     def _console_transcript_has_messages(self) -> bool:

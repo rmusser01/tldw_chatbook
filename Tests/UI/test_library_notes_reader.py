@@ -251,6 +251,7 @@ async def test_database_notes_capability_inventory_and_modes(
         refresh_roots = Mock()
         return_to_roots = Mock()
         revisit_receipt = Mock()
+        read_receipts = Mock()
         task_screen = SimpleNamespace(
             _library_notes_mutation_fenced=lambda: False,
             _flush_library_note_save=flush,
@@ -265,6 +266,11 @@ async def test_database_notes_capability_inventory_and_modes(
                 view="list",
             ),
             _apply_library_notes_footer_context=Mock(),
+            _notes_controller=SimpleNamespace(
+                _library_notes_sync_controller=object(),
+                _library_notes_view="lasting_roots",
+                run_worker=read_receipts,
+            ),
         )
         # TASK-34000.17 extracted the body behind both roots doors into
         # ``_open_library_notes_sync_roots`` (named through ``self`` by the
@@ -275,6 +281,13 @@ async def test_database_notes_capability_inventory_and_modes(
         await LibraryScreen.handle_library_notes_manage_sync_folders(task_screen, event)
         return_to_roots.assert_called_once_with()
         refresh_roots.assert_not_called()
+        # TASK-34000.72: the Receipts are read in a worker, off the screen's pump.
+        read_receipts.assert_called_once()
+        assert callable(read_receipts.call_args.args[0])
+        assert read_receipts.call_args.kwargs == {
+            "exclusive": True,
+            "group": "library_notes_sync_receipts",
+        }
         assert task_screen._notes_state.view == "lasting_roots"
         assert len(sync_calls) == 1
         await LibraryScreen.handle_library_notes_import_receipt(task_screen, event)

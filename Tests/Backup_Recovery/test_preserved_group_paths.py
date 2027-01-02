@@ -118,6 +118,23 @@ def test_nonlocation_settings_change_preserves_unselected_database(preserved_cas
     assert (store.read_bytes(), selector.read_bytes()) == before
 
 
+def test_a_slow_database_check_is_not_a_moved_database(preserved_case, monkeypatch):
+    """TASK-49520: the helper's timeout says nothing about where the data is."""
+    from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
+
+    plan, data, selector, _, _ = preserved_case
+    owner = next(
+        owner for owner in install_adapters() if owner.owner_id == "db.prompts.primary"
+    )
+
+    def slow(self, config):
+        raise HelperTimeoutError()
+
+    monkeypatch.setattr(type(owner), "discover", slow)
+    with _preview_reads(), pytest.raises(HelperTimeoutError):
+        check(plan, deepcopy(data), selector)
+
+
 @pytest.mark.parametrize(
     "location", VOICE_LOCATION_KEYS, ids=lambda row: ".".join(row)
 )

@@ -1733,6 +1733,43 @@ async def test_category_reloads_the_latest_runtime_config_snapshot(monkeypatch) 
 
 
 @pytest.mark.asyncio
+async def test_settings_shows_the_saved_realtime_values_not_the_defaults(
+    monkeypatch,
+) -> None:
+    """Settings showed the defaults here, and Save then wrote them over yours.
+
+    The runtime snapshot carries `[realtime]` and `[dictation]` only inside
+    the raw config, as `config.load_settings` builds it.
+    """
+    monkeypatch.setattr(
+        settings_screen_module,
+        "get_runtime_config_snapshot",
+        lambda: SimpleNamespace(
+            values={
+                "COMPREHENSIVE_CONFIG_RAW": {
+                    "app_tts": {"default_provider": "openai"},
+                    "realtime": {"model": "gpt-realtime", "voice": "marin"},
+                    "dictation": {"response_eagerness_ms": 1200},
+                }
+            }
+        ),
+    )
+    host = DestinationHarness(_build_test_app(), "settings")
+
+    async with host.run_test(size=(190, 55)) as pilot:
+        screen = await _open_speech_tts(host, pilot)
+
+        def value(name: str) -> str:
+            return screen.query_one(f"#settings-speech-{name}", Input).value
+
+        assert value("realtime-model") == "gpt-realtime"
+        assert value("realtime-voice") == "marin"
+        assert value("pipeline-response-eagerness-ms") == "1200"
+        notice = screen.query_one("#settings-speech-realtime-model-notice", Static)
+        assert notice.display is True
+
+
+@pytest.mark.asyncio
 async def test_each_provider_form_mounts_its_complete_bounded_inventory() -> None:
     host = DestinationHarness(_build_test_app(), "settings")
     async with host.run_test(size=(220, 80)) as pilot:
@@ -3214,6 +3251,125 @@ async def test_panel_tracks_dirty_state_and_revert_restores_the_saved_snapshot(
         assert panel.has_unsaved_changes() is False, panel.result_text
 
 
+def _deliver_before_rebuild(monkeypatch, panel, deliver) -> None:
+    """Run `deliver` once the draft is replaced and the old fields still show."""
+    rebuild = panel.recompose
+
+    async def recompose() -> None:
+        await deliver()
+        await rebuild()
+
+    monkeypatch.setattr(panel, "recompose", recompose)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize(
+    "replace_draft",
+    ("revert", "revert_in_worker", "restore_defaults", "restore_snapshot"),
+)
+async def test_an_edit_event_that_lands_before_the_rebuild_stays_out_of_the_draft(
+    request, monkeypatch, replace_draft
+) -> None:
+    """A typed value's late `Changed` must not undo Revert (TASK-63587)."""
+    app = _PanelHarness(configure_provider="audio_cpp")
+    async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        selector = "#settings-speech-audio_cpp-synthesis-timeout-seconds"
+        field = app.query_one(selector, Input)
+        saved = field.value
+        clean = panel.draft_snapshot()
+        with field.prevent(Input.Changed):  # held back; delivered below
+            field.value = "321"
+        assert panel.has_unsaved_changes() is True
+        delivered = []
+
+        async def late_edit() -> None:
+            assert field.is_attached and field.value == "321"
+            if replace_draft == "restore_defaults":
+                # No Changed can arrive here: the panel handles it on the queue that
+                # waits for this very rebuild. The screen can ask meanwhile.
+                panel.has_unsaved_changes()
+            else:
+                panel.handle_draft_field_changed(Input.Changed(field, "321"))
+            delivered.append(True)
+
+        _deliver_before_rebuild(monkeypatch, panel, late_edit)
+        if replace_draft == "revert":
+            await panel.revert_to_saved()
+        elif replace_draft == "revert_in_worker":
+            await panel.run_worker(panel.revert_to_saved()).wait()
+        elif replace_draft == "restore_defaults":
+            panel.query_one("#settings-speech-restore-defaults", Button).press()
+        else:
+            panel.restore_draft_snapshot(clean)
+        await _wait_until(
+            pilot,
+            lambda: bool(app.query(selector))
+            and app.query_one(selector, Input) is not field,
+            "the rebuilt field",
+        )
+        await pilot.pause()
+
+        assert delivered == [True]
+        assert app.query_one(selector, Input).value == saved
+        assert panel.state.providers["audio_cpp"]["synthesis_timeout_seconds"] != "321"
+        if replace_draft != "restore_defaults":
+            assert panel.has_unsaved_changes() is False
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize(
+    ("control", "picked", "model_id"),
+    (
+        ("default-provider", "openai", "model-b"),
+        ("model-policy", "first_available", "model-b"),
+        ("voice-policy", "server_default", "model-a"),
+    ),
+)
+@pytest.mark.parametrize("after_rebuild", (False, True), ids=("before", "after"))
+async def test_a_late_select_event_does_not_undo_revert(
+    request, monkeypatch, control, picked, model_id, after_rebuild
+) -> None:
+    """These Selects write the draft themselves, not only by reading fields."""
+    app = _PanelHarness(
+        state=_audio_cpp_state(
+            model_mode="exact",
+            model_id=model_id,
+            voice_mode="exact",
+            voice_id="voice-b",
+        ),
+        # Two choices each, saved second: a lost ID is refilled with the first.
+        observation=_audio_cpp_observation(),
+    )
+    async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        select = app.query_one(f"#settings-speech-{control}", Select)
+        with select.prevent(Select.Changed):
+            select.value = picked
+        assert panel.has_unsaved_changes() is True
+        handler = getattr(panel, f"handle_{control.replace('-', '_')}_changed")
+        delivered = []
+
+        async def late_pick() -> None:
+            await handler(Select.Changed(select, picked))
+            delivered.append(True)
+
+        if not after_rebuild:
+            _deliver_before_rebuild(monkeypatch, panel, late_pick)
+        await panel.revert_to_saved()
+        if after_rebuild:
+            # The new fields' own events can hide the damage: let them pass first.
+            await pilot.pause()
+            await pilot.pause()
+            await late_pick()
+
+        assert delivered == [True]
+        assert panel.state.defaults == panel.original_state.defaults
+        assert panel.has_unsaved_changes() is False
+
+
 @pytest.mark.asyncio
 async def test_revert_clears_local_validation_errors() -> None:
     app = _PanelHarness(configure_provider="audio_cpp")
@@ -3755,6 +3911,44 @@ async def test_realtime_block_renders_with_config_defaults() -> None:
         assert voice.value == ""
         assert idle_timeout.value == str(DEFAULT_REALTIME_IDLE_TIMEOUT_MINUTES)
         assert engine.value == "auto"
+        notice = app.query_one("#settings-speech-realtime-model-notice", Static)
+        assert notice.display is False
+
+
+@pytest.mark.asyncio
+async def test_a_saved_realtime_model_openai_ends_is_named_and_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        speech_tts_settings_panel_module,
+        "_read_realtime_model",
+        lambda config=None: "gpt-realtime",
+    )
+    app = _PanelHarness(configure_provider="audio_cpp")
+    async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        await _settle(pilot)
+        model = app.query_one("#settings-speech-realtime-model", Input)
+        notice = app.query_one("#settings-speech-realtime-model-notice", Static)
+
+        assert notice.display is True
+        assert "gpt-realtime on 20 January 2027: choose gpt-realtime-2.1" in str(
+            notice.render()
+        )
+        assert model.value == "gpt-realtime"
+        assert panel.has_unsaved_changes() is False
+
+        model.value = "gpt-realtime-2.1"
+        await pilot.pause()
+        assert notice.display is False
+
+        # A rebuild replaced the field before its last event was handled.
+        await panel.recompose()
+        await _settle(pilot)
+        assert not model.is_attached
+        panel.handle_realtime_model_changed(Input.Changed(model, "gpt-realtime"))
+        notice = app.query_one("#settings-speech-realtime-model-notice", Static)
+        assert notice.display is False
 
 
 @pytest.mark.asyncio

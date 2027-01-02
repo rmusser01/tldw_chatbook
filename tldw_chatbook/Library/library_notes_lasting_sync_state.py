@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from math import ceil
-from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 from unicodedata import normalize
 
@@ -39,9 +38,13 @@ from tldw_chatbook.Notes.notes_sync_reconciler import (
     ReconciliationPlan,
     ReconciliationSkipKind,
 )
+from tldw_chatbook.Utils.Utils import elide_path_middle
 
 if TYPE_CHECKING:
-    from tldw_chatbook.Notes.notes_sync_runtime import RuntimeBindingLabel
+    from tldw_chatbook.Notes.notes_sync_runtime import (
+        RuntimeBindingLabel,
+        RuntimeWriteReceipt,
+    )
 
 def _row_effect(message: str) -> str:
     """Return one Import once reason as a review row's effect.
@@ -71,25 +74,31 @@ def visible_sync_path(skip: ReconciliationItemSkip) -> str:
     if skip.reason_code != "nested_unsafe_name":
         return skip.relative_path
 
-    def shown(name: str) -> str:
+    def shown(name: str, top: bool) -> str:
         first = len(name) - len(name.lstrip())
         last = len(name.rstrip())
         text = "".join(
             character
             if first <= index < last
             and character.isprintable()
+            # "A:B.md" at the top of the folder reads as a Windows drive.
+            and not (top and index == 1 and character == ":")
             # Notes also reads a full-width slash as a slash.
             and not {"/", "\\"} & set(normalize("NFKC", character))
             else f"<U+{ord(character):04X}>"
             for index, character in enumerate(name)
         )
         # The row takes 255 characters per name; the end is what tells files apart.
-        return text if len(text) <= 255 else f"{text[:120]}…{text[-120:]}"
+        if len(text) <= 255:
+            return text
+        mark = text.find("<U+")
+        head = text[:120]
+        if 110 < mark < len(text) - 120:  # the cut must not hide what is wrong
+            head = f"{text[:50]}…{text[mark : mark + 60]}"
+        return f"{head}…{text[-120:]}"
 
-    path = "/".join(shown(name) for name in skip.relative_path.split("/"))
-    # "A:B.md" at the top of the folder reads as a Windows drive.
-    if PureWindowsPath(path).drive:
-        path = path.replace(":", "<U+003A>", 1)
+    names = skip.relative_path.split("/")
+    path = "/".join(shown(name, not depth) for depth, name in enumerate(names))
     # And the row takes 4096 characters in all; again the end is kept, from a
     # whole name on: a cut inside "a.." would leave a "..", which it refuses.
     if len(path) <= 4096:
@@ -727,6 +736,41 @@ class LastingSyncWriteReceipt:
 
     def __repr__(self) -> str:
         return "LastingSyncWriteReceipt(<private>)"
+
+
+#: task-32534 AC#3: what one completed journal row did, in the user's terms.
+#: The journal names a direction ("update_file" = Notes -> disk); the row
+#: has to say which side ended up carrying the text.
+_RECEIPT_EFFECTS = {
+    "create_file": "Created file from note",
+    "update_file": "Wrote note to file",
+    "move_file": "Moved file",
+    "create_note": "Created note from file",
+    "update_note": "Updated note from file",
+    "resolve_keep_file": "Updated note from file",
+    "resolve_keep_note": "Wrote note to file",
+    "resolve_keep_both": "Updated note from file",
+}
+
+
+def project_write_receipt(receipt: RuntimeWriteReceipt) -> LastingSyncWriteReceipt:
+    """One runtime write as a Receipts row, its labels shortened to fit.
+
+    TASK-34000.30 fix round 1 (Critical 1): a synced file's relative path may
+    run to 4096 characters, a row label to ``ITEM_LABEL_MAX_CHARS``. The path
+    keeps its start and its file name around a middle ellipsis; the title
+    (already bounded by the runtime) keeps its start.
+    """
+
+    title = receipt.note_title
+    if len(title) > ITEM_LABEL_MAX_CHARS:
+        title = f"{title[: ITEM_LABEL_MAX_CHARS - 1]}…"
+    return LastingSyncWriteReceipt(
+        datetime.fromtimestamp(receipt.completed_at / 1e9).strftime("%Y-%m-%d %H:%M"),
+        _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
+        elide_path_middle(receipt.relative_path, ITEM_LABEL_MAX_CHARS),
+        title,
+    )
 
 
 #: TASK-34000.40 fix round 1 (review R0 I-1, M-1): the back control's words
@@ -1909,6 +1953,7 @@ __all__ = [
     "initial_lasting_sync_snapshot",
     "local_minute_label",
     "parse_sync_timestamp",
+    "project_write_receipt",
     "set_setup_value",
     "stopped_sync_row",
     "validate_lasting_sync_history_page",
