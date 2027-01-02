@@ -12099,10 +12099,18 @@ class ConsoleChatController:
             )
             if stop is not None:
                 return stop
-        if library_authority.policy.source == "temporary" and not session.ephemeral:
+        from .console_ephemeral import (
+            temporary_save_running,
+            wait_for_temporary_save,
+        )
+
+        if library_authority.policy.source == "temporary" and (
+            not session.ephemeral or temporary_save_running(self.store, session.id)
+        ):
             # The chat was saved since this send began: commit it as a saved
             # chat's send, with that chat's authority under the same attempt.
             try:
+                await wait_for_temporary_save(self.store, session.id)  # TASK-58637
                 saved_authority = await self._capture_turn_library_authority(
                     session.id, configuration
                 )
@@ -12118,7 +12126,7 @@ class ConsoleChatController:
                 ),
             )
             staged_title = session.title
-            durable_turn = origin in {
+            durable_turn = not session.ephemeral and origin in {
                 ConsoleSubmissionOrigin.MANUAL,
                 ConsoleSubmissionOrigin.QUEUED,
                 ConsoleSubmissionOrigin.AGENT_CHAT_START,
@@ -12194,16 +12202,24 @@ class ConsoleChatController:
         # returns before this point, and `_record_prompt_history` itself
         # skips empty (attachment-only) drafts. A wake notice is not a
         # prompt the user typed and never enters their prompt history.
-        if (
-            origin
-            not in (
-                ConsoleSubmissionOrigin.AGENT_WAKE,
-                ConsoleSubmissionOrigin.GOAL_ITERATION,
-                ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
-            )
-            and machine_input is None
-        ):
-            await self._record_prompt_history(clean_draft, session.id)
+        try:
+            if (
+                origin
+                not in (
+                    ConsoleSubmissionOrigin.AGENT_WAKE,
+                    ConsoleSubmissionOrigin.GOAL_ITERATION,
+                    ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
+                )
+                and machine_input is None
+            ):
+                await self._record_prompt_history(clean_draft, session.id)
+            await wait_for_temporary_save(self.store, session.id)  # TASK-58637
+        except BaseException:
+            if echoed_user is None:  # else settle_unsent_question ends the send
+                self._release_send_cancelled_before_acceptance(
+                    session.id, None, preparation, origin
+                )
+            raise
         if self._disposed or (
             self._shutdown_requested.is_set()
             and origin
