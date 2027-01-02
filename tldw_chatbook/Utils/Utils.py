@@ -302,7 +302,7 @@ def elide_path_middle(path: str, budget: int = 48) -> str:
     sep_index = max(path.rfind("/"), path.rfind("\\"))
     basename = path[sep_index + 1 :] if sep_index >= 0 else path
     head_budget = budget - len(ellipsis) - text_size(basename)
-    if head_budget > 0:
+    if head_budget >= 0:
         return f"{cut_to_size(path, head_budget)}{ellipsis}{basename}"
     # Even the basename alone doesn't fit the budget; keep its own tail
     # (extensions/distinguishing suffixes live at the end) instead of an

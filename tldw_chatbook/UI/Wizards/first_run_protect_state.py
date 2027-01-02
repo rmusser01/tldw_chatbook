@@ -467,12 +467,14 @@ def config_path_line(config_path: str, width: int = 0) -> str:
     Returns:
         The dim path line, or "" when there is no path.
     """
+    from rich.cells import cell_len
+
     from tldw_chatbook.Utils.Utils import fold_path_lines
 
     if not config_path:
         return ""
     line = f"Config file: {config_path}"
-    if width <= 0 or len(line) <= width:
+    if width <= 0 or cell_len(line) <= width:
         return line
     return "Config file:\n" + fold_path_lines(config_path, width)
 

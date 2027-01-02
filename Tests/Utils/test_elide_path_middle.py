@@ -5,10 +5,11 @@ from __future__ import annotations
 import unicodedata
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from rich.cells import cell_len
 
+from tldw_chatbook.UI.Wizards.first_run_protect_state import config_path_line
 from tldw_chatbook.Utils.Utils import elide_path_middle, fold_path_lines
 from tldw_chatbook.Widgets.Library.library_note_import_canvas import (
     _bounded_source_name,
@@ -58,6 +59,7 @@ def test_a_wide_path_keeps_the_end_of_its_name(
     assert elide_path_middle(path, budget) == shown
 
 
+@example("日日日", 2)
 @given(
     st.text(alphabet="ab/\\.é日記🎉🇯🇵\u0301\u200d\ufe0f", max_size=90),
     st.integers(min_value=1, max_value=60),
@@ -89,6 +91,24 @@ def test_a_decomposed_name_stays_within_the_character_limit() -> None:
     shown = elide_path_middle(path, 160)
     assert len(shown) <= 160
     assert shown.endswith(unicodedata.normalize("NFD", "/résumé.md")[1:])
+
+
+def test_a_name_that_just_fits_is_kept_whole() -> None:
+    name = unicodedata.normalize("NFD", "café 日記.md")
+    assert elide_path_middle(f"vault/{name}", 13) == f"…{name}"
+
+
+def test_an_accent_is_not_cut_from_its_letter() -> None:
+    cafe = unicodedata.normalize("NFD", "café")
+    assert elide_path_middle(f"notes/{cafe * 20}.md", 20) == f"…{cafe * 3}.md"
+
+
+def test_the_setup_config_line_folds_a_wide_path() -> None:
+    path = "/Users/me/文書/個人用の設定/仕事の設定/config.toml"
+    lines = config_path_line(path, 50).split("\n")
+    assert lines[0] == "Config file:"
+    assert "".join(lines[1:]) == path
+    assert max(map(cell_len, lines)) <= 50
 
 
 def test_an_import_row_keeps_folder_and_extension_of_a_wide_name() -> None:

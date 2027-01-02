@@ -45,11 +45,12 @@ Paths are shortened to a width counted in characters, but a Japanese or Chinese 
 - **Why both counts:** every caller passes a row width except the sync receipt, whose label is refused above 160 characters. macOS stores "é" as two code points in one cell, so a count in cells alone could pass that limit.
 - **Flags:** Rich measures the two halves of a flag emoji apart. The Git panel already had a splitter that keeps them together; it moved to `Utils.py` as `grapheme_spans` and both use it.
 - **Trust prompt:** `fold_path_lines` had the same fault and now measures cells.
+- **Setup wizard:** the "Config file:" line on the Protect step folds by cells too (found in review).
 - **Sync receipts:** the path is shortened only above 160 characters, so a wide path that was shown whole stays whole.
 
 ### Checks
 
-- `Tests/Utils/test_elide_path_middle.py`: 19 passed; on `dev` code 10 of them fail.
+- `Tests/Utils/test_elide_path_middle.py`: 22 passed; on `dev` code 14 of them fail.
 - Old and new helpers gave the same result for 200,000 random ASCII paths.
 - Real app at 60x24 and 100x30 with a Japanese file name, and with flags in the name: the path lines keep the end of the name and ".md".
 - Helper, caller, layout, size and CI-selected tests: every failure also happens on `dev`. That is 37 in `test_library_notes_files_sync_journey.py`, 3 title-row tests in the Folder files screen and the Git push "happy path" test.
@@ -60,11 +61,13 @@ Paths are shortened to a width counted in characters, but a Japanese or Chinese 
 ### Not covered
 
 - `split_graphemes` needs rich 14.3 or later, and `pyproject.toml` names no minimum. Console and Library files already needed it.
+- A sync receipt path of more than 160 wide characters is now cut to 160 cells, where it kept 160 characters before. The file name stays.
 - Below 4 cells even ".md" is cut, as before.
 
 ### Files
 
 - `tldw_chatbook/Utils/Utils.py`
+- `tldw_chatbook/UI/Wizards/first_run_protect_state.py`
 - `tldw_chatbook/Widgets/Library/library_note_import_canvas.py`
 - `tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py`
 - `tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py`
