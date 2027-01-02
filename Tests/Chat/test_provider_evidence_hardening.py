@@ -151,7 +151,10 @@ def test_settings_and_the_snapshot_derive_the_model_facet_one_way():
     assert model_facet("  ", "reachable", ("model-a",)) == "missing"
     assert model_facet("model-a", "reachable", ("model-a",)) == "confirmed"
     assert model_facet(" model-a ", "reachable", ("model-a",)) == "confirmed"
-    assert model_facet("model-b", "reachable", ("model-a",)) == "unconfirmed"
+    # TASK-47879 (rewritten on purpose): a whole listing naming other models
+    # is "unlisted"; one that names nothing proves nothing.
+    assert model_facet("model-b", "reachable", ("model-a",)) == "unlisted"
+    assert model_facet("model-b", "reachable", ()) == "unconfirmed"
     assert model_facet("model-a", "testing", ("model-a",)) == "unconfirmed"
     assert model_facet("model-a", "unreachable", ()) == "unconfirmed"
 

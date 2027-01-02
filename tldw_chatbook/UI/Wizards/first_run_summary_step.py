@@ -9,6 +9,7 @@ Patch this module, not the wizard, to replace what the step calls.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import (
     Any,
@@ -145,6 +146,26 @@ class SummaryStep(SetupStep):
                 id="setup-profile-interview-offer",
                 compact=True,
             )
+            # TASK-47877 AC#1: Quick setup has no Tools step; this is its one
+            # switch for Full agent tools, in the Full track's own copy
+            # (review r1: it adds every agent group, not just file tools).
+            from tldw_chatbook.Agents.plain_chat_tool_surface import (
+                FULL_AGENT_TOOLS_BLURB,
+                FULL_AGENT_TOOLS_TITLE,
+            )
+
+            file_tools = Checkbox(
+                FULL_AGENT_TOOLS_TITLE, False, id="setup-summary-file-tools", compact=True
+            )
+            blurb = Static(
+                FULL_AGENT_TOOLS_BLURB,
+                id="setup-summary-file-tools-blurb",
+                classes="setup-subtitle",
+                markup=False,
+            )
+            file_tools.display = blurb.display = False
+            yield file_tools
+            yield blurb
         # The exit actions are a DIRECT child of the step (the .setup-step
         # scroll container), not of the scrolling .setup-summary Vertical:
         # Textual docks position against the container's visible frame and
@@ -171,6 +192,10 @@ class SummaryStep(SetupStep):
                 yield Button("Write your first note", id="setup-exit-library-notes")
                 yield Button("Explore Home", id="setup-exit-home")
                 yield Button("Review settings", id="setup-exit-settings")
+            # TASK-47876: building in a folder had no way in from setup. Its
+            # own row: either row above clips a third label at 80 columns.
+            with Horizontal(classes="setup-summary-actions-row"):
+                yield Button("Build something", id="setup-exit-build")
 
     def _on_quick_track(self) -> bool:
         track = (
@@ -193,6 +218,14 @@ class SummaryStep(SetupStep):
         # subtree is a no-op, not a NoMatches.
         for widget in self.query("#setup-summary-defaults-note").results(Static):
             widget.update(note)
+        from tldw_chatbook.Agents.plain_chat_tool_surface import summarize_tool_surface
+
+        # TASK-47877 AC#1: offered while Full agent tools is off.
+        offered = not summarize_tool_surface(config).full_agent
+        for widget in self.query(
+            "#setup-summary-file-tools, #setup-summary-file-tools-blurb"
+        ):
+            widget.display = offered
 
     def _render_running(self) -> bool:
         return self._render_worker is not None and self._render_worker.is_running
@@ -485,15 +518,18 @@ class SummaryStep(SetupStep):
             self.wizard, rows, probe_failure
         )
         # TASK-34100.2 AC#3: a key nothing could check (NVIDIA NIM, Novita)
-        # reads '– Provider — nvidia (key not checked)', never ✓; OpenRouter
+        # reads '– Provider — NVIDIA NIM (key not checked)', never ✓; OpenRouter
         # and Hugging Face only when their key check really passed. After a
         # Model skip the row's detail is copy, so the skip names its provider.
+        defaults = config.get("chat_defaults") if isinstance(config, Mapping) else None
         rows = mark_unchecked_listing_keys(
             rows,
             key_verified_for=lambda provider: listing_key_verified(
                 self.wizard, provider
             ),
-            provider=provider_named,
+            # TASK-47875: the row shows a display name; the check needs the key.
+            provider=provider_named
+            or str((defaults or {}).get("provider") or "").strip(),
         )
 
         primary, _, _ = build_first_run_summary_actions(
@@ -514,6 +550,18 @@ class SummaryStep(SetupStep):
             if self.review_lands_on_model
             else "Return to Provider and finish the connection and model setup."
         )
+        # Review r1: incomplete, Build something does what the primary does
+        # (``_exit_build``), so its tooltip says so too.
+        for build in self.query("#setup-exit-build").results(Button):
+            build.tooltip = (
+                "Open Console's New workspace dialog to build in a folder."
+                if self.provider_model_complete
+                else "Needs a provider and model first. Return to Model and "
+                "choose a default model."
+                if self.review_lands_on_model
+                else "Needs a provider and model first. Return to Provider and "
+                "finish the connection and model setup."
+            )
         # Static.update() parses "[...]" as Rich markup by default, so any
         # bracketed literal in a label/detail (e.g. a package extra name)
         # must be escaped or it silently vanishes from the rendered text.
@@ -551,6 +599,20 @@ class SummaryStep(SetupStep):
 
         self._finish(TAB_LIBRARY)
 
+    @on(Button.Pressed, "#setup-exit-build")
+    def _exit_build(self) -> None:
+        """Finish into Console's New workspace dialog (TASK-47876).
+
+        Like Start chatting it needs a provider and a model; without them it
+        opens provider setup instead, as that button does.
+        """
+        if not self.provider_model_complete:
+            self.wizard.review_provider_setup(model=self.review_lands_on_model)
+            return
+        from tldw_chatbook.Constants import TAB_CHAT
+
+        self._finish(TAB_CHAT, open_workspace_setup=True)
+
     @on(Button.Pressed, "#setup-exit-library-notes")
     def _exit_library_notes(self) -> None:
         """Finish setup on Library's New note view (task-32140)."""
@@ -566,8 +628,23 @@ class SummaryStep(SetupStep):
     def _exit_settings(self) -> None:
         self.wizard.open_provider_settings()
 
-    def _finish(self, exit_route: Optional[str]) -> None:
+    def _finish(
+        self, exit_route: Optional[str], *, open_workspace_setup: bool = False
+    ) -> None:
         self.exit_route = exit_route
+        from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+            HandoffChannel,
+            PendingHandoffStore,
+        )
+
+        # TASK-47876: ask Console for its New workspace dialog, or take back
+        # the ask a failed finish left before another exit was chosen.
+        handoffs = getattr(self.wizard.app_instance, "pending_handoffs", None)
+        if isinstance(handoffs, PendingHandoffStore):
+            if open_workspace_setup:
+                handoffs.stage(HandoffChannel.CONSOLE_WORKSPACE_SETUP, True)
+            else:
+                handoffs.clear_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
         # Deviation from the task brief: the brief calls
         # self.wizard.handle_next() directly, but SetupWizardContainer's
         # handle_next is the @on(Button.Pressed, "#wizard-next") override
@@ -602,7 +679,21 @@ class SummaryStep(SetupStep):
         an unchecked box (the default) also disables auto refresh, so the
         Console modal never fires after a completed wizard. Skip setup
         records this same default answer (TASK-34100.10 AC#7).
+
+        TASK-47877 AC#1: a ticked Quick-track file-tools box turns on Full
+        agent tools, as the Full track's Tools step does.
         """
+        file_tools = self.query("#setup-summary-file-tools").results(Checkbox)
+        if any(box.display and box.value for box in file_tools):
+            from tldw_chatbook.Agents.plain_chat_tool_surface import (
+                FULL_AGENT_TOOLS_GATE_KEY,
+            )
+
+            gate = {FULL_AGENT_TOOLS_GATE_KEY: True}
+            if not await self.wizard.commit_config(
+                wizard_state.build_tools_commit(gate_values=gate)
+            ):
+                return False, "Saving the file tools setting failed."
         if not getattr(self, "_model_catalog_consent_offered", False):
             return True, ""
         try:

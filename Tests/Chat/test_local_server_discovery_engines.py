@@ -180,6 +180,22 @@ def test_one_server_per_port_merges_loopback_spellings_only():
     ]
 
 
+def test_one_server_per_port_merges_the_any_address_with_loopback():
+    """TASK-47871 review r1: a saved ``http://0.0.0.0:9099`` (the address a
+    server binds to) reaches the same server as ``127.0.0.1:9099``, so the
+    switcher listed one server twice. It merges like the loopback names; a
+    LAN address on that port stays its own server."""
+    servers = (
+        DiscoveredLocalServer("llama_cpp", "http://127.0.0.1:9099"),
+        DiscoveredLocalServer("llama_cpp", "http://0.0.0.0:9099"),
+        DiscoveredLocalServer("llama_cpp", "http://192.168.1.20:9099"),
+    )
+    assert [s.base_url for s in one_server_per_port(servers)] == [
+        "http://127.0.0.1:9099",
+        "http://192.168.1.20:9099",
+    ]
+
+
 def test_a_certificate_verification_failure_is_untrusted_not_unreachable():
     """coverage-19: the live shape from a self-signed llama-server."""
     error = _chained(

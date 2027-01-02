@@ -1241,12 +1241,12 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         if on_summary:
             hints.update(SUMMARY_KEY_HINTS)
         elif step_id == wizard_state.STEP_WELCOME:
-            cancel.label = "Skip setup"
+            cancel.label = "Exit setup"  # TASK-47877: one label, every step
             cancel.tooltip = (
                 "Close setup and stop showing it at launch. You can rerun it "
                 "from Settings ▸ Diagnostics."
             )
-            hints.update("Enter / Ctrl+N next · Ctrl+B back · Esc skip setup")
+            hints.update("Enter / Ctrl+N next · Ctrl+B back · Esc exit setup")
         else:
             cancel.label = "Exit setup"
             cancel.tooltip = (
@@ -3060,7 +3060,7 @@ class FirstRunSetupWizard(WizardScreen):
         # TASK-1505: the wizard's keys are otherwise undiscoverable — one
         # quiet, always-visible line names them.
         yield Static(
-            "Enter / Ctrl+N next · Ctrl+B back · Esc skip setup",
+            "Enter / Ctrl+N next · Ctrl+B back · Esc exit setup",
             id="setup-key-hints",
             classes="setup-key-hints",
         )
@@ -3140,7 +3140,7 @@ class FirstRunSetupWizard(WizardScreen):
             if step_id == wizard_state.STEP_WELCOME:
                 mode = "skip"
                 message = (
-                    "Skip setup and stop showing it at launch? You can rerun "
+                    "Exit setup and stop showing it at launch? You can rerun "
                     "setup from Settings ▸ Diagnostics."
                 )
             else:
@@ -3149,9 +3149,9 @@ class FirstRunSetupWizard(WizardScreen):
             pass
         self._pending_cancel_mode = mode
         dialog = _SettlingGuardedConfirmationDialog(
-            title="Skip setup?" if mode == "skip" else "Exit setup?",
+            title="Exit setup?",
             message=message,
-            confirm_label="Skip setup" if mode == "skip" else "Exit setup",
+            confirm_label="Exit setup",
             cancel_label="Keep going",
         )
         self.app.push_screen(dialog, self._handle_cancel_confirm)

@@ -320,18 +320,15 @@ def show_provider_line(step: Any, models: object = (), state: str = "") -> None:
     try:
         from textual.widgets import Static
 
-        from tldw_chatbook.Chat.provider_catalog import (
-            listed_pick_note,
-            provider_display_name,
-        )
+        from tldw_chatbook.Chat.provider_catalog import provider_display_name
 
         # TASK-1503: display-case the provider; raw keys are not UI language.
         provider_key = step._current_provider()[0]
         display = provider_display_name(provider_key) if provider_key else ""
         line = f"Models for {display or 'your provider'}."
-        if models and state != "saved":
-            line = f"{line} {listed_pick_note()}"
         step.query_one("#setup-model-provider-line", Static).update(line)
+        listed = bool(models and state != "saved")  # TASK-47877 AC#2
+        step.query_one("#setup-model-list-note").display = listed
         step.query_one("#setup-model-selection-hint", Static).display = bool(models)
     except Exception:
         pass

@@ -67,6 +67,8 @@ ENCRYPT_LABEL = "Encrypt with a password…"
 CHANGE_LABEL = "Change password…"
 KEEP_PLAIN_LABEL = "Keep as plain text"
 BACK_TO_MODEL_LABEL = "Back to Model"
+#: TASK-47877 AC#3: the title of a Protect step with no saved key to encrypt.
+SKIPPED_TITLE = "Nothing to protect — step skipped"
 
 ENCRYPTED_STATUS = (
     "✓ Your saved API keys are encrypted. You'll enter your master password "
@@ -589,23 +591,25 @@ def protect_copy(
             primary_label="",
             show_back_to_model=True,
         )
+    # TASK-47877 AC#3: the step stays (a stable count, TASK-21148) but reads
+    # as skipped.
     if state.kind == PROTECT_ENV_ONLY:
         return ProtectCopy(
-            title="Nothing to protect",
+            title=SKIPPED_TITLE,
             body=(
                 "Your keys come from environment variables "
                 f"({', '.join(state.env_vars)}), so config.toml holds no key "
-                "to encrypt."
+                "to encrypt. Press Next to go on."
             ),
             path_line="",
             later_line=later,
             primary_label="",
         )
     return ProtectCopy(
-        title="Nothing to protect",
+        title=SKIPPED_TITLE,
         body=(
             "No API key is saved in config.toml, so there is nothing to "
-            "encrypt. Local servers usually don't need one."
+            "encrypt. Local servers usually don't need one. Press Next to go on."
         ),
         path_line="",
         later_line=later,

@@ -1790,6 +1790,8 @@ class TestSummaryRows:
             for row in build_summary_rows(cfg, {}, rag_deps_installed=False)
         }
         assert rows["Provider"].ok is True
+        # TASK-47875: the provider's display name, never its config key.
+        assert rows["Provider"].detail == "llama.cpp"
 
     def test_provider_row_stays_unconfigured_for_pristine_template_shape(self):
         """The other half of F2: a synthetic dict shaped like the SHIPPED

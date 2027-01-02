@@ -2557,12 +2557,16 @@ def build_summary_rows(
 
     # TASK-21149 (UAT S-3): name the provider — "✓ Provider" confirmed
     # nothing; "✓ Provider — OpenAI" confirms the one fact the user chose.
+    # TASK-47875: by its display name ('llama.cpp', never 'llama_cpp'); the
+    # Summary hands the key check the key itself.
     chat_defaults = app_config.get("chat_defaults")
     provider_name = ""
     if isinstance(chat_defaults, Mapping):
         raw_name = chat_defaults.get("provider")
-        if isinstance(raw_name, str):
-            provider_name = raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip():
+            from tldw_chatbook.Chat.provider_catalog import provider_display_name
+
+            provider_name = provider_display_name(raw_name, app_config)
     return (
         SummaryRow(
             "Provider",

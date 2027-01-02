@@ -166,10 +166,13 @@ def test_arrival_is_one_setup_complete_line_naming_the_pair() -> None:
         "Ready · not tested — type a message to begin."
     )
     # A local model saved as a file path shows its file name, not the path.
-    assert _ready_line(
-        provider_label="llama.cpp",
-        model="/Users/me/models/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-    ) == (
-        "Setup complete — llama.cpp · qwen2.5-0.5b-instruct-q4_k_m.gguf. "
-        "Ready · not tested — type a message to begin."
-    )
+    # TASK-47873 rewrote this on purpose: without the extension, as the Model
+    # chip shows it, and a relative path ("../../") too, which showed whole.
+    for path in (
+        "/Users/me/models/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "../../models/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+    ):
+        assert _ready_line(provider_label="llama.cpp", model=path) == (
+            "Setup complete — llama.cpp · qwen2.5-0.5b-instruct-q4_k_m. "
+            "Ready · not tested — type a message to begin."
+        )
