@@ -513,6 +513,10 @@ def make_call_model(
                 call_kwargs["api_base_url"] = config.base_url
             if config.execution_provider:
                 call_kwargs["execution_provider"] = config.execution_provider
+                # Only routed runs carry it: a primary's policy is already on
+                # the Console's own resolution.
+                if config.reasoning_replay is not None:
+                    call_kwargs["reasoning_replay"] = config.reasoning_replay
             checked_payload = runtime.check_host_context(payload)
             review_capture = getattr(self.registry, "_review_service", None)
             admission_scope = runtime.contextlib.nullcontext()

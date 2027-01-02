@@ -152,6 +152,7 @@ from .agent_routing import (
     _saved_provider_models_for as _saved_provider_models_for,
     build_spawn_override_targets,
     load_agents_routing_config,
+    resolve_child_reasoning_replay,
     resolve_spawn_target,
 )
 from .agent_runtime import (
@@ -6379,7 +6380,6 @@ class AgentService:
                         execution_provider=target.execution_provider,
                         base_url=target.base_url,
                         sampling_params=target.params,
-                        reasoning_replay=None,
                     )
                 else:
                     from tldw_chatbook.config import get_cli_setting
@@ -6397,8 +6397,22 @@ class AgentService:
                         execution_provider="",
                         base_url=None,
                         sampling_params=(),
-                        reasoning_replay=None,
                     )
+                replay = resolve_child_reasoning_replay(
+                    self._app_config,
+                    provider=candidate_config.provider,
+                    model=candidate_config.model,
+                    execution_provider=candidate_config.execution_provider,
+                    base_url=candidate_config.base_url,
+                    parent=config.reasoning_replay,
+                )
+                # The chain chose text or native tool calls without this policy
+                # and projects the history that way; a local target stays on text.
+                candidate_config = dataclasses.replace(
+                    candidate_config,
+                    reasoning_replay=replay
+                    and dataclasses.replace(replay, native_tools=False),
+                )
                 return self._make_call_model(
                     candidate_config,
                     candidate_endpoint,

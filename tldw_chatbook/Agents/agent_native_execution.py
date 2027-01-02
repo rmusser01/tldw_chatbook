@@ -813,6 +813,7 @@ def _compose_native_child(
                     else None
                 )
             ),
+            parent=config.reasoning_replay,
         )
     child_config = native_host.AgentConfig(
         review_binding=review_claim.binding if review_claim else None,
