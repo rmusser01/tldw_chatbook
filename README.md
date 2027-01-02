@@ -231,6 +231,7 @@ require native libraries. Add only the groups you plan to use.
 | `local_tts` | Kokoro ONNX and official Kokoro PyTorch (Python 3.12) |
 | `chatterbox` | Chatterbox TTS support |
 | `higgs_tts` | Supporting packages for Higgs Audio; manual Higgs installation is also required |
+| `omnivoice_tts` | OmniVoice ONNX TTS engine (`onnxruntime`, `tokenizers`, `numpy`) |
 | `transcription_faster_whisper` | CPU/CUDA-optimized Whisper |
 | `transcription_parakeet_onnx` | Cross-platform Parakeet ONNX runtime |
 | `transcription_transcribe_cpp` | Direct local GGUF transcription runtime |
@@ -244,6 +245,7 @@ require native libraries. Add only the groups you plan to use.
 | `debugging` | Prometheus and OpenTelemetry development instrumentation |
 | `web` | Browser serving through `textual-serve` |
 | `dev` | Test, packaging, and development tools |
+| `all-tools` | Combined bundle of active optional features (with platform-gated local inference extras) |
 
 The list in `pyproject.toml` is authoritative. For recovery commands and
 ownership, see

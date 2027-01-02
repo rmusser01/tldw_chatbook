@@ -1,7 +1,7 @@
 #!/bin/bash
 # Script to create a DMG installer for tldw chatbook
 
-set -e
+set -euo pipefail
 
 # Configuration
 APP_NAME="tldw chatbook"
@@ -9,7 +9,7 @@ DMG_NAME="tldw-chatbook"
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
 # Get version from command line argument or pyproject.toml.
-if [ -n "$1" ]; then
+if [ -n "${1:-}" ]; then
     VERSION="$1"
 else
     PYPROJECT_TOML="${SCRIPT_DIR}/../../../pyproject.toml"
@@ -220,7 +220,8 @@ rm -rf "$DMG_DIR"
 
 # Sign the DMG if certificate is available
 if command -v codesign &> /dev/null; then
-    if security find-identity -p basic -v | grep -q "Developer ID"; then
+    IDENTITIES="$(security find-identity -p basic -v 2>/dev/null || true)"
+    if grep -q "Developer ID" <<< "$IDENTITIES"; then
         echo_info "Signing DMG..."
         codesign --force --sign "Developer ID Application" "$DMG_PATH"
     else

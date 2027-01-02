@@ -319,7 +319,7 @@ jobs:
     name: Full Test Suite (Manual)
     runs-on: ubuntu-latest
     if: github.workflow == 'Tests' && github.event_name == 'workflow_dispatch' && inputs.backup_platform_only != true
-    timeout-minutes: 60
+    timeout-minutes: 240
     
     steps:
     - uses: actions/checkout@v4
@@ -338,7 +338,7 @@ jobs:
         pip install -r requirements.txt
         pip install -r requirements-test.txt
         pip install pytest-json-report pytest-cov
-        pip install -e ".[embeddings_rag,websearch,chunker]"
+        pip install -e ".[embeddings_rag,websearch,chunker,web]"
         # pydub (+ its 3.13 audioop shim) only: the briefings audio tests need
         # these two and nothing else from the `audio` extra, which would also drag
         # in faster-whisper/ctranslate2/onnxruntime for no benefit here.
@@ -346,6 +346,8 @@ jobs:
     
     - name: Setup test environment
       run: |
+        # Mandatory Canvas zero-egress/browser tests are collected by the full suite.
+        python -m playwright install --with-deps chromium
         python -c "import nltk; nltk.download('punkt', quiet=True)"
         python -c "import nltk; nltk.download('punkt_tab', quiet=True)"
     

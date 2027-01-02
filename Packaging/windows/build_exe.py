@@ -3,7 +3,6 @@
 Nuitka build script for tldw_chatbook Windows executable
 """
 
-import os
 import sys
 import subprocess
 import shutil
@@ -48,13 +47,16 @@ class NuitkaBuilder:
             f"--product-version={VERSION}",
             f"--file-description={PRODUCT_NAME}",
             f"--copyright={COPYRIGHT}",
-            # Icon
-            "--windows-icon-from-ico=packaging/windows/assets/icon.ico",
             # Optimizations
             "--follow-imports",
             "--show-progress",
             "--show-memory",
         ]
+
+        # Icon (optional, matching macOS builder)
+        icon_path = Path(__file__).parent / "assets" / "icon.ico"
+        if icon_path.is_file():
+            args.append(f"--windows-icon-from-ico={icon_path}")
 
         # Plugins based on build mode
         if self.build_mode == "minimal":
@@ -65,7 +67,6 @@ class NuitkaBuilder:
                 "dataclasses",
                 "multiprocessing",
                 "numpy",
-                "pkg-resources",
             ]
         else:  # full
             plugins = [
@@ -75,7 +76,6 @@ class NuitkaBuilder:
                 "numpy",
                 "torch",
                 "transformers",
-                "pkg-resources",
             ]
 
         for plugin in plugins:
@@ -84,6 +84,7 @@ class NuitkaBuilder:
         # Include packages
         include_packages = [
             "tldw_chatbook",
+            "tldw_profile_core",
             "textual",
             "rich",
             "httpx",
@@ -115,12 +116,28 @@ class NuitkaBuilder:
         for package in include_packages:
             args.append(f"--include-package={package}")
 
-        # Include data files
+        # Include runtime data directories (Nuitka does not consume setuptools package-data)
+        profile_core_root = (
+            self.project_root / "packages" / "tldw_profile_core" / "src" / "tldw_profile_core"
+        )
+        data_dirs = [
+            (self.project_root / "tldw_chatbook" / "css", "tldw_chatbook/css"),
+            (self.project_root / "tldw_chatbook" / "Config_Files", "tldw_chatbook/Config_Files"),
+            (self.project_root / "tldw_chatbook" / "DB" / "migrations", "tldw_chatbook/DB/migrations"),
+            (self.project_root / "tldw_chatbook" / "Canvas" / "static", "tldw_chatbook/Canvas/static"),
+            (self.project_root / "tldw_chatbook" / "Web_Server" / "static", "tldw_chatbook/Web_Server/static"),
+            (
+                self.project_root / "tldw_chatbook" / "assets" / "tiktoken_cache",
+                "tldw_chatbook/assets/tiktoken_cache",
+            ),
+            (profile_core_root / "schemas", "tldw_profile_core/schemas"),
+            (profile_core_root / "fixtures" / "v1", "tldw_profile_core/fixtures/v1"),
+        ]
         args.extend(
             [
                 "--include-package-data=tldw_chatbook",
-                "--include-data-files=tldw_chatbook/css=tldw_chatbook/css",
-                "--include-data-files=tldw_chatbook/Config_Files=tldw_chatbook/Config_Files",
+                "--include-package-data=tldw_profile_core",
+                *(f"--include-data-dir={source}={target}" for source, target in data_dirs),
             ]
         )
 

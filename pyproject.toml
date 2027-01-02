@@ -393,8 +393,8 @@ all-tools = [
     "opentelemetry-sdk",
     
     # Local inference
-    "vllm",  # VLLM inference
-    "mlx-lm",  # MLX inference
+    "vllm; sys_platform == 'linux'",  # VLLM inference
+    "mlx-lm; sys_platform == 'darwin'",  # MLX inference
     
     # === Web and Search ===
     "lxml",
@@ -409,8 +409,10 @@ all-tools = [
     # === Transcription and Audio ===
     "faster-whisper",  # CPU/CUDA optimized Whisper
     "onnx-asr[cpu]==0.12.0",  # Cross-platform Parakeet ONNX runtime
+    "transcribe-cpp==0.1.3",  # Optional direct-local GGUF runtime
     "lightning-whisper-mlx; sys_platform == 'darwin'",  # Fast Whisper for Apple Silicon
     "parakeet-mlx; sys_platform == 'darwin'",  # Real-time ASR for Apple Silicon
+    "websockets>=14.0",  # Realtime voice transport ([realtime])
     
     # Audio processing
     "soundfile",
@@ -430,18 +432,23 @@ all-tools = [
     "kokoro-onnx",
     "kokoro>=0.9.4,<0.10; python_version < '3.13'",
     "onnxruntime",
+    "tokenizers>=0.20,<1",  # OmniVoice ONNX TTS ([omnivoice_tts])
     "av",
+    "textual-canvas",  # In-app video player scrubber ([video_playback])
     # Note: higgs_tts requires manual installation of boson-multimodal from GitHub
     
     # === Speech and Diarization ===
     "speechbrain",
     "nemo-toolkit[asr]>=1.20.0",
     
-    # === Document Processing ===
+    # === Document Processing and Rendering ===
     # PDF
     "pymupdf",
     "pymupdf4llm",
     "docling",
+    # SVG and Markdown front matter
+    "cairosvg",  # SVG rasterization ([svg])
+    "mdit-py-plugins",  # Markdown YAML front matter ([frontmatter])
     
     # Ebooks
     "ebooklib",
@@ -458,9 +465,6 @@ all-tools = [
     "mcp-unified==0.2.1",
     
     # === Subscriptions and Scheduling ===
-    "markdown",
-    "schedule",
-    "feedparser",
     "cryptography",
     
     # === Development and Debugging ===

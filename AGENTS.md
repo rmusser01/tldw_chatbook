@@ -6,7 +6,7 @@ This file provides comprehensive guidance to Codex (Codex.ai/code) when working 
 
 **tldw_chatbook** - TUI application built with Textual for LLM interactions. Features: conversation management, character chat, notes with file sync, media ingestion, RAG capabilities.
 
-**Tech Stack**: Python ≥3.12, Textual 8.x (≥8.0.0,<9), SQLite with FTS5, AGPLv3+
+**Tech Stack**: Python ≥3.12, Textual 8.x (pinned at `textual==8.2.8` in `pyproject.toml`), SQLite with FTS5, AGPLv3+
 **Key Dependencies**: httpx, loguru, rich, pydantic, toml, keyring, aiofiles, jinja2
 
 **Internals reference**: `Docs/Architecture/` holds one living, code-anchored doc per subsystem (Console, agent runtime, tools/MCP, RAG, DB layer, …) with an index in its README. Check there before assuming how a subsystem works.
@@ -66,7 +66,7 @@ Navigation is screen-based and exclusive (no legacy tab-window UI): every destin
 - **`Tools/`** - `tool_executor.py` (always-on builtins: DateTimeTool, CalculatorTool), `local_tool_impls.py` (fs_* family)
 - **`Evals/`** - `eval_orchestrator.py`, `eval_runner.py`, task-specific runners
 - **`LLM_Calls/`** - Provider integrations: one `chat_with_<provider>()` per provider, dispatched via `Chat/Chat_Functions.py::chat_api_call` (`API_CALL_HANDLERS`). There is no unified `chat_with_provider()`
-- **`Image_Generation/`** / **`Video_Generation/`** - Media-generation packages: adapter registry, config with secrets precedence, single validation choke point (`worker.run_generation`). Video mirrors image per ADR-044; `Video_Generation/video_store.py` is the ephemeral message-keyed video file store (task-3401.4); video backends land in task-3401.3/.6/.7
+- **`Image_Generation/`** / **`Video_Generation/`** - Media-generation packages: adapter registry, config with secrets precedence, single validation choke point (`worker.run_generation`). Video mirrors image per ADR-044; `Video_Generation/video_store.py` is the ephemeral message-keyed video file store and shipped adapters live in `Video_Generation/adapters/` (`comfyui_video_adapter.py`, `minimax_video_adapter.py`)
 
 ### Data Layer (`DB/`)
 
@@ -123,15 +123,15 @@ def _heavy_task(self):
 4. Add `@on(...)` handlers / workers on the screen
 
 **New Tool**:
-1. Extend the `Tool` class in `Tools/` (or add a `LocalToolSpec` in `Tools/local_tool_impls.py`)
-2. Implement: get_name(), get_description(), get_parameters(), execute()
+1. Extend the `Tool` ABC in `Tools/tool_executor.py` (or add a `LocalToolSpec` in `Tools/local_tool_impls.py`)
+2. Implement abstract properties `name`, `description`, `parameters` and `async def execute(**kwargs)` (optional `risk_tags` / `timeout_seconds` properties)
 3. Register through the provider seam: a `ToolProvider` registered with `Agents/tool_catalog.py::ToolCatalogRegistry` (per-run composition happens in `Chat/console_agent_bridge.py`); gate with a `[tools]` config key — there is no `AVAILABLE_TOOLS` global
 
 ### Security Requirements
 
 - Validate all inputs via `input_validation.py`
 - Use `path_validation.py` for file paths
-- SQL identifiers through `sql_validation.py`
+- SQL identifiers through `tldw_chatbook/DB/sql_validation.py`
 - API keys from env/config only, never logged
 - Sanitize HTML/Markdown content
 
@@ -221,8 +221,8 @@ variable is unset, which means off.
 - SSH workspace bindings reuse the Console file authority model: `ssh-filesystem` roots are `fs_*`-only (family B read_file/write_file/list_directory/edit_file stays local-only), status/availability per binding comes from the in-memory cache, and each call runs a transient stdlib worker over ssh (nothing installed on the server) — see ADR-181.
 
 ### Console Run Hooks
-- User-configured external commands at six lifecycle events (UserPromptSubmit, PreToolUse, PostToolUse, ApprovalRequested, Stop, SubagentStop); config: `[hooks]` in config.toml (ADR-345).
-- Deny-only: hooks can refuse tool calls but never bypass the permission store; PreToolUse fails closed, UserPromptSubmit fails open; argv-list commands only, process-group timeout kill.
+- Supports both the six legacy argv-command lifecycle events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `ApprovalRequested`, `Stop`, `SubagentStop`; `[hooks]` in `config.toml`, ADR-345/197) and the implemented v2 hook runtime with structured effects, MCP-backed handlers, and checkpoint/permission ownership (ADR-163; see `Docs/Architecture/console-run-hooks.md`).
+- Legacy hooks are deny-only (they can refuse tool calls but never bypass the permission store): `PreToolUse` fails closed, `UserPromptSubmit` fails open, argv-list commands only, process-group timeout kill.
 
 ### Console Project Instructions
 - `AGENTS.override.md` / `AGENTS.md` startup and lazy nested guidance is untrusted, ephemeral user context bounded by one selected local-filesystem binding; it never grants tool permission.
@@ -231,7 +231,7 @@ variable is unset, which means off.
 - Governance: `backlog/decisions/317-console-project-instruction-local-state-and-preflight.md` and `Docs/superpowers/specs/2026-08-20-agents-md-support-design.md`.
 
 ### Config Encryption
-- AES-256 with PBKDF2
+- AES-256-GCM with scrypt key derivation
 - `Utils/config_encryption.py`
 - Password dialogs in widgets
 
@@ -246,12 +246,12 @@ variable is unset, which means off.
 - Polling watcher (no FS-events dependency) drives reconciliation hints
 
 ### Pre-commit Hook
-- `auto_review.py` for Codex integration
+- `Helper_Scripts/fixed_auto_review.py` for automated diff review integration
 - Reviews diffs with LLM
 - Exit 0 = pass, 2 = fail
 
 ### Model Catalog Auto-Refresh
-- Startup background refresh of cloud-provider model lists (OpenAI, Anthropic, MistralAI, Moonshot, OpenRouter, ZAI) via `LLM_Provider_Catalog/`
+- Startup background refresh of 30 cloud providers (7 bespoke + 23 engine-driven presets, defined by `AUTO_REFRESH_PROVIDER_LIST_KEYS` in `LLM_Provider_Catalog/model_catalog_settings.py`) via `LLM_Provider_Catalog/`
 - Disk TTL cache: `model_catalog_cache.json` in the user data dir (IDs + timestamps only)
 - Capped merge (50) into model selectors; full catalog searchable in the Alt+M popover
 - Config: `[model_catalog]` in config.toml; per-provider opt-in write-through appends new models to `[providers]`
@@ -282,8 +282,8 @@ Critical files for common tasks:
 - Entry: `app.py`, `config.py`, `Constants.py`
 - Chat/Console: `Chat/Chat_Functions.py`, `Chat/console_chat_controller.py`, `UI/Screens/chat_screen.py`
 - DB: `base_db.py`, `ChaChaNotes_DB.py`
-- LLM: `LLM_Calls/LLM_API_Calls.py`, `model_capabilities.py`
-- Security: `path_validation.py`, `input_validation.py`
+- LLM: `LLM_Calls/LLM_API_Calls.py`, `tldw_chatbook/model_capabilities.py`
+- Security: `path_validation.py`, `input_validation.py`, `tldw_chatbook/DB/sql_validation.py`
 - UI: `Widgets/form_components.py`, reactive patterns in any widget
 - Internals reference: `Docs/Architecture/README.md`
 

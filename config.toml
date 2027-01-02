@@ -1,5 +1,9 @@
-# Configuration for tldw-cli TUI App
-# Located at: ~/.config/tldw_cli/config.toml
+# Minimal Reference Configuration for tldw-cli TUI App
+#
+# IMPORTANT: `tldw_chatbook/Config_Files/default_config.toml` is the canonical
+# default configuration template shipped with the application and used to
+# initialize `~/.config/tldw_cli/config.toml`. Edit that template for schema
+# additions; this repository-root file is a compact reference sample only.
 [general]
 default_tab = "chat"  # "chat", "character", "logs", "media", "search", "ingest", "stats"
 default_theme = "textual-dark"  # Default theme on startup ("textual-dark", "textual-light", or any theme name from themes.py)
@@ -30,7 +34,7 @@ enabled = true
 host = "localhost"
 port = 8000
 title = "tldw chatbook"
-font_size = 12
+font_size = 16
 debug = false
 # Remote access uses only this dedicated credential, resolved as
 # TLDW_CHATBOOK_WEB_ACCESS_TOKEN -> this field -> OS keyring service
@@ -141,28 +145,25 @@ version = "v3"
 creator = ""
 tags = []
 
+# Database paths default under ~/.local/share/tldw_cli/ (see `[database]` in
+# `tldw_chatbook/Config_Files/default_config.toml` for the full key list).
 [database]
-# Database file paths (relative to user data directory)
-prompts_db = "prompts.db"
-rag_qa_db = "rag_qa.db"
-character_chat_db = "chatDB.db"
+chachanotes_db_path = "~/.local/share/tldw_cli/tldw_chatbook_ChaChaNotes.db"
+prompts_db_path = "~/.local/share/tldw_cli/tldw_cli_prompts.db"
+media_db_path = "~/.local/share/tldw_cli/tldw_cli_media_v2.db"
 
 [logging]
-# Logging configuration
-log_file = "chatbook.log"
-file_log_level = "INFO"  # File logging level
-console_log_level = "WARNING"  # Console/TUI logging level (for stderr)
-log_format = "{time:YYYY-MM-DD HH:mm:ss} | {level} | {name}:{line} - {message}"
-log_rotation = "10 MB"  # Rotate when file reaches this size
-log_retention = "7 days"  # Keep logs for this duration
-log_compression = "zip"  # Compress rotated logs
+# Logging configuration (matches canonical keys in default_config.toml)
+log_filename = "tldw_cli_app.log"
+file_log_level = "INFO"  # File logging level: DEBUG, INFO, WARNING, ERROR, CRITICAL
+log_max_bytes = 10485760  # 10 MB
+log_backup_count = 5
 
 [notes]
-# Notes feature settings
+# Notes feature settings (matches canonical keys in default_config.toml)
 auto_save_enabled = true
-auto_save_interval = 300  # seconds
-sync_with_filesystem = true
-default_template = ""
+auto_save_delay_ms = 3000  # Delay in milliseconds before auto-saving
+auto_save_on_every_key = false
 
 [themes]
 # Custom theme definitions
@@ -186,72 +187,10 @@ enabled = false
 
 # --- TTS Settings ---
 [TTSSettings]
-default_tts_provider = "kokoro"  # Options: "openai", "kokoro", "elevenlabs", "chatterbox", "alltalk", "higgs"
-default_tts_voice = "af_sky"  # Default voice for TTS
-ALLTALK_TTS_URL_DEFAULT = "http://127.0.0.1:7851"
-ALLTALK_TTS_VOICE_DEFAULT = "alloy"
-ALLTALK_TTS_LANGUAGE_DEFAULT = "en"
-ALLTALK_TTS_OUTPUT_FORMAT_DEFAULT = "wav"
-
-KOKORO_TTS_MODEL_DEFAULT = "kokoro-v0_19.onnx"
-KOKORO_ONNX_MODELS_PATH_DEFAULT = "~/.config/tldw_cli/models/kokoro"
-KOKORO_ONNX_VOICES_JSON_DEFAULT = "~/.config/tldw_cli/models/kokoro/voices.json"
-KOKORO_DEVICE_DEFAULT = "cpu"  # Options: "cpu", "cuda", "cuda:0"
-KOKORO_MAX_TOKENS = 500        # Maximum tokens per chunk
-KOKORO_TRACK_PERFORMANCE = true     # Track performance metrics
-
-# ElevenLabs TTS settings  
-ELEVENLABS_API_KEY_fallback = ""  # Fallback if not in environment
-ELEVENLABS_DEFAULT_VOICE = "21m00Tcm4TlvDq8ikWAM"  # Rachel voice ID
-ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2"  # Options: eleven_multilingual_v2, eleven_turbo_v2
-ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_192"  # High quality MP3
-ELEVENLABS_VOICE_STABILITY = 0.5    # Voice consistency (0.0-1.0)
-ELEVENLABS_SIMILARITY_BOOST = 0.8   # Voice clarity (0.0-1.0)
-ELEVENLABS_STYLE = 0.0              # Style exaggeration (0.0-1.0)
-ELEVENLABS_USE_SPEAKER_BOOST = true # Enhanced speaker clarity
-
-# Chatterbox TTS settings
-CHATTERBOX_DEVICE = "cpu"  # Options: "cpu", "cuda"
-CHATTERBOX_VOICE_DIR = "~/.config/tldw_cli/chatterbox_voices"
-CHATTERBOX_EXAGGERATION = 0.5     # Emotion exaggeration (0.0-1.0)
-CHATTERBOX_CFG_WEIGHT = 0.5       # CFG weight (0.0-1.0)
-CHATTERBOX_TEMPERATURE = 0.5      # Generation temperature (0.0-2.0)
-CHATTERBOX_CHUNK_SIZE = 1024      # Audio chunk size
-CHATTERBOX_NUM_CANDIDATES = 1     # Number of candidates (1-5)
-CHATTERBOX_VALIDATE_WHISPER = false  # Enable Whisper validation
-CHATTERBOX_PREPROCESS_TEXT = true    # Enable text preprocessing
-CHATTERBOX_NORMALIZE_AUDIO = true    # Enable audio normalization
-CHATTERBOX_TARGET_DB = -20.0         # Target dB level (-40 to 0)
-CHATTERBOX_MAX_CHUNK_SIZE = 500      # Max text chunk size
-CHATTERBOX_STREAMING = true          # Enable streaming
-CHATTERBOX_STREAM_CHUNK_SIZE = 4096  # Stream chunk size
-CHATTERBOX_ENABLE_CROSSFADE = true   # Enable crossfade
-CHATTERBOX_CROSSFADE_MS = 50         # Crossfade duration (ms)
-
-# OpenAI TTS settings
-OPENAI_BASE_URL = "https://api.openai.com/v1/audio/speech"  # Custom API endpoint
-OPENAI_ORG_ID = ""  # Organization ID (optional)
-
-# Higgs Audio TTS settings
-HIGGS_MODEL_PATH = "bosonai/higgs-audio-v2-generation-3B-base"  # Model identifier or local path
-HIGGS_DEVICE = "auto"  # Options: "auto", "cpu", "cuda", "cuda:0" (auto detects CUDA availability)
-HIGGS_ENABLE_FLASH_ATTN = true  # Enable flash attention optimization
-HIGGS_DTYPE = "bfloat16"  # Options: "float32", "float16", "bfloat16"
-HIGGS_VOICE_SAMPLES_DIR = "~/.config/tldw_cli/higgs_voices"  # Voice profile storage
-HIGGS_ENABLE_VOICE_CLONING = true  # Enable zero-shot voice cloning
-HIGGS_MAX_REFERENCE_DURATION = 30  # Maximum reference audio duration in seconds
-HIGGS_DEFAULT_LANGUAGE = "en"  # Default language code
-HIGGS_ENABLE_BACKGROUND_MUSIC = false  # Enable background music mixing
-HIGGS_ENABLE_MULTI_SPEAKER = true  # Enable multi-speaker dialog generation
-HIGGS_SPEAKER_DELIMITER = "|||"  # Delimiter for speaker changes
-HIGGS_MAX_TOKENS = 500  # Maximum tokens per chunk
-HIGGS_TRACK_PERFORMANCE = true  # Track performance metrics
-
-# Higgs Audio generation parameters
-HIGGS_MAX_NEW_TOKENS = 4096  # Maximum tokens to generate
-HIGGS_TEMPERATURE = 0.7  # Sampling temperature (0.0-2.0)
-HIGGS_TOP_P = 0.9  # Nucleus sampling (0.0-1.0)
-HIGGS_REPETITION_PENALTY = 1.1  # Repetition penalty (1.0 = no penalty)
+# Provider-specific TTS settings are configured via Settings or [app_tts] in
+# `tldw_chatbook/Config_Files/default_config.toml`.
+default_tts_provider = "openai"  # Options: "openai", "kokoro", "elevenlabs", "chatterbox", "alltalk", "higgs", "omnivoice"
+default_tts_voice = "shimmer"  # Default voice for TTS
 
 # --- STT Settings ---
 [STTSettings]

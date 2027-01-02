@@ -36,7 +36,7 @@ There is no unified `chat_with_provider()`. Every caller goes through `chat_api_
 
 ### Provider registry and engine presets (ADR-179)
 
-`provider_registry.py` holds one frozen `ProviderRecord` per provider (`ALL_RECORDS`, 56 records at `2b296e60b3`; `RECORDS_BY_KEY` also maps the legacy spellings in `ALIASES`, e.g. `mistralai`, `local_vllm`). Identity fields (key, `[providers]` config key, display name, cloud/local classification, env-var candidates, default base URL, native-tools and auto-refresh flags) cover every provider; parity tests in `Tests/test_provider_registry.py` compare them with `config.py`, the readiness sets and the other hand-kept lists. Behavior never lives in a record.
+`provider_registry.py` holds one frozen `ProviderRecord` per provider (`ALL_RECORDS`, 58 records; `RECORDS_BY_KEY` also maps the legacy spellings in `ALIASES`, e.g. `mistralai`, `local_vllm`). Identity fields (key, `[providers]` config key, display name, cloud/local classification, env-var candidates, default base URL, native-tools and auto-refresh flags) cover every provider; parity tests in `Tests/test_provider_registry.py` compare them with `config.py`, the readiness sets and the other hand-kept lists. Behavior never lives in a record.
 
 Records with `engine_driven` set (`ENGINE_RECORDS`) are *presets*: their preset fields (`settings_defaults`, `payload_flags`, `auth_scheme`, `base_url_suffix`, `reasoning_effort*`, `thinking_toggle_models`, `extra_body_fields`, `response_allowances`) drive the shared engine, so a preset provider has no `chat_with_<provider>()` function. `API_CALL_HANDLERS` registers each as `_LazyHostedChatHandler(<RECORD>)` (`Chat/Chat_Functions.py`), which imports the engine on first call so it stays off the UI-ready import budget, and `PROVIDER_PARAM_MAP` points the key at the shared `ENGINE_PROVIDER_PARAM_MAP`. The `custom-hosted` key is the same engine over user-registered custom endpoints (`[console] custom_endpoints_use_engine`, default on); those use the `bearer_optional` auth scheme so keyless endpoints execute. `moonshot`, `zai` and `qwencloud` are registry records but keep their own adapter modules (ADR-063).
 
@@ -165,7 +165,7 @@ probes for older families.
 
 ## Model catalog auto-refresh (ADR-020)
 
-Providers refreshed: OpenAI, Anthropic, MistralAI, Moonshot, OpenRouter, QwenCloud, ZAI (`AUTO_REFRESH_PROVIDER_LIST_KEYS` — the code is authoritative; QwenCloud postdates the ADR prose).
+Providers refreshed: 30 providers defined by `AUTO_REFRESH_PROVIDER_LIST_KEYS` in `LLM_Provider_Catalog/model_catalog_settings.py` — 7 bespoke cloud providers (OpenAI, Anthropic, MistralAI, Moonshot, OpenRouter, QwenCloud, ZAI) plus 23 engine-driven presets derived from `ENGINE_RECORDS` where `auto_refresh=True` (the code is authoritative; QwenCloud and the engine presets postdate the ADR prose).
 
 - **Disk cache**: `model_catalog_cache.json` in the user data dir — IDs + timestamps only; bounded (2 MiB, 128 entries, 100 models/entry).
 - **Consent-gated**: first startup shows a consent modal; allow persists consent, deny also disables auto-refresh. Refresh runs as an exclusive worker (`model-catalog-refresh` group).

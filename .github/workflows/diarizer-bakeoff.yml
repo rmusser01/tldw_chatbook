@@ -57,13 +57,12 @@ jobs:
 
       - name: Unit-test the DER scorer
         if: steps.dependencies.outcome == 'success'
-        continue-on-error: true
         id: der
         run: python -m pytest Tests/Audio/bakeoff/test_der.py -q -p no:cacheprovider
 
       - name: Record scorer failure
-        if: steps.der.outcome != 'success'
-        run: echo "DER scorer unit test failed -- the numbers below are not trustworthy" | tee -a "$RUNNER_TEMP/bakeoff-failure.txt"
+        if: failure() && steps.der.outcome == 'failure'
+        run: echo "DER scorer unit test failed -- aborting bake-off" | tee -a "$RUNNER_TEMP/bakeoff-failure.txt"
 
       - name: Run the bake-off
         if: steps.dependencies.outcome == 'success'
