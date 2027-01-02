@@ -399,6 +399,18 @@ async def prepare_library_for_turn(
     status = str(getattr(result, "status", "") or "") if result else ""
     if error_code is None and status not in {"ready", "empty"}:
         error_code = "library_retrieval_failed"
+    bundle = None
+    if error_code is None and results:
+        try:
+            bundle = build_library_rag_evidence_bundle(
+                results, query=preparation.executed_draft
+            )
+        except Exception as exc:  # noqa: BLE001 -- TASK-58147: no Retry stays PREPARING
+            logger.warning(
+                "Console Library results unusable | exception_type={}",
+                type(exc).__name__,
+            )
+            error_code = "library_retrieval_failed"
     if error_code is not None:
         logger.warning("Console Library preparation paused | error_code={}", error_code)
         paused = controller.store.compare_and_set_preparation(
@@ -433,14 +445,6 @@ async def prepare_library_for_turn(
         controller._preparation_outcomes[preparation_id] = outcome
         return outcome
 
-    bundle = (
-        build_library_rag_evidence_bundle(
-            results,
-            query=preparation.executed_draft,
-        )
-        if results
-        else None
-    )
     ready = controller.store.compare_and_set_preparation(
         preparation.session_id,
         ConsolePreparationTransition(
