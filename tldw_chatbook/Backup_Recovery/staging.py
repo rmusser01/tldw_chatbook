@@ -86,9 +86,11 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
     from tldw_chatbook.Workspaces.recovery import _ChangeTracking
 
     from .config_adapter import _Definition, _Diagnostics, _Generated
+    from .mobile_consolidation import legacy_mobile_leaf
     from .profile_paths import (
         DATABASE_PATHS,
         database_path,
+        legacy_mobile_dir,
         lexical_path,
         local_server_private_roots,
         user_data_dir,
@@ -149,6 +151,8 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
             ):
                 continue
             raise ValueError("owner_relocation_unverified:config.history")
+        elif leaf := legacy_mobile_leaf(payload.logical_id, payload.owner_id):
+            expected = legacy_mobile_dir(configured) / leaf
         elif payload.owner_id in databases:
             expected = database_path(configured, databases[payload.owner_id])
         elif isinstance(owner, _SQLiteDeclaration):
@@ -723,6 +727,7 @@ def stage_restore(
             **selected,
             **{key: item.path for key, item in retained_items.items()},
         }
+        from .mobile_consolidation import legacy_mobile_leaf
         from .sqlite_validation import validate_candidate
         from .storage_admission import _preview_reads
 
@@ -866,6 +871,11 @@ def stage_restore(
                 owner = owners[payload.owner_id]
                 candidate = extracted[payload.logical_id]
                 item = items[payload.logical_id]
+                # Consolidation accepts legacy mobile stores only at their own
+                # version, and disables their imported rules itself.
+                upgrade = plan.local_snapshot is None and not legacy_mobile_leaf(
+                    payload.logical_id, payload.owner_id
+                )
                 policy = owner.schema_policy()
                 role_check = getattr(owner, "restore_role", None)
                 role = (
@@ -877,7 +887,7 @@ def stage_restore(
                 )
                 if role == "sqlite":
                     issues = validate_candidate(
-                        owner, candidate, cancel, migrate=plan.local_snapshot is None
+                        owner, candidate, cancel, migrate=upgrade
                     )
                 elif plan.local_snapshot is not None and payload.owner_id == "config":
                     from .later_rollback import validate_snapshot_config
@@ -895,7 +905,7 @@ def stage_restore(
                 if (
                     role == "sqlite"
                     and payload.owner_id == "db.chachanotes.primary"
-                    and plan.local_snapshot is None
+                    and upgrade
                 ):
                     # This loop contains selected archive payloads only. Retained
                     # local owners and exact rollback snapshots bypass this route.

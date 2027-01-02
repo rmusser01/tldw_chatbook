@@ -34,6 +34,18 @@ LEGACY_STORES = (
 )
 
 
+def legacy_mobile_leaf(logical_id: str, owner_id: str) -> str | None:
+    """Return the fixed legacy file name of this exact declaration, else ``None``.
+
+    Legacy mobile stores share their owner with the profile's current databases,
+    but keep their own location and their own, older schema version.
+    """
+    parts = logical_id.split(":")
+    if parts[:1] + parts[2:] != ["profile", owner_id, "legacy-mobile"]:
+        return None
+    return next((leaf for leaf, owner in LEGACY_STORES if owner == owner_id), None)
+
+
 def require_mobile_cutover(source_dir: Path, stores: CanonicalConsoleStores) -> None:
     """Require observed completed migration to these exact canonical stores.
 

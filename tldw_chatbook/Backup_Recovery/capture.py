@@ -324,6 +324,23 @@ def _item_validator(adapter, item):
     return adapter
 
 
+def _owner_versions(observed):
+    """Return one manifest version per owner, or None when current stores differ.
+
+    A legacy mobile database keeps its older version inside its own file. It names
+    the owner's version only where that owner has no current database.
+    """
+    from .mobile_consolidation import legacy_mobile_leaf
+
+    current, legacy = {}, {}
+    for item, version in observed:
+        if legacy_mobile_leaf(item.logical_id, item.owner):
+            legacy.setdefault(item.owner, version)
+        elif current.setdefault(item.owner, version) != version:
+            return None
+    return {**legacy, **current}
+
+
 def _capture_under_maintenance(
     session,
     config_paths,
@@ -446,7 +463,7 @@ def _capture_under_maintenance(
     try:
         create_private_directory(stage / "payload")
         sources = tuple(dict.fromkeys(item.path for item in entries))
-        staged, physical, aliases, versions = [], {}, {}, {}
+        staged, physical, aliases, observed = [], {}, {}, []
         total = 0
         with session.capture_scope(sources, stage, limits=limits, byte_budget=budget):
             for item in entries:
@@ -495,10 +512,11 @@ def _capture_under_maintenance(
                 validator = _item_validator(adapter, item)
                 policy = validator.schema_policy()
                 if policy and policy.schema_sql:
-                    observed = validated_schema_version(validator, path, cancel)
-                    if item.owner in versions and versions[item.owner] != observed:
+                    observed.append(
+                        (item, validated_schema_version(validator, path, cancel))
+                    )
+                    if _owner_versions(observed) is None:
                         raise CaptureReviewRequired(("mixed_owner_schema_versions",))
-                    versions[item.owner] = observed
                 else:
                     validation = validator.validate(path)
                     if validation:
@@ -647,7 +665,7 @@ def _capture_under_maintenance(
                     "cancel": cancel,
                     "mode": mode,
                     "encrypted": encrypted,
-                    "versions": versions,
+                    "versions": _owner_versions(observed),
                     "limits": limits,
                     "report_lines": (*representation_report, *manual_issues),
                     "data_groups": selections.data_groups,
