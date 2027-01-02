@@ -648,6 +648,7 @@ def test_resumed_child_retains_its_final_call_thinking_only(
     from tldw_chatbook.Chat.local_reasoning import (
         ReasoningReplayPolicy,
         project_reasoning_history,
+        resolve_reasoning_policy,
     )
 
     configs = []
@@ -688,6 +689,20 @@ def test_resumed_child_retains_its_final_call_thinking_only(
     config = replace(
         RESUME_CFG, model="reasoner", native_tools=native, reasoning_replay=policy
     )
+    # The saved setting differs from the parent's policy, in mode and in native
+    # tools, so the two sources cannot be mistaken for each other.
+    saved_mode = {"current": "all", "all": "current"}[mode]
+    monkeypatch.setattr(
+        service,
+        "_injected_app_config",
+        {**service._app_config, "console": {"reasoning_history": saved_mode}},
+    )
+    # The agent config of a child on the parent's model keeps the parent's
+    # policy. On its own local model it takes the saved settings (PR #4457),
+    # never the parent's. This test checks the agent config only.
+    child_policy = (
+        policy if child_model == "reasoner" else resolve_reasoning_policy(saved_mode)
+    )
     try:
         _, first = run_fleet(service, config=config)
         assert first.status == "done"
@@ -697,17 +712,13 @@ def test_resumed_child_retains_its_final_call_thinking_only(
         retained = coordinator.get_retained(child.handle_id)
         _, second = run_fleet(service, config=config)
         assert second.status == "done"
-        assert len(configs) == 2
-        assert all(
-            cfg.reasoning_replay is (policy if child_model == "reasoner" else None)
-            for cfg in configs
-        )
+        assert [cfg.reasoning_replay for cfg in configs] == [child_policy] * 2
         # Retention deep-copies the transcript (827b622638), so the envelope
         # comes back equal, not the same object.
         assert retained.messages[-1].get("_tldw_call_thinking") == envelope
         resumed_rows = chat.child_calls["calculate"][1]["messages_payload"]
         projected = project_reasoning_history(
-            resumed_rows, provider="llama_cpp", model=child_model, policy=policy
+            resumed_rows, provider="llama_cpp", model=child_model, policy=child_policy
         )
         assert [
             row["reasoning_content"] for row in projected if "reasoning_content" in row

@@ -752,7 +752,14 @@ def test_propagation_follows_imports_not_names():
 # TASK-659 (5fc6d32b77, 2026-12-24) added the two helper limits and a two-line
 # workspace-budget comment under the agent run budget. Removing just those four
 # lines restores the prior pin; re-pinned on purpose.
-_TEMPLATE_SHA256 = "d5d410419d6c56ccdc88a68c3dfcea3407354a8bf07350333d739b385b734224"
+# TASK-78417 (2027-01-01, on dev 9e7e276319): two changes merged without
+# re-pinning. TASK-64963 (ba5ca72a8d) reworded two [transcription] comments.
+# PR #4457 (9533643db4) added context windows, two Gemini 2.5 models and the
+# Claude 5, Gemini 3 and Neon patterns to [model_capabilities], and moved the
+# general Gemini pattern last so it cannot hide them. The template before those
+# two commits has the prior pin; re-pinned on purpose. The pin records the
+# bytes: whether the 200,000 for Claude 5 is right is a separate question.
+_TEMPLATE_SHA256 = "f1e48f9d1cb09816819b6e83416ab675a4803b53dfbc48ccddd58e81a76b7671"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 
