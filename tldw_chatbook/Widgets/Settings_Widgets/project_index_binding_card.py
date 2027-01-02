@@ -210,15 +210,20 @@ class ProjectIndexBindingCard(Vertical):
 
     def put_back_choices(self, taken: tuple[tuple, tuple]) -> None:
         """Show the unsaved choices ``take_choices`` read from this card's
-        predecessor, over the applied ones they were typed over; a status load
-        then keeps them, and typing the applied ones back is no edit."""
+        predecessor. Before this card's first status load they keep the applied
+        ones they were typed over, and the load fills in the rest; after it, the
+        loaded ones stand and only the edited fields are shown over them."""
         (keywords, applied), (model, applied_model) = taken
         if keywords != applied:
-            self._painted_choices = applied
-            for field, value in zip(self._keyword_inputs(), keywords):
-                field.value = value
+            loaded = self.status is not None
+            if not loaded:
+                self._painted_choices = applied
+            for field, value, was in zip(self._keyword_inputs(), keywords, applied):
+                if not loaded or value != was:
+                    field.value = value
         if model != applied_model:
-            self._painted_semantic_model = applied_model
+            if not (self.semantic_status and self.semantic_status.settings):
+                self._painted_semantic_model = applied_model
             self.query_one(".project-semantic-model", Input).value = model
 
     def _poll(self) -> None:

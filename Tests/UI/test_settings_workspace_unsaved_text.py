@@ -432,7 +432,10 @@ def _index_card(monkeypatch):
         policy=ProjectIndexPolicy((), ()), model=card._painted_semantic_model
     )
     status = SimpleNamespace(
-        state="Ready", job_id=None, job_revision=0, scope=SimpleNamespace(key="k")
+        state="Ready",
+        job_id=None,
+        job_revision=0,
+        scope=SimpleNamespace(key="k", epoch=0),
     )
 
     class Service:
@@ -453,6 +456,7 @@ def _index_card(monkeypatch):
                 coverage=None,
                 reason=None,
                 close_pending=False,
+                semantic_revision=0,
             )
 
     def apply(_app, action):
@@ -529,9 +533,10 @@ async def test_a_status_load_never_rewrites_half_typed_index_choices(
         assert card.has_unsaved_editor_state()
 
 
+@pytest.mark.parametrize("in_flight", ["docs; src;", "docs"])
 @private_profile_test
 async def test_index_choices_typed_back_after_an_apply_are_unsaved(
-    request, monkeypatch
+    request, monkeypatch, in_flight
 ):
     from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
 
@@ -549,10 +554,11 @@ async def test_index_choices_typed_back_after_an_apply_are_unsaved(
         next(button for button in buttons if button.name == "apply").press()
         await _until(pilot, lambda: card._pending)
         folders.focus()  # back in the field before the apply has landed
-        folders.value = "docs; src;"
+        folders.value = in_flight
         go_on.set()
         await _until(pilot, lambda: not card._pending)
         assert loaded.policy.include_prefixes == ("docs", "src")
+        assert folders.value == in_flight
 
         folders.value = "docs"  # src is to go again
         assert card.has_unsaved_editor_state()
@@ -614,3 +620,32 @@ async def test_a_model_typed_while_another_is_chosen_stays_unsaved(
         await _load_twice(pilot, card)
         assert (loaded.model, model.value) == ("chosen", before)
         assert card.has_unsaved_editor_state()
+
+
+@private_profile_test
+async def test_index_choices_put_back_after_the_first_load_follow_it(
+    request, monkeypatch
+):
+    from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
+
+    card, loaded = _index_card(monkeypatch)
+    loaded.policy = ProjectIndexPolicy(("docs",), (".py",))
+    loaded.model = "chosen"
+    async with _CardApp(card).run_test() as pilot:
+        await _until(pilot, lambda: card.status and not card._pending)
+        # The replaced card had not loaded yet when these were typed on it.
+        card.put_back_choices(
+            ((("src", ""), ("", "")), ("typed-model", "earlier-model"))
+        )
+        folders, suffixes = card._keyword_inputs()
+        model = card.query_one(".project-semantic-model", Input)
+        # At once: Apply may be pressed before another load.
+        assert (folders.value, suffixes.value) == ("src", ".py")
+        assert model.value == "typed-model"
+
+        folders.value = "docs"
+        assert card.has_unsaved_editor_state()
+        model.value = "earlier-model"  # no longer the applied one
+        assert card.has_unsaved_editor_state()
+        model.value = "chosen"
+        assert not card.has_unsaved_editor_state()
