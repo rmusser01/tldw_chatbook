@@ -6153,6 +6153,9 @@ class ConsoleRuntime:
             raise RuntimeError(
                 "Draft custody must be confirmed before closing this chat."
             )
+        from .console_pre_provider_stop import save_stopped_replies
+
+        await save_stopped_replies(controller, session_id, closing=True)
         self._admission_fenced_sessions.add(session_id)
         try:
             ticket = controller.begin_session_close(
