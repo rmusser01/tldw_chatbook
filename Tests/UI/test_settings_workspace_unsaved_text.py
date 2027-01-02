@@ -421,10 +421,8 @@ async def test_index_choices_keep_what_they_were_typed_over(
         assert not new.has_unsaved_editor_state()
 
 
-@private_profile_test
-async def test_index_choices_applied_by_the_replaced_card_are_not_unsaved(
-    request, monkeypatch
-):
+def _index_card(monkeypatch):
+    """A card, and the applied choices its status loads read."""
     from types import SimpleNamespace
 
     from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
@@ -433,7 +431,9 @@ async def test_index_choices_applied_by_the_replaced_card_are_not_unsaved(
     loaded = SimpleNamespace(
         policy=ProjectIndexPolicy((), ()), model=card._painted_semantic_model
     )
-    status = SimpleNamespace(state="Off", job_id=None, scope=SimpleNamespace(key="k"))
+    status = SimpleNamespace(
+        state="Ready", job_id=None, job_revision=0, scope=SimpleNamespace(key="k")
+    )
 
     class Service:
         def registry_connection_scope(self):
@@ -455,11 +455,33 @@ async def test_index_choices_applied_by_the_replaced_card_are_not_unsaved(
                 close_pending=False,
             )
 
+    def apply(_app, action):
+        if action.policy is not None:
+            loaded.policy = action.policy
+        return status, loaded.policy, False
+
     module = "tldw_chatbook.Widgets.Settings_Widgets.project_index_binding_card"
     monkeypatch.setattr(f"{module}.get_project_index_service", lambda _app: Service())
-    monkeypatch.setattr(f"{module}.index_status_copy", lambda *_args: "Off")
+    monkeypatch.setattr(f"{module}.index_status_copy", lambda *_args: "Ready")
     monkeypatch.setattr(card, "_load", lambda _app: (status, loaded.policy, False))
+    monkeypatch.setattr(card, "_execute", apply)
+    return card, loaded
 
+
+async def _load_twice(pilot, card):
+    """What a running index does: reload, every 2 s."""
+    for _ in range(2):
+        card.reload_status()
+        await _until(pilot, lambda: not card._pending)
+
+
+@private_profile_test
+async def test_index_choices_applied_by_the_replaced_card_are_not_unsaved(
+    request, monkeypatch
+):
+    from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
+
+    card, loaded = _index_card(monkeypatch)
     async with _CardApp(card).run_test() as pilot:
         await _until(pilot, lambda: card.status and not card._pending)
         # Typed on the old card, which applied it as this one took its place.
@@ -467,23 +489,97 @@ async def test_index_choices_applied_by_the_replaced_card_are_not_unsaved(
         card.put_back_choices(
             ((("src;docs", ".PY"), applied[0]), ("new-model", applied[1]))
         )
-        card.reload_status()
-        await _until(pilot, lambda: not card._pending)
+        await _load_twice(pilot, card)
         assert card.has_unsaved_editor_state()  # not applied yet: still unsaved
 
         loaded.policy = ProjectIndexPolicy(("src", "docs"), (".py",))
         loaded.model = "new-model"
-        card.app.set_focus(None)
-        card.reload_status()
-        await _until(pilot, lambda: not card._pending)
+        card.query_one(".project-index-prefixes", Input).focus()
+        await _load_twice(pilot, card)
         assert not card.has_unsaved_editor_state()
 
-        # A running index reloads every 2 s: never rewrite a field in use.
+
+@private_profile_test
+async def test_a_status_load_never_rewrites_half_typed_index_choices(
+    request, monkeypatch
+):
+    from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
+
+    card, loaded = _index_card(monkeypatch)
+    loaded.policy = ProjectIndexPolicy(("src", "docs"), (".py",))
+    async with _CardApp(card).run_test() as pilot:
+        await _until(pilot, lambda: card.status and not card._pending)
         folders = card.query_one(".project-index-prefixes", Input)
+        model = card.query_one(".project-semantic-model", Input)
         folders.focus()
         folders.value = "src; docs;"
+        model.value += " "
         await pilot.pause()
-        for _ in range(2):
-            card.reload_status()
-            await _until(pilot, lambda: not card._pending)
+        # Focus also goes when the user looks something up in another window.
+        for focused in (folders, None):
+            card.app.set_focus(focused)
+            await _load_twice(pilot, card)
             assert folders.value == "src; docs;"
+            assert model.value == f"{loaded.model} "
+            assert not card.has_unsaved_editor_state()  # it means the same
+
+        folders.value = "src; docs; lib"
+        await _load_twice(pilot, card)
+        assert folders.value == "src; docs; lib"
+        assert card.has_unsaved_editor_state()
+
+
+@private_profile_test
+async def test_index_choices_typed_back_after_an_apply_are_unsaved(
+    request, monkeypatch
+):
+    from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
+
+    card, loaded = _index_card(monkeypatch)
+    loaded.policy = ProjectIndexPolicy(("docs",), ())
+    apply, go_on = card._execute, threading.Event()
+    monkeypatch.setattr(
+        card, "_execute", lambda *args: (go_on.wait(30), apply(*args))[1]
+    )
+    async with _CardApp(card).run_test(size=(120, 60)) as pilot:
+        await _until(pilot, lambda: card.status and not card._pending)
+        folders = card.query_one(".project-index-prefixes", Input)
+        folders.value = "docs; src"
+        buttons = card.query(".project-index-action").results(Button)
+        next(button for button in buttons if button.name == "apply").press()
+        await _until(pilot, lambda: card._pending)
+        folders.focus()  # back in the field before the apply has landed
+        folders.value = "docs; src;"
+        go_on.set()
+        await _until(pilot, lambda: not card._pending)
+        assert loaded.policy.include_prefixes == ("docs", "src")
+
+        folders.value = "docs"  # src is to go again
+        assert card.has_unsaved_editor_state()
+        await _load_twice(pilot, card)
+        assert folders.value == "docs"
+        assert card.has_unsaved_editor_state()
+
+
+@private_profile_test
+async def test_index_choices_cleared_after_typing_before_the_first_load_are_unsaved(
+    request, monkeypatch
+):
+    from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
+
+    card, loaded = _index_card(monkeypatch)
+    loaded.policy = ProjectIndexPolicy(("docs",), ())
+    load, go_on = card._load, threading.Event()
+    monkeypatch.setattr(card, "_load", lambda app: (go_on.wait(30), load(app))[1])
+    async with _CardApp(card).run_test() as pilot:
+        folders = card.query_one(".project-index-prefixes", Input)
+        assert card.status is None
+        folders.value = "src"
+        go_on.set()
+        await _until(pilot, lambda: card.status and not card._pending)
+        await _load_twice(pilot, card)
+        assert folders.value == "src"
+        folders.value = ""  # every folder
+        await _load_twice(pilot, card)
+        assert folders.value == ""
+        assert card.has_unsaved_editor_state()

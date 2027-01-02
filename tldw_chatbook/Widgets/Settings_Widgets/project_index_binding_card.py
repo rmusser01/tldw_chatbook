@@ -186,8 +186,13 @@ class ProjectIndexBindingCard(Vertical):
 
     def has_unsaved_editor_state(self) -> bool:
         """Whether the card's choices differ from the ones applied (TASK-41049)."""
-        keywords, model = self.take_choices()
-        return keywords[0] != keywords[1] or model[0] != model[1]
+        (shown, applied), (model, applied_model) = self.take_choices()
+        if model.strip() != applied_model:
+            return True
+        try:  # by meaning: "docs;" is "docs"
+            return self._parse_choices(shown) != self._parse_choices(applied)
+        except ValueError:
+            return shown != applied
 
     def take_choices(self) -> tuple[tuple, tuple]:
         """The choices shown and the applied ones under them, for a rebuilt card.
@@ -324,28 +329,15 @@ class ProjectIndexBindingCard(Vertical):
             self.query_one(".project-index-suffixes", Input),
         )
 
-    def _shown_policy(self) -> ProjectIndexPolicy:
-        """The folders and suffixes shown, as Apply reads them.
+    @staticmethod
+    def _parse_choices(choices: tuple[str, str]) -> ProjectIndexPolicy:
+        """Folders and suffixes as Apply reads them.
 
         Raises:
             ValueError: They are not valid choices.
         """
-        prefixes, suffixes = (
-            tuple(p.strip() for p in field.value.split(";") if p.strip())
-            for field in self._keyword_inputs()
-        )
-        return ProjectIndexPolicy(prefixes, suffixes)
-
-    def _shows_applied_choices(self) -> bool:
-        """Whether the choices shown are the loaded ones, e.g. applied by this
-        card's predecessor just before a rebuild replaced it."""
-        try:
-            shown = self._shown_policy()
-        except ValueError:
-            return False
-        return (shown.include_prefixes, shown.text_suffixes) == (
-            self.policy.include_prefixes,
-            self.policy.text_suffixes,
+        return ProjectIndexPolicy(
+            *(tuple(p.strip() for p in c.split(";") if p.strip()) for c in choices)
         )
 
     def _feedback(self, text: str) -> None:
@@ -373,7 +365,7 @@ class ProjectIndexBindingCard(Vertical):
         policy = self.policy
         if event.button.name in {"enable", "apply"}:
             try:
-                policy = self._shown_policy()
+                policy = self._parse_choices(self.take_choices()[0][0])
             except ValueError:
                 self._feedback(
                     "Use relative folders and suffixes starting with a dot. Separate choices with semicolons."
@@ -638,29 +630,20 @@ class ProjectIndexBindingCard(Vertical):
                     )
                     if isinstance(model_input, Input) and model_input.value == expected_model:
                         model_input.value = self.semantic_status.settings.model_id
-                        self._painted_semantic_model = model_input.value
-                    elif (
-                        isinstance(model_input, Input)
-                        and model_input.value.strip()
-                        == self.semantic_status.settings.model_id
-                    ):
-                        self._painted_semantic_model = model_input.value
+                    self._painted_semantic_model = self.semantic_status.settings.model_id
                 elif semantic_action and semantic_action.action == "disable":
                     self._semantic_destination = ""
                 choices = tuple(field.value for field in self._keyword_inputs())
                 applied = action is not None and action.action in {"enable", "apply"}
-                # Never under the cursor: "docs;" is someone adding a folder.
-                typing = any(field.has_focus for field in self._keyword_inputs())
-                if choices == (
-                    submitted_choices if applied else self._painted_choices
-                ) or (not typing and self._shows_applied_choices()):
-                    self.query_one(".project-index-prefixes", Input).value = "; ".join(
-                        p or "." for p in self.policy.include_prefixes
-                    )
-                    self.query_one(".project-index-suffixes", Input).value = "; ".join(
-                        self.policy.text_suffixes
-                    )
-                    self._painted_choices = tuple(field.value for field in self._keyword_inputs())
+                shown = self._painted_choices
+                self._painted_choices = (
+                    "; ".join(p or "." for p in self.policy.include_prefixes),
+                    "; ".join(self.policy.text_suffixes),
+                )
+                # Text typed meanwhile stays, and is unsaved against the new ones.
+                if choices == (submitted_choices if applied else shown):
+                    for field, value in zip(self._keyword_inputs(), self._painted_choices):
+                        field.value = value
                 guidance = {
                     "Off": "Off. Enable saves choices; Refresh starts a scan. Clear removes cached content.",
                     "Paused": "Paused. Refresh applies current choices; Resume continues an interrupted scan.",
