@@ -22,7 +22,8 @@ Only one window at a time can use Console for a profile. In a second window the
 tab reads **Console is open in another window**. **Settings ▸ Agents** and chats
 opened from Roleplay or Buddy need Console too, so they wait as well; the rest
 keeps working there. The first window keeps Console until it closes, even while
-it shows another tab. Close it, then choose **Retry**: Console opens with
+it shows another tab. Asking a Local question or creating a Local Studio output
+in Research takes Console for that window too. Close it, then choose **Retry**: Console opens with
 whatever you had asked for, such as a chat you picked in the Library. If the tab
 reads **Console could not open its storage** instead, the log names the reason:
 for example, other users can change the profile folder.

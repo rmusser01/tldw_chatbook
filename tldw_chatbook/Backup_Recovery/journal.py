@@ -831,9 +831,15 @@ class _Committed(_Evidence):
 
 _MOBILE_OWNERS = ("db.chachanotes.primary", "db.workspaces", "db.agent_runs")
 # Installed targets in owner order, shared by pricing, publication and replay.
-_MOBILE_TARGET_VERSIONS = (101, 16, 34)
+_MOBILE_TARGET_VERSIONS = (101, 18, 34)
 # A finished import keeps the versions it was recorded with after an app update.
-_MOBILE_RECORDED_VERSIONS = (_MOBILE_TARGET_VERSIONS, (101, 16, 33))
+_MOBILE_RECORDED_VERSIONS = (_MOBILE_TARGET_VERSIONS, (101, 16, 34), (101, 16, 33))
+
+
+def _mobile_version_current(target, version):
+    """An owner may upgrade a finished import's database, up to the installed schema."""
+    installed = dict(zip(_MOBILE_OWNERS, _MOBILE_TARGET_VERSIONS, strict=True))
+    return version in range(target.schema_version, installed[target.owner_id] + 1)
 
 
 class _MobileWitness(_Evidence):
@@ -1018,7 +1024,7 @@ class _MobileCaptureFinal(_Evidence):
 
 
 class _MobileTargetFinal(_MobileTarget):
-    schema_version: Literal[101, 16, 33, 34]
+    schema_version: Literal[101, 16, 18, 33, 34]
 
 
 class _MobileOwnerFinal(_Evidence):

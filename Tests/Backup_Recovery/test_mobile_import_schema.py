@@ -51,7 +51,7 @@ def test_installed_mobile_migration_matches_packaged_sql(owner_id, filename):
     "leaf,owner_id,old,new",
     [
         ("chat.db", "db.chachanotes.primary", 81, 101),
-        ("workspaces.db", "db.workspaces", 8, 16),
+        ("workspaces.db", "db.workspaces", 8, 18),
         ("runs.db", "db.agent_runs", 25, 34),
     ],
 )
@@ -269,7 +269,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
     for family, version, catalog, subscriptions_version in schemas:
         shared = family == "shared_subscriptions"
         projected_family = "chat" if shared else family
-        target = {"chat": 101, "workspaces": 16, "runs": 34}[projected_family]
+        target = {"chat": 101, "workspaces": 18, "runs": 34}[projected_family]
         purpose = "canonical" if version == target else "legacy"
         with closing(sqlite3.connect(":memory:")) as conn:
             _install_canvas_revision_payload_validator(conn)
@@ -323,6 +323,8 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
                             "review_boundary_id",
                             "composition_recipe_json",
                             "mixin_snapshot_schema_version",
+                            "metadata_json",
+                            "updated_at",
                         }
                         defaults[column] = 0 if column == "archive_revision" else None
                 tables[table] = {
@@ -541,7 +543,7 @@ def test_workspace_before_mobile_keeps_research_sync_state(
     if route == "recovery":
         assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(WorkspaceDB(path)) as current, current.connection() as conn:
-        assert current.get_schema_version() == 16
+        assert current.get_schema_version() == WorkspaceDB._CURRENT_SCHEMA_VERSION
         assert (
             conn.execute("SELECT selection_key FROM quick_note_sync_selections").fetchall()[0][0]
             == "retained"

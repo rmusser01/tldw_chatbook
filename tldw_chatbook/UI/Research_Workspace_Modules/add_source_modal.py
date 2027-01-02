@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -29,6 +30,7 @@ from ...Research_Workspace import (
 )
 from ...Research_Workspace.source_urls import validate_research_source_url
 from ...Third_Party.textual_fspicker import FileOpen
+from ...Utils.prune_safe_select import PruneSafeMountMixin, PruneSafeSelect
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -62,7 +64,7 @@ _SORT_OPTIONS = (
 
 
 class ResearchAddSourceModal(
-    SafeModalDismissMixin, ModalScreen[ResearchSourceIntakeRequest | None]
+    PruneSafeMountMixin, SafeModalDismissMixin, ModalScreen[ResearchSourceIntakeRequest | None]
 ):
     """Five-path intake modal whose authority never changes while open."""
 
@@ -193,20 +195,20 @@ class ResearchAddSourceModal(
                 id=f"research-add-{prefix}-query",
             )
             with Horizontal(classes="research-add-filters"):
-                yield Select(
+                yield PruneSafeSelect(
                     _TYPE_OPTIONS,
                     value="",
                     allow_blank=False,
                     id=f"research-add-{prefix}-type",
                 )
-                yield Select(
+                yield PruneSafeSelect(
                     _SORT_OPTIONS,
                     value="updated_desc",
                     allow_blank=False,
                     id=f"research-add-{prefix}-sort",
                 )
             yield Button("Search", id=f"research-add-{prefix}-search", compact=True)
-            yield Select(
+            yield PruneSafeSelect(
                 (("No catalog results loaded", ""),),
                 value="",
                 allow_blank=True,
@@ -404,7 +406,7 @@ class ResearchAddSourceModal(
         results = self.query_one(f"#research-add-{prefix}-results", Select)
         results.set_options(
             [
-                (f"{item.title} · {item.source_type}", item.catalog_item_id)
+                (Text(f"{item.title} · {item.source_type}"), item.catalog_item_id)
                 for item in page.items
             ]
             or [("No results", "")]

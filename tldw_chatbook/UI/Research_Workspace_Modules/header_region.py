@@ -12,13 +12,14 @@ from ...Research_Workspace import (
     ResearchWorkspaceCatalogState,
     WorkspaceDataSource,
 )
-from ..Workbench.workbench_state import WorkbenchHeaderState
+from ...Utils.prune_safe_select import PruneSafeMountMixin
+from ..Workbench.workbench_state import WorkbenchHeaderState, WorkbenchStatus
 from ..Workbench.workbench_widgets import DestinationHeader
 from .mode_bar import ResearchModeStrip
 from .workspace_menu import ResearchWorkspaceMenu
 
 
-class ResearchHeaderRegion(Vertical):
+class ResearchHeaderRegion(PruneSafeMountMixin, Vertical):
     """Pinned foundation header with explicit data-authority selection."""
 
     class DataSourceSelected(Message):
@@ -30,13 +31,7 @@ class ResearchHeaderRegion(Vertical):
 
     def compose(self) -> ComposeResult:
         yield DestinationHeader(
-            WorkbenchHeaderState(
-                title="Research Workspace",
-                subtitle="Bounded sources, grounded answers, durable outputs.",
-                status="empty",
-                status_label="Setup required",
-            ),
-            id="research-destination-header",
+            self._header_state("loading"), id="research-destination-header"
         )
         yield ResearchModeStrip(
             active_route="research_workspace", id="research-mode-strip"
@@ -61,7 +56,9 @@ class ResearchHeaderRegion(Vertical):
                 compact=True,
             )
         with Horizontal(id="research-processing-summary"):
-            yield Static("Processing: not configured", id="research-processing-route")
+            yield Static(
+                "Processing: shown in Chat and Studio", id="research-processing-route"
+            )
             yield Static("", id="research-readiness-summary")
         yield Static(
             "",
@@ -70,17 +67,36 @@ class ResearchHeaderRegion(Vertical):
             markup=False,
         )
         yield ResearchWorkspaceMenu(id="research-workspace-menu")
+        yield Static("", id="research-workspace-banner", markup=False)
+
+    @staticmethod
+    def _header_state(
+        status: WorkbenchStatus, status_label: str = ""
+    ) -> WorkbenchHeaderState:
+        return WorkbenchHeaderState(
+            title="Research Workspace",
+            subtitle="Bounded sources, grounded answers, durable outputs.",
+            status=status,
+            status_label=status_label,
+        )
+
+    def on_mount(self) -> None:
+        self.sync_banner(None)
+
+    def sync_banner(self, banner: str | None) -> None:
+        widget = self.query_one("#research-workspace-banner", Static)
+        widget.update(banner or "")
+        widget.display = bool(banner)
 
     def sync_data_source(self, data_source: WorkspaceDataSource) -> None:
         """Paint the explicit selected authority without changing it implicitly."""
 
         selected = WorkspaceDataSource(data_source)
-        self.query_one("#research-processing-route", Static).update(
-            "Processing: Studio on device"
-            if selected is WorkspaceDataSource.LOCAL
-            else "Processing: not configured"
-        )
         self.query_one("#research-readiness-summary", Static).update("")
+        if not self.query_one(f"#research-data-source-{selected.value}").has_class(
+            "is-active"
+        ):
+            self.query_one(DestinationHeader).sync_state(self._header_state("loading"))
         for candidate in WorkspaceDataSource:
             self.query_one(
                 f"#research-data-source-{candidate.value}", Button
@@ -90,6 +106,13 @@ class ResearchHeaderRegion(Vertical):
         """Show selected-authority recovery while leaving its selector active."""
 
         self.sync_data_source(state.data_source)
+        if state.recovery is not None:
+            header = self._header_state("blocked", "Unavailable")
+        elif state.workspaces:
+            header = self._header_state("ready")
+        else:
+            header = self._header_state("empty", "No workspaces")
+        self.query_one(DestinationHeader).sync_state(header)
         recovery = self.query_one("#research-authority-recovery", Static)
         if state.recovery is None:
             recovery.update("")

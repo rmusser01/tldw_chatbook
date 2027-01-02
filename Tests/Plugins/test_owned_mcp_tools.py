@@ -2231,8 +2231,8 @@ def test_group_records_one_way_door_answers_and_finds_hub_tools():
     ``hub_tool_for`` with ``getattr(..., None)`` and skip a provider that has
     none. The group had neither, so with a plugin MCP component active an
     approved one-way-door call (stock or plugin) was never stamped and asked
-    again at dispatch. The stamp names the server's tool, so every member
-    gets it; ``hub_tool_for`` asks the tool's owner.
+    again at dispatch. Both ask the tool's owner alone: an approval for one
+    server's tool must never reach another server.
     """
     from tldw_chatbook.Agents.agent_models import ToolCatalogEntry
     from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
@@ -2257,10 +2257,10 @@ def test_group_records_one_way_door_answers_and_finds_hub_tools():
     assert group.hub_tool_for("not_mcp") is None
 
     group.stamp_one_way_door_call(
-        "run-1", "call-1", "purge", {"id": 7}, "approve_once", unanswered=False
+        "run-1", "call-1", "mcp__srv__purge", {"id": 7}, "approve_once", unanswered=False
     )
-    call = (("run-1", "call-1", "purge", {"id": 7}, "approve_once"), {"unanswered": False})
-    assert stamps == [("MCPToolProvider", *call), ("PluginMCPProvider", *call)]
+    call = (("run-1", "call-1", "mcp__srv__purge", {"id": 7}, "approve_once"), {"unanswered": False})
+    assert stamps == [("MCPToolProvider", *call)]
 
 
 @pytest.mark.asyncio

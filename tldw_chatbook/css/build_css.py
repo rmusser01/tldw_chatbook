@@ -844,15 +844,28 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         prefixes={"calendar": ("calendar",)},
         pinned=frozenset(),
     ),
-    # Research screen-owned rules (ADR-097): parsed lazily on first Research /
-    # Research Workspace visit via TldwCli._SCREEN_OWNED_ROUTE_CSS.
-    # Owner audit 2026-12-25: all 115 moved `research-*` tokens live strictly
-    # in UI/Research_Workspace_Modules/, UI/Screens/research_workspace_screen.py,
-    # UI/Screens/research_screen.py, and UI/Research_Window.py.
+    # TASK-21509 / ADR-097: Research Workspace and Research Runs share this
+    # module, so both routes load the sheet. Every rule naming one of the
+    # exact state or component tokens below is anchored by a research id or
+    # class, so no other surface loses it. Type-only rules stay in the bundle.
     ScreenOwnedSplit(
         modules=("features/_research_workspace.tcss",),
         sheets={"research": "screen_feature_research.tcss"},
-        prefixes={"research": ("research",)},
+        prefixes={
+            "research": (
+                "research",
+                "window",
+                "is-active",
+                "arrow",
+                "label",
+                "-wide-viewport",
+                "-textual-compact",
+                "layout-medium",
+                "layout-narrow",
+                "height-compact",
+                "workbench-header",
+            )
+        },
         pinned=frozenset(),
     ),
 )

@@ -13,6 +13,7 @@ from ...Research_Workspace.source_operations import (
     SourceOperationStage,
     SourceOperationStatus,
 )
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 
 
 MAX_VISIBLE_SOURCE_RECEIPTS = 20
@@ -32,9 +33,9 @@ class _ResearchSourceReceiptSlot(Vertical):
     """
 
     def __init__(self, index: int) -> None:
-        owner = Static("", id=f"research-source-receipt-owner-{index}")
+        owner = Static("", id=f"research-source-receipt-owner-{index}", markup=False)
         stages = Static("", id=f"research-source-receipt-stages-{index}")
-        error = Static("", id=f"research-source-receipt-error-{index}")
+        error = Static("", id=f"research-source-receipt-error-{index}", markup=False)
         retry = Button(
             "Retry",
             id=f"research-source-receipt-retry-{index}",
@@ -87,7 +88,7 @@ class _ResearchSourceReceiptSlot(Vertical):
         retry.disabled = operation.error_stage is None
 
 
-class ResearchSourceReceiptList(Vertical):
+class ResearchSourceReceiptList(PruneSafeMountMixin, Vertical):
     """Demand-grown receipt slots plus a bounded-result disclosure.
 
     The pool starts empty (TASK-23024) and grows with the operations shown,

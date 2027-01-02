@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -18,6 +19,8 @@ from ...Research_Workspace import (
 )
 from ...Research_Workspace.overlay_store import ResearchSourceFolder
 from ...Research_Workspace.source_operations import ResearchSourceOperation
+from ...Utils.input_validation import escape_markup
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from .source_receipt import ResearchSourceReceiptList
 from .source_list import ResearchSourceList
 
@@ -31,7 +34,7 @@ _SOURCE_SORT_OPTIONS = (
 )
 
 
-class ResearchSourcesRegion(VerticalScroll):
+class ResearchSourcesRegion(PruneSafeMountMixin, VerticalScroll):
     """Stable Sources controls; async owners patch their content in place."""
 
     can_focus = True
@@ -93,7 +96,12 @@ class ResearchSourcesRegion(VerticalScroll):
             yield Button(
                 "Add Sources", id="research-source-add", variant="primary", compact=True
             )
-            yield Button("Refresh", id="research-source-refresh", compact=True)
+            yield Button(
+                "⟳",
+                id="research-source-refresh",
+                compact=True,
+                tooltip="Refresh sources",
+            )
         yield Static(
             "No workspace selected · choose Local or Server above",
             id="research-source-recovery",
@@ -169,6 +177,7 @@ class ResearchSourcesRegion(VerticalScroll):
         yield Static(
             "Status/type filters: none · Temporary sort off",
             id="research-source-filter-summary",
+            markup=False,
         )
         with Horizontal(id="research-source-selection-row"):
             yield Button("Select all", id="research-source-select-all", compact=True)
@@ -181,6 +190,7 @@ class ResearchSourcesRegion(VerticalScroll):
         yield Static(
             "Selection unavailable until a workspace owner loads.",
             id="research-source-selection-reason",
+            markup=False,
         )
         with Horizontal(id="research-source-batch-actions"):
             yield Button("Move / Copy", id="research-source-move-copy", disabled=True)
@@ -518,7 +528,9 @@ class ResearchSourcesRegion(VerticalScroll):
             button = self.query_one(selector, Button)
             button.disabled = not attach_available
             button.tooltip = (
-                "Add sources to this workspace" if attach_available else attach_reason
+                "Add sources to this workspace"
+                if attach_available
+                else escape_markup(attach_reason)
             )
         if not attach_available and page is not None:
             self.query_one("#research-source-recovery", Static).update(
@@ -562,14 +574,14 @@ class ResearchSourcesRegion(VerticalScroll):
         for folder in self._folders:
             by_parent.setdefault(folder.parent_folder_id, []).append(folder)
 
-        options: list[tuple[str, str]] = []
-        parent_options: list[tuple[str, str]] = [("Root (no parent)", "")]
+        options: list[tuple[Text, str]] = []
+        parent_options: list[tuple[str | Text, str]] = [("Root (no parent)", "")]
 
         def append_branch(folder: ResearchSourceFolder, depth: int) -> None:
             children = by_parent.get(folder.folder_id, [])
             branch = "[+]" if folder.folder_id in self._collapsed_folder_ids else "[-]"
             marker = branch if children else "   "
-            label = f"{'  ' * depth}{marker} {folder.name}"
+            label = Text(f"{'  ' * depth}{marker} {folder.name}")
             options.append((label, folder.folder_id))
             parent_options.append((label, folder.folder_id))
             if folder.folder_id not in self._collapsed_folder_ids:
@@ -615,7 +627,9 @@ class ResearchSourcesRegion(VerticalScroll):
         )
         select_sources.disabled = not enabled or off_page
         select_sources.tooltip = (
-            "[Unavailable] Folder includes off-page sources; load their page first."
+            escape_markup(
+                "[Unavailable] Folder includes off-page sources; load their page first."
+            )
             if off_page
             else "Select this folder's visible qualified source associations."
         )

@@ -360,44 +360,94 @@ class StudyQuizzesController:
         return False
 
     @_quiet_when_swapped_out
-    async def initialize_view(self) -> None:
+    async def initialize_view(
+        self,
+        *,
+        research_owner_id: str = "",
+        research_current: Callable[[], bool] | None = None,
+    ) -> bool:
         service = self._scope_service()
         if service is None:
             self.reset_quiz_panel("Study quizzes backend is unavailable.")
-            return
+            return False
         if not self._scope_is_available():
             self.reset_quiz_panel(self._scope_unavailable_message())
-            return
+            return False
         if not await self._wait_for_widgets():
             logger.warning(
                 "Study quizzes UI did not finish mounting before initialization"
             )
             self.reset_quiz_panel("Study quizzes UI is still loading.")
-            return
-        await self.refresh_quizzes()
+            return False
+        opened = await self.refresh_quizzes(
+            preferred_selection=research_owner_id or None,
+            exact_selection=bool(research_owner_id),
+            research_current=research_current,
+        )
+        if research_current is not None and not research_current():
+            return False
+        return bool(research_owner_id) and opened
 
     async def refresh_quizzes(
         self,
         *,
         preserve_selection: bool = True,
         preferred_selection: Optional[str] = None,
-    ) -> None:
+        exact_selection: bool = False,
+        research_current: Callable[[], bool] | None = None,
+    ) -> bool:
+        """Refill the quiz picker, then list the chosen quiz's questions and attempts.
+
+        Returns:
+            Whether `preferred_selection` was found and chosen. The user may pick
+            another quiz while its questions load.
+        """
         service = self._scope_service()
         if service is None:
             self.reset_quiz_panel("Study quizzes backend is unavailable.")
-            return
+            return False
         if not self._scope_is_available():
             self.reset_quiz_panel(self._scope_unavailable_message())
-            return
+            return False
 
         selected_before = self._selected_quiz_id() if preserve_selection else None
+        mode = self._current_mode()
         quizzes = await service.list_quizzes(
-            mode=self._current_mode(),
+            mode=mode,
             **self._scope_arguments(),
             q=None,
             limit=100,
             offset=0,
         )
+        requested = preferred_selection if exact_selection else selected_before
+        if research_current is not None and not research_current():
+            return False
+        lookup = getattr(service, "get_local_quiz", None)
+        if (
+            requested
+            and mode == "server"
+            and exact_selection
+            and not any(str(record.get("backing_id")) == requested for record in quizzes)
+        ):
+            target = await service.get_workspace_quiz(
+                quiz_id=requested, workspace_id=self._workspace_id()
+            )
+            if target:
+                quizzes = [*quizzes, target]
+        if (
+            requested
+            and mode == "local"
+            and callable(lookup)
+            and not any(str(quiz.get("backing_id")) == requested for quiz in quizzes)
+        ):
+            target = await lookup(requested)
+            if target and str(target.get("backing_id")) == requested:
+                quizzes = [*quizzes, target]
+        if exact_selection and (
+            mode != self._current_mode()
+            or (research_current is not None and not research_current())
+        ):
+            return False
 
         quiz_select = self.window.query_one("#quiz-select", Select)
         options = [
@@ -409,7 +459,7 @@ class StudyQuizzesController:
         if not options:
             if self._scope_type() == StudyScopeType.WORKSPACE.value:
                 self.reset_quiz_panel(self._scope_empty_message())
-                return
+                return False
             options = [("No quizzes available", Select.BLANK)]
         available_values = [option[1] for option in options]
         # End a running attempt: the picker may leave its quiz, and a new panel
@@ -422,9 +472,9 @@ class StudyQuizzesController:
             quiz_select.set_options(options)
             if preferred_selection in available_values:
                 quiz_select.value = str(preferred_selection)
-            elif selected_before in available_values:
+            elif not exact_selection and selected_before in available_values:
                 quiz_select.value = str(selected_before)
-            elif self.has_quizzes:
+            elif not exact_selection and self.has_quizzes:
                 quiz_select.value = str(available_values[0])
             else:
                 quiz_select.clear()
@@ -433,6 +483,7 @@ class StudyQuizzesController:
         await self.refresh_attempt_history()
         self._sync_quiz_controls()
         self._notify_shell_state_changed()
+        return preferred_selection in available_values
 
     async def refresh_questions(self) -> None:
         """Rebuild `#quiz-question-list`; concurrent rebuilds run one by one.
@@ -454,6 +505,7 @@ class StudyQuizzesController:
 
         list_view = self.window.query_one("#quiz-question-list", ListView)
         answer_input = self.window.query_one("#quiz-answer-input", Input)
+        scope_generation = self._scope_generation
         await list_view.clear()
 
         quiz_id = self._selected_quiz_id()
@@ -473,20 +525,19 @@ class StudyQuizzesController:
             limit=100,
             offset=0,
         )
-        if quiz_id != self._selected_quiz_id():
+        if (
+            scope_generation != self._scope_generation
+            or quiz_id != self._selected_quiz_id()
+            or not list_view.is_attached
+        ):
             return
         self.current_quiz_questions = list(questions)
-
-        if not list_view.is_attached:
-            return
-        if not questions:
-            await list_view.append(ListItem(Label("No questions in this quiz.")))
-        else:
-            for question in questions:
-                if not list_view.is_attached:
-                    return
-                label = str(question.get("question_text") or "Untitled question")
-                await list_view.append(ListItem(Label(label, markup=False)))
+        rows = [
+            ListItem(Label(str(question.get("question_text") or "Untitled question"), markup=False))
+            for question in questions
+        ]
+        await list_view.extend(rows or [ListItem(Label("No questions in this quiz."))])
+        if rows:
             list_view.index = 0
 
         if self.current_attempt_id is None:
@@ -688,6 +739,7 @@ class StudyQuizzesController:
             self._notify("Quiz could not be deleted.", severity="error")
             return
 
+        self.window._note_picked_item("quizzes")
         await self.refresh_quizzes(preserve_selection=False)
         if self.has_quizzes:
             self._set_attempt_status("Quiz deleted.")
@@ -788,6 +840,7 @@ class StudyQuizzesController:
             self._notify("Failed to create quiz.", severity="error")
             return
 
+        self.window._note_picked_item("quizzes")
         if name_input.value == submitted_name:
             name_input.value = ""
         if description_input.value == submitted_description:
@@ -907,6 +960,7 @@ class StudyQuizzesController:
         start_scope = self._scope_arguments()
         start_context = self._scope_generation, start_mode, start_scope
         self._attempt_start_pending = True
+        self.window._note_picked_item("quizzes")
         try:
             try:
                 attempt = await service.start_attempt(

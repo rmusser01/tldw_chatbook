@@ -2,18 +2,28 @@
 
 import asyncio
 import json
+import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 from textual.timer import Timer
-from textual.widgets import ListView, Select, Static
+from textual.widgets import Button, Input, ListView, Select, Static
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Research_Interop.local_research_service import LocalResearchService
 from tldw_chatbook.Research_Interop.research_scope_service import ResearchScopeService
+from tldw_chatbook.Research_Workspace.chat_models import ResearchSourceVersionRef
+from tldw_chatbook.Research_Workspace.contracts import QualifiedWorkspaceRef
+from tldw_chatbook.Research_Workspace.deep_research_context import ResearchLaunchContext
+from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+    HandoffChannel,
+    PendingHandoffStore,
+)
+from tldw_chatbook.UI.Research_Window import ResearchWindow
 from tldw_chatbook.UI.Screens.research_screen import ResearchScreen
+from tldw_chatbook.tldw_api.exceptions import APIResponseError
 
 
 async def _until(predicate):
@@ -47,7 +57,7 @@ def _snapshot(window):
 
 
 class _Harness(ConsolidatedCSSApp):
-    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+    CSS_PATH = list(APP_STYLESHEETS)
 
     def __init__(self, scope, local):
         super().__init__()
@@ -161,20 +171,64 @@ async def _source(pilot, window, source):
 
 
 async def _payload(window, run_id):
-    # Prepare the view from actual scope/SQLite payloads through the real
-    # controller (its artifact call matches the scope contract since TASK-37330).
-    window.current_bundle = await window.controller.get_bundle("local", run_id)
-    window.current_artifact = await window.controller.get_artifact(
-        "local", run_id, "report.md"
-    )
-    window._render_bundle_detail()
-    window._render_artifact_detail()
+    await window.load_selected_run_bundle()
     await window.watch_selected_run_events()
     assert window.current_bundle["run"]["id"] == run_id
     assert window.current_artifact["content"] == (
         "A owned report" if run_id == "run-a" else "B owned report"
     )
     return window.current_bundle, window.current_artifact, window.event_log_entries
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_runs_loads_default_and_explicit_artifacts_from_sqlite(
+    request, tmp_path, monkeypatch
+):
+    async with _mounted(tmp_path, status="completed") as (pilot, window, _, local):
+        local.save_artifact(
+            "run-a",
+            artifact_name="evidence.txt",
+            content_type="text/plain",
+            content="Evidence from A only",
+        )
+        reads = []
+        get_artifact = local.get_artifact
+
+        def record_read(run_id, artifact_name):
+            reads.append((run_id, artifact_name, threading.get_ident()))
+            return get_artifact(run_id, artifact_name)
+
+        monkeypatch.setattr(local, "get_artifact", record_read)
+        await _select(pilot, window, "run-a")
+        artifact_name = window.query_one("#research-artifact-name", Input)
+        artifact_detail = "#research-artifact-detail"
+
+        window.query_one("#research-load-bundle", Button).press()
+        await _until(lambda: "A owned report" in _text(window, artifact_detail))
+        assert artifact_name.value == "report.md"
+        assert window.current_bundle["run"]["id"] == "run-a"
+
+        artifact_name.value = "evidence.txt"
+        window.query_one("#research-load-artifact", Button).press()
+        await _until(lambda: "Evidence from A only" in _text(window, artifact_detail))
+        assert window.current_artifact["run_id"] == "run-a"
+        assert window.current_artifact["artifact_name"] == "evidence.txt"
+
+        artifact_name.value = "missing.txt"
+        window.query_one("#research-load-artifact", Button).press()
+        await _until(lambda: _text(window, artifact_detail) == "No artifact loaded.")
+        assert window.current_artifact is None
+
+        with pytest.raises(ValueError, match="Server research backend is unavailable"):
+            await window.controller.get_artifact("server", "run-a", "report.md")
+        assert window.current_source == "local"
+        assert [(run_id, name) for run_id, name, _ in reads] == [
+            ("run-a", "report.md"),
+            ("run-a", "evidence.txt"),
+            ("run-a", "missing.txt"),
+        ]
+        assert all(thread_id != threading.get_ident() for _, _, thread_id in reads)
 
 
 @pytest.mark.asyncio
@@ -389,3 +443,206 @@ async def test_native_refresh_skips_terminal_and_server_selections(
         assert window.selected_run["status"] == "running"
         assert window._selected_run_id() == "server-run"
         assert "SERVER DELTA" in _text(window)
+
+
+LAUNCHES = HandoffChannel.RESEARCH_RUN_TARGET
+
+
+def _launch_app(tmp_path, monkeypatch, *, earlier=6, staged=True):
+    """A profile with earlier runs and one staged, not yet started launch."""
+    local = LocalResearchService(tmp_path / "research.sqlite3")
+    for index in range(earlier):
+        local.create_run(query=f"earlier {index}")
+    ref = QualifiedWorkspaceRef("local", "workspace")
+    source = ResearchSourceVersionRef(ref, "source", "43", "document", 2, 5, ("fts",))
+    context = ResearchLaunchContext(
+        ref, "launched-run", (source,), "What?", "2026-11-24T20:00:00Z"
+    )
+    local.create_run(
+        id=context.launch_id,
+        query=context.query,
+        chat_handoff={"research_workspace": context.to_payload()},
+    )
+    scope = ResearchScopeService(local_service=local, server_service=_EmptyServer())
+    app = _Harness(scope, local)
+    app.context.pending_handoffs = PendingHandoffStore()
+    app.launch = context.target(context.launch_id)
+    if staged:
+        app.context.pending_handoffs.stage(LAUNCHES, app.launch)
+    starts = []
+    monkeypatch.setattr(
+        ResearchWindow, "_start_local_engine", lambda _window, run: starts.append(run)
+    )
+    return app, scope, local, starts
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize("attempt", range(5))
+async def test_a_launch_opens_and_starts_among_earlier_runs(
+    request, tmp_path, monkeypatch, attempt
+):
+    """The chooser's own first load cannot break or replace the launched run."""
+    app, _scope, local, starts = _launch_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(160, 50)) as pilot:
+            await _until(lambda: starts or app._notifications)
+            window = app.screen.query_one(ResearchWindow)
+            chooser = window.query_one("#research-source-select", Select)
+            # However late the chooser's initial event lands, the run stays open.
+            window.post_message(Select.Changed(chooser, "local"))
+            await pilot.pause(0.3)
+            run_list = window.query_one("#research-run-list", ListView)
+            rows = run_list.children
+            assert run_list.highlighted_child.id == "research-run-launched-run"
+            assert starts == ["launched-run"]
+            assert window.selected_run["id"] == "launched-run"
+            assert len(rows) == len({row.id for row in rows}) == 7
+            assert not app.context.pending_handoffs.has_pending(LAUNCHES)
+            assert not list(app._notifications)
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_opening_runs_keeps_its_load_status_and_the_users_place(
+    request, tmp_path, monkeypatch
+):
+    app, _scope, local, _starts = _launch_app(tmp_path, monkeypatch, staged=False)
+    try:
+        async with app.run_test(size=(160, 50)) as pilot:
+            window = app.screen.query_one(ResearchWindow)
+            run_list = window.query_one("#research-run-list", ListView)
+            await _until(lambda: len(run_list.children) == 7)
+            await pilot.pause(0.2)
+            assert window.status_message == "Loaded 7 local research run(s)."
+            window.query_one("#research-rounds-select", Select).value = 3
+            await _until(lambda: window.status_message.startswith("Rounds: 3"))
+            window.query_one("#research-policy-select", Select).value = "web_only"
+            await _until(lambda: window.status_message == "Source policy: web_only")
+
+            window.select_run(window.runs[3])
+            await pilot.pause()
+            assert run_list.index == 3
+            run_list.index = 5
+            window._set_selected_run(dict(window.runs[3]), reset_payload_state=False)
+            await pilot.pause()
+            assert run_list.index == 5  # A progress refresh does not move the user.
+            await window.load_runs("local")
+            assert run_list.index == 3
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_source_chosen_during_a_launch_wins_and_keeps_the_launch(
+    request, tmp_path, monkeypatch
+):
+    app, scope, local, starts = _launch_app(tmp_path, monkeypatch, staged=False)
+    entered, release, list_runs = asyncio.Event(), asyncio.Event(), scope.list_runs
+
+    async def held_list(*, mode=None, **kwargs):
+        rows = await list_runs(mode=mode, **kwargs)
+        if str(mode) == "local" and not release.is_set():
+            entered.set()
+            await release.wait()
+        return rows
+
+    try:
+        async with app.run_test(size=(160, 50)) as pilot:
+            window = app.screen.query_one(ResearchWindow)
+            await _until(
+                lambda: len(window.query("#research-run-list > ListItem")) == 7
+            )
+            monkeypatch.setattr(scope, "list_runs", held_list)
+            app.context.pending_handoffs.stage(LAUNCHES, app.launch)
+            app.screen.on_screen_resume()
+            await asyncio.wait_for(entered.wait(), 8)
+            window.query_one("#research-source-select", Select).value = "server"
+            # A plain sleep: the window's own queue may be waiting its turn to load.
+            await asyncio.sleep(0.2)
+            release.set()
+            await _until(lambda: not window.query("#research-run-list > ListItem"))
+            await pilot.pause(0.5)
+            assert window.current_source == "server"
+            assert window.selected_run is None and starts == []
+            assert not window.query_one("#research-run-list", ListView).children
+
+            await app.switch_screen(ResearchScreen(app.context))
+            await _until(lambda: starts == ["launched-run"])
+            window = app.screen.query_one(ResearchWindow)
+            assert window.selected_run["id"] == "launched-run"
+    finally:
+        release.set()
+        local.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize(
+    ("failure", "notice", "retried"),
+    [
+        ("deleted", "no longer available", False),
+        ("other launch", "different workspace launch", False),
+        ("server refused", "could not open", False),
+        ("connection", "could not open", True),
+    ],
+)
+async def test_only_a_retryable_launch_is_offered_again(
+    request, tmp_path, monkeypatch, failure, notice, retried
+):
+    app, scope, local, starts = _launch_app(tmp_path, monkeypatch, earlier=1)
+    if failure == "deleted":
+        local.delete_run("launched-run")
+    elif failure == "other launch":
+        plain = local.create_run(query="What?")
+        get_run = scope.get_run
+
+        async def read(_run_id, *, mode=None):
+            return await get_run(plain["id"], mode=mode)
+
+        monkeypatch.setattr(scope, "get_run", read)
+    else:
+        error = (
+            APIResponseError(404, "missing")
+            if failure == "server refused"
+            else ConnectionError()
+        )
+
+        async def fail(*_args, **_kwargs):
+            raise error
+
+        monkeypatch.setattr(scope, "get_run", fail)
+    try:
+        async with app.run_test(size=(160, 50)) as pilot:
+            await _until(lambda: list(app._notifications))
+            await pilot.pause(0.1)
+            assert notice in next(iter(app._notifications)).message
+            assert app.context.pending_handoffs.has_pending(LAUNCHES) is retried
+            assert starts == []
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_run_text_is_shown_literally(request, tmp_path):
+    async with _mounted(tmp_path) as (pilot, window, _scope, local):
+        local.create_run(id="run-c", query="[TODO] why [/b] fails", status="draft")
+        local.update_run_progress("run-c", progress_message="step [/x] [one]")
+        await window.load_runs("local")
+        await _select(pilot, window, "run-c")
+        row = window.query_one("#research-run-run-c Static", Static)
+        assert str(row.render()) == "[TODO] why [/b] fails"
+        assert "[TODO] why [/b] fails" in _text(window)
+        assert "step [/x] [one]" in _text(window)
+        window._append_event_log_entry("event [/x] [two]")
+        assert "event [/x] [two]" in _text(window, "#research-event-log")
+        window.query_one("#research-followup-answer", Static).update(
+            "[insufficient evidence] [/x]"
+        )
+        assert _text(window, "#research-followup-answer") == (
+            "[insufficient evidence] [/x]"
+        )

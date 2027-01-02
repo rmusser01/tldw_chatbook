@@ -3194,7 +3194,9 @@ class ConsoleSessionController:
                 (``capture_session_tab_click``), passed only with the press
                 that click produced; every other route passes nothing.
         """
-        if activate_if is not None and not activate_if():
+        if activate_if is None:
+            self._screen._pending_research_console_workspace = None  # a newer choice
+        elif not activate_if():
             return
         claim = self._claim_manual_read_visit(session_id)
         controller = self._ensure_console_chat_controller()
@@ -3652,6 +3654,7 @@ class ConsoleSessionController:
             ):
                 self._notify_stale_switcher_target()
                 return
+            self._screen._pending_research_console_workspace = None  # a newer choice
             self._hide_console_activity_notice()
             resumed = await self._resume_workspace_conversation(
                 target.conversation_id,
@@ -3958,25 +3961,26 @@ class ConsoleSessionController:
         )
 
     async def _create_native_console_session_from_active_context(
-        self, *, ephemeral: bool = False
+        self, *, ephemeral: bool = False, workspace_id: str | None = None
     ) -> None:
         """Create and focus a native Console session in the active workspace context.
 
         Args:
             ephemeral: Create the session temporary (never saved locally).
+            workspace_id: Explicit workspace selected by an owner handoff or workspace action.
         """
+        self._screen._pending_research_console_workspace = None  # a newer choice
         # TASK-339: new_session activates the fresh session inline; snapshot
         # first so the deferred draft swap attributes settle-window typing
         # to the new tab instead of clobbering it.
         self._capture_console_draft_switch_snapshot()
         self._refresh_console_library_policy_defaults()
-        # Task 9 (workspace assistant defaults): a plain new tab in an
-        # explicit workspace starts as the workspace default persona's
-        # session. Settings/default-persona selection lives in the helper
-        # below so published-default provenance is testable without a live
-        # screen.
+        # A new tab uses the target workspace's default assistant. Explicit
+        # handoffs can select it while the active Console view repaints.
         target_workspace_id = (
             self._ensure_console_chat_store().workspace_context.active_workspace_id
+            if workspace_id is None
+            else workspace_id
         )
         settings, assistant_kwargs = self._new_session_startup_settings(
             target_workspace_id

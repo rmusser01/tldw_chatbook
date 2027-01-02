@@ -99,20 +99,28 @@ class LocalStudyService:
         description: Optional[str] = None,
         workspace_id: Optional[str] = None,
         scheduler_type: Optional[str] = None,
+        announce: bool = True,
     ) -> Any:
+        """Create a deck.
+
+        Pass ``announce=False`` inside a larger transaction, then call
+        ``announce_deck_created`` once that has committed.
+        """
         deck_id = self._require_learning().create_deck(name, description)
         deck = self._require_learning().get_deck(deck_id)
+        if announce:
+            self.announce_deck_created(deck)
+        return deck
+
+    def announce_deck_created(self, deck: dict[str, Any]) -> None:
+        """Send the inbox entry for a deck that is saved."""
         self._dispatch_local_notification(
             title="Local study deck created",
-            message=f"Local study deck created: {deck.get('name') or name}",
-            source_entity_id=str(deck.get("id") or deck_id),
+            message=f"Local study deck created: {deck.get('name') or 'Untitled'}",
+            source_entity_id=str(deck["id"]),
             source_entity_kind="study_deck",
-            payload={
-                "action": "deck_created",
-                "deck_id": str(deck.get("id") or deck_id),
-            },
+            payload={"action": "deck_created", "deck_id": str(deck["id"])},
         )
-        return deck
 
     def update_deck(
         self,

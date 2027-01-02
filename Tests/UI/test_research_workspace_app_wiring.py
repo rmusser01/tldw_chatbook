@@ -36,6 +36,8 @@ pytestmark = pytest.mark.bootstrap_profile
 
 
 class _LocalWorkspaceService:
+    db: WorkspaceDB
+
     def __init__(self, workspace_id: str = "local-research") -> None:
         self.workspace_id = workspace_id
         self.list_calls = 0
@@ -49,6 +51,16 @@ class _LocalWorkspaceService:
                 archived=False,
             )
         ]
+
+
+@pytest.fixture(autouse=True)
+def _copy_receipt_database(monkeypatch):
+    db = WorkspaceDB(":memory:")
+    monkeypatch.setattr(_LocalWorkspaceService, "db", db, raising=False)
+    try:
+        yield
+    finally:
+        db.close()
 
 
 class _ServerWorkspaceService:
@@ -439,6 +451,8 @@ async def test_unavailable_server_stays_selected_with_recovery_and_no_local_fall
         status = _rendered_text(screen.query_one("#research-workspace-status", Static))
         assert "Server selected" in status
         assert "Recovery required" in status
+        chip = screen.query_one("#workbench-header-status", Static)
+        assert _rendered_text(chip) == "Unavailable"
         assert local.list_calls == local_calls_before_switch
         assert server.list_calls == 0
 
@@ -799,6 +813,7 @@ async def test_rapid_medium_companion_saves_follow_committed_revision_order(
                 saved is not None
                 and saved.revision == 2
                 and saved.preferences.preferred_companion == "sources"
+                and screen._overlay_revision == 2
             ):
                 break
 
@@ -858,7 +873,7 @@ async def test_queued_overlay_save_recaptures_owner_after_authority_switch(
         for _ in range(100):
             await pilot.pause(0.02)
             server_saved = store.load(server_ref)
-            if server_saved is not None:
+            if server_saved is not None and screen._overlay_revision == 1:
                 break
 
         local_saved = store.load(local_ref)
@@ -951,6 +966,7 @@ async def test_local_aba_reconciles_own_precommit_save_before_final_choice(
                 saved is not None
                 and saved.revision == 2
                 and saved.preferences.preferred_companion == "sources"
+                and screen._overlay_revision == 2
             ):
                 break
 

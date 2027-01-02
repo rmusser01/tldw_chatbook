@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Research_Workspace.contracts import (
     BoundedPageResult,
     CapabilityUnavailableError,
@@ -20,10 +21,14 @@ from tldw_chatbook.Research_Workspace.contracts import (
     WorkspaceDataSource,
 )
 from tldw_chatbook.Research_Workspace.controller import ResearchWorkspaceController
+from tldw_chatbook.Research_Workspace.local_adapter import (
+    LocalResearchWorkspaceAdapter,
+)
 from tldw_chatbook.Research_Workspace.source_operations import (
     CanonicalItemType,
     ResearchSourceOperation,
 )
+from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 
 
 class DeferredPort:
@@ -318,6 +323,18 @@ def test_context_revision_increases_for_each_selection_and_capability_refresh() 
     assert (first, second, third) == (1, 2, 3)
 
 
+def test_selecting_the_open_workspace_again_keeps_its_running_work_current() -> None:
+    controller = ResearchWorkspaceController({})
+    revision = controller.select_workspace(local_ref("one"))
+    running = controller.capture_request()
+
+    assert controller.select_workspace(local_ref("one")) == revision
+    assert controller.is_current_request(running)
+
+    controller.select_workspace(local_ref("one"), capability_revision="b")
+    assert not controller.is_current_request(running)
+
+
 @pytest.mark.asyncio
 async def test_explicit_capability_preflight_uses_captured_owner_projection() -> None:
     unavailable = ResearchCapability(
@@ -380,6 +397,25 @@ async def test_stale_result_updates_owner_cache_but_not_visible_state() -> None:
     assert controller.canonical_workspace(old_ref) == ResearchWorkspaceSummary(
         ref=old_ref, name="Old"
     )
+
+
+@pytest.mark.asyncio
+async def test_unreadable_local_storage_becomes_recovery(tmp_path) -> None:
+    db = WorkspaceDB(tmp_path / "workspaces.sqlite")
+    with db.connection() as conn:
+        conn.execute("DROP TABLE workspace_records")
+        conn.commit()
+    port = LocalResearchWorkspaceAdapter(LocalWorkspaceRegistryService(db))
+    controller = ResearchWorkspaceController({WorkspaceDataSource.LOCAL: port})
+    try:
+        state = await controller.refresh_workspace_catalog()
+    finally:
+        db.close()
+
+    assert state.workspaces == ()
+    assert state.recovery is not None and not state.recovery.available
+    assert "storage" in state.recovery.user_message
+    assert controller.is_current_catalog_state(state)
 
 
 @pytest.mark.asyncio

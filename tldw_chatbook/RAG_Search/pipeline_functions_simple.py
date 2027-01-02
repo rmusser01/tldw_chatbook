@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 import tempfile
 import threading
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from loguru import logger
 
@@ -42,6 +42,9 @@ from .semantic_availability import (
     resolve_semantic_rag_service,
     semantic_index_is_empty,
 )
+
+if TYPE_CHECKING:
+    from .media_passages import MediaPassage
 
 #: Key under which pipeline diagnostics record scope-enforcement state
 #: (mirrors semantic_availability.SEMANTIC_DIAGNOSTICS_KEY's pattern).
@@ -138,6 +141,27 @@ def _record_scope_empty(
 # ==============================================================================
 
 
+def media_passage_result(item: "MediaPassage") -> SearchResult:
+    """Present a passage of a media item as a search result."""
+    title, text = item.media.get("title") or "", item.text
+    return SearchResult(
+        source="media",
+        id=f"media_{item.media['id']}_passage_{item.start}",
+        title=title or "Untitled",
+        content=text if text.strip() else title,
+        metadata={
+            "source_id": str(item.media["id"]),
+            "start_char": item.start,
+            "end_char": item.end,
+            "_is_passage": True,
+            "type": item.media.get("type", "unknown"),
+            "author": item.media.get("author", "Unknown"),
+            "ingestion_date": item.media.get("ingestion_date", ""),
+            "_content_is_title_fallback": not text.strip(),
+        },
+    )
+
+
 async def search_media_fts5(
     app: Any,
     query: str,
@@ -146,6 +170,7 @@ async def search_media_fts5(
     *,
     scope: Optional[EffectiveScope] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
+    passages: bool = False,
 ) -> List[SearchResult]:
     """Search media database using FTS5.
 
@@ -167,6 +192,10 @@ async def search_media_fts5(
         diagnostics: Optional dict that records the EMPTY-scope refusal
             (``SCOPE_REASON_EMPTY``) under ``SCOPE_DIAGNOSTICS_KEY``; a
             no-op when ``None``.
+        passages: Read ``query`` as a question and return the matching
+            passages (see ``media_passages``), possibly several per media item,
+            instead of the start of each item that contains the whole query.
+            Ignores ``keyword_filter``.
 
     Returns:
         Matching SearchResult entries, or ``[]`` when ``app.media_db`` is
@@ -188,6 +217,20 @@ async def search_media_fts5(
         return []
 
     logger.debug("RAG retrieval starting; source=media; search=fts5")
+
+    if passages:
+        # ADR-097: this module loads at start-up, the passage reader need not.
+        from .media_passages import read_media_passages
+
+        found = await asyncio.to_thread(
+            run_finite_local_worker,
+            read_media_passages,
+            app.media_db,
+            query,
+            id_allowlist,
+            limit,
+        )
+        return [media_passage_result(item) for item in found]
 
     search_kwargs: Dict[str, Any] = dict(
         search_query=query,
@@ -676,7 +719,8 @@ def deduplicate_results(results: List[SearchResult]) -> List[SearchResult]:
 
     TASK-407: real content keys are ``(source, content[:200])``. Media
     title-fallback rows instead key by record ID: equal titles do not prove
-    equal content. A bare content prefix had two failure modes: content-less
+    equal content. Passages key by record ID too: one item's passages can open
+    with the same repeated text. A bare content prefix had two failure modes: content-less
     results (every media hit before the media leg attached snippets, since
     search_media_db's broad row omits ``content``) all shared the empty-string key and collapsed
     into one; and once media hits carried real snippets, a media item and a
@@ -689,9 +733,9 @@ def deduplicate_results(results: List[SearchResult]) -> List[SearchResult]:
     seen = {}
 
     for result in results:
-        if (
-            result.source == "media"
-            and result.metadata.get("_content_is_title_fallback") is True
+        if result.source == "media" and (
+            result.metadata.get("_content_is_title_fallback") is True
+            or result.metadata.get("_is_passage") is True
         ):
             key = (result.source, "id", result.id)
         else:

@@ -1063,7 +1063,9 @@ class StudyWindow(Container):
 
     def _schedule_flashcards_refresh(self) -> None:
         self.run_worker(
-            self.flashcards_controller.initialize_view(),
+            self._initialize_study_view(
+                "flashcards", self.flashcards_controller.initialize_view
+            ),
             exclusive=True,
             group="study-flashcards-initialize-view",
         )
@@ -1072,12 +1074,30 @@ class StudyWindow(Container):
 
     def _schedule_quizzes_refresh(self) -> None:
         self.run_worker(
-            self.quizzes_controller.initialize_view(),
+            self._initialize_study_view(
+                "quizzes", self.quizzes_controller.initialize_view
+            ),
             exclusive=True,
             group="study-quizzes-initialize-view",
         )
         self.call_after_refresh(self._configure_quizzes_lifecycle_controls)
         self.call_after_refresh(self._notify_shell_state_changed)
+
+    async def _initialize_study_view(self, section, initialize) -> None:
+        apply_target = getattr(self.screen, "initialize_research_output", None)
+        if callable(apply_target) and await apply_target(section, initialize):
+            return
+        await initialize()
+
+    def _note_picked_item(self, section: str, value: object = "") -> None:
+        """Tell the screen which item was picked, or "" for work begun on one.
+
+        A Research item still waiting to open is older than either. Opening it
+        would end that attempt or review.
+        """
+        picked = getattr(self.screen, "drop_research_item_for_a_pick", None)
+        if callable(picked) and isinstance(value, str):  # not Select's blank
+            picked(section, value)
 
     def _configure_quizzes_lifecycle_controls(self) -> None:
         try:
@@ -1316,6 +1336,7 @@ class StudyWindow(Container):
 
     @on(Select.Changed, "#deck-select")
     def handle_deck_select_changed(self, event: Select.Changed) -> None:
+        self._note_picked_item("flashcards", event.value)
         # TASK-19559 review: `handle_deck_changed` ends the review session and
         # then rebuilds `#card-list` -- the same list `handle_refresh_cards`
         # rebuilds. Both writers must share one exclusive group so the newer
@@ -1420,4 +1441,5 @@ class StudyWindow(Container):
 
     @on(Select.Changed, "#quiz-select")
     async def handle_quiz_select_changed(self, event: Select.Changed) -> None:
+        self._note_picked_item("quizzes", event.value)
         await self.quizzes_controller.handle_quiz_changed()

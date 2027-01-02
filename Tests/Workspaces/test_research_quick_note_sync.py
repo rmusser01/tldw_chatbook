@@ -299,9 +299,14 @@ def test_native_and_detached_v12_upgrade_preserves_existing_memberships(
         db = WorkspaceDB(source)
         service = LocalWorkspaceRegistryService(db)
         work = service.create_workspace(workspace_id="research-work", name="Research")
-        membership = service.link_membership(
-            work.workspace_id, item_type="note", role="note", item_id="retained"
-        )
+        with db.transaction() as conn:
+            # The columns this release wrote, before v17 added output metadata.
+            conn.execute(
+                """INSERT INTO workspace_memberships
+                   (membership_id,workspace_id,item_type,item_id,role,transfer_policy,created_at)
+                   VALUES('retained-link',?,'note','retained','note','reference','2026-01-01')""",
+                (work.workspace_id,),
+            )
         assert db.get_schema_version() == 12
         db.close()
     candidate = tmp_path / "detached.db"
@@ -313,9 +318,8 @@ def test_native_and_detached_v12_upgrade_preserves_existing_memberships(
         try:
             assert upgraded.get_schema_version() == WorkspaceDB._CURRENT_SCHEMA_VERSION
             registry = LocalWorkspaceRegistryService(upgraded)
-            assert registry.list_workspace_note_memberships(work.workspace_id)[0] == (
-                membership,
-            )
+            (kept,), _ = registry.list_workspace_note_memberships(work.workspace_id)
+            assert (kept.membership_id, kept.item_id) == ("retained-link", "retained")
         finally:
             upgraded.close()
 

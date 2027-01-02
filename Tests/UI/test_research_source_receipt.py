@@ -38,7 +38,7 @@ def _operation(**changes) -> ResearchSourceOperation:
         "readiness_status": SourceOperationStatus.FAILED,
         "error_stage": SourceOperationStage.READINESS,
         "error_code": "readiness_refresh_failed",
-        "error_message": "Readiness could not be refreshed.",
+        "error_message": "[/x] Readiness could not be refreshed. [detail]",
         "revision": 7,
     }
     values.update(changes)
@@ -66,7 +66,7 @@ async def test_receipt_renders_three_stages_and_readiness_refresh_copy() -> None
         assert "Workspace association: Succeeded" in painted
         assert "Index/readiness: Failed" in painted
         assert "Local workspace workspace-local" in painted
-        assert "Readiness could not be refreshed." in painted
+        assert "[/x] Readiness could not be refreshed. [detail]" in painted
         retry = receipts.query_one("#research-source-receipt-retry-0", Button)
         assert retry.label.plain == "Refresh / Recheck"
         assert not retry.disabled

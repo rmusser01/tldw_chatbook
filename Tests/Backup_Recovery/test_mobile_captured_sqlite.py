@@ -10,6 +10,10 @@ import pytest
 
 from Tests.Backup_Recovery.test_mobile_consolidation_lifecycle import _capture_fixture
 
+# Several tests rebuild the reference schemas: up to 116 s in CI with nothing
+# beside them, too near the light job's 180 s now that it runs two at a time.
+pytestmark = pytest.mark.timeout(600)
+
 
 def _fingerprints(root):
     return {
@@ -138,7 +142,7 @@ def test_actual_captured_sqlite_reads_preserve_frozen_schemas_and_bytes(
                     ("legacy", "workspaces", 8),
                     ("legacy", "runs", 25),
                     ("canonical", "chat", 101),
-                    ("canonical", "workspaces", 16),
+                    ("canonical", "workspaces", 18),
                     ("canonical", "runs", 34),
                 )
                 columns, rows = reads.page("legacy", "chat", "messages", limit=100)

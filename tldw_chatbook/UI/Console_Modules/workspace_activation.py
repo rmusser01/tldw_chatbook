@@ -228,6 +228,7 @@ async def _open_character_conversation_activation(
         if isinstance(request, CharacterConversationActivationRequest)
         else request
     )
+    self._screen._pending_research_console_workspace = None  # a newer choice
     store = self._ensure_console_chat_store()
     from ...Chat.console_chat_store import ConsoleSavedSessionCleanup
 

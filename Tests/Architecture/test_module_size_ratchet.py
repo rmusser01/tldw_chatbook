@@ -294,7 +294,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-26, TASK-50873 (PR #4521 on dev a6228a2669): 5,776 -> 5,754, exact
     # measurement; three splash progress calls that nobody could see went, plus
     # RuntimeError guard on daemon call_later during shutdown.
-    "tldw_chatbook/app.py": 5754,
+    # 2026-12-30, TASK-21509 (PR #3771 on dev 0001434604): 5,754 -> 5,707, exact
+    # measurement; Research composition stays out of app.py.
+    "tldw_chatbook/app.py": 5707,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
@@ -371,7 +373,9 @@ _BUDGETS: dict[str, int] = {
     # through run_finite_local_worker (rebased onto dev).
     # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
     # lines): 2184 -> 2202, measured; a worker's slow database open no longer ends the app.
-    "tldw_chatbook/app_lifecycle.py": 2202,
+    # 2026-12-27, TASK-21509 (owner rule 2026-10-04: raise by the change's own
+    # lines): the Research quit check, 2,202 -> 2,206.
+    "tldw_chatbook/app_lifecycle.py": 2206,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
@@ -1419,7 +1423,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06 (dec02-batch-1): 16678 -> 16686 (+8 lines for scoped quiz
     # list params and conditional profile catalog 304 handling).
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/tldw_api/client.py": 16654,
+    # 2026-12-22, TASK-21509 (PR #3771 rebased onto dev ea7c6ad61f): chat message
+    # append and list_quizzes move to mixins: 16,654 -> 16,623, exact measurement.
+    "tldw_chatbook/tldw_api/client.py": 16623,
     # Added 2026-09-21 (task-32901), each at its exact measured size as of
     # `origin/dev` 9e33252708 — see the module docstring's second pass.
     # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure
@@ -2052,7 +2058,9 @@ _BUDGETS: dict[str, int] = {
     # names of a resumed chat moved to workspace_activation.py.
     # 2026-12-28, TASK-51217 +23 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): a character activation leaves the user on the chat they went to.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9225,
+    # 2026-12-30, PR #3771 +7 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): a workspace chosen in Console replaces the one Research asked for.
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9232,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -2068,7 +2076,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation on dev a594361877 (owner rule: raise by the
     # change's own lines): 4060 -> 4069, exact.
     # The agent picker's callbacks.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4069,
+    # 2027-01-01, PR #3771 +1 (same rule): a new character chat replaces the
+    # workspace Research asked for.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4070,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -2234,7 +2244,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
     # lines): 7083 -> 7088, exact.
     # A Temporary Chat with a working agent says why it cannot be saved yet.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7088,
+    # 2026-12-30, PR #3771 +4 (same rule): a chat opened in Console replaces the
+    # workspace Research asked for.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7092,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,
@@ -2354,7 +2366,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-06, TASK-45600..45608: Roleplay dictionary/lore prompt transform
     # wiring (RP-04): 7222 -> 7264 (+42).
-    "tldw_chatbook/Chat/console_runtime.py": 7264,
+    # 2026-12-27, TASK-21509 (owner rule 2026-10-04: raise by the change's own
+    # lines): 7,264 -> 7,280, measured; trace upkeep waits for the Console claim.
+    # 2027-01-01, PR #3771 rebased onto dev 9e7e276319: dev's own three lines, 7,280 -> 7,283.
+    "tldw_chatbook/Chat/console_runtime.py": 7283,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

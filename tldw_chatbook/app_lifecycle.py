@@ -1881,6 +1881,10 @@ class LifecycleMixin(HostPresentationMixin):
                 from .UI.Library_Modules.library_pending_work import confirm_library_ingest_quit
                 if not await confirm_library_ingest_quit(self):
                     return
+                from .app_research_workspace import confirm_research_quit
+
+                if not await confirm_research_quit(self):
+                    return
                 if promotion_token is not None:
                     wait_for_quiescence = getattr(
                         promotion_owner, "wait_for_quiescence", None

@@ -338,6 +338,17 @@ def drain_created_dirs() -> int:
         # acquire_profile_instance_lock documents close as native OS release.
         handle.close()
         _created_instance_locks.pop()
+
+    for app in _created_apps:
+        # Building Console claims the shared test profile. An async test's
+        # runtime was disposed above; a sync test's claim would outlive it and
+        # refuse Console to every later test in this process.
+        # A disposed runtime still here kept its claim on purpose: its work may
+        # not have stopped.
+        runtime = getattr(app, "console_runtime", None)
+        owner = getattr(runtime, "_execution_owner", None)
+        if owner is not None and not runtime._disposed:
+            owner.close()
     _created_apps.clear()
 
     drained = 0

@@ -122,7 +122,11 @@ async def test_comparison_needs_multiple_sources_and_keeps_workspace_order(studi
 
 
 class StudioApp(ConsolidatedCSSApp):
-    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+    CSS_PATH = list(APP_STYLESHEETS)
+    NAVIGATION_FLUSH_TIMEOUT_SECONDS = 5.0
+
+    def _retain_unfinished_flush(self, task, screen_name):
+        self.retained = task
 
     def __init__(self, studio):
         from tldw_chatbook.UI.Screens.research_workspace_screen import (
@@ -172,11 +176,15 @@ async def press(pilot, selector):
 
     # A compact pane can be mounted before the compositor lays it out.
     # Wait for the focused control to scroll into view before testing the click.
+    # Notes that load after the focus can push it out again, so scroll once more.
     def fully_visible():
         if not button.region.area:
             return False
         painted = app.screen.find_widget(button)
-        return painted.region.intersection(painted.clip) == painted.region
+        if painted.region.intersection(painted.clip) == painted.region:
+            return True
+        button.scroll_visible(animate=False)
+        return False
 
     await wait_for(pilot, fully_visible)
     assert await pilot.click(selector)
@@ -188,14 +196,14 @@ async def press(pilot, selector):
 
 
 async def test_studio_refresh_ignores_completion_after_the_list_is_removed(studio):
-    from tldw_chatbook.UI.Research_Workspace_Modules.studio_region import (
-        ResearchStudioRegion,
+    from tldw_chatbook.UI.Research_Workspace_Modules.saved_outputs_section import (
+        ResearchSavedOutputsSection,
     )
 
     app = StudioApp(studio)
     async with app.run_test() as pilot:
         await press(pilot, "#research-pane-mode-studio")
-        region = app.workspace.query_one(ResearchStudioRegion)
+        region = app.workspace.query_one(ResearchSavedOutputsSection)
         capture, store = region._capture, region._store
         assert region._current(capture)
         await region.query_one("#research-studio-list").remove()
@@ -264,8 +272,9 @@ async def test_generate_review_save_edit_and_remove_a_quiz_from_studio(studio):
         await wait_for(pilot, lambda: app.screen is app.workspace)
         assert store.get("a", saved.id) is None
         assert studio.registry.list_workspace_media_source_ids("a") == (source.item_id,)
+        # Studio can use a remote provider, so the header must not promise on-device.
         route = app.workspace.query_one("#research-processing-route", Static)
-        assert "on device" in str(route.render()).lower()
+        assert "on device" not in str(route.render()).lower()
         assert "1 selected" in str(
             app.workspace.query_one("#research-readiness-summary", Static).render()
         )

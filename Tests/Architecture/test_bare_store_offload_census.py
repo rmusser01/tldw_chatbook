@@ -1869,6 +1869,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "writes the reviewed archive to a temporary folder (Petdex/review.py review_petdex_import)"),
     ("RAG_Search/recovery.py", "rebuild_projection", "service.vector_store.recovery_snapshot"): (
         NO_STORE_HANDLE, "vector store snapshot (RAG_Search/recovery.py rebuild_projection)"),
+    ("RAG_Search/recovery.py", "record_stored_chunks", "service.vector_store.recovery_snapshot"): (
+        NO_STORE_HANDLE, "vector store snapshot (RAG_Search/recovery.py record_stored_chunks)"),
     ("UI/Console_Modules/character.py", "ConsoleCharacterController._refresh_avatar_request", "cache.prepare"): (
         NO_STORE_HANDLE, "image render cache over bytes already read (UI/Console_Modules/character.py _refresh_avatar_request)"),
     ("UI/Console_Modules/character.py", "ConsoleCharacterController._refresh_avatar_request", "expression_image_size"): (
@@ -2954,21 +2956,34 @@ def test_census_reads_profile_storage_fields(tmp_path):
 # Research's WorkspaceDB offloads (review r1 g24-TE-3). WorkspaceDB is a
 # finite-worker store too (DB/Workspace_DB.py), but the census above names
 # ChaChaNotes and Media only, so a reverted Research wrap passed every test but
-# one. Nearly every offload in these two modules reaches WorkspaceDB, so each
+# one. Nearly every offload in these modules reaches WorkspaceDB, so each
 # must be wrapped unless it is listed here with its reason.
 RESEARCH_MODULES: tuple[str, ...] = (
+    "Research_Workspace/copy_adapters.py",
+    "Research_Workspace/copy_catalog.py",
+    "Research_Workspace/copy_service.py",
     "Research_Workspace/local_adapter.py",
+    "Research_Workspace/local_chat.py",
+    "Research_Workspace/local_studio.py",
+    "Research_Workspace/server_adapter.py",
+    "Research_Workspace/workspace_import.py",
     "UI/Screens/research_workspace_screen.py",
 )
 # Every offload in Research_Workspace/local_adapter.py goes through call_local
 # (runtime_producer_lifetime.call_research_local), which wraps it itself.
 RESEARCH_EXEMPT: dict[tuple[str, str, str], str] = {
+    ("Research_Workspace/local_chat.py", "LocalResearchChat.answer", "self.overlay.load"):
+        "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
     ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._apply_catalog_state", "self.overlay_store.load"):
         "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
     ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._reload_overlay_after_conflict", "store.load"):
         "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
-    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._save_overlay_preferences", "store.save"):
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._save_overlay_preferences", "save_with_chat_recovery"):
         "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen.remember_workspace_visit", "self.overlay_store.set_workspace_presentation"):
+        "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._perform_studio_owner_action", "atomic_write_bytes"):
+        "writes the exported Studio output file",
     ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._download_quick_note", "Path(target).write_text"):
         "writes the exported note file",
     ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._submit_intake_request", "staging_store.stage"):

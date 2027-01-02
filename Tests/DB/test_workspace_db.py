@@ -46,6 +46,17 @@ def _installed_workspace_predecessor(path, version):
     return db
 
 
+def _link_media_before_output_metadata(db, workspace_id, item_id):
+    """Insert a source link the way releases before schema v17 stored it."""
+    with db.transaction() as conn:
+        conn.execute(
+            """INSERT INTO workspace_memberships
+               (membership_id,workspace_id,item_type,item_id,role,transfer_policy,created_at)
+               VALUES(?,?,'media',?,'source','reference','2026-01-01')""",
+            (f"{workspace_id}-{item_id}", workspace_id, item_id),
+        )
+
+
 @pytest.mark.parametrize("detached", [False, True])
 def test_studio_upgrade_keeps_populated_workspace_and_acknowledgement(
     tmp_path, detached
@@ -71,7 +82,7 @@ def test_studio_upgrade_keeps_populated_workspace_and_acknowledgement(
             dict(v=1, name="Research", description="", archived=False),
         )
         native = sync.registry.list_workspaces()[0].workspace_id
-        sync.registry.link_membership(native, item_type="media", item_id="42")
+        _link_media_before_output_metadata(old, native, "42")
     adapter = next(a for a in recovery_adapters() if a.owner_id == "db.workspaces")
     if detached:
         assert validate_candidate(adapter, path, Event(), migrate=True) == ()
@@ -133,7 +144,7 @@ def test_v12_research_order_preserves_existing_rows_and_appends_new_sources(tmp_
     try:
         registry.create_workspace(workspace_id="research", name="Research")
         for item in ("9", "2"):
-            registry.link_membership("research", item_type="media", item_id=item)
+            _link_media_before_output_metadata(old, "research", item)
     finally:
         old.close()
 

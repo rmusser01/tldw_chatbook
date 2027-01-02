@@ -53,6 +53,46 @@ def test_claim_reports_a_console_owned_elsewhere_then_succeeds(profile: Path) ->
         app.console_runtime._execution_owner.close()
 
 
+@pytest.mark.parametrize("busy", [True, False])
+def test_chat_store_leaves_calls_of_another_window_alone(
+    profile: Path, monkeypatch, busy: bool
+) -> None:
+    """Research builds Console's chat store without opening Console."""
+    from tldw_chatbook.Chat import console_runtime
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    kept_up: list[str] = []
+    monkeypatch.setattr(
+        console_runtime,
+        "recover_console_trace_calls",
+        lambda _db: kept_up.append("recovery"),
+    )
+    monkeypatch.setattr(
+        console_runtime.ConsoleRuntime,
+        "_schedule_legacy_trace_maintenance",
+        lambda *_args: kept_up.append("maintenance"),
+    )
+    app = _app(profile / "chat.db")
+    app.chachanotes_db = CharactersRAGDB(profile / "chat.db", "second-window")
+    app.persona_buddy_controller = None
+    other = ConsoleExecutionOwner.acquire(profile / "agent_runs.db") if busy else None
+    runtime = console_runtime.ConsoleRuntime(app)
+    try:
+        assert runtime.ensure_chat_store() is not None
+        assert kept_up == ([] if busy else ["recovery", "maintenance"])
+        if other is not None:
+            other.close()
+        # The other window closed: a Retry claims Console, and the upkeep runs once.
+        assert runtime.claim_execution() is None
+        assert runtime.claim_execution() is None
+        assert kept_up == ["recovery", "maintenance"]
+    finally:
+        for owner in (other, runtime._execution_owner):
+            if owner is not None:
+                owner.close()
+        app.chachanotes_db.close_connection()
+
+
 def test_claim_reports_unsafe_storage(profile: Path) -> None:
     from tldw_chatbook.UI.Screens.console_unavailable_screen import claim_console
 

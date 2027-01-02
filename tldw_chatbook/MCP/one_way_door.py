@@ -356,7 +356,7 @@ def one_way_door_call_fingerprint(
     """Return a canonical SHA-256 hex digest binding a stamp to one exact call.
 
     Args:
-        tool_name: Tool name being invoked.
+        tool_name: Tool being invoked: its name, or its server-qualified id for MCP.
         args: Final post-hook tool arguments (or ``None``).
 
     Returns:
@@ -414,8 +414,8 @@ class OneWayDoorStampStore:
 
     Every stamp is keyed by ``(run_id, call_id)`` and stores the coerced verdict
     (``"approve_once"`` or ``"deny"``), canonical SHA-256 fingerprint of
-    ``(tool_name, args)``, and unanswered-provenance flag. ``pop_verified``
-    always pops on lookup and returns a verdict only when ``call_id`` is
+    ``(tool_name, args)`` (MCP passes the server-qualified tool id), and
+    unanswered-provenance flag. ``pop_verified`` always pops on lookup and returns a verdict only when ``call_id`` is
     non-empty and the final call arguments match the recorded fingerprint.
     """
 
@@ -564,8 +564,13 @@ def stamp_one_way_door_rows(
     stamp_fn: Callable[..., None] | None,
     *,
     unanswered_for: Callable[[Any], bool] | None = None,
+    by_llm_name: bool = False,
 ) -> None:
-    """Record per-``call_id`` single-use stamps for each one-way-door row."""
+    """Record per-``call_id`` single-use stamps for each one-way-door row.
+
+    MCP callers pass ``by_llm_name=True``: two servers may share a raw tool
+    name, and only the composed name says whose call was answered.
+    """
     if not callable(stamp_fn):
         return
     for row in owd_rows:
@@ -577,7 +582,9 @@ def stamp_one_way_door_rows(
             row_args = getattr(row, "arguments", None)
         call_id = str(getattr(row, "call_id", "") or "")
         tool_name = str(
-            getattr(row, "tool_name", "") or getattr(row, "llm_name", "") or ""
+            (not by_llm_name and getattr(row, "tool_name", ""))
+            or getattr(row, "llm_name", "")
+            or ""
         )
         unanswered = bool(unanswered_for(row)) if callable(unanswered_for) else False
         stamp_fn(run_id, call_id, tool_name, row_args, decision, unanswered=unanswered)
@@ -675,6 +682,7 @@ def stamp_mcp_review_batch(
             _decision_for,
             getattr(provider, "stamp_one_way_door_call", None),
             unanswered_for=_unanswered_for,
+            by_llm_name=True,
         )
 
 

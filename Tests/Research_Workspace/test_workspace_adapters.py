@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import threading
 from types import SimpleNamespace
 
@@ -665,3 +665,27 @@ async def test_server_update_rejects_mismatched_result_ref() -> None:
 
     with pytest.raises(ValueError, match="mismatched workspace ref"):
         await adapter.update_workspace(ref, name="Changed", expected_version=4)
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_server_workspace_drops_its_unsaved_studio_work() -> None:
+    from Tests.Research_Workspace.test_server_studio import server_request
+    from tldw_chatbook.Research_Workspace.studio_generation import StudioGeneratedOutput
+    from tldw_chatbook.Research_Workspace.studio_service import StudioAttempt
+
+    provider = RecordingServerContextProvider(context=server_context())
+    provider.build_client = lambda: None
+    attempts = {}
+    adapter = ServerResearchWorkspaceAdapter(
+        RecordingServerService(),
+        provider,
+        chat_overlay=object(),
+        studio_attempts=attempts,
+    )
+    ref = (await adapter.list_workspaces())[0].ref
+    for workspace in (ref, replace(ref, workspace_id="kept")):
+        attempts[workspace, "output-1"] = StudioAttempt(
+            server_request(), None, None, StudioGeneratedOutput("complete", "Report")
+        )
+    assert await adapter.delete_workspace(ref)
+    assert [key[0].workspace_id for key in attempts] == ["kept"]

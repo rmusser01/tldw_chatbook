@@ -6371,7 +6371,7 @@ def build_tool_review_hook(
             )
             mcp_provider.apply_batch_decisions(run_id, _stamps_for(mcp_ordinary))
             stamp_one_way_door_rows(
-                run_id, mcp_owd, _decision_for, getattr(mcp_provider, "stamp_one_way_door_call", None), unanswered_for=_unanswered_for
+                run_id, mcp_owd, _decision_for, getattr(mcp_provider, "stamp_one_way_door_call", None), unanswered_for=_unanswered_for, by_llm_name=True
             )
         builtin_ordinary, builtin_owd = split_one_way_door_rows(builtin_pending)
         builtin_stamps = _stamps_for(builtin_ordinary)

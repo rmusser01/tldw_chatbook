@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -530,9 +531,9 @@ def test_mcp_sibling_stamp_isolation_and_verdict_coercion() -> None:
 
 def test_mcp_provider_group_stamp_reaches_its_owner_once_without_a_second_card() -> None:
     """TASK-58139: with a plugin MCP component active, the review hooks stamp
-    through ``MCPProviderGroup``, and the row names the server's tool, not the
-    LLM name the group routes by. The owning member must still find the stamp
-    at dispatch, so the approved call runs without asking again, and only once.
+    through ``MCPProviderGroup`` under the LLM name the group routes by. The
+    owning member must find the stamp at dispatch, so the approved call runs
+    without asking again, and only once.
     """
     from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
 
@@ -580,7 +581,7 @@ def test_mcp_provider_group_stamp_reaches_its_owner_once_without_a_second_card()
     loop_thread.start()
     try:
         group.stamp_one_way_door_call(
-            RUN_ID, "call-g", "delete_release", {"tag": "v1"}, "approve_once"
+            RUN_ID, "call-g", "mcp__github__delete_release", {"tag": "v1"}, "approve_once"
         )
         with use_run_id(RUN_ID), use_tool_call_id("call-g"):
             first = group.invoke("mcp__github__delete_release", {"tag": "v1"})
@@ -1229,13 +1230,13 @@ def test_console_interrupt_rounds_mixed_batch_stamps_one_way_door_per_call_id() 
         # Per-call_id one-way-door stamps were recorded with exact args binding!
         assert (
             mcp_provider._owd_stamps().pop_verified(
-                RUN_ID, "m-owd-1", "delete_repo", {"repo": "a"}
+                RUN_ID, "m-owd-1", destructive_mcp.tool_id, {"repo": "a"}
             )
             == "approve_once"
         )
         assert (
             mcp_provider._owd_stamps().pop_verified(
-                RUN_ID, "m-owd-2", "delete_repo", {"repo": "b"}
+                RUN_ID, "m-owd-2", destructive_mcp.tool_id, {"repo": "b"}
             )
             == "deny"
         )
@@ -1801,11 +1802,11 @@ def test_stamp_mcp_review_batch_preserves_provenance_and_llm_name_keying() -> No
         # OWD calls were NOT stamped by name; unanswered OWD deny preserves unanswered=True!
         assert mcp_provider.stamped_decision(RUN_ID, "delete_repo") is None
         owd_ok = mcp_provider._owd_stamps().pop_verified_detail(
-            RUN_ID, "owd-c1", "delete_repo", {"repo": "a"}
+            RUN_ID, "owd-c1", destructive_mcp.tool_id, {"repo": "a"}
         )
         assert owd_ok == ("approve_once", False)
         owd_unanswered = mcp_provider._owd_stamps().pop_verified_detail(
-            RUN_ID, "owd-c2", "delete_repo", {"repo": "b"}
+            RUN_ID, "owd-c2", destructive_mcp.tool_id, {"repo": "b"}
         )
         assert owd_unanswered == ("deny", True)
     finally:
@@ -1846,3 +1847,198 @@ def test_agent_runtime_binds_tool_call_id_for_invoke_tool_at_step() -> None:
         deps,
     )
     assert observed_call_ids == [("step-corr-1", "step-corr-1")]
+
+
+@pytest.fixture
+def owd_mcp_case():
+    """Build a stock or plugin-owned provider holding one destructive tool."""
+    from tldw_chatbook.Plugins.mcp_provider import PluginMCPProvider
+
+    loops: list[tuple[asyncio.AbstractEventLoop, threading.Thread]] = []
+
+    def build(plugin: bool, answer: str) -> SimpleNamespace:
+        tool = HubTool(
+            server_key="local:github",
+            server_label="GitHub",
+            source="local",
+            name="delete_repo",
+            description="Deletes a repository",
+            input_schema={"type": "object"},
+            tags=("destructive",),
+            stale=False,
+            executable=True,
+        )
+        prompts: list[str] = []
+
+        def ask(rows):
+            prompts.extend(row.llm_name for row in rows)
+            return {row.call_id or row.llm_name: answer for row in rows}
+
+        provider, service, loop = _make_mcp_provider(
+            [tool],
+            states={
+                (tool.server_key, tool.name): EffectiveToolState(
+                    state="allow", origin="tool_override"
+                )
+            },
+            approval_callback=ask,
+        )
+        thread = threading.Thread(target=loop.run_forever, daemon=True)
+        thread.start()
+        loops.append((loop, thread))
+        name = tool.name
+        if plugin:
+            # Only package admission is stubbed; the permission path is real.
+            name = "plugin_mcp_abc"
+            provider.__class__ = PluginMCPProvider
+            provider.plugins = SimpleNamespace(
+                check_effect_actor=lambda *_a: None,
+                fences=SimpleNamespace(check_snapshot=lambda _s: None),
+                _admission=SimpleNamespace(check=lambda *_a: None),
+                _call_from_agent=lambda call: call(),
+            )
+            provider.snapshot = provider.ownership = object()
+            provider._tool_mappings = {tool.tool_id: {"component_id": "mcp:x"}}
+            provider._entry_by_llm_name = {
+                name: provider._entry_by_llm_name[tool.name]
+            }
+            provider._catalog = [ToolCatalogEntry(name, name, "", "mcp")]
+        return SimpleNamespace(
+            provider=provider, service=service, name=name, prompts=prompts
+        )
+
+    yield build
+    for loop, thread in loops:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=5)
+        loop.close()
+
+
+def test_plugin_one_way_door_call_ignores_a_stored_allow(owd_mcp_case) -> None:
+    case = owd_mcp_case(plugin=True, answer="always_allow")
+
+    with use_run_id(RUN_ID), use_tool_call_id("c1"):
+        result = case.provider.invoke(case.name, {"repo": "x"})
+
+    assert result.ok, result
+    assert case.prompts == [case.name]
+    assert len(case.service.execute_calls) == 1
+    assert not case.service.set_tool_state_calls
+
+
+def _review_mcp_calls(hook: str, group, request, calls: list[ToolCall]) -> None:
+    """Run the MCP-only review hook or the combined one the Console uses."""
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_mcp_review_hook,
+        build_tool_review_hook,
+    )
+
+    if hook == "mcp":
+        review = build_mcp_review_hook(group, request)
+    else:
+        review = build_tool_review_hook(
+            SimpleNamespace(begin_turn=lambda _run: None, stamp=lambda *_a, **_k: None),
+            SimpleNamespace(tool_for=lambda _name: None),
+            group,
+            request,
+        )
+    review(calls, RUN_ID)
+
+
+@pytest.mark.parametrize("hook", ["mcp", "tools"])
+@pytest.mark.parametrize("plugin", [False, True], ids=["stock", "plugin"])
+def test_grouped_one_way_door_call_is_approved_once(owd_mcp_case, plugin, hook) -> None:
+    """An answer on the batch card reaches the provider behind the group."""
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
+
+    case = owd_mcp_case(plugin=plugin, answer="deny")
+    group = MCPProviderGroup([case.provider])
+    _review_mcp_calls(
+        hook,
+        group,
+        lambda rows: {row.call_id: "approve_once" for row in rows},
+        [ToolCall(case.name, {"repo": "x"}, "c1")],
+    )
+
+    with use_run_id(RUN_ID), use_tool_call_id("c1"):
+        first = group.invoke(case.name, {"repo": "x"})
+        again = group.invoke(case.name, {"repo": "x"})
+
+    assert first.ok, first
+    # The stamp is single-use: only the repeat asks, and its "deny" holds.
+    assert not again.ok
+    assert case.prompts == [case.name]
+    assert len(case.service.execute_calls) == 1
+
+
+@pytest.mark.parametrize("hook", ["mcp", "tools"])
+@pytest.mark.parametrize("approved", ["stock", "plugin"])
+def test_one_servers_approval_never_runs_another_servers_call(
+    owd_mcp_case, approved, hook
+) -> None:
+    """Same raw tool name, arguments and (model-repeated) call id, two servers."""
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
+
+    stock = owd_mcp_case(plugin=False, answer="deny")
+    plugin = owd_mcp_case(plugin=True, answer="deny")
+    group = MCPProviderGroup([stock.provider, plugin.provider])
+    asked, other = (stock, plugin) if approved == "stock" else (plugin, stock)
+    _review_mcp_calls(
+        hook,
+        group,
+        lambda rows: {row.call_id: "approve_once" for row in rows},
+        [ToolCall(asked.name, {"repo": "x"}, "c1")],
+    )
+
+    with use_run_id(RUN_ID), use_tool_call_id("c1"):
+        unapproved = group.invoke(other.name, {"repo": "x"})
+        reviewed = group.invoke(asked.name, {"repo": "x"})
+
+    assert not unapproved.ok
+    assert other.prompts == [other.name]
+    assert not other.service.execute_calls
+    assert reviewed.ok, reviewed
+    assert asked.prompts == []
+
+
+def test_an_unused_stamp_does_not_run_another_servers_tool(owd_mcp_case) -> None:
+    """Two of the user's own servers share one provider, tool name and call id."""
+    case = owd_mcp_case(plugin=False, answer="deny")
+    github, state = case.provider._entry_by_llm_name.pop(case.name)
+    gitlab = replace(github, server_key="local:gitlab", server_label="GitLab")
+    case.provider._entry_by_llm_name = {
+        "mcp__github__delete_repo": (github, state),
+        "mcp__gitlab__delete_repo": (gitlab, state),
+    }
+    case.provider.stamp_one_way_door_call(
+        RUN_ID, "c1", "mcp__github__delete_repo", {"repo": "x"}, "approve_once"
+    )
+
+    with use_run_id(RUN_ID), use_tool_call_id("c1"):
+        result = case.provider.invoke("mcp__gitlab__delete_repo", {"repo": "x"})
+
+    assert not result.ok
+    assert case.prompts == ["mcp__gitlab__delete_repo"]
+    assert not case.service.execute_calls
+
+
+def test_refused_plugin_call_uses_up_its_one_way_door_stamp(owd_mcp_case) -> None:
+    case = owd_mcp_case(plugin=True, answer="deny")
+    case.provider.stamp_one_way_door_call(
+        RUN_ID, "c1", case.name, {"repo": "x"}, "approve_once"
+    )
+    admitted = case.provider.plugins.check_effect_actor
+
+    def refuse(*_args):
+        raise PermissionError("plugin_revoked")
+
+    with use_run_id(RUN_ID), use_tool_call_id("c1"):
+        case.provider.plugins.check_effect_actor = refuse
+        refused = case.provider.invoke(case.name, {"repo": "x"})
+        case.provider.plugins.check_effect_actor = admitted
+        retried = case.provider.invoke(case.name, {"repo": "x"})
+
+    assert refused.error == "plugin_permission_unavailable"
+    assert not retried.ok
+    assert case.prompts == [case.name]
+    assert not case.service.execute_calls

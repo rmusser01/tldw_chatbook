@@ -1172,6 +1172,8 @@ class ConsoleRuntime:
         self._canvas_policy_watch_task: asyncio.Task[None] | None = None
         self._canvas_policy_read_task: asyncio.Task[bool | None] | None = None
         self._legacy_trace_maintenance_task: asyncio.Task[None] | None = None
+        #: Trace upkeep owed since another window had Console; the claim runs it.
+        self._deferred_trace_upkeep: Callable[[], None] | None = None
         # One app-wide mutation lane for exact persisted-conversation opens. Individual ChatScreen
         # workspaces are disposable views over this runtime, so a per-screen lock would allow their
         # hydration/rollback sequences to interleave.
@@ -4481,10 +4483,9 @@ class ConsoleRuntime:
         persistence = None
         db = getattr(self._app, "chachanotes_db", None)
         if db is not None:
-            try:
-                recover_console_trace_calls(db)
-            except Exception as exc:
-                logger.warning("console_trace_recovery_failed: {}", type(exc).__name__)
+            refused = self.claim_execution()  # Another window may be writing these.
+            if refused is None:
+                self._recover_trace_calls(db)
             citation_repository = getattr(
                 self._app,
                 "citation_trace_repository",
@@ -4606,7 +4607,15 @@ class ConsoleRuntime:
             on_canvas_context_changed=self._sync_canvas_native_context,
         )
         )
-        if db is not None and legacy_normalization_enabled:
+        if db is not None and refused is not None:
+
+            def keep_up_traces() -> None:
+                self._recover_trace_calls(db)
+                if legacy_normalization_enabled:
+                    self._schedule_legacy_trace_maintenance(db, get_legacy_normalizer)
+
+            self._deferred_trace_upkeep = keep_up_traces
+        elif db is not None and legacy_normalization_enabled:
             self._schedule_legacy_trace_maintenance(db, get_legacy_normalizer)
         self._bind_view_hooks()
         return self._chat_store
@@ -4635,6 +4644,13 @@ class ConsoleRuntime:
         from .console_assistant_defaults import resolve_new_console_assistant
 
         return resolve_new_console_assistant(self._app, workspace_id, settings)
+
+    def _recover_trace_calls(self, database: Any) -> None:
+        """Close the calls an earlier Console left open; never fail its caller."""
+        try:
+            recover_console_trace_calls(database)
+        except Exception as exc:
+            logger.warning("console_trace_recovery_failed: {}", type(exc).__name__)
 
     def _schedule_legacy_trace_maintenance(
         self,
@@ -4764,14 +4780,17 @@ class ConsoleRuntime:
         db_path = self._durable_chat_path()
         if not isinstance(db_path, (str, Path)):
             return None
-        if self._disposed or self._activity_receipts is not None:
-            # Shutting down, or already claimed: each run-store operation then
-            # checks the lease itself.
+        if self._disposed:
             return None
         try:
-            self.ensure_execution_owner(Path(db_path).parent / "agent_runs.db")
+            # Already claimed: each run-store operation then checks the lease itself.
+            if self._activity_receipts is None:
+                self.ensure_execution_owner(Path(db_path).parent / "agent_runs.db")
         except (ConsoleExecutionBusy, ConsoleExecutionUnavailable) as refusal:
             return refusal
+        upkeep, self._deferred_trace_upkeep = self._deferred_trace_upkeep, None
+        if upkeep is not None:
+            upkeep()
         return None
 
     def ensure_activity_receipt_service(self) -> Any | None:

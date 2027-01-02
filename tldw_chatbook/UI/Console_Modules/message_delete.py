@@ -336,6 +336,7 @@ async def recover_pending_delete(screen: Any) -> None:
         async def settled(choice: str | None) -> None:
             try:
                 if choice == "undo":
+                    screen._pending_research_console_workspace = None  # a newer choice
                     screen._workspace._invalidate_console_persisted_rows_cache()
                     await screen._workspace._resume_console_workspace_conversation(
                         receipt.conversation_id,

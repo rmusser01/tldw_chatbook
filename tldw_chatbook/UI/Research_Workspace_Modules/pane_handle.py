@@ -10,6 +10,8 @@ from textual.containers import Vertical
 from textual.message import Message
 from textual.widgets import Button
 
+from ...Utils.prune_safe_select import PruneSafeMountMixin
+
 
 ResearchSidePane = Literal["sources", "studio"]
 
@@ -25,7 +27,7 @@ _HANDLE_COPY = {
 }
 
 
-class ResearchPaneHandle(Vertical):
+class ResearchPaneHandle(PruneSafeMountMixin, Vertical):
     """Mount both handle states once and expose one at a time."""
 
     class Toggled(Message):
@@ -43,7 +45,7 @@ class ResearchPaneHandle(Vertical):
     def compose(self) -> ComposeResult:
         for action in ("collapse", "reveal"):
             label, accessible_name = _HANDLE_COPY[self.pane][action]
-            yield Button(
+            button = Button(
                 label,
                 id=f"research-{self.pane}-{action}",
                 classes=f"research-pane-handle-button research-pane-{action}",
@@ -51,6 +53,9 @@ class ResearchPaneHandle(Vertical):
                 tooltip=accessible_name,
                 compact=True,
             )
+            # Textual's stylesheet parser rejects zero line padding.
+            button.styles.line_pad = 0
+            yield button
 
     def on_mount(self) -> None:
         self.sync_expanded(True)

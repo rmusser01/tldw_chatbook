@@ -64,9 +64,14 @@ class ResearchWorkspaceController:
     """Own normalized state and prevent late async results from repainting."""
 
     def __init__(
-        self, ports: Mapping[WorkspaceDataSource, ResearchWorkspacePort]
+        self,
+        ports: Mapping[WorkspaceDataSource, ResearchWorkspacePort],
+        *,
+        names: dict[QualifiedWorkspaceRef, str] | None = None,
     ) -> None:
         self._ports = dict(ports)
+        # The app keeps the names, so its quit question can use them later.
+        self._names = {} if names is None else names
         self._quick_notes = ResearchQuickNotesService(self._ports)
         self._context_revision = 0
         self._catalog_generation = 0
@@ -185,16 +190,29 @@ class ResearchWorkspaceController:
                 catalog_generation=catalog_generation,
             )
         else:
+            # Deferred: this module stays off the workspace registry's import path.
+            from ..Workspaces.registry_service import WorkspaceRegistryServiceError
+
             try:
                 workspaces = await port.list_workspaces(include_archived=False)
-            except CapabilityUnavailableError as exc:
+            except (CapabilityUnavailableError, WorkspaceRegistryServiceError) as exc:
                 state = ResearchWorkspaceCatalogState(
                     data_source=data_source,
-                    recovery=exc.capability,
+                    recovery=exc.capability
+                    if isinstance(exc, CapabilityUnavailableError)
+                    else ResearchCapability(
+                        available=False,
+                        reason_code="local_storage_unavailable",
+                        user_message="Local workspace storage could not be read.",
+                        owner="local",
+                        recovery_action="Reopen Research to retry.",
+                    ),
                     context_revision=context_revision,
                     catalog_generation=catalog_generation,
                 )
             else:
+                if any(row.ref.data_source is not data_source for row in workspaces):
+                    raise ValueError("Workspace catalog returned a different authority")
                 state = ResearchWorkspaceCatalogState(
                     data_source=data_source,
                     workspaces=tuple(workspaces),
@@ -203,6 +221,8 @@ class ResearchWorkspaceController:
                 )
         if self.is_current_catalog_state(state):
             self._catalog_states[data_source] = state
+            self._canonical_workspaces.update((row.ref, row) for row in state.workspaces)
+            self._names.update((row.ref, row.name) for row in state.workspaces)
         return state
 
     def is_current_catalog_state(self, state: ResearchWorkspaceCatalogState) -> bool:
@@ -218,13 +238,29 @@ class ResearchWorkspaceController:
     def select_workspace(
         self, ref: QualifiedWorkspaceRef, *, capability_revision: str = ""
     ) -> int:
+        capability_revision = capability_revision.strip()
+        self.visible_workspace = self._canonical_workspaces.get(ref)
+        if (ref, capability_revision) == (
+            self._selected_ref,
+            self._capability_revision,
+        ):
+            # A rename or refresh of the open workspace: running work still belongs here.
+            return self._context_revision
         self._selected_data_source = ref.data_source
         self._selected_ref = ref
-        self._capability_revision = capability_revision.strip()
+        self._capability_revision = capability_revision
         self._context_revision += 1
-        self.visible_workspace = self._canonical_workspaces.get(ref)
         self._clear_visible_source_state()
         return self._context_revision
+
+    def clear_workspace_selection(self) -> None:
+        """Clear a canonical selection after its authority reports an empty catalog."""
+        if self._selected_ref is not None:
+            self._selected_ref = None
+            self._capability_revision = ""
+            self._context_revision += 1
+            self.visible_workspace = None
+            self._clear_visible_source_state()
 
     def set_capability_revision(self, capability_revision: str) -> int:
         normalized = capability_revision.strip()
@@ -272,6 +308,7 @@ class ResearchWorkspaceController:
         if result.ref != capture.ref:
             raise ValueError("Request returned a mismatched workspace ref")
         self._canonical_workspaces[capture.ref] = result
+        self._names[capture.ref] = result.name
         if not self.is_current_request(capture):
             return False
         self.visible_workspace = result

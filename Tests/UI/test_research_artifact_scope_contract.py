@@ -156,7 +156,7 @@ def _text(window, selector):
 
 
 class _Harness(ConsolidatedCSSApp):
-    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+    CSS_PATH = list(APP_STYLESHEETS)
 
     def __init__(self, scope, local):
         super().__init__()

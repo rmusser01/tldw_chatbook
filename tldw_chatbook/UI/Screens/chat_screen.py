@@ -516,6 +516,7 @@ from ...Library.library_rag_state import (
 from ...Constants import (
     CHARACTER_NAV_CONTEXT_RETURN_FOCUS,
     CONSOLE_NAV_CONTEXT_CHARACTER_CONVERSATION_TARGET,
+    CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE,
     CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
     LIBRARY_NAV_CONTEXT_NOTES_CREATE,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
@@ -3459,7 +3460,9 @@ class ChatScreen(BaseAppScreen):
             self._suspended_conversation_settings_token = None
         return reopened
 
-    def apply_navigation_context(self, context: Mapping[str, object]) -> None:
+    def apply_navigation_context(
+        self, context: Mapping[str, object]
+    ) -> Awaitable[None] | None:
         """Capture a saved-chat resume or claim a typed Settings return."""
 
         if (
@@ -3467,6 +3470,12 @@ class ChatScreen(BaseAppScreen):
             or CHARACTER_NAV_CONTEXT_RETURN_FOCUS in context
         ):
             self._workspace.apply_character_navigation_context(context)
+
+        if CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE in context:
+            from ..Console_Modules.research_workspace_handoff import queue_workspace_handoff
+
+            ref, create_chat = context[CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE]
+            return queue_workspace_handoff(self, ref, create_chat=create_chat)
 
         resume_value = context.get(CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID)
         if isinstance(resume_value, str):
@@ -3476,6 +3485,7 @@ class ChatScreen(BaseAppScreen):
                 and len(conversation_id) <= _RESUME_LOCAL_CONVERSATION_ID_MAX_LENGTH
             ):
                 self._pending_resume_local_conversation_id = conversation_id
+                self._pending_research_console_workspace = None  # a newer choice
             return
 
         target = ConsoleSettingsReturnTarget.from_context(context)
@@ -6661,17 +6671,9 @@ class ChatScreen(BaseAppScreen):
     async def _create_console_chat_in_workspace(self, workspace_id: str) -> None:
         """Activate a workspace, then create the new chat inside it.
 
-        TASK-25712: "New chat" on a non-active workspace composes the two
-        existing operations -- activation, then session creation, which
-        targets the active workspace -- rather than threading a workspace
-        parameter through session creation.
-
-        Review, PR #2255: the activation wrapper deliberately discards
-        ``_switch_console_workspace``'s failure result (its other callers
-        are fire-and-forget), so success is verified against the registry
-        afterwards. A missing workspace or a failed switch must NOT create
-        the chat in the previously active workspace -- the user asked for
-        it somewhere specific.
+        Verify the registry activation and pass its identity explicitly.
+        The previous Console session can still own the projected context
+        while the workspace switch repaints.
         """
         registry_service = getattr(
             self.app_instance, "workspace_registry_service", None
@@ -6700,7 +6702,9 @@ class ChatScreen(BaseAppScreen):
                     severity="warning",
                 )
                 return
-        await self._session._create_native_console_session_from_active_context()
+        await self._session._create_native_console_session_from_active_context(
+            workspace_id=workspace_id,
+        )
 
     def on_workspace_action_chosen(self, event: "WorkspaceActionChosen") -> None:
         """Run the chosen workspace command against the captured row.
@@ -7038,6 +7042,7 @@ class ChatScreen(BaseAppScreen):
     _pending_console_provider_return: object | None = None  # provider_return.py
 
     _console_attach_reconciled: bool = False
+    _pending_research_console_workspace: tuple[str, bool] | None = None
     _console_attach_visit_generation: int = 0
     _console_attach_reconcile_running: bool = False
     _console_resume_after_reconcile: bool = False
@@ -11246,6 +11251,8 @@ class ChatScreen(BaseAppScreen):
         """Route the picker result to a swap or a new character session."""
         if choice is None:
             return
+        if choice.placement == "new":
+            self._pending_research_console_workspace = None  # a newer choice
         self._character_context.invalidate_scope()
         self.run_worker(
             self._character._apply_console_character_choice_async(choice),
@@ -15470,6 +15477,10 @@ class ChatScreen(BaseAppScreen):
                 self._console_attach_reconciled = True
                 self._console_attach_reconcile_retry_count = 0
                 self._console_attach_reconcile_retry_exhausted = False
+                if self._pending_research_console_workspace is not None:
+                    from ..Console_Modules.research_workspace_handoff import consume_workspace_handoff
+
+                    self.call_after_refresh(consume_workspace_handoff, self)
         except Exception as exc:  # noqa: BLE001 -- a repaint never kills the app
             if not _console_screen_is_torn_down(self):
                 failure = exc
@@ -22916,6 +22927,8 @@ class ChatScreen(BaseAppScreen):
         self._console_sync_suspended = True
         self._dismiss_console_conversation_action_menus()
         self._console_attach_visit_generation += 1
+        if self not in self.app.screen_stack:  # left, not under a dialog
+            self._pending_research_console_workspace = None
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950
         self._console_discovery_rearm_pending = True

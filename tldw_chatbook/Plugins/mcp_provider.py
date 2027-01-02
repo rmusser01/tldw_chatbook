@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from contextvars import ContextVar
 from typing import Any
@@ -150,6 +150,7 @@ class PluginMCPProvider(MCPToolProvider):
             self._check_actor(self._entry_by_llm_name[tool_id][0])
             profile = self._profile_kwargs()
         except Exception:  # noqa: BLE001
+            self._discard_owd_stamp()
             return ToolResult(
                 ok=False,
                 error="plugin_permission_unavailable",
@@ -473,14 +474,23 @@ class MCPProviderGroup:
         return None if owner is None else owner.hub_tool_for(llm_name)
 
     def stamp_one_way_door_call(
-        self, run_id, call_id, tool_name, args, verdict, *, unanswered=False
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        args: Mapping[str, Any] | None,
+        verdict: str,
+        *,
+        unanswered: bool = False,
     ) -> None:
-        # TASK-58139: review rows pass the server's tool name, not the LLM name
-        # `owners` is keyed by, so stamp every member as apply_batch_decisions
-        # does. A stamp is single-use per member and bound to this call id and
-        # these args, so a member that never dispatches the call never uses it.
-        for provider in self.providers:
-            provider.stamp_one_way_door_call(
+        """Hand one reviewed one-way-door answer to the tool's own provider.
+
+        ``tool_name`` is the composed LLM name; an answer for one member's tool
+        must never reach another member.
+        """
+        owner = self.owners.get(tool_name)
+        if owner is not None:
+            owner.stamp_one_way_door_call(
                 run_id, call_id, tool_name, args, verdict, unanswered=unanswered
             )
 

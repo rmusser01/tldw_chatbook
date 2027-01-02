@@ -113,3 +113,35 @@ async def test_local_audio_service_rejects_empty_text_before_generation():
 
     with pytest.raises(ValueError, match="local_tts_input_required"):
         await service.create_audio_speech({"model": "kokoro", "input": "   "})
+
+
+@pytest.mark.asyncio
+async def test_unreadable_history_is_reported_instead_of_looking_empty(tmp_path):
+    from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
+        LocalAudioHistoryUnreadable,
+    )
+
+    path = tmp_path / "audio-history.json"
+    service = LocalAudioServicesService(history_store_path=path)
+    assert (await service.list_tts_history())["items"] == []
+    path.write_text("{ broken")
+    with pytest.raises(LocalAudioHistoryUnreadable):
+        await service.list_tts_history()
+    with pytest.raises(LocalAudioHistoryUnreadable):
+        await service.get_tts_history_entry(1)
+
+
+def test_listing_skips_the_stored_audio_but_not_similar_text():
+    import json
+
+    from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
+        _without_audio,
+    )
+
+    rows = [
+        {"id": 1, "text": 'Say "content_base64": "x" now', "content_base64": "QUJD"},
+        {"id": 2, "text": "Plain", "content_base64": ""},
+    ]
+    stripped = json.loads(_without_audio(json.dumps({"items": rows})))["items"]
+    assert [row["content_base64"] for row in stripped] == ["", ""]
+    assert [row["text"] for row in stripped] == [row["text"] for row in rows]
