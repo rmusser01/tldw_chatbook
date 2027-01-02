@@ -137,6 +137,9 @@ and memory:
   cancel. If it cannot stay there (for example after the emergency stop), or you
   changed or cleared the composer before **Cancel send**, it is offered above
   the composer as an unsent turn: **Restore** gives back its text and attachments.
+  If **Continue** already answered the message and the chat was saved since,
+  **Cancel send** only closes the card: the message stays in the chat and is not
+  offered again.
 
   If Chatbook restarts while your answered message waits (for example on a
   **Trace capture blocked** card), the answer is forgotten. The message's

@@ -58,6 +58,7 @@ async def test_region_recovery_callbacks_read_live_screen_and_preserve_order(
         executed_draft="held draft",
         session_id="held",
         input_draft_revision=7,
+        transient_user_message_id=None,
         state=ConsoleTurnPreparationState.PAUSED,
         pause_kind=ConsolePreparationPauseKind.CONTEXT_COMPACTION,
     )

@@ -172,11 +172,30 @@ async def test_cancel_on_the_hold_card_gives_back_the_message_and_its_image(
         assert case.runtime._turn_recoveries == {}
 
 
-async def test_cancel_does_not_offer_a_held_question_the_chat_already_stores(
+async def test_cancel_names_the_shelf_when_the_same_text_was_typed_again(
     monkeypatch,
 ):
+    """That text is a newer draft: the message and its image are on the shelf."""
+    async with _held_case(monkeypatch, "hold-retyped", False) as (case, image):
+        store, session_id = case.store, case.session.id
+        for text in ("", case.draft):
+            case.composer.load_draft(text)
+            assert await _until(lambda: store.session_draft(session_id) == text, 5)
+        await _press(case, "cancel")
+        await _assert_on_the_shelf(case, image, case.draft)
+        said = case.controller.run_state_for(session_id).visible_copy
+        assert said == "Held message not sent."
+
+
+@follow_ups
+async def test_cancel_does_not_offer_a_held_question_the_chat_already_stores(
+    monkeypatch, follow_up
+):
     """Continue answered it, and saving the temporary chat stored it."""
-    async with _held_case(monkeypatch, "hold-stored", True) as (case, _image):
+    async with _held_case(monkeypatch, f"hold-stored-{follow_up}", follow_up) as (
+        case,
+        _image,
+    ):
         store, session_id = case.store, case.session.id
         held = store.preparation_for_session(session_id)
         question = store._message_or_raise(held.transient_user_message_id)
@@ -187,7 +206,51 @@ async def test_cancel_does_not_offer_a_held_question_the_chat_already_stores(
         )
         assert await _until(lambda: case.runtime._turn_recoveries == {}, 10)
         assert case.runtime.recoveries_for_session(session_id) == ()
-        assert case.composer.draft_text() == FOLLOW_UP
+        # Left in the composer, the next Enter would send it a second time.
+        composer_text = FOLLOW_UP if follow_up else ""
+        assert await _until(lambda: case.composer.draft_text() == composer_text, 5)
+        assert store.session_draft(session_id) == composer_text
+        said = case.controller.run_state_for(session_id).visible_copy
+        assert "not sent" not in said and "already in this chat" in said
+
+
+@follow_ups
+async def test_a_refused_retry_back_on_the_hold_card_keeps_the_composer(
+    monkeypatch, follow_up
+):
+    """The Retry took the text out of the composer; the refusal puts it back."""
+    async with _held_case(monkeypatch, f"hold-retry-back-{follow_up}", follow_up) as (
+        case,
+        image,
+    ):
+        store, session_id = case.store, case.session.id
+        _entered, release = _hold_then_fail_commit(
+            monkeypatch, store, "inside its reservation"
+        )
+        release.set()
+        await _press(case, "send-uncompacted")
+        kind = ConsolePreparationPauseKind.PERSISTENCE
+        assert await _until(lambda: _paused_for(case, kind), 20)
+        refused = []
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                store, "capture_quiescent", lambda _id: refused.append(True) or True
+            )
+            await _press(case, "retry")
+            kind = ConsolePreparationPauseKind.CONTEXT_COMPACTION
+            assert await _until(lambda: refused and _paused_for(case, kind), 20)
+        composer_text = FOLLOW_UP if follow_up else case.draft
+        assert await _until(lambda: case.composer.draft_text() == composer_text, 10)
+        assert store.session_draft(session_id) == composer_text
+        assert case.runtime.recoveries_for_session(session_id) == ()
+        await _press(case, "cancel")
+        if follow_up:
+            await _assert_on_the_shelf(case, image, FOLLOW_UP)
+            return
+        assert await _until(
+            lambda: store.pending_attachments(session_id) == [image], 10
+        )
+        assert case.composer.draft_text() == case.draft
 
 
 @follow_ups

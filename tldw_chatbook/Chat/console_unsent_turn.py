@@ -417,6 +417,39 @@ def _turn_saved(store: Any, preparation_id: str, question_id: str | None) -> boo
     return commit is not None
 
 
+def held_question_saved(store: Any, held: Any) -> bool:
+    """Whether Continue answered this held send's question and a save stored it.
+
+    TASK-67411: Cancel then ends only the send. Its text, left in the composer,
+    would send the saved message again. A trace pause comes after the send's own
+    commit, whose rows Cancel discards, so it never counts.
+    """
+    return held.pause_kind not in TRACE_CARD_PAUSES and _turn_saved(
+        store, held.preparation_id, held.transient_user_message_id
+    )
+
+
+def held_cancel_copy(store: Any, held: Any, cancelled: Any) -> str:
+    """Say where the message of a cancelled capture or compaction hold is.
+
+    Args:
+        store: The Console chat store.
+        held: The send as its card held it.
+        cancelled: The same send once cancelled.
+
+    Returns:
+        The status line. It names the composer only when the cancel put the
+        text back there: the same text typed again is a newer draft.
+    """
+    if held_question_saved(store, held):
+        return "Send canceled; the message is already in this chat."
+    if held.pause_kind is not ConsolePreparationPauseKind.CONTEXT_COMPACTION:
+        return "Temporary trace-captured send canceled."
+    if cancelled.cancelled_draft_revision is None:
+        return "Held message not sent."  # TASK-34350
+    return "Held message not sent; it is back in the composer."
+
+
 def card_action_finished(
     runtime: Any,
     controller: Any,
@@ -456,19 +489,20 @@ def card_action_finished(
             runtime.forget_turn_recoveries_for_preparation(preparation_id)
         return None
     current = controller.store.preparation_by_id(preparation_id)
-    if shelf_releasable(current, preparation_id):
+    card_owned = card_owned_pause(current, preparation_id)
+    if card_owned or shelf_releasable(current, preparation_id):
         # Paused again: the card covers it and the shelf stays clear, unless
-        # the action was interrupted and may have taken the card with it.
-        if interrupted and runtime is not None:
+        # the action was interrupted and may have taken the card with it. A
+        # card-owned pause stays held even then: its card is drawn from that
+        # pause and is the only thing that can end it.
+        if interrupted and not card_owned and runtime is not None:
             runtime.unhold_turn_recoveries_for_preparation(preparation_id)
         if taken:
             controller.store.move_paused_send_draft(
                 preparation_id, expected="", draft=taken
             )
         return None
-    # A card-owned pause stays held even when the action was interrupted: its
-    # card is drawn from that pause and is the only thing that can end it.
-    if runtime is None or card_owned_pause(current, preparation_id):
+    if runtime is None:
         return None
     if return_to_composer:
         return runtime.return_turn_recovery_to_draft(

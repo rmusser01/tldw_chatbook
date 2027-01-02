@@ -8483,6 +8483,7 @@ class ConsoleChatController:
         *, restore_draft: bool = True,
     ) -> ConsoleSubmitResult:
         """Discard one send its capture or compaction card held, and its echo."""
+        from .console_unsent_turn import held_cancel_copy
 
         cancelled = self.store.cancel_preparation(
             preparation.session_id,
@@ -8498,14 +8499,7 @@ class ConsoleChatController:
             preparation.preparation_id,
             expected_states=frozenset({ConsoleTurnPreparationState.CANCELLED}),
         )
-        visible_copy = "Temporary trace-captured send canceled."
-        if preparation.pause_kind is ConsolePreparationPauseKind.CONTEXT_COMPACTION:
-            visible_copy = "Held message not sent."  # TASK-34350
-            if (
-                self.store.session_draft(preparation.session_id)
-                == preparation.executed_draft
-            ):
-                visible_copy = "Held message not sent; it is back in the composer."
+        visible_copy = held_cancel_copy(self.store, preparation, cancelled)
         self._set_run_state(
             ConsoleRunState(ConsoleRunStatus.STOPPED, visible_copy),
             session_id=preparation.session_id,
