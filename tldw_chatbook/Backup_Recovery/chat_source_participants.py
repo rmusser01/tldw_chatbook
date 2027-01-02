@@ -459,6 +459,28 @@ def write_text(source, text):
                 raw.remove_temporary(token, temporary)
 
 
+def keep_unpublished(source, error):
+    """Let a committed change stand although its sidecar could not be written.
+
+    Only an ordinary file error whose temporary is gone qualifies. The source is
+    still marked incomplete, as after any change its sidecar does not show.
+
+    Args:
+        source: The chat source whose ``write_text`` failed.
+        error: The ``OSError`` it raised.
+
+    Raises:
+        OSError: ``error``, when the failed write left its temporary behind.
+        RecoveryRequired: The failed write left unresolved resources.
+    """
+    from . import raw_participants as raw
+
+    with operation(source) as token:
+        if raw.operation_state(token).created_files:
+            raise error
+    source._chat_persistence_error = "chat_publication_incomplete"
+
+
 def sidecar_identity(path, *, writing=False):
     try:
         info = os.stat(path, follow_symlinks=False)

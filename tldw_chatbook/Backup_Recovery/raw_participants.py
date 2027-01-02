@@ -1,6 +1,7 @@
 """Bounded installed raw-file lifetimes; never recovery/capture authority (ADR-126)."""
 
 import copy
+import errno
 import inspect
 import io
 import secrets
@@ -1298,6 +1299,24 @@ def mkdirs(operation):
         check(operation)
 
 
+class _WholeFile(io.FileIO):
+    """A raw file whose ``write`` stores all of its data or raises.
+
+    A nearly full disk stores part of a write and reports only the count,
+    which the text layer ignores: the caller would publish a cut-off file.
+    """
+
+    def write(self, data):
+        view = memoryview(data).cast("B")
+        total = len(view)
+        while view:
+            written = super().write(view)
+            if not written:
+                raise OSError(errno.EIO, "file accepted no data")
+            view = view[written:]
+        return total
+
+
 @contextmanager
 def file(operation, path, mode):
     if mode not in {"r", "w", "a"}:
@@ -1343,11 +1362,20 @@ def file(operation, path, mode):
             raise bootstrap.RecoveryRequired("raw_entry_identity_changed")
         if mode == "w":
             os.ftruncate(fd, 0)
-        native = io.FileIO(fd, mode, closefd=False)
+        native = _WholeFile(fd, mode, closefd=False)
         text = io.TextIOWrapper(native, encoding="utf-8")
         state.files.append(text)
         try:
             yield text
+            if mode in {"w", "a"} and not text.closed:
+                # The last buffered text goes out here, not in close() below: a
+                # full disk is an ordinary write error, not an unresolved file.
+                try:
+                    text.flush()
+                except BaseException:
+                    if not (mode == "w" and path in state.created_files):
+                        state.uncertain = True
+                    raise
         finally:
             try:
                 io.TextIOWrapper.close(text)
