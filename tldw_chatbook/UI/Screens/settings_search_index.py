@@ -539,6 +539,10 @@ def build_field_search_index() -> None:
                 ("settings-console-audio-notifications-cooldown", "Audio cooldown (s)"),
                 (
                     "settings-console-audio-notifications-suppress-speech",
+                    "Mute for TTS or dictation",
+                ),
+                (
+                    "settings-console-audio-notifications-suppress-speech",
                     "Suppress while speaking or dictating",
                 ),
                 (
