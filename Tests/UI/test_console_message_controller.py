@@ -604,7 +604,9 @@ async def test_late_canvas_compile_refusal_cannot_replace_stale_draft(
     screen = ChatScreen(app)
     screen._is_mounted = True
     store = screen._ensure_console_chat_store()
-    session = store.ensure_session(title="Canvas stale repair")
+    # Only a temporary chat compiles through the controller's own compiler and
+    # has a session owner to replace; a saved chat goes to the database service.
+    session = store.create_session(title="Canvas stale repair", ephemeral=True)
     message = store.append_message(
         session.id,
         role=ConsoleMessageRole.ASSISTANT,

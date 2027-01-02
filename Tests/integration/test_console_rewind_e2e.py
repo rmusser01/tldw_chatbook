@@ -4,9 +4,9 @@ Exercises the whole `/rewind` lifecycle over the REAL stack -- a per-test,
 file-backed ``CharactersRAGDB`` shared by event-loop and worker-thread
 connections behind the real ``ChatPersistenceService`` /
 ``ChatConversationService``, a real ``ConsoleChatStore``, and the real
-``ConsoleChatController`` (with a fake streaming provider gateway that also
-serves the non-streaming summarize seam, mirroring
-``Tests/Chat/test_console_rewind_summarize.py``'s ``SummaryGateway``).
+``ConsoleChatController`` (with a fake streaming provider gateway built on
+``Tests/Chat/test_console_rewind_summarize.py``'s ``SummaryGateway``, which
+serves the separate summarize call).
 
 Coverage includes the persisted U1/A1/U2/A2 restore, edit, summarize, and
 resume flow, plus the before-first cursor lifecycle across fresh stores:
@@ -32,36 +32,35 @@ from tldw_chatbook.Chat.console_chat_controller import (
     ConsoleChatController,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_context_compaction import EffectiveMemoryKind
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
+from Tests.Chat.conftest import shut_down_controllers
+from Tests.Chat.test_console_rewind_summarize import SummaryGateway
 from Tests.UI.test_destination_shells import _build_test_app
-from Tests.console_provider_doubles import provider_resolution
+
+# A summary is refused when it would not shrink the conversation, so the turns
+# it covers must be longer than the summary.
+_LONG = " detail" * 40
 
 
-class _SequencedCapturingGateway:
-    """Fake provider gateway: streams one scripted reply per call, in order,
-    and records the exact outgoing message list for EVERY call.
+class _SequencedCapturingGateway(SummaryGateway):
+    """Fake provider gateway: streams one scripted reply per send, in order,
+    and records the exact outgoing request of EVERY send.
 
-    Both real sends (``submit_draft``) and the non-streaming summarize seam
-    (``summarize_up_to`` -> ``_collect_summary_completion``) flow through the
-    same ``stream_chat`` method on the real gateway protocol, so a single
-    sequenced/capturing fake -- mirroring ``_SequencedGateway`` in
-    ``test_console_branching_e2e.py`` plus the message-capture from
-    ``SummaryGateway`` in ``test_console_rewind_summarize.py`` -- covers both.
+    ``summarize_up_to`` makes its own call through ``complete_auxiliary``,
+    which ``SummaryGateway`` answers and records in ``captured_auxiliary``.
     """
 
     def __init__(self, replies):
+        super().__init__(summary="SUMMARY TEXT")
         self._replies = list(replies)
-        self.calls: list[list[dict]] = []
-
-    async def resolve_for_send(self, selection):
-        return provider_resolution(base_url="http://127.0.0.1:9099", max_tokens=512)
+        self.sends = []
 
     async def stream_chat(self, resolution, messages, **kwargs):
-        self.calls.append(messages)
-        text = self._replies[len(self.calls) - 1]
-        yield text
+        self.sends.append(messages)
+        yield self._replies[len(self.sends) - 1]
 
 
 def _new_controller(db: CharactersRAGDB, replies):
@@ -122,24 +121,29 @@ def _restore_to_prompt(store: ConsoleChatStore, session_id: str, prompt_id: str)
     return target
 
 
-def _payload_texts(messages):
-    """Flatten each provider-message row's content to plain text."""
-    texts = []
-    for message in messages:
-        content = message.get("content")
-        if isinstance(content, str):
-            texts.append(content)
-        elif isinstance(content, list):
-            texts.append(
-                "".join(
-                    part.get("text", "")
-                    for part in content
-                    if isinstance(part, dict) and part.get("type") == "text"
-                )
-            )
-        else:
-            texts.append("")
-    return texts
+def _wire_text(prepared):
+    """One prepared request's system message and message contents, joined."""
+    return "\n".join(
+        [prepared.system_message or ""]
+        + [str(row.get("content", "")) for row in prepared.messages_payload]
+    )
+
+
+async def _next_send_text(controller, session_id):
+    """What the next send would carry, from the app's own context preview."""
+    snapshot = await controller.build_context_snapshot("NEXT", session_id=session_id)
+    return "\n".join(
+        str(row.get("content", "")) for row in snapshot.next_send_payload["messages"]
+    )
+
+
+def _effective_memory(controller, session):
+    """The memory the active branch sends, chosen by the app's own selector."""
+    snapshots = controller._durable_context_snapshots(session.id)
+    assert snapshots is not None
+    return controller._select_session_effective_memory(
+        session.id, session.persisted_conversation_id, snapshots
+    )
 
 
 @pytest.mark.asyncio
@@ -225,22 +229,27 @@ async def test_before_first_unsent_draft_edit_is_session_only(tmp_path):
         db.close_connection()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_rewind_restore_edit_summarize_resume_leak_rule(tmp_path):
+    u1_text, a1_text = "U1" + _LONG, "A1" + _LONG
+    controllers = []
     db = CharactersRAGDB(str(tmp_path / "chat.db"), "test_client")
     try:
         store, controller, session, gateway = _new_controller(
-            db, replies=["A1", "A2", "A2-prime", "SUMMARY TEXT", "A3"]
+            db, replies=[a1_text, "A2", "A2-prime", "A3"]
         )
 
+        controllers.append(controller)
+
         # ---- Step 1: converse U1 -> A1 -> U2 -> A2 (persisted) ----
-        result1 = await controller.submit_draft("U1")
+        result1 = await controller.submit_draft(u1_text)
         assert result1.accepted is True
         await store.hydrate_session_library_policy(session.id)
         result2 = await controller.submit_draft("U2")
         assert result2.accepted is True
         transcript = store.messages_for_session(session.id)
-        assert [m.content for m in transcript] == ["U1", "A1", "U2", "A2"]
+        assert [m.content for m in transcript] == [u1_text, a1_text, "U2", "A2"]
         u1, a1, u2, a2 = transcript
         conversation_id = session.persisted_conversation_id
         assert conversation_id is not None  # real persistence engaged throughout
@@ -250,8 +259,8 @@ async def test_console_rewind_restore_edit_summarize_resume_leak_rule(tmp_path):
         target = _restore_to_prompt(store, session.id, u2.id)
         assert target == a1.id
         assert [m.content for m in store.messages_for_session(session.id)] == [
-            "U1",
-            "A1",
+            u1_text,
+            a1_text,
         ]
         # Composer-refill step simulated: the full original prompt text is
         # retrievable (the screen would feed this into
@@ -281,49 +290,56 @@ async def test_console_rewind_restore_edit_summarize_resume_leak_rule(tmp_path):
         a2_prime_id = store.active_leaf(session.id)
         assert store.get_message(a2_prime_id).content == "A2-prime"
         assert [m.content for m in store.messages_for_session(session.id)] == [
-            "U1",
-            "A1",
+            u1_text,
+            a1_text,
             "U2-edited",
             "A2-prime",
         ]
 
         # ---- Step 4: summarize up to the new tip's prompt ----
         summarize_result = await controller.summarize_up_to(u2_prime_id)
-        assert summarize_result.accepted is True
-        assert store.session_context_summary(session.id) == (
-            "SUMMARY TEXT",
-            u2_prime_id,
-        )
+        assert summarize_result.accepted is True, summarize_result.visible_copy
+        # Stored as a memory of this branch: it ends at A1 and is anchored at
+        # the edited prompt. The older one-summary-per-chat field stays unused.
+        memory = _effective_memory(controller, session)
+        assert memory.kind is EffectiveMemoryKind.GENERATED_PREFIX
+        assert memory.memory.summary_text == "SUMMARY TEXT"
+        assert memory.memory.boundary_message_id == a1.persisted_message_id
+        assert memory.scope.selection_anchor_message_id == u2_prime.persisted_message_id
+        assert store.session_context_summary(session.id) == (None, None)
         # The summarize span covered exactly U1/A1 (everything before the new
         # tip's prompt) -- never the edited prompt or its reply.
-        summarize_span_text = gateway.calls[3][1]["content"]
-        assert "User: U1" in summarize_span_text
-        assert "Assistant: A1" in summarize_span_text
+        assert gateway.calls == 1
+        summarize_span_text = gateway.captured_auxiliary.messages[1]["content"]
+        assert u1_text in summarize_span_text
+        assert a1_text in summarize_span_text
         assert "U2-edited" not in summarize_span_text
+        assert "A2-prime" not in summarize_span_text
 
         # ---- Step 5: next-send payload is compacted (built via the real
         # send path, inspected through the gateway spy) ----
         result4 = await controller.submit_draft("U3")
         assert result4.accepted is True
-        outgoing = gateway.calls[4]
-        assert all(NATIVE_MESSAGE_ID_KEY not in row for row in outgoing)
-        outgoing_texts = _payload_texts(outgoing)
+        outgoing = gateway.sends[3]
+        assert all(
+            NATIVE_MESSAGE_ID_KEY not in row
+            for row in (*outgoing.messages, *outgoing.messages_payload)
+        )
+        outgoing_text = _wire_text(outgoing)
         # Pre-boundary rows (U1/A1) are gone; boundary + tail (edited U2,
         # A2-prime, the new U3) are kept.
-        assert "U1" not in outgoing_texts
-        assert "A1" not in outgoing_texts
-        assert "U2-edited" in outgoing_texts
-        assert "A2-prime" in outgoing_texts
-        assert "U3" in outgoing_texts
-        assert outgoing[0]["role"] == "system"
-        assert "[Summary of earlier conversation]" in outgoing[0]["content"]
-        assert "SUMMARY TEXT" in outgoing[0]["content"]
+        assert u1_text not in outgoing_text
+        assert a1_text not in outgoing_text
+        assert "U2-edited" in outgoing_text
+        assert "A2-prime" in outgoing_text
+        assert "U3" in outgoing_text
+        assert "SUMMARY TEXT" in outgoing.system_message
         # Meanwhile the store's own transcript view is the FULL, uncompacted
         # history -- compaction only ever touches the provider payload.
         full_transcript = [m.content for m in store.messages_for_session(session.id)]
         assert full_transcript == [
-            "U1",
-            "A1",
+            u1_text,
+            a1_text,
             "U2-edited",
             "A2-prime",
             "U3",
@@ -334,8 +350,8 @@ async def test_console_rewind_restore_edit_summarize_resume_leak_rule(tmp_path):
         resumed_store, resumed_session = _resume_into_fresh_store(db, conversation_id)
         resumed_transcript = resumed_store.messages_for_session(resumed_session.id)
         assert [m.content for m in resumed_transcript] == [
-            "U1",
-            "A1",
+            u1_text,
+            a1_text,
             "U2-edited",
             "A2-prime",
             "U3",
@@ -344,74 +360,51 @@ async def test_console_rewind_restore_edit_summarize_resume_leak_rule(tmp_path):
         resumed_u2_prime = resumed_transcript[2]
         assert resumed_u2_prime.content == "U2-edited"
 
-        # Summary + boundary restored, mapped to the RESUMED store's new
-        # native id for the same underlying (persisted) message.
-        resumed_summary, resumed_boundary_id = resumed_store.session_context_summary(
-            resumed_session.id
+        # The memory is found again from the database alone, for this branch.
+        resumed_gateway = _SequencedCapturingGateway(["A4"])
+        resumed_controller = ConsoleChatController(
+            store=resumed_store, provider_gateway=resumed_gateway
         )
-        assert resumed_summary == "SUMMARY TEXT"
-        assert resumed_boundary_id == resumed_u2_prime.id
-        assert resumed_boundary_id != u2_prime_id  # a genuinely new native id
-
-        # Banner state is derivable: the transcript renderer's own gate is
-        # "boundary set AND on the active path" -- true here.
-        assert resumed_boundary_id in resumed_store.active_path_message_ids(
-            resumed_session.id
-        )
+        controllers.append(resumed_controller)
+        resumed_memory = _effective_memory(resumed_controller, resumed_session)
+        assert resumed_memory.kind is EffectiveMemoryKind.GENERATED_PREFIX
+        assert resumed_memory.memory.memory_id == memory.memory.memory_id
 
         # Next payload (post-resume) is still compacted.
-        resumed_controller = ConsoleChatController(
-            store=resumed_store,
-            provider_gateway=_SequencedCapturingGateway(["unused"]),
-        )
-        resumed_payload = resumed_controller._provider_messages_for_session(
-            resumed_session.id, annotate_ids=True
-        )
-        resumed_compacted = resumed_controller._apply_context_summary_compaction(
-            resumed_session.id, resumed_payload
-        )
-        resumed_texts = _payload_texts(resumed_compacted)
-        assert "U1" not in resumed_texts
-        assert "A1" not in resumed_texts
-        assert "U2-edited" in resumed_texts
-        assert resumed_compacted[0]["role"] == "system"
-        assert "[Summary of earlier conversation]" in resumed_compacted[0]["content"]
+        resumed_text = await _next_send_text(resumed_controller, resumed_session.id)
+        assert u1_text not in resumed_text
+        assert a1_text not in resumed_text
+        assert "U2-edited" in resumed_text
+        assert "SUMMARY TEXT" in resumed_text
 
         # ---- Step 7: restore to before the boundary -> summary inert ----
-        restore_target = _restore_to_prompt(
-            resumed_store, resumed_session.id, resumed_u2_prime.id
-        )
+        _restore_to_prompt(resumed_store, resumed_session.id, resumed_u2_prime.id)
         assert [
             m.content for m in resumed_store.messages_for_session(resumed_session.id)
-        ] == ["U1", "A1"]
-        # The stored summary/boundary is left in place (not cleared)...
-        assert resumed_store.session_context_summary(resumed_session.id) == (
-            "SUMMARY TEXT",
-            resumed_boundary_id,
+        ] == [u1_text, a1_text]
+        # The memory is left in place (not deleted), but this branch point does
+        # not select it...
+        memories = resumed_controller._context_repository.list_active_memories(
+            conversation_id
         )
-        # ...but the boundary is no longer on the active path, so it is INERT.
-        assert resumed_boundary_id not in resumed_store.active_path_message_ids(
-            resumed_session.id
+        assert [row.memory_id for row in memories] == [memory.memory.memory_id]
+        assert (
+            _effective_memory(resumed_controller, resumed_session).kind
+            is EffectiveMemoryKind.RAW
         )
-        inert_payload = resumed_controller._provider_messages_for_session(
-            resumed_session.id, annotate_ids=True
-        )
-        inert_compacted = resumed_controller._apply_context_summary_compaction(
-            resumed_session.id, inert_payload
-        )
-        # Byte-identical to the uncompacted payload -- the leak rule: a
-        # summary covering LATER turns never reaches this EARLIER point.
-        assert inert_compacted == inert_payload
-        inert_texts = _payload_texts(inert_compacted)
-        assert "U1" in inert_texts and "A1" in inert_texts
-        assert not any(
-            "[Summary of earlier conversation]" in text for text in inert_texts
-        )
+        # ...so a real send from here carries the raw turns and no summary --
+        # the leak rule: a summary anchored at a LATER turn never reaches this
+        # EARLIER point.
+        await resumed_store.hydrate_session_library_policy(resumed_session.id)
+        assert (await resumed_controller.submit_draft("U4")).accepted is True
+        inert_text = _wire_text(resumed_gateway.sends[0])
+        assert u1_text in inert_text and a1_text in inert_text
+        assert "U4" in inert_text
+        assert "SUMMARY TEXT" not in inert_text
 
         # ---- Step 8: sync_log purity for the summary writes ----
-        # `set_conversation_context_summary` is a bare UPDATE (no version /
-        # last_modified bump), so it must never emit a sync_log row -- same
-        # local-only contract as the active-leaf pointer (Task 1/2).
+        # Memories live in local-only tables, so the summary must never reach
+        # sync_log -- same contract as the active-leaf pointer (Task 1/2).
         with db.get_connection() as conn:
             conversation_sync_rows = conn.execute(
                 "SELECT operation, payload FROM sync_log "
@@ -425,9 +418,11 @@ async def test_console_rewind_restore_edit_summarize_resume_leak_rule(tmp_path):
         with db.get_connection() as conn:
             all_payloads = conn.execute("SELECT payload FROM sync_log").fetchall()
         assert all(
-            "context_summary" not in row["payload"]
+            "SUMMARY TEXT" not in row["payload"]
+            and "context_summary" not in row["payload"]
             and "summary_boundary_message_id" not in row["payload"]
             for row in all_payloads
         )
     finally:
+        await shut_down_controllers(controllers)
         db.close_connection()

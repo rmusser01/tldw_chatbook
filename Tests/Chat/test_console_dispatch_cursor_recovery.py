@@ -180,8 +180,8 @@ def test_repair_rereads_owner_after_read_pass(database, monkeypatch):
         )
     original = repository._reconcile_pass
 
-    def change_between_passes(conversation_id, *, allow_writes):
-        result = original(conversation_id, allow_writes=allow_writes)
+    def change_between_passes(conversation_id, *, allow_writes, **kwargs):
+        result = original(conversation_id, allow_writes=allow_writes, **kwargs)
         if not allow_writes:
             _raw_semantic_corruption(
                 db,
@@ -193,6 +193,8 @@ def test_repair_rereads_owner_after_read_pass(database, monkeypatch):
     monkeypatch.setattr(repository, "_reconcile_pass", change_between_passes)
     recovery = repository.reconcile_for_session(conversation_id)
     assert recovery.kind is ConsoleDispatchRecoveryKind.QUARANTINED
+    # The second pass saw the change; it did not just fail for another reason.
+    assert recovery.error_code == "invalid_checkpoint_owner"
     assert db.get_conversation_active_leaf(conversation_id) == greeting
 
 
