@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from dataclasses import replace
 
 import pytest
 from textual.widgets import Button
@@ -99,6 +100,17 @@ async def _held_case(monkeypatch, name: str, follow_up: bool):
         yield case, image
 
 
+async def _fail_its_save(monkeypatch, case) -> None:
+    """Press Send without compacting and fail its save, so its card offers Retry."""
+    _entered, release = _hold_then_fail_commit(
+        monkeypatch, case.store, "inside its reservation"
+    )
+    release.set()
+    await _press(case, "send-uncompacted")
+    kind = ConsolePreparationPauseKind.PERSISTENCE
+    assert await _until(lambda: _paused_for(case, kind), 20)
+
+
 async def _assert_on_the_shelf(case, image, composer_text: str) -> None:
     store, session_id = case.store, case.session.id
     assert await _until(
@@ -124,13 +136,7 @@ async def test_a_held_send_refused_on_its_way_out_is_on_the_shelf(
     ):
         button = "send-uncompacted"
         if route == "retry":
-            _entered, release = _hold_then_fail_commit(
-                monkeypatch, case.store, "inside its reservation"
-            )
-            release.set()
-            await _press(case, button)
-            kind = ConsolePreparationPauseKind.PERSISTENCE
-            assert await _until(lambda: _paused_for(case, kind), 20)
+            await _fail_its_save(monkeypatch, case)
             button = "retry"
             # Paused again: its card still covers it.
             assert case.runtime.recoveries_for_session(case.session.id) == ()
@@ -196,22 +202,101 @@ async def test_cancel_does_not_offer_a_held_question_the_chat_already_stores(
         case,
         _image,
     ):
-        store, session_id = case.store, case.session.id
-        held = store.preparation_for_session(session_id)
-        question = store._message_or_raise(held.transient_user_message_id)
-        question.persisted_message_id = "stored"
+        _store_the_question(case)
         await _press(case, "cancel")
-        assert await _until(
-            lambda: store.preparation_for_session(session_id) is None, 10
-        )
-        assert await _until(lambda: case.runtime._turn_recoveries == {}, 10)
-        assert case.runtime.recoveries_for_session(session_id) == ()
         # Left in the composer, the next Enter would send it a second time.
-        composer_text = FOLLOW_UP if follow_up else ""
-        assert await _until(lambda: case.composer.draft_text() == composer_text, 5)
-        assert store.session_draft(session_id) == composer_text
-        said = case.controller.run_state_for(session_id).visible_copy
+        await _assert_only_in_the_chat(case, FOLLOW_UP if follow_up else "")
+        said = case.controller.run_state_for(case.session.id).visible_copy
         assert "not sent" not in said and "already in this chat" in said
+
+
+def _store_the_question(case) -> None:
+    """Continue answered the held question, and a save stored it."""
+    held = case.store.preparation_for_session(case.session.id)
+    question = case.store._message_or_raise(held.transient_user_message_id)
+    question.persisted_message_id = "stored"
+
+
+async def _assert_only_in_the_chat(case, composer_text: str) -> None:
+    store, session_id = case.store, case.session.id
+    assert await _until(lambda: store.preparation_for_session(session_id) is None, 15)
+    assert await _until(lambda: case.runtime._turn_recoveries == {}, 10)
+    assert case.runtime.recoveries_for_session(session_id) == ()
+    assert await _until(lambda: case.composer.draft_text() == composer_text, 5)
+    assert store.session_draft(session_id) == composer_text
+    assert case.provider_calls == []
+
+
+@pytest.mark.parametrize("paused_again", [False, True], ids=["held", "paused-again"])
+async def test_cancel_clears_a_stored_question_that_named_a_file(
+    monkeypatch, paused_again
+):
+    """The send carries the file's text; the composer still has ``@file``."""
+    name = f"hold-stored-file-{paused_again}"
+    async with _held_case(monkeypatch, name, False) as (case, _image):
+        store, session_id = case.store, case.session.id
+        _store_the_question(case)
+        held = store.preparation_for_session(session_id)
+        expanded = replace(held, executed_draft=f"{held.executed_draft}\n\nfile text")
+        store._preparations_by_session[session_id] = expanded
+        store._preparations_by_id[held.preparation_id] = expanded
+        if paused_again:
+            await _fail_its_save(monkeypatch, case)
+        await _press(case, "cancel")
+        await _assert_only_in_the_chat(case, "")
+
+
+@follow_ups
+@pytest.mark.parametrize("route", ["first-press", "retry"])
+async def test_a_refused_send_does_not_leave_a_stored_question_in_the_composer(
+    monkeypatch, route, follow_up
+):
+    """The emergency stop ends the send; its message is already in the chat."""
+    name = f"hold-stored-{route}-{follow_up}"
+    async with _held_case(monkeypatch, name, follow_up) as (case, _image):
+        button = "send-uncompacted"
+        if route == "retry":
+            await _fail_its_save(monkeypatch, case)
+            button = "retry"
+        _store_the_question(case)
+        path = emergency_stop.resolved_emergency_stop_path()
+        emergency_stop.set_emergency_stop(path)
+        try:
+            await _press(case, button)
+            await _assert_only_in_the_chat(case, FOLLOW_UP if follow_up else "")
+        finally:
+            emergency_stop.clear_emergency_stop(path)
+
+
+async def test_cancel_after_a_failed_save_says_a_stored_question_is_in_the_chat(
+    monkeypatch,
+):
+    async with _held_case(monkeypatch, "hold-stored-save", False) as (case, _image):
+        await _fail_its_save(monkeypatch, case)
+        _store_the_question(case)
+        await _press(case, "cancel")
+        await _assert_only_in_the_chat(case, "")
+        said = case.controller.run_state_for(case.session.id).visible_copy
+        assert said == "Send canceled; the message is already in this chat."
+
+
+async def test_stop_during_a_failing_save_says_a_stored_question_is_in_the_chat(
+    monkeypatch,
+):
+    async with _held_case(monkeypatch, "hold-stored-stop", False) as (case, _image):
+        _store_the_question(case)
+        entered, release = _hold_then_fail_commit(
+            monkeypatch, case.store, "inside its reservation"
+        )
+        try:
+            await _press(case, "send-uncompacted")
+            assert await _until(entered.is_set, 20)
+            await case.console.action_stop_console_run()
+        finally:
+            release.set()
+        await _assert_only_in_the_chat(case, "")
+        said = case.controller.run_state_for(case.session.id).visible_copy
+        assert said == "Send stopped; the message is already in this chat."
 
 
 @follow_ups
@@ -224,13 +309,7 @@ async def test_a_refused_retry_back_on_the_hold_card_keeps_the_composer(
         image,
     ):
         store, session_id = case.store, case.session.id
-        _entered, release = _hold_then_fail_commit(
-            monkeypatch, store, "inside its reservation"
-        )
-        release.set()
-        await _press(case, "send-uncompacted")
-        kind = ConsolePreparationPauseKind.PERSISTENCE
-        assert await _until(lambda: _paused_for(case, kind), 20)
+        await _fail_its_save(monkeypatch, case)
         refused = []
         with monkeypatch.context() as patch:
             patch.setattr(

@@ -49,6 +49,7 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     SHELF_RELEASABLE_PAUSES,
     ConsolePreparationPauseKind,
     ConsoleTurnPreparationState,
+    prepared_cancel_copy,
 )
 
 #: The trace-blocked pauses whose card offers Cancel send (TASK-33621.6).
@@ -420,8 +421,8 @@ def _turn_saved(store: Any, preparation_id: str, question_id: str | None) -> boo
 def held_question_saved(store: Any, held: Any) -> bool:
     """Whether Continue answered this held send's question and a save stored it.
 
-    TASK-67411: Cancel then ends only the send. Its text, left in the composer,
-    would send the saved message again. A trace pause comes after the send's own
+    TASK-67411: ending the send then leaves the message in the chat, and its
+    text, left in the composer, would send it again. A trace pause comes after the send's own
     commit, whose rows Cancel discards, so it never counts.
     """
     return held.pause_kind not in TRACE_CARD_PAUSES and _turn_saved(
@@ -429,12 +430,46 @@ def held_question_saved(store: Any, held: Any) -> bool:
     )
 
 
-def held_cancel_copy(store: Any, held: Any, cancelled: Any) -> str:
-    """Say where the message of a cancelled capture or compaction hold is.
+def text_as_typed(runtime: Any, held: Any) -> str:
+    """Return a held send's message as the composer had it.
+
+    ``executed_draft`` is the expanded text when the message names an ``@file``;
+    only the kept turn has the typed one. Read it before the action settles
+    that turn.
+    """
+    if held is None:
+        return ""
+    hold = getattr(runtime, "hold_turn_recoveries_for_preparation", None)
+    typed = hold(held.preparation_id) if callable(hold) else ""
+    return typed or held.executed_draft
+
+
+def composer_text_answered(store: Any, held: Any, result: Any) -> bool:
+    """Whether a card action ended with the send's message in the chat.
 
     Args:
         store: The Console chat store.
-        held: The send as its card held it.
+        held: The send as its card held it, or None.
+        result: The action's result, or None when it was cut off.
+
+    Returns:
+        True when it was accepted, or ended otherwise (cancelled, refused)
+        with its question already saved; False while a card still holds it.
+    """
+    if held is None or getattr(result, "accepted", False):
+        return held is not None
+    current = store.preparation_by_id(held.preparation_id)
+    return getattr(
+        current, "state", None
+    ) is not ConsoleTurnPreparationState.PAUSED and held_question_saved(store, held)
+
+
+def held_cancel_copy(store: Any, held: Any, cancelled: Any) -> str:
+    """Say where the message of a cancelled send is.
+
+    Args:
+        store: The Console chat store.
+        held: The send as it was when the cancel began.
         cancelled: The same send once cancelled.
 
     Returns:
@@ -443,8 +478,10 @@ def held_cancel_copy(store: Any, held: Any, cancelled: Any) -> str:
     """
     if held_question_saved(store, held):
         return "Send canceled; the message is already in this chat."
-    if held.pause_kind is not ConsolePreparationPauseKind.CONTEXT_COMPACTION:
+    if held.pause_kind is ConsolePreparationPauseKind.TEMPORARY_CAPTURE:
         return "Temporary trace-captured send canceled."
+    if held.pause_kind is not ConsolePreparationPauseKind.CONTEXT_COMPACTION:
+        return prepared_cancel_copy(held)
     if cancelled.cancelled_draft_revision is None:
         return "Held message not sent."  # TASK-34350
     return "Held message not sent; it is back in the composer."
@@ -484,20 +521,31 @@ def card_action_finished(
         The unsent turn put back as the draft (its ``draft`` is the text to
         load), or None.
     """
-    if accepted or _turn_saved(controller.store, preparation_id, question_id):
+    current = controller.store.preparation_by_id(preparation_id)
+    card_owned = card_owned_pause(current, preparation_id)
+    paused = card_owned or shelf_releasable(current, preparation_id)
+    saved = _turn_saved(controller.store, preparation_id, question_id)
+    # A saved question paused again keeps its turn for the card, which needs the
+    # text as typed once it ends the send; a trace pause comes after the commit.
+    if accepted or (
+        saved
+        and (
+            interrupted
+            or not paused
+            or current.pause_kind in TRACE_CARD_PAUSES
+        )
+    ):
         if runtime is not None:
             runtime.forget_turn_recoveries_for_preparation(preparation_id)
         return None
-    current = controller.store.preparation_by_id(preparation_id)
-    card_owned = card_owned_pause(current, preparation_id)
-    if card_owned or shelf_releasable(current, preparation_id):
+    if paused:
         # Paused again: the card covers it and the shelf stays clear, unless
         # the action was interrupted and may have taken the card with it. A
         # card-owned pause stays held even then: its card is drawn from that
         # pause and is the only thing that can end it.
         if interrupted and not card_owned and runtime is not None:
             runtime.unhold_turn_recoveries_for_preparation(preparation_id)
-        if taken:
+        if taken and not saved:
             controller.store.move_paused_send_draft(
                 preparation_id, expected="", draft=taken
             )

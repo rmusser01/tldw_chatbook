@@ -1798,6 +1798,7 @@ def _controller_stop_failed_commit(self, owner, preparation, origin, queue_entry
         ConsolePreparationPauseKind,
         ConsoleTurnPreparationState,
     )
+    from .console_unsent_turn import held_question_saved
 
     preparation_id = preparation.preparation_id
     current = self.store.preparation_by_id(preparation_id)
@@ -1821,16 +1822,19 @@ def _controller_stop_failed_commit(self, owner, preparation, origin, queue_entry
         preparation_id,
         expected_states=frozenset({ConsoleTurnPreparationState.CANCELLED}),
     )
+    copy = SEND_STOPPED_COPY
+    if held_question_saved(self.store, current):  # TASK-67411: Continue sent it
+        copy = "Send stopped; the message is already in this chat."
     self._set_run_state(
         _source_controller.ConsoleRunState(
-            _source_controller.ConsoleRunStatus.STOPPED, SEND_STOPPED_COPY
+            _source_controller.ConsoleRunStatus.STOPPED, copy
         ),
         session_id=current.session_id,
     )
     return _source_controller.ConsoleSubmitResult(
         False,
         False,
-        SEND_STOPPED_COPY,
+        copy,
         session_id=current.session_id,
         terminal_status=_source_controller.ConsoleRunStatus.STOPPED,
         origin=origin,

@@ -6858,10 +6858,11 @@ class ConsoleSessionController:
             card_action_started,
             card_owned_pause,
             clear_answered_draft,
-            held_question_saved,
+            composer_text_answered,
             own_draft_takes_it_back,
             shelf_releasable,
             stop_cancelled_send,
+            text_as_typed,
             trace_card_returns_draft,
         )
 
@@ -6877,7 +6878,7 @@ class ConsoleSessionController:
         card_owned = card_owned_pause(held, preparation_id)
         kept = releasable or card_owned
         runtime = self._console_runtime_accessor() if kept else None
-        saved = kept and held_question_saved(controller.store, held)
+        sent = text_as_typed(runtime, held)
         # TASK-34350: before the action; its UI sync mirrors the (empty) composer.
         trace_card = trace_card_returns_draft(held, preparation_id)  # TASK-33621.6
         held_text = (
@@ -6912,8 +6913,9 @@ class ConsoleSessionController:
                 on_started=self._read_trace_recovery_started(),
                 on_result=retain_result,
                 on_finished=self._read_trace_recovery_finished(),
-                restore_draft=not saved
-                and not (kept and getattr(held, "input_draft_revision", None) is None),
+                restore_draft=not (
+                    kept and getattr(held, "input_draft_revision", None) is None
+                ),
             )
         except BaseException:
             if kept:
@@ -6930,12 +6932,11 @@ class ConsoleSessionController:
                     taken=taken,
                     question_id=getattr(held, "transient_user_message_id", None),
                 )
-                if held is not None and getattr(completed_result, "accepted", False):
+                if composer_text_answered(controller.store, held, completed_result):
                     self._end_answered_recall(
-                        held.session_id,
-                        held.executed_draft,
+                        held.session_id, sent,
                         cleared=clear_answered_draft(
-                            controller.store, held.session_id, held.executed_draft,
+                            controller.store, held.session_id, sent,
                             inputs=original_inputs,
                         ),
                     )
@@ -7017,8 +7018,7 @@ class ConsoleSessionController:
         if refill:
             # Cancel puts the held message back where it came from.
             composer.load_draft(held_text)
-        elif held and (getattr(result, "accepted", False) or (cancelled and saved)):
-            sent = held.executed_draft if held.preparation_id == preparation_id else ""
+        elif composer_text_answered(controller.store, held, result):
             cleared = clear_answered_draft(
                 controller.store, held.session_id, sent, inputs=original_inputs
             )

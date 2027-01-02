@@ -5928,25 +5928,25 @@ class ConsoleChatStore(
             if updated is current:
                 return None
             transient_id = current.transient_user_message_id
-            if (
-                transient_id is not None
-                and self._message_session_index.get(transient_id) == session_id
-                # TASK-55873: a question saved before this send's own commit was
-                # sent by Continue; deleting it would take its reply along. A
-                # trace pause comes after that commit, whose rows Cancel discards.
-                and (
-                    self._message_or_raise(transient_id).persisted_message_id is None
-                    or current.pause_kind
-                    in {
-                        ConsolePreparationPauseKind.TRACE_PROVENANCE,
-                        ConsolePreparationPauseKind.TRACE_CALL,
-                    }
-                )
-            ):
+            echoed = self._message_session_index.get(transient_id) == session_id
+            # TASK-55873: a question saved before this send's own commit was
+            # sent by Continue; deleting it would take its reply along, and its
+            # text put back would be sent twice (TASK-67411). A trace pause comes
+            # after that commit, whose rows Cancel discards.
+            answered = (
+                echoed
+                and self._message_or_raise(transient_id).persisted_message_id is not None
+                and current.pause_kind
+                not in {
+                    ConsolePreparationPauseKind.TRACE_PROVENANCE,
+                    ConsolePreparationPauseKind.TRACE_CALL,
+                }
+            )
+            if echoed and not answered:
                 self.delete_message(transient_id)
             session = self._sessions.get(session_id)
             if session is not None:
-                if restore_draft and current.origin == "manual" and (
+                if restore_draft and not answered and current.origin == "manual" and (
                     current.input_draft_revision is None
                     or session.draft_revision == current.input_draft_revision
                 ):

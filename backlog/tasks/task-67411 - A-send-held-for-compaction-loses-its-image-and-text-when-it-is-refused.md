@@ -44,12 +44,13 @@ Both routes were real. On the unfixed code the new screen test finds neither the
 - `console_received_dispatch.py`: records the held turn and still returns the hold's result instead of raising a refusal.
 - `console_turn_preparation.py`: `CONTEXT_COMPACTION` is a card-owned pause, so the existing card code settles the turn: dropped once sent, given back by Cancel, offered on the shelf otherwise.
 - `console_chat_controller.py`: the two cards share one Cancel. The status line says "back in the composer" only when Cancel put it there; the same text typed again is a newer draft.
-- `console_unsent_turn.py`: a send whose save is recorded counts as sent, even when an error just after the save makes the card report a refusal. So does one whose question Continue answered and a save stored. Otherwise the shelf would offer a message that is already in the chat. Cancel on such a question also takes its text out of the composer, where the next Enter would send it again, and says that the message is in the chat. A Retry that was refused back onto the compaction card gives the composer its text back.
+- `console_unsent_turn.py`: a send whose save is recorded counts as sent, even when an error just after the save makes the card report a refusal. So does one whose question Continue answered and a save stored. Otherwise the shelf would offer a message that is already in the chat. However such a send ends, its text leaves the composer, where the next Enter would send it again; Cancel and Stop say that the message is in the chat. A Retry that was refused back onto the compaction card gives the composer its text back.
 - `Tests/Chat/test_console_unsent_turn.py`: one row said a compaction hold records no unsent turn; it now says the card holds it.
+- `console_chat_store.py`: ending a send never puts back the text of a question the chat already saved.
 - `session.py`: the card's action finds its send by id, so changing the tab right after the press loses nothing.
 
 **Behaviour to know.** If the composer was emptied or changed before Cancel, the message is now offered on the shelf instead of being typed back in, also when the same text was typed again. Capture cards already do this.
 
-**Tests.** `Tests/UI/test_console_compaction_hold_refused_resume.py` (18 cases) drives the real screen, runtime, controller, store and database. Each guard was also removed in a copy, and its test failed there.
+**Tests.** `Tests/UI/test_console_compaction_hold_refused_resume.py` (26 cases) drives the real screen, runtime, controller, store and database. Each guard was also removed in a copy, and its test failed there.
 
 **Known limit.** In a temporary chat nothing is saved, so an internal error just after the question was accepted can still offer it again. Capture cards do the same. It is offered twice, not lost.

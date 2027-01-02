@@ -402,7 +402,6 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     SHELF_RELEASABLE_PAUSES,
     QUESTION_NOT_SHOWN_COPY,
     library_pause_copy,
-    prepared_cancel_copy,
     ConsolePreparationPauseKind,
     ConsolePreparationTransition,
     ContextCompactionHold,
@@ -8464,9 +8463,10 @@ class ConsoleChatController:
             preparation_id,
             expected_states=frozenset({ConsoleTurnPreparationState.CANCELLED}),
         )
-        # TASK-33621.20: a cancelled pause no longer reads "Blocked", and says
-        # which send it cancelled (a Library search, or a send that re-paused).
-        copy = prepared_cancel_copy(preparation)
+        # TASK-33621.20: a cancelled pause no longer reads "Blocked".
+        from .console_unsent_turn import held_cancel_copy
+
+        copy = held_cancel_copy(self.store, preparation, cancelled)
         self._set_run_state(
             ConsoleRunState(ConsoleRunStatus.STOPPED, copy),
             session_id=preparation.session_id,
