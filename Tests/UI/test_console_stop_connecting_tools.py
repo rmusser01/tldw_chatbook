@@ -36,6 +36,7 @@ lands where the live ones did.
 from __future__ import annotations
 
 import asyncio
+import functools
 import sys
 import threading
 
@@ -50,7 +51,6 @@ from Tests.UI.test_console_received_intent_feedback import (
     _until,
 )
 from Tests.UI.test_console_send_admission_off_pump import _allow_second_turns
-from tldw_chatbook import config as config_module
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     ConsoleRunStatus,
@@ -105,13 +105,6 @@ async def test_stop_while_connecting_tools_lets_the_next_send_reach_the_provider
         return record(self, phase, status, **fields)
 
     monkeypatch.setattr(SendDiagnostic, "record", spy)
-    # Exchange capture off, with the real setting: in this harness a second
-    # turn's trace reservation fails with capture on even when nothing was
-    # stopped (unsupported_surface_change on a plain two-send control), which
-    # would hide what this test is about. The live check ran with capture on.
-    assert config_module.save_setting_to_cli_config(
-        "console", "exchange_capture", False
-    )
     try:
         async with _received_console_case(
             monkeypatch, f"stop-setup-{len(window)}", durable=True
@@ -353,9 +346,6 @@ async def test_stop_while_a_retry_connects_tools_frees_the_tab(monkeypatch, wind
     from tldw_chatbook.Chat import Chat_Functions as chat_functions
     from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 
-    assert config_module.save_setting_to_cli_config(
-        "console", "exchange_capture", False
-    )
     async with _received_console_case(
         monkeypatch, f"stop-retry-{len(window)}", durable=True
     ) as case:
@@ -367,6 +357,7 @@ async def test_stop_while_a_retry_connects_tools_frees_the_tab(monkeypatch, wind
         failing = threading.Event()
         failing.set()
 
+        @functools.wraps(answer)
         def fail_first_turn(**kwargs):
             # Every attempt of the first turn fails (the gateway retries once).
             if failing.is_set():
