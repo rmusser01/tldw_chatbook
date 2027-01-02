@@ -3761,6 +3761,7 @@ async def _prepare_console_turn_to_runtime(
     """Prepare one exact UI turn, then transfer custody without another await."""
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleDraftStash
+    from .sent_draft import as_typed, owned_draft_revision
 
     pressed_capture = type(stash) is ConsoleDraftStash and (
         stash.text == draft or (_allow_transformed_draft and _captured_inputs is not None)
@@ -3799,8 +3800,6 @@ async def _prepare_console_turn_to_runtime(
         composer.capture_draft_snapshot() if composer is not None else None
     )
     if _captured_inputs is not None:
-        from .sent_draft import as_typed
-
         image_only = stash is None and not draft and not _captured_inputs.draft
         if (
             not pressed_callbacks_current()
@@ -3888,7 +3887,7 @@ async def _prepare_console_turn_to_runtime(
         one_shot_prefill=prefill[0],
         one_shot_prefill_revision=prefill[1],
         staged_evidence_launch=evidence[0],
-        draft_revision=store.session_input_snapshot(session_id).draft_revision,
+        draft_revision=owned_draft_revision(store, session_id, draft, stash),
         _pressed_inputs=_captured_inputs,
         _pressed_stash=stash if _captured_inputs is not None else None,
         _pressed_attachment_generation=(
