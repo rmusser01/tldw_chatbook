@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.message import Message
 from textual.widgets import Button, Input, Static
 
+from tldw_chatbook.app_keep_alive import _raise_site
 from tldw_chatbook.Chat.console_chat_models import message_dom_token
 
 if TYPE_CHECKING:
@@ -29,6 +33,39 @@ async def open_canvas_with_textual(gateway: Any, scope: Any, app: Any) -> Any:
     if launch.opened is False:
         app.notify(f"Could not open a browser — {launch.browser_url}", severity="error")
     return launch
+
+
+@contextmanager
+def canvas_open_failure_notice(app: Any) -> Iterator[None]:
+    """Turn a failed Canvas open into a notice instead of an app exit.
+
+    TASK-75319: the card and Retry stay pressable while Canvas is turned off or
+    the Canvas is gone, and an exception that leaves a Console screen handler or
+    its worker closes the app. Only the Canvas service's messages are written to
+    be shown; any other may quote Canvas source, so it is neither shown nor logged.
+
+    Args:
+        app: The running app, whose ``notify`` shows the notice.
+
+    Yields:
+        Nothing; the caller opens the Canvas inside the block.
+    """
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 - leaving the handler ends the app
+        from tldw_chatbook.Canvas.service import CanvasServiceError
+
+        logger.warning(
+            "Canvas open failed: {} at {}", type(exc).__name__, _raise_site(exc)
+        )
+        app.notify(
+            str(exc)
+            if isinstance(exc, CanvasServiceError)
+            else "Canvas could not open. The chat may have changed, or Canvas may "
+            "be turned off.",
+            severity="warning",
+            markup=False,
+        )
 
 
 @dataclass(frozen=True, slots=True)
