@@ -20,6 +20,7 @@ from Tests.UI.app_factory import (
     drain_created_dirs,
 )
 from Tests.UI.pump_probe import console_attach_ended
+from Tests.UI.test_approval_action_ownership import _wait_for_actionable_card
 from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
 from Tests.UI.test_console_native_chat_flow import (
     _ASYNC_SETTLE_TIMEOUT,
@@ -192,6 +193,7 @@ async def _verify_every_approval_action_is_painted_and_focusable(
             )
             await pilot.pause(0.3)
             card = console.query_one(ChatApprovalCard)
+            await _wait_for_actionable_card(card, pilot)
             select = card.query_one(".approval-row-decision", Select)
             if captured:
                 header_widget = card.query_one(".approval-row-header", Static)
@@ -310,17 +312,20 @@ async def _verify_reflow_preserves_decision_and_reused_round_controls(request):
         _pending_card(console)
         await pilot.pause(0.3)
         card = console.query_one(ChatApprovalCard)
+        await _wait_for_actionable_card(card, pilot)
         card.query_one(".approval-more-options", Button).press()
         await pilot.pause()
         select = card.query_one(".approval-row-decision", Select)
         select.value = "deny"
         await pilot.pause(0.3)
+        await _wait_for_actionable_card(card, pilot)
         for button in card.query(Button):
             if button.display:
                 _assert_painted(host, card, button)
         select.focus()
         await pilot.resize_terminal(235, 52)
         await pilot.pause(0.3)
+        await _wait_for_actionable_card(card, pilot)
         assert not card.has_class("approval-compact")
         assert card.query_one(Select) is select
         assert select.has_focus and select.value == "deny"
@@ -337,9 +342,11 @@ async def _verify_reflow_preserves_decision_and_reused_round_controls(request):
                 _assert_painted(host, card, button)
         await pilot.resize_terminal(80, 24)
         await pilot.pause(0.3)
+        await _wait_for_actionable_card(card, pilot)
         assert select.has_focus and select.value == "deny"
         _pending_card(console, "next-round")
         await pilot.pause(0.3)
+        await _wait_for_actionable_card(card, pilot)
         assert card._batch_round_id == "next-round"
         assert card.query_one(Select) is not select
         for button in card.query(Button):
@@ -364,6 +371,7 @@ async def _verify_height_only_resize_reflows_existing_controls(request):
         _pending_card(console)
         await pilot.pause(0.3)
         card = console.query_one(ChatApprovalCard)
+        await _wait_for_actionable_card(card, pilot)
         card.query_one(".approval-more-options", Button).press()
         await pilot.pause()
         select = card.query_one(Select)
@@ -372,6 +380,7 @@ async def _verify_height_only_resize_reflows_existing_controls(request):
         assert not card.has_class("approval-compact")
         await pilot.resize_terminal(80, 24)
         await pilot.pause(0.3)
+        await _wait_for_actionable_card(card, pilot)
         assert card.has_class("approval-compact")
         assert card.query_one(Select) is select and select.has_focus
         for button in card.query(Button):
@@ -379,6 +388,7 @@ async def _verify_height_only_resize_reflows_existing_controls(request):
                 _assert_painted(host, card, button)
         await pilot.resize_terminal(80, 40)
         await pilot.pause(0.3)
+        await _wait_for_actionable_card(card, pilot)
         assert not card.has_class("approval-compact")
         assert card.query_one(Select) is select and select.value == "deny"
         # A hidden card skips the shell's 34/35-row crossing (TASK-39132
@@ -398,6 +408,7 @@ async def _verify_height_only_resize_reflows_existing_controls(request):
         card.render_lines = record_paint
         _pending_card(console, "shown-after-hidden-crossing")
         await pilot.pause(0.3)
+        await _wait_for_actionable_card(card, pilot)
         del card.render_lines
         assert painted and all(painted), f"compact per painted frame: {painted[:4]}"
         assert card.display and card.has_class("approval-compact")
@@ -500,8 +511,8 @@ async def test_batch_disclosure_actions_fit_real_compact_console(request):
                     payload["view"], round_id=theme, bulk_once=eligible
                 )
                 console.set_task_resume_state(TaskResumeState(pending_approval=payload))
-                await pilot.pause()
                 card = console.query_one(ChatApprovalCard)
+                await _wait_for_actionable_card(card, pilot)
                 more = card.query_one("#approval-more-options-batch", Button)
                 review = card.query_one("#approval-approve-all", Button)
                 initial_buttons = (
