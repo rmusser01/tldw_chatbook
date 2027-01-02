@@ -141,12 +141,13 @@ SHELF_RELEASABLE_PAUSES: frozenset[ConsolePreparationPauseKind] = frozenset(
 #: the card outlived the send the card made and offered Restore for an
 #: answered prompt, so the runtime records their unsent turn held off the
 #: shelf; it still holds the send's attachments for the card's Cancel. Only
-#: TEMPORARY_CAPTURE arises before durable acceptance today (the trace pauses
-#: come after it, where no unsent turn is kept); they are listed so a refusal
-#: in any of them would be held too.
+#: TEMPORARY_CAPTURE and CONTEXT_COMPACTION arise before durable acceptance
+#: today (the trace pauses come after it, where no unsent turn is kept); they
+#: are listed so a refusal in any of them would be held too.
 CARD_OWNED_PAUSES: frozenset[ConsolePreparationPauseKind] = frozenset(
     {
         ConsolePreparationPauseKind.TEMPORARY_CAPTURE,
+        ConsolePreparationPauseKind.CONTEXT_COMPACTION,
         ConsolePreparationPauseKind.TRACE_CALL,
         ConsolePreparationPauseKind.TRACE_PROVENANCE,
     }

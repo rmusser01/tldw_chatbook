@@ -6859,6 +6859,8 @@ class ConsoleSessionController:
             card_owned_pause,
             clear_answered_draft,
             own_draft_takes_it_back,
+            return_cancelled_trace_send,
+            saved_send_attachments,
             shelf_releasable,
             stop_cancelled_send,
             trace_card_returns_draft,
@@ -6866,6 +6868,9 @@ class ConsoleSessionController:
 
         controller = self._ensure_console_chat_controller()
         held = controller.trace_call_recovery_preparation()
+        if held is None or held.preparation_id != preparation_id:
+            # TASK-67411: the tab changed before the press got here.
+            held = controller.store.preparation_by_id(preparation_id)
         # TASK-33621.20: does the unsent-turn shelf list this pause too?
         releasable = shelf_releasable(held, preparation_id)
         # TASK-33621.18: a capture pause's unsent turn is kept, held off the
@@ -6875,17 +6880,8 @@ class ConsoleSessionController:
         runtime = self._console_runtime_accessor() if kept else None
         # TASK-34350: before the action; its UI sync mirrors the (empty) composer.
         trace_card = trace_card_returns_draft(held, preparation_id)  # TASK-33621.6
-        held_text = (
-            held.executed_draft
-            if held is not None
-            and held.preparation_id == preparation_id
-            and (
-                kept
-                or trace_card
-                or controller.context_compaction_hold(preparation_id) is not None
-            )
-            else ""
-        )
+        held_text = held.executed_draft if kept else ""  # a trace card is kept
+        files = saved_send_attachments(controller, preparation_id) if trace_card else ()
         original_inputs = None
         if held is not None and held.preparation_id == preparation_id:
             candidate = controller.store.session_input_snapshot(held.session_id)
@@ -6896,6 +6892,10 @@ class ConsoleSessionController:
         def retain_result(value):
             nonlocal completed_result
             completed_result = value
+            if trace_card and action == "cancel":
+                return_cancelled_trace_send(
+                    runtime, controller, held, files, self._sync_console_session_draft
+                )
 
         sync_ui = self._read_trace_recovery_finished()
         try:
@@ -6928,6 +6928,7 @@ class ConsoleSessionController:
                     return_to_composer=False,
                     interrupted=True,
                     taken=taken,
+                    question_id=getattr(held, "transient_user_message_id", None),
                 )
                 if held is not None and getattr(completed_result, "accepted", False):
                     self._end_answered_recall(
@@ -6954,8 +6955,6 @@ class ConsoleSessionController:
             else not trace_card_returns_draft(now_held, preparation_id)
             if trace_card
             else not card_owned_pause(now_held, preparation_id)
-            if card_owned
-            else controller.context_compaction_hold(preparation_id) is None
         )
         # TASK-33621.20: after a tab switch the turn goes back to its own draft.
         shown = (
@@ -7002,6 +7001,7 @@ class ConsoleSessionController:
                 accepted=bool(getattr(result, "accepted", False)),
                 return_to_composer=refill or to_own_draft,
                 taken=taken,
+                question_id=getattr(held, "transient_user_message_id", None),
                 cancelled_draft_revision=(
                     getattr(result, "cancelled_draft_revision", None)
                     if getattr(result, "session_id", None) == held.session_id
@@ -7011,8 +7011,8 @@ class ConsoleSessionController:
             )
             if returned is not None:
                 held_text = returned.draft  # with its attachments restaged
-            # A trace pause comes after the durable commit: nothing was kept.
-            refill = refill and (trace_card or returned is not None)
+            # A trace card's text went back at once (`retain_result`): not twice.
+            refill = refill and returned is not None
         cleared = False
         if refill:
             # Cancel puts the held message back where it came from.

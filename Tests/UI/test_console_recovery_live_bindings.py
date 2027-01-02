@@ -4,6 +4,10 @@ from types import SimpleNamespace
 import pytest
 
 pytestmark = pytest.mark.bootstrap_profile
+from tldw_chatbook.Chat.console_turn_preparation import (
+    ConsolePreparationPauseKind,
+    ConsoleTurnPreparationState,
+)
 from tldw_chatbook.UI.Console_Modules.wiring import build_console_controllers
 from tldw_chatbook.UI.Screens import chat_screen
 
@@ -54,6 +58,8 @@ async def test_region_recovery_callbacks_read_live_screen_and_preserve_order(
         executed_draft="held draft",
         session_id="held",
         input_draft_revision=7,
+        state=ConsoleTurnPreparationState.PAUSED,
+        pause_kind=ConsolePreparationPauseKind.CONTEXT_COMPACTION,
     )
 
     def preparation():
@@ -61,7 +67,6 @@ async def test_region_recovery_callbacks_read_live_screen_and_preserve_order(
         return held
 
     def context_hold(_):
-        events.append("hold")
         return hold[0]
 
     read_sessions = []
@@ -74,8 +79,23 @@ async def test_region_recovery_callbacks_read_live_screen_and_preserve_order(
 
     store = SimpleNamespace(
         active_session_id="held",
-        preparation_by_id=lambda _id: held,
+        preparation_by_id=lambda _id: held if hold[0] is not None else None,
         session_input_snapshot=session_inputs,
+        session_draft=lambda _id: draft,
+        durable_acceptance_fingerprint_for=lambda _id: None,
+    )
+    # TASK-67411: the hold's unsent turn is kept; Cancel gives it back.
+    settled_turn = []
+
+    def return_turn(_id, *, expected_draft_revision=None):
+        settled_turn.append("returned")
+        return SimpleNamespace(draft="held draft")
+
+    runtime = SimpleNamespace(
+        return_turn_recovery_to_draft=return_turn,
+        unhold_turn_recoveries_for_preparation=lambda _id: settled_turn.append(
+            "offered"
+        ),
     )
     message = object()
     controller = SimpleNamespace(
@@ -98,13 +118,18 @@ async def test_region_recovery_callbacks_read_live_screen_and_preserve_order(
         state_callback.__func__ is type(screen._session)._console_trace_recovery_state
     )
     started = lambda: None
-    finished = lambda: None
+
+    async def finished():
+        return None
+
     screen._start_console_transcript_sync_timer = started
     screen._sync_native_console_chat_ui = finished
     loaded = []
     composer = SimpleNamespace(draft_text=lambda: draft, load_draft=loaded.append)
     screen._console_composer_or_none = lambda: (events.append("composer"), composer)[1]
     screen._session._console_visible_draft_session_id = "held"
+    screen._session._console_runtime_accessor = lambda: runtime
+    screen._session._sync_console_session_draft = lambda: None
     result = object()
 
     async def dispatch(actual_controller, actual_action, preparation_id, **kwargs):
@@ -128,12 +153,20 @@ async def test_region_recovery_callbacks_read_live_screen_and_preserve_order(
 
     monkeypatch.setattr(chat_screen, "dispatch_trace_call_recovery_action", dispatch)
     assert await callback(action, "p") is result
-    assert events[:4] == ["held", "hold", "dispatch", "composer"]
+    assert events[:3] == ["held", "dispatch", "composer"]
     assert read_sessions == ["held"]
     assert loaded == (
         ["held draft"]
         if action == "cancel" and cleared and not draft and shown == "held"
         else []
+    )
+    # Still paused: the card keeps it. Otherwise it goes back once, or is offered.
+    assert settled_turn == (
+        []
+        if not cleared
+        else ["returned"]
+        if action == "cancel" and not draft
+        else ["offered"]
     )
     state = object()
 

@@ -24,7 +24,8 @@ otherwise.
 
 Card-owned pauses (TASK-33621.18): a capture pause has no shelf entry of its
 own to offer -- only its card ends it. Its unsent turn is recorded already
-held, and the card settles it the same way.
+held, and the card settles it the same way. So does a compaction hold's: once
+its card's send is refused, that turn is all that is left of the message.
 
 Sends behind a paused one (TASK-33621.56): the paused preparation holds the
 conversation's one admission slot, so the next send is refused before it has a
@@ -38,6 +39,8 @@ acted on -- never at boot.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from loguru import logger
@@ -60,6 +63,8 @@ TRACE_CARD_PAUSES = frozenset(
 #: What the shelf says about a send refused behind a paused one; the same words
 #: as the controller's own refusal (``_submit_draft_body``).
 LAST_SEND_BLOCKED_REASON = "Last send is blocked; resolve it first."
+#: What it says about a send cancelled on its trace card over a follow-up.
+CANCELLED_TRACE_SEND_REASON = "Send canceled; your message is kept here."
 
 
 class ConsoleLastSendBlockedError(RuntimeError):
@@ -149,6 +154,77 @@ def shelve_send_behind_trace_card(runtime: Any, store: Any, intent: Any) -> bool
             "Shelved send projection failed (exception_type={})", type(error).__name__
         )
     return True
+
+
+def saved_send_attachments(controller: Any, preparation_id: str) -> tuple[Any, ...]:
+    """Return the attachments a saved send took from its chat (TASK-79127).
+
+    Read before Cancel, which drops them with the send.
+
+    Args:
+        controller: The Console chat controller that saved the send.
+        preparation_id: The send's preparation id.
+
+    Returns:
+        The attachments as they were staged, in order; empty when it had none.
+    """
+    saved = controller._durable_postcommit_continuations.get(preparation_id)
+    return saved.prepared.attachments if saved and saved.prepared else ()
+
+
+def return_cancelled_trace_send(
+    runtime: Any,
+    controller: Any,
+    held: Any,
+    attachments: tuple[Any, ...],
+    sync_draft: Callable[[], object],
+) -> None:
+    """Give a send cancelled on its trace card back to its own chat, at once.
+
+    TASK-68143: a trace pause comes after the save, so the composer is empty
+    and no unsent turn is kept; Cancel deletes the question, the last copy.
+    Its text and attachments become the chat's draft again, or an unsent turn
+    when another text is there. Called before the card's repaint, which may be
+    cut off or find another chat in front.
+
+    Args:
+        runtime: The Console runtime owning the unsent-turn shelf, or None.
+        controller: The Console chat controller.
+        held: The send's preparation, as it was on the card.
+        attachments: What `saved_send_attachments` read before the Cancel.
+        sync_draft: Reconciles the composer with the active chat's draft. Run
+            first, so a tab change still under way cannot save the emptied
+            composer over the text; and last, so a shown chat's composer has it.
+    """
+    store, text, session_id = controller.store, held.executed_draft, held.session_id
+    if not (text.strip() or attachments) or trace_card_returns_draft(
+        store.preparation_by_id(held.preparation_id), held.preparation_id
+    ):
+        return  # Nothing to give, or Cancel was refused: the card still has it.
+    with suppress(Exception):
+        sync_draft()
+    if own_draft_takes_it_back(store, session_id, text):
+        store.restore_transferred_pending_attachments(session_id, attachments)
+        store.set_session_draft(session_id, text)
+    elif runtime is not None and any(row.id == session_id for row in store.sessions()):
+        from .console_runtime import _ConsoleTurnCustodyInputs, _ConsoleTurnCustodyRecord
+        from .console_turn_context import ConsoleTurnCustodyRequest
+
+        turn_id = held.preparation_id  # its own turn ended with the save
+        request = ConsoleTurnCustodyRequest(
+            turn_id, session_id, text, configuration=None
+        )
+        runtime._record_turn_recovery(
+            _ConsoleTurnCustodyRecord(
+                turn_id,
+                session_id,
+                request,
+                inputs=_ConsoleTurnCustodyInputs(attachments=attachments),
+            ),
+            reason=CANCELLED_TRACE_SEND_REASON,
+        )
+    with suppress(Exception):
+        sync_draft()
 
 
 def shelf_releasable(preparation: Any, preparation_id: str) -> bool:
@@ -396,6 +472,25 @@ def card_action_started(
     return take_draft_for_resend(controller.store, preparation_id, typed)
 
 
+def _turn_saved(store: Any, preparation_id: str, question_id: str | None) -> bool:
+    """Whether this send's message is already saved, whatever its result said.
+
+    TASK-67411: an action that fails just after the save reports a refusal, and
+    Continue can answer a held question that saving the chat then stores;
+    offered on the shelf, that message would be sent twice.
+    """
+    with suppress(KeyError):  # the question is gone
+        if question_id and store.get_message(question_id).persisted_message_id:
+            return True
+    fingerprint = store.durable_acceptance_fingerprint_for(preparation_id)
+    if fingerprint is None:
+        return False
+    if preparation_id in store._durable_tombstones:  # committed and retired
+        return True
+    commit = store.durable_turn_commit_for(preparation_id, fingerprint=fingerprint)
+    return commit is not None
+
+
 def card_action_finished(
     runtime: Any,
     controller: Any,
@@ -406,6 +501,7 @@ def card_action_finished(
     interrupted: bool = False,
     cancelled_draft_revision: int | None = None,
     taken: str = "",
+    question_id: str | None = None,
 ) -> Any:
     """Settle the shelf after a card action on a paused send.
 
@@ -413,7 +509,7 @@ def card_action_finished(
         runtime: The Console runtime owning the unsent-turn shelf, or None.
         controller: The Console chat controller.
         preparation_id: The paused send's preparation id.
-        accepted: The action sent the turn.
+        accepted: The action sent the turn (a recorded save counts too).
         return_to_composer: The action was a Cancel that took effect and the
             composer is empty -- or, after a tab switch, the turn's own draft
             is free (`own_draft_takes_it_back`) -- so the turn goes back there.
@@ -423,12 +519,13 @@ def card_action_finished(
         taken: What `card_action_started` took out of the composer. A send
             that paused again, or never started, gets it back there, unless
             a follow-up was typed meanwhile.
+        question_id: The send's question row; a stored one is never offered.
 
     Returns:
         The unsent turn put back as the draft (its ``draft`` is the text to
         load), or None.
     """
-    if accepted:
+    if accepted or _turn_saved(controller.store, preparation_id, question_id):
         if runtime is not None:
             runtime.forget_turn_recoveries_for_preparation(preparation_id)
         return None
