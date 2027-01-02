@@ -841,20 +841,28 @@ class BackupRestoreScreen(Screen):
 
     @work(exclusive=True, thread=True, group="backup-media")
     def _load_media(self, app, revision, offset):
+        reason = "Recheck the selected profile and local recovery state."
         try:
             page = self.service.recovered_media_details(limit=20, offset=offset)
-        except (OSError, ValueError, RuntimeError):
-            page = None
-        self._deliver(app, self._media_ready, revision, page)
+        except (OSError, ValueError, RuntimeError) as error:
+            page, reason = None, self._media_reason(error, reason)
+        self._deliver(app, self._media_ready, revision, page, reason)
 
-    async def _media_ready(self, revision, page):
+    def _media_reason(self, error, otherwise):
+        """Name a computer that was too busy; keep the panel's own copy otherwise."""
+        code = self.service.issue_code(error)
+        if code == "database_check_timeout":  # TASK-49520
+            return self.service.issue_message(code)
+        return otherwise
+
+    async def _media_ready(self, revision, page, reason):
         if not self.is_mounted or self._mode != "media" or revision != self._revision:
             return
         self._clear_media_review()
         listing = self.query_one("#backup-media-list", Vertical)
         await listing.remove_children()
         details = page["details"] if page is not None else None
-        text = "Recovered media unavailable. Recheck the selected profile and local recovery state."
+        text = "Recovered media unavailable. " + reason
         if page is not None:
             text = "Current profile: " + page["config"] + "\n"
             text += (
@@ -907,17 +915,18 @@ class BackupRestoreScreen(Screen):
 
     @work(exclusive=True, thread=True, group="backup-media-review")
     def _load_media_review(self, app, revision, asset_id):
+        reason = "Refresh current-profile details."
         try:
             review = self.service.review_recovered_media(asset_id)
-        except (OSError, ValueError, RuntimeError, KeyError):
-            review = None
-        self._deliver(app, self._media_review_ready, revision, review)
+        except (OSError, ValueError, RuntimeError, KeyError) as error:
+            review, reason = None, self._media_reason(error, reason)
+        self._deliver(app, self._media_review_ready, revision, review, reason)
 
-    def _media_review_ready(self, revision, review):
+    def _media_review_ready(self, revision, review, reason):
         if not self.is_mounted or self._mode != "media" or revision != self._revision:
             return
         self._media_review = review
-        text = "Asset review unavailable; refresh current-profile details."
+        text = "Asset review unavailable. " + reason
         if review is not None:
             owner = review.asset
             asset = owner.asset

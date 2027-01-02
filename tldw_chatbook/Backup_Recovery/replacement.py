@@ -16,6 +16,7 @@ from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.Utils.platform_files import os
 
 from . import archive_reader as reader
@@ -1943,7 +1944,13 @@ def replace(
                 )
             )
             finalize_candidate(candidate, plan, journal, session=session)
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError) as error:
+            # TASK-49520: a busy computer, not a fault in the restored data.
+            reason = (
+                "replacement_check_timeout"
+                if isinstance(error, HelperTimeoutError)
+                else "replacement_rolled_back"
+            )
             with journal._locked(exclusive=False) as parent:
                 rows = journal._records(parent)
             if any(row.event == "committed" for row in rows):
@@ -1964,7 +1971,7 @@ def replace(
                     journal, prepared, session, check_credentials, recovery_cancel
                 )
             _forget_personal_context_keys(plan, candidate)
-            raise ValueError("replacement_rolled_back") from None
+            raise ValueError(reason) from None
     return operation
 
 

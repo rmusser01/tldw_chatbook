@@ -14,6 +14,7 @@ from tldw_chatbook.Backup_Recovery.models import (
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import database_path, user_data_dir
 from tldw_chatbook.Backup_Recovery.recovery_files import _tree_member_id
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.Utils.path_validation import validate_recovery_relative_path
 
 # Owners whose persona_visual_assets locators are profile-relative ("<leaf>/...").
@@ -65,6 +66,8 @@ class _Assets(_Definition):
                 if size is not None and actual != (size, digest):
                     return ("asset_digest_mismatch",)
             return ()
+        except HelperTimeoutError:  # not an asset problem (TASK-49520)
+            raise
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             return ("asset_dependency_unavailable",)
 
@@ -159,6 +162,8 @@ class _Assets(_Definition):
         root = self._root(config)
         try:
             references = self._references(database_path(config, "chachanotes_db_path"))
+        except HelperTimeoutError:  # not an asset problem (TASK-49520)
+            raise
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             # TASK-41125: an unreadable core leaves the selection unknown. Keep
             # the root the core depends on, blocking, as the other persona
@@ -248,6 +253,8 @@ class _Assets(_Definition):
                         dict.fromkeys((*entries[0].dependencies, *required))
                     ),
                 )
+        except HelperTimeoutError:  # not an asset problem (TASK-49520)
+            raise
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             entries.append(
                 StorageItem(
@@ -297,6 +304,8 @@ class _Assets(_Definition):
                 if size is not None and actual != (size, digest):
                     return ("asset_digest_mismatch",)
             return ()
+        except HelperTimeoutError:  # not an asset problem (TASK-49520)
+            raise
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             return ("asset_dependency_unavailable",)
 

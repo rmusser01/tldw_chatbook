@@ -613,7 +613,8 @@ def verify_restored_key(path: Path) -> str | None:
                 if value is None
                 else profile_key_authenticates(connection, account, value)
             )
-    except (OSError, ValueError, sqlite3.Error):
+    # RuntimeError: the database helper ran out of time or failed (TASK-49520).
+    except (OSError, ValueError, sqlite3.Error, RuntimeError):
         return KEY_CHECK_UNAVAILABLE
     if verdict is None:
         return KEY_CHECK_UNAVAILABLE  # could not tell: keep the entry
