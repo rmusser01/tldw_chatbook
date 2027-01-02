@@ -733,6 +733,7 @@ async def test_returning_to_the_screen_when_nothing_is_stale_refetches_nothing()
 
         await workbench._push_conflicts_overlay()
         await pilot.pause()
+        assert pilot.app.screen is not workbench
         await pilot.press("escape")
         await pilot.pause()
         await pilot.app.workers.wait_for_complete()
@@ -1089,9 +1090,6 @@ class _PullService(MockSchedulingServiceMixin):
         self.sync_engine = SimpleNamespace(
             _run_phase=_run_phase, _pull_results=object()
         )
-
-    def sync_target_owner_id(self, owner_id=None) -> str:
-        return owner_id or self.owner_id
 
     async def list_tasks(self, owner_id=None, include_projections=True):
         return []

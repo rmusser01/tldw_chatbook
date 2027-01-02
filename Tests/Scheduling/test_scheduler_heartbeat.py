@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from tldw_chatbook.Scheduling.scheduler_heartbeat import (
     SchedulerHeartbeat,
@@ -95,15 +96,16 @@ def _make_loop(tmp_path, dispatch_raises=False):
                 raise RuntimeError("handler exploded")
             return []
 
-    loop = SchedulerLoop.__new__(SchedulerLoop)
-    # minimal hand-wired instance (avoid the full ctor's DB deps)
-    loop.clock = lambda: _t(0)
-    loop.poll_interval = 30.0
+    # The real constructor, so new loop state cannot be missing here. It opens
+    # no database: a tick only asks ``db`` for the path it takes admission on.
+    loop = SchedulerLoop(
+        SimpleNamespace(db_path=tmp_path / "scheduled.db"),
+        handlers={},
+        poll_interval=30.0,
+        clock=lambda: _t(0),
+        heartbeat_path=tmp_path / "hb.json",
+    )
     loop.queue = _Queue()
-    loop._heartbeat_path = tmp_path / "hb.json"
-    loop._last_success_at = None
-    loop._last_error = None
-    loop._last_tick_dispatch_seconds = 0.0
     loop._tick_count = 7
     return loop
 
@@ -227,6 +229,8 @@ async def test_emergency_stop_offload_failure_holds_dispatch(
         "the offload path failed and dispatch proceeded anyway -- the "
         "fail-safe must read a broken stop state as STOPPED"
     )
+    # The tick really ran: a refused admission also leaves ``pops`` empty.
+    assert read_heartbeat(tmp_path / "hb.json").held_by_emergency_stop is True
 
 
 @pytest.mark.asyncio
@@ -324,9 +328,6 @@ async def test_a_held_dispatch_is_recorded_in_the_next_heartbeat(tmp_path):
 
     loop = _make_loop(tmp_path)
     loop._emergency_stop_path = tmp_path / "stop.json"
-    # ``_offload``'s task bookkeeping (the full constructor's, TASK-33620.15.24).
-    loop._maintenance_db_tasks = set()
-    loop._maintenance_changed = asyncio.Event()
 
     set_emergency_stop(loop._emergency_stop_path, reason="hold")
     await loop._dispatch_due(_t(0))

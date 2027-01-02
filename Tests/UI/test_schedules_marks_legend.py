@@ -20,6 +20,10 @@ from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
 from Tests.UI.schedules_test_helpers import MockSchedulingDB, MockSchedulingServiceMixin
 
 
+# The mounted workbench's footer reads the guarded config while it composes.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class _Service(MockSchedulingServiceMixin):
     def __init__(self, *, with_missed: bool = False) -> None:
         self._with_missed = with_missed

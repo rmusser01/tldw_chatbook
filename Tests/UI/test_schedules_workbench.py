@@ -146,7 +146,7 @@ def test_static_content_gate_skips_equal_copy_but_updates_changed_copy() -> None
         update.assert_not_called()
 
         SchedulesWorkbench._update_static_content(target, "changed")
-        update.assert_called_once_with("changed")
+        update.assert_called_once_with("changed", layout=True)
 
 
 class MockSchedulingService(_MockSchedulingServiceMixin):
