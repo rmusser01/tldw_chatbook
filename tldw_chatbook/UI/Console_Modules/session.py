@@ -6858,14 +6858,19 @@ class ConsoleSessionController:
             card_action_started,
             card_owned_pause,
             clear_answered_draft,
+            composer_text_answered,
             own_draft_takes_it_back,
             shelf_releasable,
             stop_cancelled_send,
+            text_as_typed,
             trace_card_returns_draft,
         )
 
         controller = self._ensure_console_chat_controller()
         held = controller.trace_call_recovery_preparation()
+        if held is None or held.preparation_id != preparation_id:
+            # TASK-67411: the tab changed before the press got here.
+            held = controller.store.preparation_by_id(preparation_id)
         # TASK-33621.20: does the unsent-turn shelf list this pause too?
         releasable = shelf_releasable(held, preparation_id)
         # TASK-33621.18: a capture pause's unsent turn is kept, held off the
@@ -6873,17 +6878,14 @@ class ConsoleSessionController:
         card_owned = card_owned_pause(held, preparation_id)
         kept = releasable or card_owned
         runtime = self._console_runtime_accessor() if kept else None
+        sent = text_as_typed(runtime, held)
         # TASK-34350: before the action; its UI sync mirrors the (empty) composer.
         trace_card = trace_card_returns_draft(held, preparation_id)  # TASK-33621.6
         held_text = (
             held.executed_draft
             if held is not None
             and held.preparation_id == preparation_id
-            and (
-                kept
-                or trace_card
-                or controller.context_compaction_hold(preparation_id) is not None
-            )
+            and (kept or trace_card)
             else ""
         )
         original_inputs = None
@@ -6928,13 +6930,13 @@ class ConsoleSessionController:
                     return_to_composer=False,
                     interrupted=True,
                     taken=taken,
+                    question_id=getattr(held, "transient_user_message_id", None),
                 )
-                if held is not None and getattr(completed_result, "accepted", False):
+                if composer_text_answered(controller.store, held, completed_result):
                     self._end_answered_recall(
-                        held.session_id,
-                        held.executed_draft,
+                        held.session_id, sent,
                         cleared=clear_answered_draft(
-                            controller.store, held.session_id, held.executed_draft,
+                            controller.store, held.session_id, sent,
                             inputs=original_inputs,
                         ),
                     )
@@ -6954,8 +6956,6 @@ class ConsoleSessionController:
             else not trace_card_returns_draft(now_held, preparation_id)
             if trace_card
             else not card_owned_pause(now_held, preparation_id)
-            if card_owned
-            else controller.context_compaction_hold(preparation_id) is None
         )
         # TASK-33621.20: after a tab switch the turn goes back to its own draft.
         shown = (
@@ -7002,6 +7002,7 @@ class ConsoleSessionController:
                 accepted=bool(getattr(result, "accepted", False)),
                 return_to_composer=refill or to_own_draft,
                 taken=taken,
+                question_id=getattr(held, "transient_user_message_id", None),
                 cancelled_draft_revision=(
                     getattr(result, "cancelled_draft_revision", None)
                     if getattr(result, "session_id", None) == held.session_id
@@ -7017,8 +7018,7 @@ class ConsoleSessionController:
         if refill:
             # Cancel puts the held message back where it came from.
             composer.load_draft(held_text)
-        elif held is not None and getattr(result, "accepted", False):  # TASK-33621.18
-            sent = held.executed_draft if held.preparation_id == preparation_id else ""
+        elif composer_text_answered(controller.store, held, result):
             cleared = clear_answered_draft(
                 controller.store, held.session_id, sent, inputs=original_inputs
             )
