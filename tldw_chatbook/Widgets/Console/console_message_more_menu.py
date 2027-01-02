@@ -50,6 +50,25 @@ def message_more_menus_on_screen(
     return menus
 
 
+def should_dismiss_more_menu_on_refresh(transcript: ConsoleTranscript) -> bool:
+    """Return whether an open More menu must close on transcript refresh.
+
+    Every refresh asks, also before the app is ready, so this lives in a module
+    the transcript already imports and not in the lazy reveal module.
+    """
+    return bool(
+        transcript.is_attached
+        and any(
+            menu.owner is transcript
+            and (
+                menu.message_id != transcript.selected_message_id
+                or transcript._message_by_id(menu.message_id) is None
+            )
+            for menu in message_more_menus_on_screen(transcript.screen)
+        )
+    )
+
+
 def dismiss_message_more_menus(
     menus: Iterable["ConsoleMessageMoreMenu"],
 ) -> None:
