@@ -12206,17 +12206,24 @@ class ConsoleChatController:
         # returns before this point, and `_record_prompt_history` itself
         # skips empty (attachment-only) drafts. A wake notice is not a
         # prompt the user typed and never enters their prompt history.
-        if (
-            origin
-            not in (
-                ConsoleSubmissionOrigin.AGENT_WAKE,
-                ConsoleSubmissionOrigin.GOAL_ITERATION,
-                ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
-            )
-            and machine_input is None
-        ):
-            await self._record_prompt_history(clean_draft, session.id)
-        await wait_for_temporary_save(self.store, session.id)  # TASK-58637
+        try:
+            if (
+                origin
+                not in (
+                    ConsoleSubmissionOrigin.AGENT_WAKE,
+                    ConsoleSubmissionOrigin.GOAL_ITERATION,
+                    ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
+                )
+                and machine_input is None
+            ):
+                await self._record_prompt_history(clean_draft, session.id)
+            await wait_for_temporary_save(self.store, session.id)  # TASK-58637
+        except BaseException:
+            if echoed_user is None:  # else settle_unsent_question ends the send
+                self._release_send_cancelled_before_acceptance(
+                    session.id, None, preparation, origin
+                )
+            raise
         if self._disposed or (
             self._shutdown_requested.is_set()
             and origin
