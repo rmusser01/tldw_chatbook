@@ -75,6 +75,10 @@ not the file picker. (That control is labeled **Context rail** as of
   more collapse to a count (`📎 3 files`).
 - **Menu ▸ Attach file** stages another file; the **📎** indicator shows the
   new count.
+- **Restore** on an unsent message puts its files next to the ones already
+  staged, so the count can go above 5. All of them stay staged. Some
+  models take fewer images in one message and get only the first ones. To
+  attach another file, send or clear them first.
 - **✕** removes **everything** staged at once — toast "Attachment cleared".
   There is no per-file removal; to drop one of three, clear all and
   re-attach the two you want.

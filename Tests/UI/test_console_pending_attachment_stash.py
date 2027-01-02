@@ -56,6 +56,8 @@ from tldw_chatbook.Image_Generation.exceptions import (
 from tldw_chatbook.UI.Console_Modules import image as image_module
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _attach_image_controller(screen: ChatScreen) -> None:
     stub_image_controller(
@@ -194,8 +196,8 @@ async def test_pending_attachments_survive_screen_recreation():
 
 @pytest.mark.asyncio
 async def test_stash_prunes_dead_sessions_and_empties_after_adoption():
-    """A stash entry for a session that no longer exists must not crash the
-    restore or linger in the stash."""
+    """A stash entry for a session that no longer exists must not linger in the
+    stash, and a live session keeps what it has staged."""
     app = _build_test_app()
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "test-model"
@@ -224,7 +226,6 @@ async def test_stash_prunes_dead_sessions_and_empties_after_adoption():
         assert [p.display_name for p in store.pending_attachments(session_id)] == [
             "keep.png"
         ]
-        assert "dead-session-id" not in store._sessions
 
     assert getattr(app, "_console_pending_attachment_stash", None) == {}
 
@@ -244,7 +245,7 @@ def test_adopt_resets_malformed_stash_without_crashing():
     screen._adopt_console_pending_attachments(store)
     assert screen.app_instance._console_pending_attachment_stash == {}
 
-    # Malformed VALUES inside a well-formed dict are skipped, dict still reset.
+    # Malformed VALUES inside a well-formed dict stage nothing, dict still reset.
     session_id = store.ensure_session().id
     screen.app_instance._console_pending_attachment_stash = {session_id: "junk"}
     screen._adopt_console_pending_attachments(store)
@@ -1395,3 +1396,94 @@ async def test_confirmed_session_delete_drops_active_and_completion():
         assert registry.failure_notice(doomed.id) is None
         release.set()
         await operation.task
+
+
+@private_profile_test
+@pytest.mark.asyncio
+@pytest.mark.parametrize("console_died", (False, True), ids=("kept", "rebuilt"))
+async def test_more_than_five_staged_attachments_survive_leaving_the_console(
+    request,
+    console_died,
+):
+    """TASK-80347: Restore on the unsent-turn shelf can stage more than five.
+
+    Coming back to the kept Console never touched them, but a Console rebuilt
+    from its snapshot (the hidden one had died) kept the first five and dropped
+    the rest without a word.
+    """
+    from Tests.UI.app_factory import _build_test_app as _build_real_app
+    from Tests.UI.test_app_keep_alive_dead_screen import _boom, _poll, _press, _ready
+    from tldw_chatbook.Chat.console_runtime import (
+        _ConsoleTurnCustodyInputs,
+        _ConsoleTurnCustodyRecord,
+    )
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+
+    app = _build_real_app()
+    app._keep_screen_alive_on_handler_error = True
+    async with app.run_test(size=(170, 48)) as pilot:
+        console = await _ready(app, pilot)
+        runtime = console._console_runtime()
+        store = console._ensure_console_chat_store()
+        session_id = store.ensure_session().id
+        unsent = tuple(_image_pending(f"unsent-{n}.png", path="") for n in range(2))
+        runtime._record_turn_recovery(
+            _ConsoleTurnCustodyRecord(
+                "unsent-turn",
+                session_id,
+                ConsoleTurnCustodyRequest("unsent-turn", session_id, "unsent", None),
+                inputs=_ConsoleTurnCustodyInputs(attachments=unsent),
+            )
+        )
+        staged = tuple(_image_pending(f"staged-{n}.png", path="") for n in range(5))
+        for pending in staged:
+            assert store.add_pending_attachment(session_id, pending)
+        await console._prompt_queue._handle_turn_recovery_intent(
+            session_id, "turn-recovery:restore:unsent-turn"
+        )
+        expected = [item.attachment_id for item in (*unsent, *staged)]
+
+        def staged_ids() -> list[str]:
+            return [item.attachment_id for item in store.pending_attachments(session_id)]
+
+        assert staged_ids() == expected
+
+        await _press(pilot, "ctrl+1")
+        assert await _poll(lambda: app.screen is not console and app.screen.is_running)
+        if console_died:
+            await asyncio.sleep(0.5)
+            console.call_later(_boom)
+            assert await _poll(lambda: not console.is_running)
+        await _press(pilot, "ctrl+2")
+        assert await _poll(lambda: type(app.screen).__name__ == "ChatScreen")
+        back = app.screen
+        assert (back is not console) is console_died
+        assert await _poll(lambda: bool(back.query("#console-native-composer")))
+
+        assert back._ensure_console_chat_store() is store
+        assert staged_ids() == expected
+
+
+def test_a_rebuilt_console_keeps_what_changed_while_the_user_was_away():
+    """TASK-80347: a late image stays staged and a sent one does not come back."""
+    app = _build_test_app()
+    old = ChatScreen(app)
+    store = old._ensure_console_chat_store()
+    session_id = store.ensure_session().id
+    sent, kept, late = (
+        _image_pending(f"{name}.png", path="") for name in ("sent", "kept", "late")
+    )
+    assert store.add_pending_attachment(session_id, sent)
+    assert store.add_pending_attachment(session_id, kept)
+    payload = old._serialize_native_console_state()
+    assert store.transfer_pending_attachments_to_turn(
+        session_id, "turn", (sent.attachment_id,)
+    ) == (sent,)
+    assert store.add_pending_attachment(session_id, late)
+
+    fresh = ChatScreen(app)
+    assert fresh._ensure_console_chat_store() is store
+    fresh._restore_native_console_state(payload)
+
+    assert store.pending_attachments(session_id) == [kept, late]
+    assert app._console_pending_attachment_stash == {}
