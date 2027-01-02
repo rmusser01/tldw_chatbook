@@ -633,16 +633,17 @@ class ProjectIndexBindingCard(Vertical):
                     self._painted_semantic_model = self.semantic_status.settings.model_id
                 elif semantic_action and semantic_action.action == "disable":
                     self._semantic_destination = ""
-                choices = tuple(field.value for field in self._keyword_inputs())
                 applied = action is not None and action.action in {"enable", "apply"}
-                shown = self._painted_choices
+                untouched = submitted_choices if applied else self._painted_choices
                 self._painted_choices = (
                     "; ".join(p or "." for p in self.policy.include_prefixes),
                     "; ".join(self.policy.text_suffixes),
                 )
                 # Text typed meanwhile stays, and is unsaved against the new ones.
-                if choices == (submitted_choices if applied else shown):
-                    for field, value in zip(self._keyword_inputs(), self._painted_choices):
+                for field, was, value in zip(
+                    self._keyword_inputs(), untouched, self._painted_choices
+                ):
+                    if field.value == was:
                         field.value = value
                 guidance = {
                     "Off": "Off. Enable saves choices; Refresh starts a scan. Clear removes cached content.",

@@ -562,24 +562,55 @@ async def test_index_choices_typed_back_after_an_apply_are_unsaved(
 
 
 @private_profile_test
-async def test_index_choices_cleared_after_typing_before_the_first_load_are_unsaved(
+async def test_index_choices_typed_before_the_first_load_keep_only_what_was_typed(
     request, monkeypatch
 ):
     from tldw_chatbook.Workspaces.project_index.models import ProjectIndexPolicy
 
     card, loaded = _index_card(monkeypatch)
-    loaded.policy = ProjectIndexPolicy(("docs",), ())
+    loaded.policy = ProjectIndexPolicy(("docs",), (".py",))
     load, go_on = card._load, threading.Event()
     monkeypatch.setattr(card, "_load", lambda app: (go_on.wait(30), load(app))[1])
     async with _CardApp(card).run_test() as pilot:
-        folders = card.query_one(".project-index-prefixes", Input)
+        folders, suffixes = card._keyword_inputs()
         assert card.status is None
         folders.value = "src"
         go_on.set()
         await _until(pilot, lambda: card.status and not card._pending)
-        await _load_twice(pilot, card)
-        assert folders.value == "src"
+        # Apply sends both fields: the untouched one must show what is applied.
+        assert (folders.value, suffixes.value) == ("src", ".py")
         folders.value = ""  # every folder
+        loaded.policy = ProjectIndexPolicy(("docs",), (".md",))  # changed elsewhere
         await _load_twice(pilot, card)
-        assert folders.value == ""
+        assert (folders.value, suffixes.value) == ("", ".md")
+        assert card.has_unsaved_editor_state()
+        folders.value = "docs"
+        assert not card.has_unsaved_editor_state()
+
+
+@private_profile_test
+async def test_a_model_typed_while_another_is_chosen_stays_unsaved(
+    request, monkeypatch
+):
+    card, loaded = _index_card(monkeypatch)
+    go_on = threading.Event()
+
+    def stage(_app, action):
+        go_on.wait(30)
+        loaded.model = action.model_id
+        return None, ""
+
+    monkeypatch.setattr(card, "_execute_semantic", stage)
+    async with _CardApp(card).run_test(size=(120, 60)) as pilot:
+        await _until(pilot, lambda: card.status and not card._pending)
+        model = card.query_one(".project-semantic-model", Input)
+        before, model.value = model.value, "chosen"
+        buttons = card.query(".project-semantic-action").results(Button)
+        next(button for button in buttons if button.name == "semantic-stage").press()
+        await _until(pilot, lambda: card._pending)
+        model.value = before
+        go_on.set()
+        await _until(pilot, lambda: not card._pending)
+        await _load_twice(pilot, card)
+        assert (loaded.model, model.value) == ("chosen", before)
         assert card.has_unsaved_editor_state()

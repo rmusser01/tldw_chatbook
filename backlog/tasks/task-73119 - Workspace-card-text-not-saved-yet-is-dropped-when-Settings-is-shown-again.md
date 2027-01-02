@@ -53,17 +53,18 @@ Text typed on the workspace card now survives a rebuild of the same card, and op
 - Second review, before landing (2027-01-01):
   - Save details sends a kept field also when its text equals the value it was typed over but not the stored one; it said "saved" without saving.
   - An SSH add that lands during a pane swap is finished after the swap, so its used fields stay cleared and its button is enabled again.
-  - Index choices applied by the replaced card looked unsaved forever. Each status load now takes the applied choices as the card's baseline, rewrites only fields nobody has changed, and choices count as unsaved by meaning (`docs;` is `docs`). A third review found that two earlier forms of this fix could rewrite half-typed text, or lose an edit made while Apply was landing.
+  - Index choices applied by the replaced card looked unsaved forever. Each status load now takes the applied choices as the card's baseline, rewrites only a field nobody has changed (each on its own), and choices count as unsaved by meaning (`docs;` is `docs`). A third review found that two earlier forms of this fix could rewrite half-typed text, or lose an edit made while Apply was landing; a fourth, that editing one field kept the other from showing the applied choices.
   - Not done: asking about a persona or tool profile picked and not applied. Switching cards drops such a pick on purpose (`test_settings_workspace_assistant_journeys.py`), so changing that is a separate product decision.
 
 **Known limits**
 - Switching to another category or tab still drops the text (the leave question is PR 3974, TASK-43118). Archiving the open workspace drops it after its confirmation.
+- Index choices typed back to the earlier applied ones are replaced by the next status load when the card never saw its Apply land (Apply pressed twice, or another action during it). Same as before this change.
 - A row pressed in the instant the pane is being rebuilt can ask although nothing is unsaved. Nothing is lost.
 
 **Verified** (2026-12-30, on dev caee454485; the affected suites and the app check again on dev f56e9d40ee, whose #4457 moved the SSH editor into `ssh_workspace_actions.py`)
 - In the running app on a scratch profile. Before: a typed description was gone after Backup & Restore and after Set active, and another row opened without a question. After: it stays through Backup & Restore and Show archived; the row asks; Stay keeps it; Discard shows the stored text on reopening; no question after Save details.
 - `Tests/UI/test_settings_workspace_unsaved_text.py`: on the unfixed code 12 of its 14 cases fail; the other two call methods that are new here. All 14 pass with the change.
-- The cases added for the second and third review (two SSH, four index choices, the longer conflict case) fail without their fixes and pass with them. The Save fix was also checked in the running app: it refused, kept the text and left the other change alone.
+- The cases added for the later reviews (two SSH, five index choices, the longer conflict case) fail without their fixes and pass with them. The Save fix was also checked in the running app: it refused, kept the text and left the other change alone.
 - `test_a_settings_form_nothing_stages_counts_until_it_is_saved` (Dreams form) is flaky under load, on unchanged dev too: it reads the check after one pause, while the edit is still queued.
 - The Settings workspace, SSH, search and backup-check suites and the tests CI selects pass, except tests that are red on dev too: `test_every_rendered_setting_is_in_the_search_index` and `test_speech_provider_form_fields_match_the_panel_source` (same failure on both copies), and `test_settings_workspace_exclusions.py`, which lacks the `bootstrap_profile` marker and so cannot start locally. With the marker and longer pauses both of its tests pass.
 - `test_dirty_state_line_renders_without_a_new_row_at_211x44` (Console Behavior banner) is flaky under load: it reads the banner after one pause. Repeated alone it failed once in six runs here and once in six on unchanged dev, both times one edit behind.
