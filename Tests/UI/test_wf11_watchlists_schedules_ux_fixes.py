@@ -8,7 +8,7 @@ Covers F-11.1 through F-11.8:
   never claims "Server configured but not reachable".
 - F-11.4 & F-11.7: Watchlists '?' (question_mark) binding opens help, baseline
   footer hints render and restore after #sources-table blur, header bar is
-  1 row tall, and all 7 section tabs (including Overview) fit at 80x24.
+  1 row tall, and every section tab (including Overview) fits at 80x24.
 - F-11.5: SCHEDULES_SHORTCUTS leads with high-frequency verbs visible at 80x24.
 - F-11.6: WorkbenchHostScreen / ResultsHostScreen replace raw Textual Footer()
   with a compact single-row shortcut bar without duplicating Palette hints.
@@ -34,6 +34,7 @@ from Tests.UI.schedules_test_helpers import (
     settle_schedules_workbench,
     wait_for_schedules_queue,
 )
+from Tests.Watchlists.waits import until
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.models import ReminderTask, ScheduleKind
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
@@ -150,19 +151,19 @@ async def test_watchlists_question_mark_help_footer_and_80x24_tabs() -> None:
         header_bar = screen.query_one("#watchlists-header-bar")
         assert header_bar.region.height == 1, header_bar.region
 
-        # All 7 section tabs fit inside 80 cols with Overview painted
-        for section in (
-            "items",
-            "sources",
-            "runs",
-            "rules",
-            "notifications",
-            "artifacts",
-            "overview",
-        ):
-            tab = screen.query_one(f"#wl-tab-{section}", Button)
-            assert tab.region.width > 0, (section, tab.region)
-            assert tab.region.right <= 80, (section, tab.region)
+        # Every section tab fits inside 80 cols with Overview painted: the main
+        # row, then the row Activity opens (ADR-402).
+        def assert_tabs_fit(*sections: str) -> None:
+            for section in sections:
+                tab = screen.query_one(f"#wl-tab-{section}", Button)
+                assert tab.region.width > 0, (section, tab.region)
+                assert tab.region.right <= 80, (section, tab.region)
+
+        assert_tabs_fit("items", "sources", "activity", "artifacts")
+        await pilot.press("7")
+        activity = screen.query_one("#wl-activity-tabs")
+        await until(pilot, lambda: activity.region.width, "the Activity row")
+        assert_tabs_fit("runs", "rules", "notifications", "overview")
         overview_tab = screen.query_one("#wl-tab-overview", Button)
         tab_row = _rendered_lines(screen)[overview_tab.region.y]
         assert "Overview" in tab_row, tab_row

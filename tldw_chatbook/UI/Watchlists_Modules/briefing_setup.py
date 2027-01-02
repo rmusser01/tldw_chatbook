@@ -364,6 +364,7 @@ def empty_source_actions(screen: WatchlistsCollectionsScreen, section: str) -> l
                 id="wc-setup-briefing",
                 variant="primary",
                 compact=True,
+                tooltip="Choose feeds, check for news and write a summary.",
             )
         )
     actions.extend(

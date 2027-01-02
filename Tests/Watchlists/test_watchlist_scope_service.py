@@ -393,7 +393,7 @@ async def test_mark_all_read_server_backend_rejected():
 @pytest.mark.asyncio
 async def test_restore_items_new_forwards_denamespaced_ids_to_local_service():
     scope_service, local_service, _ = make_scope_service()
-    local_service.restore_items_new = AsyncMock(return_value=2)
+    local_service.restore_items_new = AsyncMock(return_value=[1, 2])
 
     result = await scope_service.restore_items_new(
         runtime_backend=WatchlistBackend.LOCAL,
@@ -403,7 +403,7 @@ async def test_restore_items_new_forwards_denamespaced_ids_to_local_service():
     # `_source_id_from_item_id` strips the display namespace, exactly as
     # `update_item` already does for its single item id; bare ids pass through.
     local_service.restore_items_new.assert_awaited_once_with(item_ids=["1", 2])
-    assert result == 2
+    assert result == [1, 2]
 
 
 @pytest.mark.asyncio

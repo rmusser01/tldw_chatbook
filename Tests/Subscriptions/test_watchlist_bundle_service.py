@@ -19,6 +19,53 @@ def service(db):
     return WatchlistBundleService(db)
 
 
+def test_deletion_impact_distinguishes_memberships_from_working_results(service, db):
+    source_id = db.add_subscription(
+        name="Desk",
+        type="rss",
+        source="https://desk.invalid/rss",
+        auto_pause_threshold=3,
+    )
+    first = service.create("Morning")["id"]
+    second = service.create("Evening")["id"]
+    for group in (first, second):
+        service.add_source(group, source_id)
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO briefings (watchlist_id) VALUES (?)", (first,))
+        conn.execute(
+            "INSERT INTO url_snapshots (subscription_id, url, content_hash) "
+            "VALUES (?, 'https://desk.invalid', 'h')",
+            (source_id,),
+        )
+        # Different counts, so a swapped column cannot pass.
+        for _ in range(3):
+            conn.execute(
+                "INSERT INTO local_watchlist_runs "
+                "(source_id, status, created_at, updated_at) "
+                "VALUES (?, 'completed', 'now', 'now')",
+                (source_id,),
+            )
+        for _ in range(4):
+            conn.execute(
+                "INSERT INTO local_watchlist_alert_rules "
+                "(job_id, name, condition_type, created_at, updated_at) "
+                "VALUES (?, 'Quiet', 'no_items', 'now', 'now')",
+                (source_id,),
+            )
+    impact = service.deletion_impact(kind="source", row_id=source_id)
+    assert impact == (
+        "Articles and changes (including starred): 0. Saved page versions: 1. "
+        "Runs: 3. Alert rules: 4. Memberships: 2."
+    )
+    assert "Memberships: 2" in service.deletion_impact(kind="source", row_id=source_id)
+    assert "Working briefings: 1" in service.deletion_impact(
+        kind="watchlist", row_id=first
+    )
+    service.delete(first)
+    assert db.get_subscription(source_id)["name"] == "Desk"
+    assert "Memberships: 1" in service.deletion_impact(kind="source", row_id=source_id)
+
+
 def test_create_and_list(service):
     created = service.create("Morning AI Brief", tags=["ai", "daily"])
     assert created["name"] == "Morning AI Brief"

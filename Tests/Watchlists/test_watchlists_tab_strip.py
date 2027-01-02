@@ -3,7 +3,9 @@ from textual.app import App, ComposeResult
 
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import (
     SECTIONS,
+    ActivityTabs,
     SectionSelected,
+    WatchlistsCentreStatus,
     WatchlistsTabStrip,
 )
 
@@ -16,6 +18,8 @@ class _StripApp(App):
 
     def compose(self) -> ComposeResult:
         yield WatchlistsTabStrip(active_section=self._active, id="wl-tabs")
+        if self._active in {"runs", "rules", "notifications", "overview"}:
+            yield ActivityTabs(active_section=self._active)
 
     def on_section_selected(self, message: SectionSelected) -> None:
         self.selected.append(message.section_id)
@@ -37,8 +41,8 @@ def test_read_is_the_first_section():
 
 
 @pytest.mark.asyncio
-async def test_every_section_has_a_tab():
-    app = _StripApp()
+async def test_every_section_has_a_tab_inside_activity():
+    app = _StripApp(active="runs")
     async with app.run_test():
         for section in (
             "items",
@@ -65,7 +69,8 @@ async def test_clicking_the_first_tab_posts_section_selected_for_items():
 async def test_clicking_a_tab_posts_section_selected():
     app = _StripApp()
     async with app.run_test() as pilot:
-        await pilot.click("#wl-tab-runs")
+        assert str(app.query_one("#wl-tab-artifacts").label) == "Briefings"
+        await pilot.click("#wl-tab-activity")
         await pilot.pause()
         assert app.selected == ["runs"]
 
@@ -76,6 +81,24 @@ async def test_the_active_tab_is_marked():
     async with app.run_test():
         assert app.query_one("#wl-tab-rules").has_class("is-active")
         assert not app.query_one("#wl-tab-runs").has_class("is-active")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["items", "runs"])
+async def test_the_activity_row_shows_only_on_activity_sections(first):
+    class _HeaderApp(App):
+        def compose(self) -> ComposeResult:
+            yield WatchlistsCentreStatus(first, [])
+
+    app = _HeaderApp()
+    async with app.run_test():
+        row = app.query_one("#wl-activity-tabs")
+        assert row.display is (first == "runs")
+        for section, _label in SECTIONS:
+            await app.query_one(WatchlistsCentreStatus).show(section, [])
+            assert row.display is (
+                section in {"runs", "rules", "notifications", "overview"}
+            ), section
 
 
 @pytest.mark.asyncio

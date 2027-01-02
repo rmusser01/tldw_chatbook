@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
+
+from textual.command import Hit, Hits, Provider
 from textual.widgets import DataTable
 
 from ..Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
+from .watchlists_tab_strip import SECTIONS
 
 SOURCE_SHORTCUTS = (
     ("Space", "toggle source"),
@@ -46,8 +51,10 @@ _READER = (
     ("j/k", "Move between items"),
     ("Space", "Next unread"),
     ("m / s / o", "Toggle read / star / open in browser"),
-    ("a / u", "Mark all read / undo"),
+    ("a / u", "Mark matching unread as read / undo"),
     ("/", "Search"),
+    ("Esc", "Back to the list on a narrow screen"),
+    ("Filter", "Ignored: restore an item. Arrivals: by date received"),
     ("r", "Refresh all"),
     ("Z", "Article Focus"),
 )
@@ -86,7 +93,7 @@ def watchlists_help(section: str, focused: object) -> WorkbenchHelpPanel:
                 ("d", "Delete / ignore"),
                 ("F6", "Move between panes and grips"),
                 ("z", "Toggle focused side pane"),
-                ("[ / ]", "Navigation / Inspector"),
+                ("[ / ]", "Scope (navigation) / Details (Inspector)"),
             ),
         )
     )
@@ -103,10 +110,78 @@ def quick_help(section: str, focused: object) -> str:
         " ".join(f"{key}={label}" for key, label in SOURCE_SHORTCUTS)
         if source_table_focused(section, focused)
         else "Read: j/k=move space=next-unread m=read/unread s=star o=open "
-        "a=mark-all-read u=undo /=search r=refresh-all"
+        "a=mark-matching-read u=undo /=search r=refresh-all Esc=back to list"
     )
     return (
         f"{_SETUP}\n{_SECTIONS} | n=new d=delete/ignore c=check p=preview ?=help | "
         f"{keys} | z=toggle focused side pane Z=Article Focus (Read only) "
-        "[=Navigation ]=Inspector | Reader is permanent"
+        "[=Scope (navigation) ]=Details (Inspector)"
     )
+
+
+class WatchlistsSourceSelectionCommandProvider(Provider):
+    """Expose source-selection commands only while their table owns focus."""
+
+    def commands(self) -> tuple[tuple[str, Callable[[], None], str], ...]:
+        screen = self.screen
+        if type(screen).__name__ != "WatchlistsCollectionsScreen":
+            return ()
+        if not source_table_focused(screen.active_section, screen.focused):
+            return ()
+        return (
+            (
+                "Sources: Toggle highlighted source",
+                screen.action_toggle_focused_source_selection,
+                "Toggle the highlighted source (Space)",
+            ),
+            (
+                "Sources: Extend selection up",
+                screen.action_extend_source_selection_up,
+                "Extend or contract the anchored range (Shift+Up)",
+            ),
+            (
+                "Sources: Extend selection down",
+                screen.action_extend_source_selection_down,
+                "Extend or contract the anchored range (Shift+Down)",
+            ),
+            (
+                "Sources: Toggle visible sources",
+                screen.action_toggle_visible_source_selection,
+                "Select or clear filtered rows while preserving hidden selections (v)",
+            ),
+            (
+                "Sources: Clear selected sources",
+                screen.action_clear_source_selection,
+                "Clear visible and hidden selected sources (x)",
+            ),
+        )
+
+    async def discover(self) -> Hits:
+        for label, callback, help_text in self.commands():
+            yield Hit(1.0, label, callback, help=help_text)
+
+    async def search(self, query: str) -> Hits:
+        matcher = self.matcher(query)
+        for label, callback, help_text in self.commands():
+            score = matcher.match(label)
+            if score > 0:
+                yield Hit(
+                    score,
+                    matcher.highlight(label),
+                    callback,
+                    help=help_text,
+                )
+
+
+class WatchlistsNavigationProvider(WatchlistsSourceSelectionCommandProvider):
+    """Find every section by name, including the former Artifacts label."""
+
+    def commands(self) -> tuple[tuple[str, Callable[[], None], str], ...]:
+        return tuple(
+            (
+                f"Watchlists: {label}" + (" (Artifacts)" if key == "artifacts" else ""),
+                partial(self.screen.action_switch_section, key),
+                f"Open {label} ({number})",
+            )
+            for number, (key, label) in enumerate(SECTIONS, 1)
+        )

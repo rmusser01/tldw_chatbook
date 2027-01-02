@@ -685,6 +685,7 @@ class LocalWatchlistsService:
         is_flagged: bool | None = None,
         search: str | None = None,
         since: str | None = None,
+        arrived_since: str | None = None,
         snapshot_max_item_id: int | None = None,
         after: WatchlistItemCursor | None = None,
     ) -> WatchlistItemPage:
@@ -701,6 +702,7 @@ class LocalWatchlistsService:
             is_flagged: Optional starred-state scope.
             search: Optional full-text terms.
             since: Optional effective-date floor.
+            arrived_since: Optional UTC floor on receipt, independent of publication.
             snapshot_max_item_id: Existing snapshot high-water.
             after: Optional continuation cursor.
 
@@ -721,6 +723,7 @@ class LocalWatchlistsService:
             is_flagged=is_flagged,
             search=search,
             since=since,
+            **({"arrived_since": arrived_since} if arrived_since else {}),
             snapshot_max_item_id=snapshot_max_item_id,
             after=after,
         )
@@ -729,6 +732,7 @@ class LocalWatchlistsService:
             has_more=page.has_more,
             snapshot_max_item_id=page.snapshot_max_item_id,
             snapshot_count=page.snapshot_count,
+            snapshot_unread=page.snapshot_unread,
             next_cursor=page.next_cursor,
         )
 
@@ -745,6 +749,7 @@ class LocalWatchlistsService:
         is_flagged: bool | None = None,
         search: str | None = None,
         since: str | None = None,
+        arrived_since: str | None = None,
     ) -> int:
         """Count matching local Reader items created after a snapshot.
 
@@ -759,6 +764,7 @@ class LocalWatchlistsService:
             is_flagged: Optional starred-state scope.
             search: Optional full-text terms.
             since: Optional effective-date floor.
+            arrived_since: Optional UTC floor on receipt, independent of publication.
 
         Returns:
             Number of matching rows created after the high-water.
@@ -778,6 +784,7 @@ class LocalWatchlistsService:
                 is_flagged=is_flagged,
                 search=search,
                 since=since,
+                **({"arrived_since": arrived_since} if arrived_since else {}),
             )
         )
 
@@ -1084,6 +1091,11 @@ class LocalWatchlistsService:
         source_id: Any = None,
         watchlist_id: Any = None,
         unassigned_only: bool = False,
+        snapshot_max_item_id: int | None = None,
+        is_flagged: bool | None = None,
+        search: str | None = None,
+        since: str | None = None,
+        arrived_since: str | None = None,
     ) -> list[int]:
         """Mark every ``new`` item in scope ``reviewed``; return the affected ids.
 
@@ -1099,6 +1111,11 @@ class LocalWatchlistsService:
                 or `None` for every watchlist's.
             unassigned_only: Restrict to items of sources belonging to no
                 watchlist.
+            snapshot_max_item_id: Inclusive high-water of the committed results.
+            is_flagged: Optional starred-state predicate.
+            search: Terms from the committed search.
+            since: Effective date floor.
+            arrived_since: Receipt date floor.
 
         Returns:
             The local row ids moved to ``reviewed``.
@@ -1110,9 +1127,19 @@ class LocalWatchlistsService:
             subscription_id=int(source_id) if source_id is not None else None,
             watchlist_id=int(watchlist_id) if watchlist_id is not None else None,
             unassigned_only=bool(unassigned_only),
+            snapshot_max_item_id=snapshot_max_item_id,
+            is_flagged=is_flagged,
+            search=search,
+            since=since,
+            arrived_since=arrived_since,
         )
 
-    async def restore_items_new(self, *, item_ids: list[Any]) -> int:
+    async def restore_ignored_item(self, *, item_id: Any) -> bool:
+        """Restore one ignored local article to unread."""
+        db = self._db()
+        return await run_db_off_loop(db, db.restore_ignored_item, int(item_id))
+
+    async def restore_items_new(self, *, item_ids: list[Any]) -> list[int]:
         """Move the given ids back to ``new`` — the undo half of `mark_all_read`.
 
         Only rows still ``reviewed`` are restored (`SubscriptionsDB`
@@ -1124,7 +1151,7 @@ class LocalWatchlistsService:
                 `mark_all_read` returned.
 
         Returns:
-            How many rows were actually restored.
+            The ids of the rows actually restored.
 
         Raises:
             ValueError: If any id is not an integer id.

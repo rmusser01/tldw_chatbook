@@ -17,6 +17,8 @@ from Tests.Watchlists.test_watchlists_collections_screen import (
     _settle_mount_items_load,
 )
 from Tests.Watchlists.waits import wait_until
+from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
+from tldw_chatbook.UI.Watchlists_Modules.reader_actions import mark_read_worker
 from tldw_chatbook.Subscriptions.watchlist_item_page import (
     WatchlistItemCursor,
     WatchlistItemPage,
@@ -97,7 +99,7 @@ async def _open_screen(controller: AsyncMock):
     app = _build_test_app()
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.1)
+        await pilot.pause()
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
         # Let the mount-time workers (items, snapshot, tree, overview) finish
@@ -1491,6 +1493,110 @@ async def test_query_pin_merges_displaced_row_with_service_continuation(reason):
 
 
 @pytest.mark.asyncio
+async def test_early_undo_targets_pending_search_instead_of_previous_batch():
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [21], high_water=21, snapshot_count=1
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_mark(**kwargs):
+        started.set()
+        await release.wait()
+        return [21]
+
+    controller.mark_all_read.side_effect = delayed_mark
+    controller.restore_items_new.return_value = [21]
+    async with _open_screen(controller) as (screen, pilot):
+        screen._items_search_query = "ice"
+        assert await screen._replace_items_snapshot(reason="search")
+        screen._last_mark_all_read_batch = [1, 2, 3]
+        screen.action_mark_all_read()
+        await _wait_until(pilot, started.is_set)
+        screen.action_undo_mark_all_read()
+        controller.restore_items_new.assert_not_awaited()
+        release.set()
+        await _wait_until(pilot, lambda: screen._reader_batch_state is None)
+        controller.mark_all_read.assert_awaited_once_with(
+            runtime_backend="local", snapshot_max_item_id=21, search="ice"
+        )
+        controller.restore_items_new.assert_awaited_once_with(
+            runtime_backend="local", item_ids=[21]
+        )
+        assert not screen._last_mark_all_read_batch
+        assert "Restored 1" in screen._reader_batch_receipt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", [[], RuntimeError("locked")], ids=["no match", "failed write"]
+)
+async def test_a_second_mark_read_that_writes_nothing_keeps_the_undo(outcome):
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [21], high_water=21, snapshot_count=1
+    )
+    controller.mark_all_read.side_effect = [outcome]
+    controller.restore_items_new.return_value = [1, 2, 3]
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="search")
+        screen._last_mark_all_read_batch = [1, 2, 3]
+        screen.action_mark_all_read()
+        await _wait_until(pilot, lambda: screen._reader_batch_state is None)
+        controller.mark_all_read.assert_awaited_once()
+        screen.action_undo_mark_all_read()
+        await _wait_until(pilot, lambda: not screen._last_mark_all_read_batch)
+        controller.restore_items_new.assert_awaited_once_with(
+            runtime_backend="local", item_ids=[1, 2, 3]
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("section, toasts", [("runs", 0), ("rules", 1)])
+async def test_a_failed_rules_load_toasts_on_rules_and_shows_inline_on_runs(
+    section, toasts
+):
+    controller = AsyncMock()
+    controller.list_alert_rules.side_effect = RuntimeError("locked")
+    async with _open_screen(controller) as (screen, pilot):
+        screen.app_instance.notify = Mock()
+        screen.active_section = section
+        await _wait_until(pilot, lambda: screen._rendered_section == section)
+        rule = {"id": 1, "name": "Quiet", "enabled": True}
+        screen._loaded_rules = screen._runs_rules = [rule]
+        for pane in screen.query(RunsPane):
+            pane.check_rules = [rule]
+        screen.app_instance.notify.reset_mock()
+        await screen._load_rules()
+        assert screen.app_instance.notify.call_count == toasts
+        # The last good list stays for Rules, which must not claim to be empty.
+        assert screen._loaded_rules == [rule]
+        for pane in screen.query(RunsPane):
+            assert pane.check_rules is None
+        assert bool(screen.query(RunsPane)) is (section == "runs")
+
+
+@pytest.mark.asyncio
+async def test_partial_undo_repaints_restored_rows_when_the_reload_fails():
+    controller = AsyncMock()
+    page = _page([2, 1], high_water=2, snapshot_count=2)
+    for row in page.items:
+        row["status"] = "reviewed"
+    controller.list_reader_items_page.side_effect = [page, RuntimeError("locked")]
+    controller.restore_items_new.return_value = [1]
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial")
+        screen._last_mark_all_read_batch = [1, 2]
+        screen.action_undo_mark_all_read()
+        await _wait_until(pilot, lambda: screen._reader_batch_state is None)
+        assert "Restored 1 unread · 1 skipped" in screen._reader_batch_receipt
+        assert {row["item_id"]: row["status"] for row in screen._loaded_items} == {
+            1: "new",
+            2: "reviewed",
+        }
+
+
+@pytest.mark.asyncio
 async def test_mark_all_read_rebuilds_multi_page_unread_snapshot():
     controller = AsyncMock()
     controller.list_reader_items_page.side_effect = [
@@ -1510,7 +1616,7 @@ async def test_mark_all_read_rebuilds_multi_page_unread_snapshot():
         assert screen._items_snapshot.snapshot_count == 60
         assert screen._items_snapshot.has_next(0) is True
 
-        await screen._mark_all_read_worker()
+        await mark_read_worker(screen, screen._items_snapshot)
 
         assert controller.list_reader_items_page.await_count == 2
         assert screen._items_snapshot.snapshot_count == 0
@@ -1537,7 +1643,7 @@ async def test_mark_all_read_closes_uncached_tail_when_rebuild_fails():
         screen._items_status_filter = "unread"
         assert await screen._replace_items_snapshot(reason="filter") is True
 
-        await screen._mark_all_read_worker()
+        await mark_read_worker(screen, screen._items_snapshot)
 
         assert controller.list_reader_items_page.await_count == 2
         assert screen._items_snapshot.snapshot_count == 50
@@ -2204,3 +2310,132 @@ async def test_pending_scope_only_newest_request_can_publish():
         )
         assert [row["item_id"] for row in screen._loaded_items] == [9]
         assert screen._items_snapshot_count == 9
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status_filter, open_status, listed, stays_open",
+    [
+        ("arrivals", "reviewed", True, True),
+        ("arrivals", "reviewed", False, True),
+        ("arrivals", "ignored", False, False),
+        ("arrivals", "error", False, False),
+        ("arrivals-old", "reviewed", False, False),
+        ("arrivals-same-second", "reviewed", False, True),
+        ("arrivals-undated", "reviewed", False, False),
+        ("dismissed", "ignored", True, True),
+        ("dismissed", "ignored", False, True),
+        ("dismissed", "reviewed", False, False),
+        ("all", "ignored", False, False),
+        ("unread", "reviewed", False, True),
+    ],
+)
+async def test_a_filter_change_closes_only_an_article_the_new_list_should_not_hold(
+    status_filter, open_status, listed, stays_open
+):
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [2, 1], high_water=2, snapshot_count=2
+    )
+    status_filter, _, case = status_filter.partition("-")
+    async with _open_screen(controller) as (screen, _pilot):
+        assert await screen._replace_items_snapshot(reason="initial")
+        # Received on 13 August. Unlisted here also covers "on a later page".
+        screen._arrival_floor = {
+            "old": "2026-08-14T00:00:00+00:00",
+            "same-second": "2026-08-13T12:02:00.500000+00:00",
+        }.get(case, "2026-08-13T00:00:00+00:00")
+        opened = next(row for row in screen._loaded_items if row["item_id"] == 2)
+        opened["status"] = open_status
+        if case == "undated":
+            opened["created_at"] = None
+        screen._selected_content_item = opened
+        controller.list_reader_items_page.return_value = _page(
+            [2, 1] if listed else [1], high_water=2, snapshot_count=2
+        )
+        screen._items_status_filter = status_filter
+        screen._selected_content_page_key = screen._items_page_key(
+            scope=screen.tree_scope,
+            status="new" if status_filter == "unread" else status_filter,
+            search="",
+        )
+        assert await screen._replace_items_snapshot(reason="filter")
+        assert bool(screen._selected_content_item) is stays_open
+
+
+@pytest.mark.asyncio
+async def test_arrival_date_commits_only_valid_submitted_receipt_boundaries():
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [1], high_water=1, snapshot_count=1
+    )
+    async with _open_screen(controller) as (screen, pilot):
+        screen.query_one("#items-status-select").value = "arrivals"
+        await _wait_until(
+            pilot,
+            lambda: (
+                screen._items_status_filter == "arrivals"
+                and not screen._items_page_loading
+            ),
+        )
+        field = screen.query_one("#items-arrived-since")
+        field.focus()
+        field.value = "2025-02-30"
+        await pilot.press("enter")
+        assert screen._arrival_floor is None
+        field.value = "2025-02-28"
+        await pilot.press("enter")
+        await _wait_until(
+            pilot, lambda: screen._arrival_floor and not screen._items_page_loading
+        )
+        assert (
+            screen._items_snapshot.query.as_kwargs()["arrived_since"]
+            == "2025-02-28T00:00:00+00:00"
+        )
+        assert "2025-02-28" in str(screen.query_one("#items-arrival-label").renderable)
+        # A second Enter repeats the applied date. Only a cleared field resets it.
+        assert field.value == "2025-02-28"
+        reloads = controller.list_reader_items_page.await_count
+        field.focus()
+        await pilot.press("enter")
+        await _wait_until(
+            pilot,
+            lambda: (
+                controller.list_reader_items_page.await_count > reloads
+                and not screen._items_page_loading
+            ),
+        )
+        assert screen._arrival_floor == "2025-02-28T00:00:00+00:00"
+        # A failed load keeps the old rows and label, and the date for a retry.
+        page = controller.list_reader_items_page.return_value
+        controller.list_reader_items_page.side_effect = RuntimeError("locked")
+        field.value = "2025-01-15"
+        await pilot.press("enter")
+        await _wait_until(
+            pilot,
+            lambda: (
+                screen._arrival_floor == "2025-01-15T00:00:00+00:00"
+                and not screen._items_page_loading
+            ),
+        )
+        assert field.value == "2025-01-15" and screen._loaded_items
+        assert "2025-02-28" in str(screen.query_one("#items-arrival-label").renderable)
+        controller.list_reader_items_page.side_effect = None
+        controller.list_reader_items_page.return_value = page
+        await pilot.press("enter")
+        await _wait_until(
+            pilot,
+            lambda: (
+                "2025-01-15" in str(screen.query_one("#items-arrival-label").renderable)
+            ),
+        )
+        field.value = ""
+        await pilot.press("enter")
+        await _wait_until(
+            pilot,
+            lambda: screen._arrival_floor is None and not screen._items_page_loading,
+        )
+        assert (
+            screen._items_snapshot.query.as_kwargs()["arrived_since"]
+            != "2025-02-28T00:00:00+00:00"
+        )

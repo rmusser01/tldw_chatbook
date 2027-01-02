@@ -1349,7 +1349,7 @@ def test_watchlists_help_and_footer_bindings_only_advertise_live_pane_actions():
     )
 
 
-def test_watchlists_context_help_names_permanent_reader_and_side_pane_actions():
+def test_watchlists_context_help_names_side_pane_actions():
     app = _build_test_app()
     app.notify = Mock()
     screen = WatchlistsCollectionsScreen(app)
@@ -1359,8 +1359,8 @@ def test_watchlists_context_help_names_permanent_reader_and_side_pane_actions():
     copy = str(app.notify.call_args.args[0])
     assert "z=toggle focused side pane" in copy
     assert "Z=Article Focus (Read only)" in copy
-    assert "[=Navigation ]=Inspector" in copy
-    assert "Reader is permanent" in copy
+    assert "[=Scope (navigation) ]=Details (Inspector)" in copy
+    assert "Esc=back to list" in copy and "permanent" not in copy
     assert "solo" not in copy.lower()
     assert "Expand" not in copy
     assert "collapsed header" not in copy.lower()
@@ -1452,7 +1452,7 @@ async def test_watchlists_collections_service_failure_uses_recovery_copy():
             in _visible_text(screen)
         )
         assert button.disabled is True
-        assert "Watchlists services are unavailable" in str(button.tooltip)
+        assert "Retry the source summary" in str(button.tooltip)
 
 
 @pytest.mark.asyncio
@@ -2473,7 +2473,6 @@ KNOWN_MISSING_TOOLTIPS = {
         "scheduling-detail-runs-on-retry",
         "scheduling-manage-briefings",
     },
-    "watchlists_collections": {"wc-setup-briefing"},
 }
 
 
@@ -2615,7 +2614,10 @@ async def test_workflows_existing_approval_is_followed_in_console_without_run_co
 
     async with host.run_test(size=(180, 45)) as pilot:
         screen = _active_destination_screen(host)
+        # Loading rebuilds the page once, which replaces and moves the button.
+        await _wait_for_selector(screen, pilot, "#workflow-panes", timeout=10.0)
         await _wait_for_visible_text(screen, pilot, "Publish newsletter")
+        await pilot.pause()
         visible_text = _visible_text(screen)
         launch_button = screen.query_one("#workflows-launch-in-console", Button)
         assert screen.query_one("#workflow-run", Button).disabled
