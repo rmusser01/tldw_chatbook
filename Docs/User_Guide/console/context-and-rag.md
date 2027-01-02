@@ -130,7 +130,13 @@ and memory:
     set **When limit nears** to Automatic or Off, or raise the budget. Your
     message stays held until you pick one of the other choices.
   - **Cancel send** sends nothing and compacts nothing; your message goes back
-    to the composer.
+    to the composer, attachments included.
+
+  A message that is refused after you chose to send it (for example because the
+  provider is not ready) usually stays on a card, where you can try again or
+  cancel. If it cannot stay there (for example after the emergency stop), or you
+  changed or cleared the composer before **Cancel send**, it is offered above
+  the composer as an unsent turn: **Restore** gives back its text and attachments.
 
   If Chatbook restarts while your answered message waits (for example on a
   **Trace capture blocked** card), the answer is forgotten. The message's
