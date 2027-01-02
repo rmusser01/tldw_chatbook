@@ -337,12 +337,23 @@ class SplashScreen(Container):
             logger.error(f"Failed to load splash screen config: {e}")
             return default_config
 
+    _sequential_card_index: int = 0
+
     def _select_card(self) -> str:
         """Select which splash card to use based on config."""
         card_selection = self.config.get("card_selection", "random")
 
-        # Always use random selection unless a specific card is set
-        if card_selection == "random" or card_selection == "sequential":
+        if card_selection == "sequential":
+            selectable_cards = random_pool(
+                self.config.get("active_cards", ["default"]),
+                self._cards,
+            )
+            index = type(self)._sequential_card_index % len(selectable_cards)
+            type(self)._sequential_card_index = (index + 1) % len(selectable_cards)
+            selected_card = selectable_cards[index]
+            logger.info(f"Sequentially selected splash card: {selected_card}")
+            return selected_card
+        elif card_selection == "random":
             # Pick random from active cards that have registered definitions.
             # TASK-34100.13: joke and persona cards (the JULES intro, the
             # URMOM high-score table) only play when chosen by name.
@@ -402,8 +413,8 @@ class SplashScreen(Container):
         # Handle custom image special case
         if "custom_image" in cards:
             custom_image_path = get_cli_setting(
-                "splash_screen.custom_image_path", None, ""
-            )
+                "splash_screen.effects", "custom_image_path", ""
+            ) or get_cli_setting("splash_screen", "custom_image_path", "")
             if custom_image_path:
                 cards["custom_image"]["image_path"] = custom_image_path
 
@@ -519,8 +530,15 @@ class SplashScreen(Container):
                     self.effect_handler = effect_class(
                         self, width=width, height=height, **effect_kwargs
                     )
+                    try:
+                        speed_multiplier = float(self.config.get("animation_speed", 1.0))
+                    except (TypeError, ValueError):
+                        speed_multiplier = 1.0
+                    if speed_multiplier <= 0:
+                        speed_multiplier = 1.0
+                    base_interval = float(self.card_data.get("animation_speed", 0.05))
                     self._animation_interval = max(
-                        float(self.card_data.get("animation_speed", 0.05)), 0.01
+                        base_interval / speed_multiplier, 0.01
                     )
                     self._last_frame_content = None
                     # Render frame 0 synchronously: playback must be visible

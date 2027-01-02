@@ -286,14 +286,35 @@ class BaseReranker(ABC):
                 retries += 1
                 await asyncio.sleep(1 * retries)
 
+    def _model_thinks_by_default(self) -> bool:
+        """Whether the configured model spends completion tokens on reasoning by default."""
+        from tldw_chatbook import model_capabilities as caps
+
+        provider = str(self.config.model_provider or "").strip().lower()
+        model = self.config.model_name
+        if provider == "deepseek":
+            effective = caps.resolve_deepseek_effective_model(model)
+            return caps.deepseek_model_thinks_by_default(effective)
+        if not model:
+            return False
+        return bool(
+            caps.model_always_reasons(model)
+            or caps.openai_model_rejects_sampling_params(model)
+            or caps.anthropic_model_thinks_by_default(model)
+            or caps.deepseek_model_thinks_by_default(model)
+            or caps.google_model_thinks_inside_output_cap(model)
+            or caps.moonshot_model_returns_reasoning_content(model)
+        )
+
     def _effective_max_tokens(self) -> int:
         """The token budget this call actually runs with (TASK-17365).
 
         ``max(configured, REASONING_TOKEN_FLOOR)`` when ``include_reasoning``
-        is on, the configured value otherwise. ``max`` is the whole point:
-        this is a floor, so a deliberate ``max_tokens = 4000`` comes through
-        as 4000 and only a budget too small to hold the explanation the
-        config asked for is raised.
+        is on or when the configured model reasons by default, the configured
+        value otherwise. ``max`` is the whole point: this is a floor, so a
+        deliberate ``max_tokens = 4000`` comes through as 4000 and only a
+        budget too small to hold the explanation or default reasoning tokens
+        is raised.
 
         It applies here, at the one place the budget is consumed, so it
         covers every strategy and -- more importantly -- every profile,
@@ -304,7 +325,7 @@ class BaseReranker(ABC):
         Returns:
             The ``max_tokens`` value to send to ``chat_api_call``.
         """
-        if self.config.include_reasoning:
+        if self.config.include_reasoning or self._model_thinks_by_default():
             return max(self.config.max_tokens, REASONING_TOKEN_FLOOR)
         return self.config.max_tokens
 

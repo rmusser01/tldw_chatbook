@@ -13,6 +13,7 @@ import logging
 from loguru import logger
 
 # Import tldw_chatbook components
+from ..Chat.Chat_Functions import chat_api_call, extract_response_content
 from ..config import get_api_key
 from ..DB.ChaChaNotes_DB import CharactersRAGDB
 from ..DB.Client_Media_DB_v2 import MediaDatabase
@@ -31,34 +32,6 @@ from .activation import in_worker
 # means "no limit").
 MAX_SEARCH_QUERY_LENGTH = 2000
 MAX_SEARCH_RESULTS_LIMIT = 100
-
-# `save_conversation_from_messages` (tldw_chatbook.Chat.Chat_Functions) and
-# `chat_with_provider` (tldw_chatbook.LLM_Calls.LLM_API_Calls) were both
-# removed/renamed upstream at some point without this module being updated
-# (verified: neither name exists anywhere in the current tree, grepped
-# across tldw_chatbook/**/*.py -- LLM_API_Calls.py only exposes
-# provider-specific `chat_with_<provider>()` functions now, no unified
-# dispatcher). `chat_with_character()` below is the only caller of either
-# name; keep it failing loudly and gracefully (caught by its own
-# try/except, same "not available yet" contract as
-# `LocalMCPRuntimeDelegate._tool_chat_with_llm()` in
-# local_runtime_delegate.py) rather than leaving a dangling import that
-# breaks every OTHER tool in this module at import time too (QA round
-# mcp-hub-phase3-2026-07, Defect 2).
-
-
-def save_conversation_from_messages(*_args: Any, **_kwargs: Any) -> str:
-    raise NotImplementedError(
-        "MCP chat_with_character: no save_conversation_from_messages() persistence "
-        "helper is available in this build (dead upstream reference)."
-    )
-
-
-def chat_with_provider(*, provider: str, **_kwargs: Any) -> str:
-    raise NotImplementedError(
-        f"MCP chat_with_character: no unified chat_with_provider() dispatcher is "
-        f"available for provider={provider!r} in this build (dead upstream reference)."
-    )
 
 
 class MCPTools:
@@ -125,59 +98,72 @@ class MCPTools:
             if not api_key:
                 return {"error": f"No API key configured for {provider}"}
 
-            # Build messages with character context
-            messages = []
-
-            # Add character system prompt
+            # Build character system prompt and chat history
             system_prompt = (
                 f"You are {character['name']}. {character.get('description', '')}"
-            )
+            ).strip()
             if character.get("personality"):
                 system_prompt += f"\n\nPersonality: {character['personality']}"
-            messages.append({"role": "system", "content": system_prompt})
 
-            # Load conversation history if continuing
+            messages: List[Dict[str, Any]] = []
             if conversation_id:
-                conv_messages = self.chachanotes_db.get_conversation_messages(
-                    conversation_id
+                conv_messages = self.chachanotes_db.get_messages_for_conversation(
+                    str(conversation_id)
                 )
                 for msg in conv_messages:
-                    messages.append({"role": msg["role"], "content": msg["content"]})
+                    role = msg.get("role") or (
+                        "user" if msg.get("sender") == "user" else "assistant"
+                    )
+                    messages.append({"role": role, "content": msg.get("content", "")})
 
-            # Add new message
+            # Add new user message
             messages.append({"role": "user", "content": message})
 
-            # Call LLM
-            response = await asyncio.to_thread(
-                chat_with_provider,
+            # Call LLM via the unified chat_api_call dispatcher
+            raw_response = await asyncio.to_thread(
+                chat_api_call,
+                api_endpoint=provider,
+                messages_payload=messages,
                 api_key=api_key,
-                provider=provider,
-                messages=messages,
                 model=model,
-                temperature=temperature,
+                system_message=system_prompt,
+                temp=temperature,
                 max_tokens=max_tokens,
+                streaming=False,
             )
+            response = extract_response_content(raw_response)
 
-            # Save conversation
-            if not conversation_id:
-                conversation_id = save_conversation_from_messages(
-                    db=self.chachanotes_db,
-                    messages=messages + [{"role": "assistant", "content": response}],
-                    title=f"Chat with {character['name']}",
-                    character_id=character_id,
-                )
-            else:
-                # Add new messages to existing conversation
-                self.chachanotes_db.add_message_to_conversation(
-                    conversation_id=conversation_id, role="user", content=message
-                )
-                self.chachanotes_db.add_message_to_conversation(
-                    conversation_id=conversation_id, role="assistant", content=response
-                )
+            # Persist conversation and turns in ChaChaNotes_DB when available
+            persisted_conv_id = str(conversation_id) if conversation_id else None
+            if self.chachanotes_db is not None:
+                if not persisted_conv_id:
+                    persisted_conv_id = self.chachanotes_db.add_conversation(
+                        {
+                            "title": f"Chat with {character['name']}",
+                            "character_id": character_id,
+                        }
+                    )
+                if persisted_conv_id:
+                    self.chachanotes_db.add_message(
+                        {
+                            "conversation_id": persisted_conv_id,
+                            "sender": "user",
+                            "role": "user",
+                            "content": message,
+                        }
+                    )
+                    self.chachanotes_db.add_message(
+                        {
+                            "conversation_id": persisted_conv_id,
+                            "sender": character["name"],
+                            "role": "assistant",
+                            "content": response,
+                        }
+                    )
 
             return {
                 "response": response,
-                "conversation_id": conversation_id,
+                "conversation_id": persisted_conv_id,
                 "character_name": character["name"],
             }
 
