@@ -86,6 +86,7 @@ async def native_host(tmp_path, monkeypatch, request):
             chachanotes_db=chat,
         )
     )
+    runtime._app.console_runtime = runtime
     runtime._chat_store = store
     runtime.set_agent_bridge(bridge)
     controller = runtime.ensure_chat_controller(

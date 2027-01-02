@@ -25,7 +25,7 @@ from tldw_chatbook.Chat.console_turn_context import (
     ConsoleTurnConfigurationSnapshot,
     ConsoleTurnCustodyRequest,
 )
-from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bound_app
+from Tests.Chat.console_controller_factory import bind_runtime_app
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 hook_file = _hook_file
@@ -787,7 +787,7 @@ async def test_original_v2_capture_refuses_changed_controller_input_before_conte
     original_observe = probe.observe
     context_code = ConsoleRuntime._hooks_v2_context_key.__code__
     context_entries, successor_calls = [], []
-    original_app = bound_app(state.controller)
+    original_app = state.runtime._app
     original_provider = state.controller._turn_context_provider
     task = None
 
@@ -830,7 +830,7 @@ async def test_original_v2_capture_refuses_changed_controller_input_before_conte
             )
             assert read.task is task and not read.retired.done()
             if replacement == "app":
-                bind_app(state.controller, SimpleNamespace(app_config={}))
+                state.runtime._app = SimpleNamespace(app_config={})
             else:
                 state.controller._turn_context_provider = successor_provider
             probe.release.set()
@@ -850,7 +850,7 @@ async def test_original_v2_capture_refuses_changed_controller_input_before_conte
             probe.release.set()
             if task is not None:
                 await asyncio.gather(task, return_exceptions=True)
-            bind_app(state.controller, original_app)
+            state.runtime._app = original_app
             state.controller._turn_context_provider = original_provider
     probe.assert_retired()
 

@@ -211,10 +211,13 @@ async def test_ordinary_send_reaches_the_provider_and_saves_the_reply(
 def _agent_sources(app) -> native_source_storage._AgentSources:
     """Pin one turn's native sources for ``app``, as a Console submit does."""
     store = SimpleNamespace(persistence=SimpleNamespace(db=None))
-    controller = SimpleNamespace(app=app, store=store, _scratch_spaces=None)
+    runtime = SimpleNamespace(_app=app)
+    controller = SimpleNamespace(
+        app=app, _hooks_v2_runtime=runtime, store=store, _scratch_spaces=None
+    )
     return native_source_storage._AgentSources(
         controller,
-        None,
+        runtime,
         SimpleNamespace(_db=None),
         SimpleNamespace(workspace_id=None, incarnation_id="incarnation"),
         SimpleNamespace(scratch_space=None),
