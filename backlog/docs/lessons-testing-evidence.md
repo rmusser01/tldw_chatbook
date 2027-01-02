@@ -64,7 +64,7 @@
 - **Understand pytest runner quirks:**
   - `pytest node node -n 4` runs a duplicated node ID once under xdist — repeat in separate processes (TASK-40324).
   - An interrupted pytest run leaves stale later-suite nodes in `lastfailed` (TASK-19520).
-  - A repeat plugin cannot reach `@private_profile_test` subprocess children (TASK-39052).
+  - A plugin loaded with `-p` cannot reach `@private_profile_test` subprocess children (TASK-39052). An on/off switch loaded that way ran the changed code in both arms, so "fails in both arms" proved nothing (TASK-46537). Load it with `PYTEST_PLUGINS` plus `PYTHONPATH`, and have it log a line per process.
   - A spawn crash target must not import the full app before crashing (TASK-40725).
 - **A new test runs in its own PR, and after that in no PR or nightly job unless one names it (TASK-51637).** TASK-34700 added a test that Console opens while `config.toml` is saved broken. PR 3345 broke that five days later, and nobody saw it until someone ran the file by hand. For a promise that other code can break, add the test to `SUBSYSTEM_TESTS` in `scripts/ci/tier_policy.py` under the file or folder that can break it; nightly runs those too.
 - **Match a CI failure by its line number, not its message (TASK-48940).** One test made the same focus assertion at lines 120 and 146. A forced repro gave CI's exact message at 120, so 120 was fixed; CI had failed at 146. Check that the repro's traceback names CI's line before calling it reproduced.
