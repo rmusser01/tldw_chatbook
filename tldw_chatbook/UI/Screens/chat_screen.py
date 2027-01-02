@@ -4940,6 +4940,11 @@ class ChatScreen(BaseAppScreen):
             self._apply_console_setup_block(True)
             return
         self._ensure_console_workbench_targets_focusable()
+        if any(
+            browser.focus_restore_pending
+            for browser in self.query("#console-character-context")
+        ):
+            return  # TASK-70081: focus is not lost, a list redraw holds it.
         if self._console_terminal_open:
             # TASK-33622.5: activation returns to Terminal, never the collapsed
             # composer; existing visible Terminal or rail focus stays put.
@@ -23003,6 +23008,10 @@ class ChatScreen(BaseAppScreen):
         """Before Textual's resume: skip an idle restyle (TASK-38950), arm arrival focus."""
         skip_unchanged_resume_restyle(self, event)
         run_controls.arm_arrival_focus(self)
+        # TASK-70111: a list redraw holds focus; Textual would focus the nav bar.
+        browsers = self.query("#console-character-context")
+        held = any(browser.focus_restore_pending for browser in browsers)
+        self.AUTO_FOCUS = "" if held else None
 
     def on_screen_resume(self) -> None:
         """Called when returning to this screen."""
