@@ -173,6 +173,7 @@ def _approval_decision_fact(
     if decision == "deny":
         return "denied"
     if isinstance(decision, str) and decision in {
+        "remember_read",
         "approve_once",
         "approve_session",
         "always_allow",

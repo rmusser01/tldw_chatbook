@@ -33,6 +33,7 @@ from tldw_chatbook.MCP.permission_store import (
     cycle_global,
     cycle_ui_state,
 )
+from tldw_chatbook.UI.MCP_Modules.read_approval_list import ReadApprovalList
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
 from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 
@@ -873,6 +874,7 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         hint = Static("", id="mcp-perm-profile-hint", markup=False)
         hint.display = False
         yield hint
+        yield ReadApprovalList()
         yield Button(
             "Review restored MCP roots",
             id="mcp-perm-recovery-review",
@@ -1364,19 +1366,8 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
     ) -> None:
         """Rebuild the read-only server-source governance listing.
 
-        `profiles` is the raw `permission_profiles` list from the
-        workbench's `get_governance()` fetch (T8) when the active source is
-        a tldw_server target AND that fetch succeeded -- `None` means
-        either a local/builtin source or a failed/guarded fetch, and the
-        whole section (not just its rows) is absent. An empty list is a
-        distinct, legitimate case (server source, fetch succeeded, zero
-        profiles configured) -- still renders the section with its pointer
-        text and no profile rows.
-
-        Removes and remounts the section every call -- same discipline as
-        `MCPToolsMode._rebuild_server_select()` (a dedicated slot container,
-        awaited remove_children before remount) -- simpler to reason about
-        than incrementally diffing a rarely-changing read-only list.
+        None hides the section. An empty server inventory still shows
+        the governance pointer. Rebuild the section on each refresh.
         """
         slot = self.query_one("#mcp-perm-server-profiles-slot", Vertical)
         await slot.remove_children()

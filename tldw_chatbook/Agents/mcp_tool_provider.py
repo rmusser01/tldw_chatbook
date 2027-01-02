@@ -420,6 +420,7 @@ class MCPPendingCall:
     warning: str = ""
     #: Optional plain-text explanation of a broader approval scope.
     scope_notice: str = ""
+    read_request: Any = dataclass_field(default=None, repr=False, compare=False, kw_only=True)
     #: Code-owned action effects supplied by local descriptors. Existing
     #: MCP and builtin callers intentionally retain the empty default.
     effects: tuple[str, ...] = ()

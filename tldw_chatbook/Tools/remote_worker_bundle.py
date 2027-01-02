@@ -928,6 +928,8 @@ def _sensitive_single_file_paths() -> tuple[Path, ...]:
         _debug(f'sensitive_paths: could not resolve user data dir: {exc}')
     else:
         resolved.append(user_data_dir / 'mcp_permissions.json')
+        resolved.append(user_data_dir / 'local_read_approvals.json')
+        resolved.append(user_data_dir / 'local_read_approvals.lock')
         resolved.append(user_data_dir / 'local_mcp_store.json')
         resolved.append(user_data_dir / 'mcp_execution_log.jsonl')
     return tuple(resolved)
@@ -1708,7 +1710,7 @@ WORKSPACE_OPERATIONS = frozenset({'fs_list', 'fs_read', 'fs_write', 'fs_edit', '
 WORKSPACE_WRITE_OPERATIONS = frozenset({'fs_write', 'fs_edit', 'fs_patch', 'fs_mkdir'})
 WORKSPACE_INTENTS = frozenset({'read', 'write'})
 WORKSPACE_OUTCOMES = frozenset({'admitted', 'success', 'failure'})
-ARGUMENT_SCHEMAS: dict[str, tuple[frozenset[str], dict[str, str]]] = {'fs_list': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'long_format': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_read': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'offset': 'positive_int', 'limit': 'nonnegative_int', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_write': (frozenset({'path', 'content', 'sensitive_exclusions'}), {'path': 'path', 'content': 'text', 'dry_run': 'bool', 'expected_sha256': 'sha256', 'expected_absent': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_edit': (frozenset({'path', 'old_string', 'new_string', 'sensitive_exclusions'}), {'path': 'path', 'old_string': 'text', 'new_string': 'text', 'replace_all': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_patch': (frozenset({'diff', 'sensitive_exclusions'}), {'diff': 'patch', 'dry_run': 'bool', 'targets': 'patch_targets', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_mkdir': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_glob': (frozenset({'pattern', 'sensitive_exclusions'}), {'pattern': 'glob_pattern', 'max_results': 'positive_int', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_grep': (frozenset({'pattern', 'sensitive_exclusions', 'content_exclusions'}), {'pattern': 'text', 'mode': 'grep_mode', 'max_results': 'positive_int', 'sensitive_exclusions': 'sensitive_exclusions', 'content_exclusions': 'sensitive_exclusions'}), 'stat_path': (frozenset({'path'}), {'path': 'path'}), 'git_status': (frozenset({'sensitive_exclusions'}), {'path': 'path', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_diff': (frozenset({'sensitive_exclusions'}), {'staged': 'bool', 'commit_range': 'text', 'path': 'path', 'stat': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_log': (frozenset({'sensitive_exclusions'}), {'count': 'positive_int', 'path': 'path', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_blame': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'start_line': 'positive_int', 'end_line': 'positive_int', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_branches': (frozenset({'sensitive_exclusions'}), {'sensitive_exclusions': 'sensitive_exclusions'}), 'ping': (frozenset(), {})}
+ARGUMENT_SCHEMAS: dict[str, tuple[frozenset[str], dict[str, str]]] = {'fs_list': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'long_format': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_read': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'offset': 'positive_int', 'limit': 'nonnegative_int', 'direct_read': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_write': (frozenset({'path', 'content', 'sensitive_exclusions'}), {'path': 'path', 'content': 'text', 'dry_run': 'bool', 'expected_sha256': 'sha256', 'expected_absent': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_edit': (frozenset({'path', 'old_string', 'new_string', 'sensitive_exclusions'}), {'path': 'path', 'old_string': 'text', 'new_string': 'text', 'replace_all': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_patch': (frozenset({'diff', 'sensitive_exclusions'}), {'diff': 'patch', 'dry_run': 'bool', 'targets': 'patch_targets', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_mkdir': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_glob': (frozenset({'pattern', 'sensitive_exclusions'}), {'pattern': 'glob_pattern', 'max_results': 'positive_int', 'sensitive_exclusions': 'sensitive_exclusions'}), 'fs_grep': (frozenset({'pattern', 'sensitive_exclusions', 'content_exclusions'}), {'pattern': 'text', 'mode': 'grep_mode', 'max_results': 'positive_int', 'sensitive_exclusions': 'sensitive_exclusions', 'content_exclusions': 'sensitive_exclusions'}), 'stat_path': (frozenset({'path'}), {'path': 'path'}), 'git_status': (frozenset({'sensitive_exclusions'}), {'path': 'path', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_diff': (frozenset({'sensitive_exclusions'}), {'staged': 'bool', 'commit_range': 'text', 'path': 'path', 'stat': 'bool', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_log': (frozenset({'sensitive_exclusions'}), {'count': 'positive_int', 'path': 'path', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_blame': (frozenset({'path', 'sensitive_exclusions'}), {'path': 'path', 'start_line': 'positive_int', 'end_line': 'positive_int', 'sensitive_exclusions': 'sensitive_exclusions'}), 'git_branches': (frozenset({'sensitive_exclusions'}), {'sensitive_exclusions': 'sensitive_exclusions'}), 'ping': (frozenset(), {})}
 _REQUEST_KEYS = frozenset(REQUEST_FIELD_NAMES)
 _RESPONSE_KEYS = frozenset(RESPONSE_FIELD_NAMES)
 _IDENTITY_KEYS = frozenset(DIRECTORY_IDENTITY_FIELD_NAMES)
@@ -2130,52 +2132,14 @@ def disarm_watchdog() -> None:
 # Section: tldw_chatbook.Tools.local_tool_impls (extracted from the live module by the
 # builder; regenerate rather than editing)
 # ===========================================================================
-"""Sync core implementations for workspace-local agent tools.
+"""Synchronous workspace-local tools for the agent worker.
 
-Plain functions, no async, no Textual, no event loop — callable from the
-agent runtime's worker thread via Agents/local_tool_provider.py. Every
-failure raises LocalToolError; the provider converts those (and any other
-exception) into ToolResult error strings — nothing raises across the
-provider boundary.
-
-Path safety has TWO layers, and both are mandatory (TASK-19551):
-
-1. **Confinement** to the configured ``[console] workspace_root``
-   (ADR-300), enforced by ``validate_path`` inside
-   ``resolve_workspace_path`` — the single choke point every path-taking
-   function here (and in ``patch_tool_impls``/``git_tool_impls``) funnels
-   through.
-2. **The sensitive-path denylist** (``Utils/sensitive_paths.py``), also
-   enforced inside that same choke point. Confinement alone is not enough:
-   the shipped ``workspace_root`` default is the app's cwd at startup, so
-   launching from ``$HOME`` makes ``$HOME`` the confinement root — and
-   ``~/.ssh/id_rsa``, ``~/.aws/credentials``, this app's own ``config.toml``
-   and ``mcp_permissions.json`` are all inside it. Reading them exfiltrates
-   credentials into a transcript sent to a provider; WRITING
-   ``mcp_permissions.json`` turns every ``ask`` into ``allow``, a one-step
-   bypass of the permission gate that authorized the call.
-
-The choke point covers a path the model NAMES. It cannot cover entries a
-tool presents that the model never named, so the three ENUMERATING tools
-(``list_directory``/``glob_files``/``grep_files``) — which resolve only the
-workspace ROOT through it — each filter their own candidates against the
-same denylist, resolving the sensitive-path context ONCE per invocation
-(see ``Utils.sensitive_paths.resolve_sensitive_context``) rather than once
-per candidate. ``grep_files`` is the sharpest of the three — it READS every
-file it walks and prints matching lines — so its check runs before the
-read, not after.
-
-``Tools/git_tool_impls.py`` shares this choke point for its path arguments,
-and ``path`` is optional on ``git_status``/``git_log``/``git_diff``: with
-it omitted the choke point sees only the repository root, and ``git_diff``
-returned the CONTENT of a denylisted file from a CLEAN worktree
-(TASK-19632). That family solves the same problem a third way -- it cannot
-filter candidates it never sees, because git enumerates the repository for
-it, so it instead excludes denylisted paths from git's INPUT by pathspec
-(``git_tool_impls._denylist_pathspecs``). Do not extend that family
-assuming the choke point alone makes its output safe: whichever of the
-three mechanisms fits, a tool that PRESENTS paths the model never named
-needs one.
+Resolve named paths through resolve_workspace_path for confinement and
+the sensitive-path denylist (ADR-300, TASK-19551). A workspace can contain
+credentials or permission stores, including local_read_approvals.json.
+Directory listing, glob and grep must filter every candidate before reading.
+Git hides sensitive files with input pathspecs even for a clean worktree
+(TASK-19632). Saved reads additionally pin every path component (ADR-440).
 """
 import difflib
 import hashlib
@@ -2375,14 +2339,34 @@ def read_file(path: str, *, workspace_root: Path, offset: int=1, limit: int | No
     root = resolve_workspace_path(path, workspace_root, intent='read')
     return _read_relative_file(root.relative_to(Path(workspace_root).resolve()), workspace=Path(workspace_root).resolve(), offset=offset, limit=limit, sensitive_exclusions=sensitive_exclusions_under(Path(workspace_root).resolve()), display_path=path)
 
-def _read_bounded_bytes(target: Path) -> bytes:
+def _read_direct_bytes(workspace: Path, relative: Path) -> bytes:
+    """Pin every directory under the worker root without following a link."""
+    if not hasattr(os, 'O_NOFOLLOW') or os.open not in os.supports_dir_fd:
+        raise LocalToolError('direct reads unavailable')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(workspace, flags)
+    try:
+        for part in relative.parts[:-1]:
+            child = os.open(part, flags, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return _read_bounded_bytes(Path(relative.name), parent_fd=parent)
+    finally:
+        os.close(parent)
+
+def _read_bounded_bytes(target: Path, *, parent_fd: int | None=None) -> bytes:
     """Read one unchanged regular file, bounding both metadata and actual bytes.
 
     The nonblocking, no-follow descriptor prevents a replacement FIFO or symlink
     from turning a bounded read into an unbounded effect. Compare the descriptor
     and path before and after reading; never stamp a changed or replaced file.
     """
-    before = target.stat(follow_symlinks=False)
+
+    def current_stat():
+        if parent_fd is None:
+            return target.stat(follow_symlinks=False)
+        return os.stat(target, dir_fd=parent_fd, follow_symlinks=False)
+    before = current_stat()
     if not stat_module.S_ISREG(before.st_mode):
         raise LocalToolError(f'file changed or is not regular: {target.name}')
     if before.st_size > MAX_READ_FILE_BYTES:
@@ -2391,7 +2375,7 @@ def _read_bounded_bytes(target: Path) -> bytes:
     def version(info: os.stat_result, same_kind: bool=True) -> tuple[int, ...]:
         return (info.st_dev, info.st_ino, info.st_mode if same_kind else stat_module.S_IFMT(info.st_mode), info.st_size, info.st_mtime_ns, info.st_ctime_ns if same_kind else 0)
     flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
-    descriptor = os.open(target, flags)
+    descriptor = os.open(target, flags) if parent_fd is None else os.open(target, flags, dir_fd=parent_fd)
     try:
         opened = os.fstat(descriptor)
         if version(opened, os.name != 'nt') != version(before, os.name != 'nt'):
@@ -2406,13 +2390,13 @@ def _read_bounded_bytes(target: Path) -> bytes:
             if total > MAX_READ_FILE_BYTES:
                 raise LocalToolError(f"'{target.name}' is too large to read")
             chunks.append(chunk)
-        if total != before.st_size or version(os.fstat(descriptor)) != version(opened) or version(target.stat(follow_symlinks=False)) != version(before):
+        if total != before.st_size or version(os.fstat(descriptor)) != version(opened) or version(current_stat()) != version(before):
             raise LocalToolError(f'file changed while reading: {target.name}')
         return b''.join(chunks)
     finally:
         os.close(descriptor)
 
-def _read_relative_file(relative: Path, *, workspace: Path, offset: int, limit: int | None, sensitive_exclusions: tuple[SensitiveExclusion, ...], display_path: str | None=None, content_stamps: bool=False) -> str:
+def _read_relative_file(relative: Path, *, workspace: Path, offset: int, limit: int | None, sensitive_exclusions: tuple[SensitiveExclusion, ...], display_path: str | None=None, content_stamps: bool=False, direct_read: bool=False) -> str:
     """Read one confined text file; derive display and optional CAS stamps from the same bytes.
 
     The bounded, no-follow read rejects replacement, mutation, oversized and binary
@@ -2427,6 +2411,7 @@ def _read_relative_file(relative: Path, *, workspace: Path, offset: int, limit: 
         sensitive_exclusions: Target deny rules.
         display_path: Optional caller-facing error path.
         content_stamps: Append the pinned dispatch's same-read sha256/size tail.
+        direct_read: Require a regular file under a no-follow directory chain.
 
     Returns:
         Numbered body or notice, with optional CAS tail.
@@ -2436,7 +2421,9 @@ def _read_relative_file(relative: Path, *, workspace: Path, offset: int, limit: 
     target = workspace / relative
     if not _relative_target_is_safe(relative, workspace, sensitive_exclusions, is_directory=False) or not target.is_file():
         raise LocalToolError(f'file not found: {display_path or relative}')
-    if target.is_symlink():
+    if direct_read:
+        data = _read_direct_bytes(workspace, relative)
+    elif target.is_symlink():
         try:
             resolved_relative = target.resolve().relative_to(workspace.resolve())
         except (OSError, RuntimeError, ValueError):
@@ -2444,7 +2431,8 @@ def _read_relative_file(relative: Path, *, workspace: Path, offset: int, limit: 
         if not _relative_target_is_safe(resolved_relative, workspace, sensitive_exclusions, is_directory=False):
             raise LocalToolError(f'file not found: {display_path or relative}')
         target = workspace / resolved_relative
-    data = _read_bounded_bytes(target)
+    if not direct_read:
+        data = _read_bounded_bytes(target)
     if b'\x00' in data[:8192]:
         raise LocalToolError(f"'{display_path or relative}' appears to be binary; fs_read only reads text files")
     lines = data.decode('utf-8', errors='replace').splitlines()
@@ -5096,7 +5084,7 @@ def execute_pinned_operation(request: _PinnedOperationRequest, root: PinnedWorks
     if request.operation == 'fs_list':
         return _list_relative_directory(_request_relative_path(request, root), workspace=Path('.'), max_entries=MAX_LIST_ENTRIES, sensitive_exclusions=exclusions, long_format=request.arguments.get('long_format', False))
     if request.operation == 'fs_read':
-        return _read_relative_file(_request_relative_path(request, root), workspace=Path('.'), offset=request.arguments.get('offset', 1), limit=request.arguments.get('limit'), sensitive_exclusions=exclusions, content_stamps=True)
+        return _read_relative_file(_request_relative_path(request, root), workspace=Path('.'), offset=request.arguments.get('offset', 1), limit=request.arguments.get('limit'), direct_read=request.arguments.get('direct_read', False), sensitive_exclusions=exclusions, content_stamps=True)
     if request.operation == 'fs_glob':
         try:
             pattern = validate_glob_pattern(request.arguments['pattern'])
@@ -5891,4 +5879,4 @@ REMOTE_SENSITIVE_PATHS: tuple[str, ...] = (
 #: ``build_remote_worker_bundle.expected_bundle_stamp``. The remote
 #: worker's ``ping`` echoes it so callers can confirm which bundle the
 #: remote actually executed.
-BUNDLE_SHA256 = _enter_worker_exchange("66a777d47fa322c06cfd4bb6e38039018799258b89f346f61a69290ce2ad3d1c")
+BUNDLE_SHA256 = _enter_worker_exchange("78b0cdb98f78be3a5dad97e6215d387a73567afb5e0748020ec8eef7f9caf8b3")

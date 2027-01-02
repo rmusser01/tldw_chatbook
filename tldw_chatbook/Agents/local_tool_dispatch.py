@@ -195,7 +195,7 @@ def _invoke_detailed(
     # id rides `run_context` (bound by `AgentService` around each
     # invocation); `""` outside any run matches no stamp a review hook
     # writes, so such a call resolves through the fresh gate below.
-    gate = self._verdict_for(name, args, native_host.current_run_id())
+    gate = self._verdict_for(name, args, native_host.current_run_id(), direct_dispatch=True)
     if gate.verdict == "allow":
         dispatch_started = False
         provider_terminal = native_host.LocalProviderTerminal.NOT_STARTED
@@ -325,7 +325,9 @@ def _invoke_detailed(
             # reads of the enclosing scope's variable.
             dispatch_args = clean_args
             stale_guard = None
-            if name == "fs_read" and not remote_ledger:
+            # Remembered reads must never reopen the path in the parent.
+            direct_read = bool(gate.remember or gate.read_details)
+            if name == "fs_read" and not (remote_ledger or direct_read):
                 try:
                     self._record_fs_read_observation(clean_args, ledger_root)
                 except Exception:  # noqa: BLE001 - observation must never affect dispatch
@@ -422,6 +424,8 @@ def _invoke_detailed(
                     provider_terminal=native_host.LocalProviderTerminal.NOT_STARTED,
                 )
             try:
+                if direct_read:
+                    dispatch_args = dict(dispatch_args, direct_read=True)
                 raw_output = handler_spec.handler(dispatch_args)
                 result = native_host.ToolResult(
                     ok=True,
@@ -433,8 +437,23 @@ def _invoke_detailed(
                         invocation_id=name,
                     ),
                 )
-                if name == "fs_read" and remote_ledger:
-                    # Phase 3b: record the remote observation from the
+                if gate.remember:
+                    from .approval_observation import publish_grant_application
+
+                    try:
+                        self._read_approvals.remember(gate.remember)
+                    except Exception:  # Optional persistence cannot undo the authorized read.
+                        native_host.logger.warning("Could not save local read approval")
+                        publish_grant_application("failed", error_code="writer_failed")
+                        details = "Read allowed once. Approval could not be saved."
+                    else:
+                        publish_grant_application("applied", actual_scope="remember_read")
+                        details = "Read approval saved for 30 days"
+                    result = native_host.replace(result, read_approval_details=details)
+                elif gate.read_details:
+                    result = native_host.replace(result, read_approval_details=gate.read_details)
+                if name == "fs_read" and (remote_ledger or direct_read):
+                    # Record the observation from the
                     # worker's OWN response -- the raw pre-redaction,
                     # pre-bounding text (a bounded tail cannot be
                     # parsed). Never affects dispatch.

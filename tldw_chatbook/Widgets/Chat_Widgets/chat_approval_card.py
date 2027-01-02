@@ -184,7 +184,10 @@ def _options_for_row(call: Mapping[str, Any]) -> list[tuple[str, str]]:
         allowed = set(call["_captured_options"])
         if is_one_way_door:
             allowed &= owd_allowed
-        return [pair for pair in _DECISION_OPTIONS if pair[1] in allowed]
+        options = [pair for pair in _DECISION_OPTIONS if pair[1] in allowed]
+        if "remember_read" in allowed:
+            options.insert(1, ("Remember this read", "remember_read"))
+        return options
     requested = call.get("options") if isinstance(call, Mapping) else None
     has_requested = isinstance(requested, (list, tuple)) and bool(requested)
     if _is_raw_shell_row(call):
@@ -233,7 +236,10 @@ def _bounded_text(value: Any, byte_limit: int) -> str:
 def _captured_scope_copy(row: ApprovalRowView, decision: str) -> str:
     from tldw_chatbook.Chat.approval_presentation import scope_copy
 
-    return scope_copy(row, decision)
+    scope = scope_copy(row, decision)
+    if row.read_notice and decision == "approve_once":
+        return f"{scope}\n{row.read_notice}"
+    return scope
 
 
 _TARGET_PREVIEW_COUNT = 3
@@ -593,6 +599,7 @@ class ApprovalChoice(PruneSafeSelect):
                 if row.call_count > 1
                 else "Allow once · this request only",
                 "approve_session": "Allow until exit · " + temporary,
+                "remember_read": "Remember this read · 30 days · review file and lines",
                 "allow_matching": "Remember these inputs · exact matches only",
                 "always_allow": "Always allow this tool · any inputs",
                 "deny": "Deny this request · tell the agent to skip it",
@@ -1365,6 +1372,7 @@ class ChatApprovalCard(Container):
                 "approve_once": "Allow once",
                 "approve_session": "Allow until Chatbook exits",
                 "allow_matching": "Remember these inputs",
+                "remember_read": "Remember this read",
                 "always_allow": "Remember this tool",
                 "deny": "Deny call",
             }
@@ -1398,6 +1406,7 @@ class ChatApprovalCard(Container):
                     "approve_once": "Allow once",
                     "approve_session": "Until Chatbook exits",
                     "allow_matching": "Remember these inputs",
+                    "remember_read": "Remember this read",
                     "always_allow": "Always allow this tool",
                     "deny": "Deny",
                 }

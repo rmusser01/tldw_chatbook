@@ -119,6 +119,7 @@ ARGUMENT_SCHEMAS: dict[str, tuple[frozenset[str], dict[str, str]]] = {
             "path": "path",
             "offset": "positive_int",
             "limit": "nonnegative_int",
+            "direct_read": "bool",
             "sensitive_exclusions": "sensitive_exclusions",
         },
     ),

@@ -450,6 +450,8 @@ class _LocalGateDecision:
     refusal_reason: LocalToolInvocationReason | None = None
     approval_decision: ApprovalDecision | None = None
     denial_refusal: str = ""
+    remember: Any = None
+    read_details: str = ""
 
 
 @dataclass(frozen=True)
@@ -810,8 +812,12 @@ class LocalToolProvider:
         project_index_scopes: Mapping[str, Any] | None = None,
         presentation_authority: ApprovalAuthority | None = None,
         external_files: Any = None,
+        read_approvals: Any = None,
     ) -> None:
         self._presentation_authority = presentation_authority
+        self._read_approvals = read_approvals
+        self._read_calls: dict = {}
+        self._read_declines: dict = {}
         self._root = workspace_root
         self._project_index_service = project_index_service
         self._project_index_scopes = MappingProxyType(dict(project_index_scopes or {}))
@@ -1291,6 +1297,13 @@ class LocalToolProvider:
         if read.state != "allow":
             raise ValueError("read_state_unavailable")
         return state, False
+
+    def apply_read_decisions(self, run_id: str, rows: list, decisions: dict) -> None:
+        """Bind a native approval to its reviewed read and call only."""
+        if self._read_approvals is not None:
+            from .saved_local_reads import stamp_reads
+
+            stamp_reads(self, run_id, rows, decisions)
 
     def apply_index_read_decisions(self, run_id, rows, decisions):
         """Stamp exact reviewed calls only; derived read consent never persists."""
@@ -2100,7 +2113,7 @@ class LocalToolProvider:
         ):
             return None
         gate, _resolve_failed = self._resolve_pending_gate(
-            name, args, self.hub_tool_for(name), call_id=call_id, rationale=rationale
+            name, args, self.hub_tool_for(name), call_id=call_id, rationale=rationale, run_id=run_id
         )
         if (
             gate is not None
@@ -2280,6 +2293,7 @@ class LocalToolProvider:
         *,
         call_id: str = "",
         rationale: str = "",
+        run_id: str | None = None,
     ) -> tuple[MCPPendingCall | None, bool]:
         """Shared resolution behind `pending_gate_for()`, plus (Fix Round I,
         Item 5) whether a `None` result came from the resolver RAISING.
@@ -2310,6 +2324,7 @@ class LocalToolProvider:
                 one; empty on the compatible fence/fallback paths.
             rationale: The call's advisory rationale (ADR-332), copied
                 verbatim onto the row.
+            run_id: Scope for per-call review. None for the fallback callback.
 
         Returns:
             ``(gate, resolve_failed)`` -- ``gate`` is the pending call to
@@ -2330,17 +2345,18 @@ class LocalToolProvider:
         from .local_approval_state import local_one_way_door_gate_fields, local_one_way_door_match
 
         owd_match = local_one_way_door_match(hub, args)
+        once_only = index_read_floor or _mandatory_read_confirmation(name, state)
         if owd_match is None:
             if state.state != "ask":
                 return None, False
             # Finding I1 parity: a live session approval makes invoke() execute
             # without a stamp, so asking again here would be a pure re-prompt.
-            if not index_read_floor and self._is_session_approved_safe(hub):
+            if not once_only and self._is_session_approved_safe(hub):
                 return None, False
         default_reason = "config_changed" if state.config_changed else "risk_floored" if state.risk_floored else "ask"
         default_options = (
             ("approve_once", "deny")
-            if index_read_floor or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+            if once_only or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
             else ("approve_once", "approve_session", "always_allow", "deny")
         )
         reason, options, requires_review, warning = local_one_way_door_gate_fields(
@@ -2375,6 +2391,10 @@ class LocalToolProvider:
             requires_individual_review=requires_review,
             warning=warning,
         )
+        if name == "fs_read" and run_id is not None and self._read_approvals is not None:
+            from .saved_local_reads import pending_read_gate
+
+            return pending_read_gate(self, gate, args, hub, state, run_id), False
         return gate, False
 
     # -- invocation -----------------------------------------------------
@@ -2627,19 +2647,8 @@ class LocalToolProvider:
     ) -> None:
         """Stamp the ledger from an fs_read target.
 
-        Local roots: never keyed off fs_read's outcome -- a missing file
-        and a confinement refusal raise the same LocalToolError type, so
-        the provider resolves the path itself (pre-dispatch):
-        refused -> record nothing; absent -> ABSENT; present ->
-        whole-file hash.
-
-        Remote roots (Task 16, Phase 3b): the provider has no laptop
-        filesystem to consult, so the observation is keyed off the
-        WORKER's response instead (recorded post-dispatch): a stamp tail
-        -> present with the worker-reported sha256/size; a failure
-        reading "file not found" -> ABSENT; any other failure (binary,
-        oversize, transport) -> nothing, a deliberately weaker blind
-        write rather than a false stale refusal. Never raises.
+        Ordinary local calls preflight the target. Pinned direct reads and
+        remote reads use the hash and size of the worker's actual bytes.
         """
         from .run_context import (
             current_planning_preparation,
@@ -2653,47 +2662,7 @@ class LocalToolProvider:
                 args, root, worker_result=worker_result, worker_failure=worker_failure
             )
             return
-        from tldw_chatbook.Agents.fs_read_ledger import canonical_ledger_key
-        from tldw_chatbook.Agents.run_context import current_run_id
-        from tldw_chatbook.Tools.local_tool_impls import (
-            LocalToolError,
-            _read_bounded_bytes,
-            resolve_workspace_path,
-        )
-
-        raw = args.get("path")
-        if not isinstance(raw, str) or not raw:
-            return
-        try:
-            resolved = resolve_workspace_path(raw, Path(root).resolve(), intent="read")
-        except (LocalToolError, OSError, ValueError):
-            return  # refused path: not an observation
-        key = canonical_ledger_key(resolved)
-        run_id = current_run_id()
-        if not run_id:
-            # Qodo #2: the process-lived MCP server provider
-            # (MCP/local_server_tools.py build_server_local_provider) serves
-            # MANY independent clients, all with an empty run_id -- keying
-            # them into one shared "" bucket would let client B's write
-            # refresh the stamp client A read, masking A's own stale
-            # overwrite (the exact failure per-run keying exists to
-            # prevent). No run identity -> no guard state, matching
-            # pre-feature behavior for these callers.
-            return
-        try:
-            present = resolved.is_file()
-        except OSError:
-            return  # e.g. EACCES on a parent dir -- not an observation
-        if not present:
-            self._read_ledger.record_absent(run_id, key)
-            return
-        try:
-            data = _read_bounded_bytes(resolved)
-        except (LocalToolError, OSError):
-            return
-        self._read_ledger.record_present(
-            run_id, key, hashlib.sha256(data).hexdigest(), len(data)
-        )
+        self._read_ledger.observe_local(args, root, worker_result)
 
     def _record_remote_fs_read_observation(
         self,
@@ -3157,7 +3126,9 @@ class LocalToolProvider:
 
         return kill_switch_engaged(self)
 
-    def _verdict_for(self, name: str, args: dict, run_id: str) -> _LocalGateDecision:
+    def _verdict_for(
+        self, name: str, args: dict, run_id: str, *, direct_dispatch: bool = False
+    ) -> _LocalGateDecision:
         """Resolve this call's gate decision: only "allow" executes.
 
         Never raises: every injected callable is guarded, and a guard trip
@@ -3166,6 +3137,7 @@ class LocalToolProvider:
         Args:
             name: The bare local tool name.
             args: The call's arguments.
+            direct_dispatch: Only the pinned fs_read worker may use saved ranges.
             run_id: The dispatching run -- the only run whose per-turn
                 stamp may resolve this call (PR2a Task 5).
         """
@@ -3206,6 +3178,12 @@ class LocalToolProvider:
             return self._index_read_verdict(name, args, run_id)
         if local_one_way_door_match(hub, args) is not None:
             return local_one_way_door_verdict(self, name, args, hub, run_id)
+        if direct_dispatch and name == "fs_read" and self._read_approvals is not None:
+            from .saved_local_reads import read_verdict
+
+            read_gate = read_verdict(self, args, hub, state, run_id)
+            if read_gate is not None:
+                return read_gate
         if state.state == "allow":
             return _LocalGateDecision(verdict="allow", approval_consumed=False)
         # ask: per-turn stamp wins; then a live session approval; then the
@@ -3235,7 +3213,7 @@ class LocalToolProvider:
                 approval_consumed=False,
                 refusal_reason=LocalToolInvocationReason.APPROVAL_TIMEOUT,
             )
-        if self._is_session_approved_safe(hub):
+        if not _mandatory_read_confirmation(name, state) and self._is_session_approved_safe(hub):
             return _LocalGateDecision(
                 verdict="allow", approval_consumed=False, approval_decision="approved"
             )
@@ -3371,6 +3349,13 @@ class LocalToolProvider:
             logger.warning(
                 f"LocalToolProvider: record_decision ({decision}) failed for {hub.name}: {exc}"
             )
+
+
+def _mandatory_read_confirmation(name: str, state: EffectiveToolState) -> bool:
+    return name == "fs_read" and (
+        state.origin == "persona_policy" or state.risk_floored
+        or state.config_changed or state.one_way_door
+    )
 
 
 def _every_call_decision(hub: HubTool, decision: Any) -> Any:

@@ -439,6 +439,8 @@ def _sensitive_single_file_paths() -> tuple[Path, ...]:
         _debug(f"sensitive_paths: could not resolve user data dir: {exc}")
     else:
         resolved.append(user_data_dir / "mcp_permissions.json")
+        resolved.append(user_data_dir / "local_read_approvals.json")
+        resolved.append(user_data_dir / "local_read_approvals.lock")
         resolved.append(user_data_dir / "local_mcp_store.json")
         resolved.append(user_data_dir / "mcp_execution_log.jsonl")
 

@@ -13,7 +13,11 @@ def _captured_approval_choices(payload, round_id, session_id, run_id):
         view.round_id, view.session_id, view.run_id
     ) != (round_id, session_id, run_id):
         raise ValueError("Approval review is unavailable.")
-    choices = {row.verdict_key: row.legal_decisions for row in view.rows}
+    # Remote summaries do not show the complete native read scope.
+    choices = {
+        row.verdict_key: tuple(value for value in row.legal_decisions if value != "remember_read")
+        for row in view.rows
+    }
     seen = set()
     for call in payload["calls"]:
         key = call.get("call_id") or call.get("llm_name")

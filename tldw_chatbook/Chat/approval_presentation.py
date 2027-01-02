@@ -51,6 +51,7 @@ class ApprovalRowView:
     withheld_scope_copy: str
     argument_sets: tuple[Mapping[str, object], ...] = field(repr=False, compare=False)
     proposal: str = field(default="", repr=False)
+    read_notice: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -415,6 +416,19 @@ def capture_approval_view(
                 else (_display_target(call.arguments, owner.provider_kind),)
             )
         )
+        read_notice = ""
+        if (
+            len(calls) == 1
+            and owner.provider_kind == "local"
+            and first.tool_name == "fs_read"
+            and first.call_id
+            and first.read_request is not None
+            and owner.profile_id == first.read_request.scope.profile
+            and "remember_read" in first.options
+            and not is_one_way_door
+            and not first.requires_individual_review
+        ):
+            read_notice = first.read_request.notice
         rows.append(
             ApprovalRowView(
                 key,
@@ -422,13 +436,15 @@ def capture_approval_view(
                 display_literal(action),
                 targets,
                 owner,
-                tuple(decision for decision in _DECISIONS if decision in choices),
+                tuple(decision for decision in _DECISIONS if decision in choices)
+                + (("remember_read",) if read_notice else ()),
                 is_one_way_door or any(call.requires_individual_review for call in calls),
                 withheld,
                 arguments,
                 _proposal(first.tool_name, first.arguments)
                 if len(calls) == 1 and owner.provider_kind in ("local", "builtin")
                 else "",
+                read_notice,
             )
         )
     captured = tuple(rows)
@@ -455,6 +471,8 @@ def scope_copy(row: ApprovalRowView, decision: str) -> str:
     calls = (
         "this call" if row.call_count == 1 else f"all {row.call_count} captured calls"
     )
+    if decision == "remember_read":
+        return row.read_notice
     if decision == "approve_once":
         return f"Allow {calls} once."
     if decision == "deny":

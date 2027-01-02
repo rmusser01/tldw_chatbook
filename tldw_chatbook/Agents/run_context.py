@@ -333,3 +333,22 @@ def current_model_run_cancellation() -> tuple[str, str, Callable[[], bool]] | No
     ):
         raise ValueError("model_run_cancellation_unavailable")
     return bound
+
+
+_READ_DESTINATION: ContextVar[tuple[str, str] | None] = ContextVar(
+    "read_destination", default=None
+)
+
+
+def current_read_destination() -> tuple[str, str] | None:
+    """The issuing agent's resolved provider and endpoint, if known."""
+    return _READ_DESTINATION.get()
+
+
+@contextmanager
+def use_read_destination(destination: tuple[str, str] | None) -> Iterator[None]:
+    token = _READ_DESTINATION.set(destination)
+    try:
+        yield
+    finally:
+        _READ_DESTINATION.reset(token)

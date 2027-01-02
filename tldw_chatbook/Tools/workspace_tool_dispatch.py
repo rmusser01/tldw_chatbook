@@ -219,6 +219,7 @@ def execute_pinned_operation(
             workspace=Path("."),
             offset=request.arguments.get("offset", 1),
             limit=request.arguments.get("limit"),
+            direct_read=request.arguments.get("direct_read", False),
             sensitive_exclusions=exclusions,
             content_stamps=True,
         )

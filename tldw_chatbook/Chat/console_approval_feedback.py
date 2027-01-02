@@ -254,6 +254,7 @@ def format_approval_feedback(
             "raw_shell_session": "Permission applied: Until Chatbook exits or Disarm",
             "always_allow": "Permission remembered for this tool",
             "allow_matching": "Permission remembered for these exact inputs",
+            "remember_read": "Read approval saved for 30 days",
         }.get(feedback.applied_scope, "")
     state = {
         "pending": "",

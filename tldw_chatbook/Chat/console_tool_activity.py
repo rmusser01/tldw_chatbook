@@ -179,6 +179,7 @@ class ConsoleToolActivity:
                 old,
                 status=status,
                 result_preview=preview,
+                read_approval_details=getattr(step, "read_approval_details", ""),
                 elapsed_seconds=(
                     max(0.0, time.monotonic() - old.started_at_monotonic)
                     if old.started_at_monotonic is not None
@@ -412,6 +413,8 @@ def format_tool_activity_detail(
             )
             + "\n\n"
         )
+    if read_details := getattr(presentation, "read_approval_details", ""):
+        feedback_text = read_details + "\n\n"
     detail = (
         feedback_text
         + f"Arguments\n{presentation.arguments or 'Not retained'}\n\n"

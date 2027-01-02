@@ -141,7 +141,7 @@ from .project_instruction_runtime import (
     InstructionDeliveryReceipt,
     build_project_instruction_deferral_rows,
 )
-from .run_context import use_tool_call_id
+from .run_context import use_read_destination, use_tool_call_id
 
 
 def _utc_now() -> datetime:
@@ -1156,6 +1156,7 @@ class LoopState:
     active_call_model_with_continuation: Callable | None = None
     fallback_candidates: list = field(default_factory=list)
     active_provider: str = "unknown"
+    read_destination: tuple[str, str] | None = field(default=None, repr=False)
     budget_warning_delivered: bool = False
     #: TASK-25901: transient-failure retries used so far in THIS run. Counted
     #: per run rather than per turn: a provider failing every turn is a
@@ -1679,6 +1680,8 @@ def run_agent_loop(
         list(deps.fallback.candidates) if deps.fallback is not None else []
     )
     state.active_provider = config.provider or "unknown"
+    if config.provider and config.base_url:
+        state.read_destination = (config.provider, config.base_url)
     if deps.fallback is not None and deps.fallback.pre_tool_only:
         state.active_provider = f"{state.active_provider}/{config.model}"
     state.owner_sequence = deps.owner_seq_start
@@ -2690,11 +2693,7 @@ def _recover_model_failure(
     after tracing the failure, and the caller then re-raises ``exc``.
     """
     # ADR-097 boot ratchet: deferred off the boot path (loads on first use).
-    from .fallback_chain import is_credit_terminal
-    from tldw_chatbook.Provider_Contract import (
-        ChatModelUnavailableError,
-        ChatUnreadableReplyError,
-    )
+    from .fallback_chain import should_try_fallback
     from .history_projection import ProjectionError, project_history_for_protocol
     from .model_retry import (
         RetryPolicy,
@@ -2706,11 +2705,7 @@ def _recover_model_failure(
     model_request_step = state.model_request_step
     if deps.fallback is not None and deps.fallback.pre_tool_only and deps.should_cancel():
         return _loop_outcome(state, RUN_CANCELLED)
-    # TASK-25901: a transient provider failure used to discard the
-    # whole run along with every tool result already in it. Retry
-    # in place -- deliberately NOT by rebuilding LoopDeps, which
-    # would reset the wall-budget origin TASK-25913's tool clamp
-    # reads from and quietly make that bound permissive.
+    # Retry in place to preserve tool results and the original wall budget.
     if (
         is_transient_model_error(exc)
         and state.model_retry_attempts < budget.max_model_retries
@@ -2748,30 +2743,22 @@ def _recover_model_failure(
                 deps.sleep(step_sleep)
                 slept += step_sleep
             return NEXT_TURN
-    # ADR-110: fallback is consulted only AFTER retry declines --
-    # retries exhausted on a transient error, or a credit/quota-
-    # terminal class retry cannot help with. Refused outright while
-    # a provider continuation is in flight: mid-continuation
-    # history is provider-specific state that cannot be projected
-    # faithfully (decision 5; review I4).
     if (
         deps.fallback is not None
         and state.fallback_candidates
         and state.continuation_checkpoint is None
         and not deps.should_cancel()
-        and (not deps.fallback.pre_tool_only or not state.tool_activity_proposed)
-        and (
-            is_transient_model_error(exc)
-            or (
-                deps.fallback.pre_tool_only
-                and isinstance(exc, ChatModelUnavailableError)
-            )
-            or (not deps.fallback.pre_tool_only and is_credit_terminal(exc))
-            # TASK-34100.5.2: never re-asked, but another provider may read it
-            # (dev's 502 reached the chain once its retries ran out).
-            or isinstance(exc, ChatUnreadableReplyError)
-        )
+        and should_try_fallback(exc, deps.fallback, state.tool_activity_proposed)
     ):
+        if any(step.read_approval_details for step in state.steps):
+            state.add(
+                STEP_ERROR,
+                summary=(
+                    "Stopped before provider fallback. This history includes a file "
+                    "read approved for the original destination. Retry there."
+                ),
+            )
+            return _loop_outcome(state, RUN_STUCK)
         while state.fallback_candidates:
             candidate = state.fallback_candidates.pop(0)
             candidate_name = (
@@ -2861,6 +2848,8 @@ def _recover_model_failure(
                 parent_step_index=model_request_step.index,
             )
             state.active_provider = candidate_name
+            # The original endpoint no longer identifies the recipient.
+            state.read_destination = None
             return NEXT_TURN
     _trace(
         state,
@@ -3424,7 +3413,8 @@ def _phase_review(state: LoopState) -> RunOutcome | None:
             )
             trace_state["request"] = request_step
         try:
-            verdicts = deps.review_tool_calls(review_required_calls) or {}
+            with use_read_destination(state.read_destination):
+                verdicts = deps.review_tool_calls(review_required_calls) or {}
         except Exception:  # noqa: BLE001 — policy differs by lifecycle
             review_hook_failed = True
             # MCP-specific fail-closed policy lives in the Task 6
@@ -3859,7 +3849,11 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
             tool_name=call.name,
             args=state.display_call_arguments,
         )
-        with tool_output_scope(state.output_observer), use_tool_call_id(state.current_call_correlation):
+        with (
+            tool_output_scope(state.output_observer),
+            use_tool_call_id(state.current_call_correlation),
+            use_read_destination(state.read_destination),
+        ):
             if deps.invoke_tool_at_step is not None:
                 result = deps.invoke_tool_at_step(
                     call,
@@ -4075,10 +4069,14 @@ def _settle_call(
             record_number=record_number,
         )
 
+    read_details = (
+        getattr(record_result, "read_approval_details", "") if call.name == "fs_read" else ""
+    )
     state.add(
         STEP_TOOL_RESULT,
         tool_name=call.name,
         result=display_result_content[:2000],
+        read_approval_details=read_details,
         tool_outcome=tool_outcome,
         **(
             {

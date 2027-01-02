@@ -34,6 +34,12 @@ def local_stamp_scope(provider: Any, run_id: str) -> Iterator[None]:
                 for key, value in provider._index_call_stamps.items()
                 if key[0] != run_id
             }
+            saved_declines = getattr(provider, "_read_declines", {}).pop(run_id, None)
+            saved_reads = {
+                key: provider._read_calls.pop(key)
+                for key in tuple(getattr(provider, "_read_calls", {}))
+                if key[0] == run_id
+            }
             saved = {
                 key: value
                 for key, value in provider._stamps.items()
@@ -65,6 +71,15 @@ def local_stamp_scope(provider: Any, run_id: str) -> Iterator[None]:
                     if key[0] != run_id
                 }
                 provider._stamps.update(saved)
+                provider._read_calls = {
+                    key: value
+                    for key, value in getattr(provider, "_read_calls", {}).items()
+                    if key[0] != run_id
+                }
+                provider._read_calls.update(saved_reads)
+                getattr(provider, "_read_declines", {}).pop(run_id, None)
+                if saved_declines is not None:
+                    provider._read_declines[run_id] = saved_declines
                 owd_stamps = getattr(provider, "_one_way_door_stamps", None)
                 if owd_stamps is not None:
                     if saved_owd is not None:
@@ -93,6 +108,11 @@ def apply_local_batch_decisions(
 
     remember_approval_contexts(provider, run_id, decisions)
     with provider._stamps_lock:
+        provider._read_calls = {
+            key: value
+            for key, value in getattr(provider, "_read_calls", {}).items()
+            if key[0] != run_id
+        }
         provider._index_call_stamps = {
             key: value
             for key, value in provider._index_call_stamps.items()

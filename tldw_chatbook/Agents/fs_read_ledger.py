@@ -137,3 +137,58 @@ class ReadLedger:
             if entries is None:
                 return None
             return entries.get(canonical_path)
+
+    def observe_local(self, args: dict, root: Path, worker_result: str | None) -> None:
+        """Use pinned worker stamps for direct reads and preflight other local reads."""
+        import hashlib
+
+        from tldw_chatbook.Agents.run_context import current_run_id
+        from tldw_chatbook.Tools.local_tool_impls import (
+            LocalToolError,
+            _read_bounded_bytes,
+            resolve_workspace_path,
+        )
+
+        raw = args.get("path")
+        if not isinstance(raw, str) or not raw:
+            return
+        if worker_result is not None:
+            # The pinned direct-read worker checked every lexical component.
+            # A second resolution could follow a replacement link.
+            from tldw_chatbook.Tools.remote_workspace_executor import (
+                parse_fs_read_stamps,
+            )
+
+            stamps = parse_fs_read_stamps(worker_result)
+            if stamps is not None and (run_id := current_run_id()):
+                key = canonical_ledger_key(Path(root) / raw)
+                self.record_present(run_id, key, *stamps)
+            return
+        try:
+            resolved = resolve_workspace_path(raw, Path(root).resolve(), intent="read")
+        except (LocalToolError, OSError, ValueError):
+            return  # refused path: not an observation
+        key = canonical_ledger_key(resolved)
+        run_id = current_run_id()
+        if not run_id:
+            # Qodo #2: the process-lived MCP server provider
+            # (MCP/local_server_tools.py build_server_local_provider) serves
+            # MANY independent clients, all with an empty run_id -- keying
+            # them into one shared "" bucket would let client B's write
+            # refresh the stamp client A read, masking A's own stale
+            # overwrite (the exact failure per-run keying exists to
+            # prevent). No run identity -> no guard state, matching
+            # pre-feature behavior for these callers.
+            return
+        try:
+            present = resolved.is_file()
+        except OSError:
+            return  # e.g. EACCES on a parent dir -- not an observation
+        if not present:
+            self.record_absent(run_id, key)
+            return
+        try:
+            data = _read_bounded_bytes(resolved)
+        except (LocalToolError, OSError):
+            return
+        self.record_present(run_id, key, hashlib.sha256(data).hexdigest(), len(data))

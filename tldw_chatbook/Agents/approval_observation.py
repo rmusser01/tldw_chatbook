@@ -14,6 +14,7 @@ SCOPES = frozenset(
         "approve_once",
         "approve_session",
         "allow_matching",
+        "remember_read",
         "always_allow",
         "raw_shell_session",
         "deny",
