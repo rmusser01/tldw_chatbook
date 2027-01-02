@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import Literal
 
-from rich.cells import cell_len, split_graphemes
+from rich.cells import cell_len
 from textual import on
 from textual.app import ComposeResult
 from textual.await_complete import AwaitComplete
@@ -57,7 +57,7 @@ from tldw_chatbook.Notes.file_notes_session_owner import (
     SessionGitRow,
     SessionGitStatus,
 )
-from tldw_chatbook.Utils.Utils import fold_path_lines
+from tldw_chatbook.Utils.Utils import fold_path_lines, grapheme_spans
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
@@ -308,31 +308,6 @@ def _branch_for_display(ref: str) -> str:
     return _repository_path_for_display(ref.removeprefix("refs/heads/"))
 
 
-def _grapheme_spans(text: str) -> list[tuple[int, int, int]]:
-    """Return Rich spans with regional-indicator pairs kept together."""
-    spans, _ = split_graphemes(text)
-    grouped: list[tuple[int, int, int]] = []
-    index = 0
-    while index < len(spans):
-        start, end, width = spans[index]
-        if index + 1 < len(spans):
-            next_start, next_end, next_width = spans[index + 1]
-            current_is_indicator = (
-                end == start + 1 and 0x1F1E6 <= ord(text[start]) <= 0x1F1FF
-            )
-            next_is_indicator = (
-                next_end == next_start + 1
-                and 0x1F1E6 <= ord(text[next_start]) <= 0x1F1FF
-            )
-            if current_is_indicator and next_is_indicator:
-                grouped.append((start, next_end, width + next_width))
-                index += 2
-                continue
-        grouped.append((start, end, width))
-        index += 1
-    return grouped
-
-
 def _middle_elide_cells(text: str, width: int) -> str:
     """Middle-elide on grapheme boundaries without exceeding cell width."""
     if width <= 0:
@@ -342,7 +317,7 @@ def _middle_elide_cells(text: str, width: int) -> str:
     if width <= 3:
         return "." * width
 
-    graphemes = _grapheme_spans(text)
+    graphemes = grapheme_spans(text)
     remaining = width - 3
     left_budget = (remaining + 1) // 2
     right_budget = remaining - left_budget
@@ -384,7 +359,7 @@ def _fit_two_line_copy(text: str, width: int) -> str:
     if cell_len(fitted) <= width:
         return fitted
 
-    graphemes = _grapheme_spans(fitted)
+    graphemes = grapheme_spans(fitted)
     total_width = sum(grapheme_width for _, _, grapheme_width in graphemes)
     first_width = 0
     split_end = 0

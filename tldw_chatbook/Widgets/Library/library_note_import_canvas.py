@@ -27,7 +27,7 @@ from tldw_chatbook.Notes.note_import_plan_models import (
     REVIEW_CLASSIFICATION_ORDER,
     ImportClassification,
 )
-from tldw_chatbook.Utils.Utils import elide_path_middle
+from tldw_chatbook.Utils.Utils import cut_to_size, elide_path_middle, text_size
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
 )
@@ -112,18 +112,14 @@ _ROW_FOLDER_BUDGET = 20
 
 def _elide_name_middle(name: str, budget: int) -> str:
     """Elide inside one file name, keeping its start and its extension."""
-    if len(name) <= budget:
+    if text_size(name) <= budget:
         return name
     if budget <= 1:
         return "…"[:budget]
     keep = budget - 1
     head = (keep + 1) // 2
-    tail = keep - head
-    # ``name[head - keep:]`` read as ``name[0:]`` whenever head == keep (a
-    # budget of 2), returning the WHOLE name after the ellipsis and busting
-    # the budget it was given. Take the last ``tail`` characters explicitly;
-    # a tail of 0 is the empty string, not the whole string.
-    return f"{name[:head]}…{name[len(name) - tail :] if tail else ''}"
+    tail = cut_to_size(name, keep - head, from_end=True)
+    return f"{cut_to_size(name, head)}…{tail}"
 
 
 def bounded_row_name(name: str) -> str:
@@ -139,15 +135,15 @@ def bounded_row_name(name: str) -> str:
     file name and its extension both survive.
     """
     folder, separator, base = name.rpartition("/")
-    if len(name) <= _ROW_NAME_BUDGET or not separator:
+    if text_size(name) <= _ROW_NAME_BUDGET or not separator:
         return elide_path_middle(name, budget=_ROW_NAME_BUDGET)
-    if len(base) + len(separator) <= _ROW_NAME_BUDGET - len("…"):
+    if text_size(base) + len(separator) <= _ROW_NAME_BUDGET - len("…"):
         # The FOLDER is what overflows; the existing head-truncate is right.
         return elide_path_middle(name, budget=_ROW_NAME_BUDGET)
     prefix = f"{folder}{separator}"
-    if len(prefix) > _ROW_FOLDER_BUDGET:
-        prefix = f"…{prefix[len(prefix) - _ROW_FOLDER_BUDGET + 1 :]}"
-    return f"{prefix}{_elide_name_middle(base, _ROW_NAME_BUDGET - len(prefix))}"
+    if text_size(prefix) > _ROW_FOLDER_BUDGET:
+        prefix = f"…{cut_to_size(prefix, _ROW_FOLDER_BUDGET - 1, from_end=True)}"
+    return f"{prefix}{_elide_name_middle(base, _ROW_NAME_BUDGET - text_size(prefix))}"
 
 
 def review_row_line(*parts: str) -> str:
@@ -319,9 +315,9 @@ def _bounded_source_name(name: str, budget: int = _SOURCE_NAME_BUDGET) -> str:
     """
     if "/" in name or "\\" in name:
         return elide_path_middle(name, budget=budget)
-    if len(name) <= budget:
+    if text_size(name) <= budget:
         return name
-    return f"{name[: budget - 1]}…"
+    return f"{cut_to_size(name, budget - 1)}…"
 
 
 def _selection_summary(
