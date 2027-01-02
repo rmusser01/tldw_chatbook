@@ -186,11 +186,45 @@ class ProjectIndexBindingCard(Vertical):
 
     def has_unsaved_editor_state(self) -> bool:
         """Whether the card's choices differ from the ones applied (TASK-41049)."""
+        (shown, applied), (model, applied_model) = self.take_choices()
+        if model.strip() != applied_model:
+            return True
+        try:  # by meaning: "docs;" is "docs"
+            return self._parse_choices(shown) != self._parse_choices(applied)
+        except ValueError:
+            return shown != applied
+
+    def take_choices(self) -> tuple[tuple, tuple]:
+        """The choices shown and the applied ones under them, for a rebuilt card.
+
+        Returns:
+            (shown, applied) for the folders and suffixes, then for the model.
+        """
         return (
-            tuple(field.value for field in self._keyword_inputs()) != self._painted_choices
-            or self.query_one(".project-semantic-model", Input).value
-            != self._painted_semantic_model
+            (tuple(f.value for f in self._keyword_inputs()), self._painted_choices),
+            (
+                self.query_one(".project-semantic-model", Input).value,
+                self._painted_semantic_model,
+            ),
         )
+
+    def put_back_choices(self, taken: tuple[tuple, tuple]) -> None:
+        """Show the unsaved choices ``take_choices`` read from this card's
+        predecessor. Before this card's first status load they keep the applied
+        ones they were typed over, and the load fills in the rest; after it, the
+        loaded ones stand and only the edited fields are shown over them."""
+        (keywords, applied), (model, applied_model) = taken
+        if keywords != applied:
+            loaded = self.status is not None
+            if not loaded:
+                self._painted_choices = applied
+            for field, value, was in zip(self._keyword_inputs(), keywords, applied):
+                if not loaded or value != was:
+                    field.value = value
+        if model != applied_model:
+            if not (self.semantic_status and self.semantic_status.settings):
+                self._painted_semantic_model = applied_model
+            self.query_one(".project-semantic-model", Input).value = model
 
     def _poll(self) -> None:
         if (
@@ -300,6 +334,17 @@ class ProjectIndexBindingCard(Vertical):
             self.query_one(".project-index-suffixes", Input),
         )
 
+    @staticmethod
+    def _parse_choices(choices: tuple[str, str]) -> ProjectIndexPolicy:
+        """Folders and suffixes as Apply reads them.
+
+        Raises:
+            ValueError: They are not valid choices.
+        """
+        return ProjectIndexPolicy(
+            *(tuple(p.strip() for p in c.split(";") if p.strip()) for c in choices)
+        )
+
     def _feedback(self, text: str) -> None:
         self.query_one(".project-index-feedback", Static).update(text)
 
@@ -325,21 +370,7 @@ class ProjectIndexBindingCard(Vertical):
         policy = self.policy
         if event.button.name in {"enable", "apply"}:
             try:
-                prefixes = tuple(
-                    p.strip()
-                    for p in self.query_one(
-                        ".project-index-prefixes", Input
-                    ).value.split(";")
-                    if p.strip()
-                )
-                suffixes = tuple(
-                    p.strip()
-                    for p in self.query_one(
-                        ".project-index-suffixes", Input
-                    ).value.split(";")
-                    if p.strip()
-                )
-                policy = ProjectIndexPolicy(prefixes, suffixes)
+                policy = self._parse_choices(self.take_choices()[0][0])
             except ValueError:
                 self._feedback(
                     "Use relative folders and suffixes starting with a dot. Separate choices with semicolons."
@@ -604,19 +635,21 @@ class ProjectIndexBindingCard(Vertical):
                     )
                     if isinstance(model_input, Input) and model_input.value == expected_model:
                         model_input.value = self.semantic_status.settings.model_id
-                        self._painted_semantic_model = model_input.value
+                    self._painted_semantic_model = self.semantic_status.settings.model_id
                 elif semantic_action and semantic_action.action == "disable":
                     self._semantic_destination = ""
-                choices = tuple(field.value for field in self._keyword_inputs())
                 applied = action is not None and action.action in {"enable", "apply"}
-                if choices == (submitted_choices if applied else self._painted_choices):
-                    self.query_one(".project-index-prefixes", Input).value = "; ".join(
-                        p or "." for p in self.policy.include_prefixes
-                    )
-                    self.query_one(".project-index-suffixes", Input).value = "; ".join(
-                        self.policy.text_suffixes
-                    )
-                    self._painted_choices = tuple(field.value for field in self._keyword_inputs())
+                untouched = submitted_choices if applied else self._painted_choices
+                self._painted_choices = (
+                    "; ".join(p or "." for p in self.policy.include_prefixes),
+                    "; ".join(self.policy.text_suffixes),
+                )
+                # Text typed meanwhile stays, and is unsaved against the new ones.
+                for field, was, value in zip(
+                    self._keyword_inputs(), untouched, self._painted_choices
+                ):
+                    if field.value == was:
+                        field.value = value
                 guidance = {
                     "Off": "Off. Enable saves choices; Refresh starts a scan. Clear removes cached content.",
                     "Paused": "Paused. Refresh applies current choices; Resume continues an interrupted scan.",

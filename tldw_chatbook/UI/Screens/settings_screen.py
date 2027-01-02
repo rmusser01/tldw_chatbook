@@ -3050,18 +3050,22 @@ class SettingsRegion(Vertical):
         the region's batch, as Textual's own recompose removes (its lock is
         re-entrant, so ``super().recompose()`` nests).
         """
+        from ..Settings_Modules import workspace_details
+
         if not self.is_attached or self._pruning:
             return
         async with self.batch():
             screen = self.screen
             focused = screen.focused
+            unsaved_text = workspace_details.take_unsaved_text(self)
             removal = self.query_children("*").exclude(".-textual-system").remove()
             self.focus_reset = (
                 (focused, screen.focused) if screen.focused is not focused else None
             )
             await removal
             await super().recompose()
-        self.on_mount()
+            self.on_mount()
+            workspace_details.put_back_unsaved_text(self, unsaved_text)
 
     def on_resize(self, event: Resize) -> None:
         """Stack the action rows while one cannot fit (a Horizontal never wraps).
@@ -4322,6 +4326,7 @@ class SettingsScreen(BaseAppScreen):
         #: The add form's staged access choice ("ro"/"rw"); read by the
         #: submit handler, flipped by the access button in place.
         self._settings_workspace_ssh_access_choice: str = "ro"
+        self._settings_workspace_ssh_adding: tuple[str, ...] | None = None  # in flight
         #: Task 10 (workspace assistant defaults): the staged-but-unapplied
         #: selection in the "Default assistant" section
         #: (``{"workspace_id", "persona_id", "persona_label",
@@ -5523,13 +5528,12 @@ class SettingsScreen(BaseAppScreen):
             self._refresh_library_rag_index_status()
 
     def _maybe_refresh_workspaces_pane_on_show(self) -> None:
-        """Task 11: pick up registry changes made while this screen was
-        suspended (e.g. a workspace created/archived from Console) as soon
-        as the user resumes back into the WORKSPACES category -- mirrors
-        `_maybe_refresh_rag_index_status_on_show`'s per-category resume
-        guard above.
-        """
-        if self._active_category_id() is SettingsCategoryId.WORKSPACES:
+        """Task 11: pick up registry changes made while this screen was suspended,
+        but not over text typed on the card and not saved yet (TASK-73119)."""
+        from ..Settings_Modules.workspace_details import has_unsaved_text
+
+        showing = self._active_category_id() is SettingsCategoryId.WORKSPACES
+        if showing and not has_unsaved_text(self):
             self._refresh_settings_workspaces_pane()
 
     def _queue_sync_rows_refresh(self) -> bool:
@@ -22064,7 +22068,9 @@ class SettingsScreen(BaseAppScreen):
             # session) -- render nothing rather than a card for a ghost id.
             return
         yield Static("Selected workspace", classes="destination-section")
-        with Vertical(id="settings-workspace-card", classes="settings-focus-card"):
+        with Vertical(
+            id="settings-workspace-card", name=workspace_id, classes="settings-focus-card"
+        ):
             if record.workspace_id == DEFAULT_WORKSPACE_ID:
                 yield Static(
                     "Chats in the built-in Default workspace use private "
@@ -26995,20 +27001,10 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Button.Pressed, ".settings-workspace-row")
     def handle_workspace_row_pressed(self, event: Button.Pressed) -> None:
-        """Select a workspace row, then refresh so its card renders (task 9)."""
-        event.stop()
-        button_id = str(getattr(event.button, "id", "") or "")
-        prefix = "settings-workspace-row-"
-        if not button_id.startswith(prefix):
-            return
-        workspace_id = button_id.removeprefix(prefix)
-        if not workspace_id:
-            return
-        self._discard_workspace_memory_confirmation()
-        self._settings_selected_workspace_id = workspace_id
-        self._settings_workspaces_result = ""
-        self._settings_workspace_assistant_result = None
-        self._refresh_settings_workspaces_pane()
+        """Open a workspace's card, asking first if the open one has unsaved text."""
+        from ..Settings_Modules.workspace_details import open_workspace_row
+
+        open_workspace_row(self, event)
 
     @on(Checkbox.Changed, "#settings-workspaces-show-archived")
     def handle_workspaces_show_archived_changed(self, event: Checkbox.Changed) -> None:
@@ -27266,17 +27262,10 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Button.Pressed, "#settings-workspace-archive-view")
     def handle_workspace_archive_view(self, event: Button.Pressed) -> None:
-        """Show archived workspaces and select the retained recovery receipt.
+        """Show archived workspaces and select the retained recovery receipt."""
+        from ..Settings_Modules.workspace_details import view_archived_workspace
 
-        Args:
-            event: The View archived button event.
-        """
-        event.stop()
-        self._settings_show_archived_workspaces = True
-        receipt = getattr(self, "_settings_workspace_archive_receipt", None)
-        if receipt is not None:
-            self._settings_selected_workspace_id = receipt.workspace_id
-        self._refresh_settings_workspaces_pane()
+        view_archived_workspace(self, event)
 
     @on(Button.Pressed, "#settings-workspace-archive-undo")
     def handle_workspace_archive_undo(self, event: Button.Pressed) -> None:
@@ -27389,6 +27378,7 @@ class SettingsScreen(BaseAppScreen):
             self._set_workspace_folder_result(str(exc))
             return
         self._set_workspace_folder_result("Folder added (read-only).")
+        self.query_one("#settings-workspace-folder-path", Input).value = ""
         self._refresh_settings_workspaces_pane()
 
     @on(Button.Pressed, ".settings-workspace-folder-toggle")
@@ -27517,6 +27507,7 @@ class SettingsScreen(BaseAppScreen):
         # thread worker; the button stays disabled until it lands so a
         # second click cannot race a duplicate add.
         event.button.disabled = True
+        self._settings_workspace_ssh_adding = (target, raw_path, python)
         self._set_workspace_ssh_result("Adding SSH folder…")
         self._add_settings_workspace_ssh_binding(
             registry, workspace_id, locator, allow_write, python or "python3"
@@ -27640,15 +27631,16 @@ class SettingsScreen(BaseAppScreen):
         binding_id = str(getattr(button, "exclusion_binding_id", "") or "")
         if not binding_id:
             return
-        raw = self.query_one(f"#settings-workspace-excl-path-{binding_id}", Input).value
+        path = self.query_one(f"#settings-workspace-excl-path-{binding_id}", Input)
         try:
-            registry.add_binding_exclusion(workspace_id, binding_id, raw)
+            registry.add_binding_exclusion(workspace_id, binding_id, path.value)
         except WorkspaceRegistryServiceError as exc:
             self._set_settings_workspaces_result(f"Exclusion not added: {exc}")
             return
         self._set_settings_workspaces_result(
             "Excluded — enforced on the next tool call"
         )
+        path.value = ""
         self._refresh_settings_workspaces_pane()
 
     def _settings_workspace_remove_exclusion(self, button: Button) -> None:

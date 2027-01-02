@@ -125,7 +125,12 @@ def undo_workspace_archive(screen: SettingsScreen, event: Button.Pressed) -> Non
             f"Restored {restored.name}. Active workspace unchanged."
         )
         if _visible():
-            if screen._settings_selected_workspace_id == selected_id:
+            from .workspace_details import has_unsaved_text
+
+            if (
+                screen._settings_selected_workspace_id == selected_id
+                and not has_unsaved_text(screen)
+            ):
                 screen._settings_selected_workspace_id = restored.workspace_id
                 screen._set_settings_workspaces_result(
                     screen._settings_workspaces_result,

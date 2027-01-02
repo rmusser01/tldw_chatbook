@@ -11,6 +11,7 @@ from textual.widgets import Button, Input, Static
 
 from ...app_services import read_workspace_registry
 from ...Workspaces.registry_service import WorkspaceRegistryServiceError
+from .workspace_details import clear_added_ssh_fields
 
 if TYPE_CHECKING:
     from ..Screens.settings_screen import SettingsScreen
@@ -133,7 +134,10 @@ def render_workspace_ssh_bindings(
             compact=True,
         )
         yield Button(
-            "Add SSH folder", id="settings-workspace-ssh-add", compact=True
+            "Add SSH folder",
+            id="settings-workspace-ssh-add",
+            compact=True,
+            disabled=screen._settings_workspace_ssh_adding is not None,
         )
     yield screen._workspace_ssh_result_widget(workspace_id)
 
@@ -187,7 +191,29 @@ def handle_workspace_ssh_add_finished(
     allow_write: bool,
     error: str | None,
 ) -> None:
-    """UI-thread tail of SSH folder add: re-enable, report, refresh, probe."""
+    """UI-thread tail of SSH folder add, once the card is whole.
+
+    During a pane swap the fields and the button it changes are half replaced:
+    the kept text would come back over the cleared fields, and a button not
+    mounted yet would stay disabled.
+    """
+    result = (screen, workspace_id, binding, allow_write, error)
+    if screen._category_pane_swap_pending:
+        screen._after_category_panes(_finish_ssh_add, *result)
+    else:
+        _finish_ssh_add(*result)
+
+
+def _finish_ssh_add(
+    screen: SettingsScreen,
+    workspace_id: str,
+    binding: Any,
+    allow_write: bool,
+    error: str | None,
+) -> None:
+    """Re-enable the button, report, refresh and probe."""
+    added = screen._settings_workspace_ssh_adding
+    screen._settings_workspace_ssh_adding = None
     if not screen.is_attached:
         return
     old_add_buttons = list(screen.query("#settings-workspace-ssh-add"))
@@ -204,6 +230,7 @@ def handle_workspace_ssh_add_finished(
     screen._set_workspace_ssh_result(
         f"SSH folder added ({access_word}). Probing host…"
     )
+    clear_added_ssh_fields(screen, added or ())
     screen._refresh_settings_workspaces_pane()
 
     def _finish_add_reenable(buttons: list[Any]) -> None:

@@ -149,7 +149,11 @@ def _recovery_host(registry):
         tasks.append(asyncio.create_task(work() if callable(work) else work))
 
     app.run_worker = run_worker
-    screen = SimpleNamespace(is_mounted=True, app=app)
+    screen = SimpleNamespace(
+        is_mounted=True,
+        app=app,
+        _active_category_id=lambda: None,  # no Workspaces card, so no unsaved text
+    )
     app.screen = screen
     controller = SimpleNamespace(
         app_instance=app,
