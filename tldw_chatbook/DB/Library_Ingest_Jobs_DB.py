@@ -34,7 +34,7 @@ from tldw_chatbook.Research_Workspace.source_operations import (
 )
 from tldw_chatbook.STT.persistence import dump_failed_transcription_attempt
 
-from .base_db import BaseDB
+from .base_db import BaseDB, switch_to_wal
 from tldw_chatbook.Backup_Recovery.participants import (
     core_cached_connection,
     core_closing,
@@ -43,6 +43,7 @@ from tldw_chatbook.Backup_Recovery.participants import (
     register_core_connection,
 )
 from .private_sqlite import connect_private_sqlite
+from .sql_validation import split_migration_statements
 
 
 class LibraryIngestJobLinkConflictError(RuntimeError):
@@ -80,7 +81,8 @@ class LibraryIngestJobsDB(BaseDB):
         it each statement commits individually.
         """
         conn = self._get_connection()
-        conn.execute("BEGIN")
+        # IMMEDIATE: what a migration reads here must stay true until it writes.
+        conn.execute("BEGIN IMMEDIATE")
         try:
             yield conn
         # TASK-32801.5: BaseException, not Exception. A CancelledError or
@@ -113,7 +115,7 @@ class LibraryIngestJobsDB(BaseDB):
             try:
                 core_access(self)
                 conn.row_factory = sqlite3.Row
-                conn.execute("PRAGMA journal_mode=WAL")
+                switch_to_wal(conn)
                 # NORMAL is safe under WAL and avoids an fsync per commit.
                 conn.execute("PRAGMA synchronous=NORMAL")
                 # task-19566 F11: no FKs are declared today, but per-connection
@@ -141,6 +143,16 @@ class LibraryIngestJobsDB(BaseDB):
                 except Exception:
                     logger.opt(exception=True).debug("LibraryIngestJobsDB: close failed")
 
+    @staticmethod
+    def _schema_version(conn: sqlite3.Connection) -> int:
+        """Return the stamped version.
+
+        Every migration asks again inside its transaction and does nothing when
+        another copy of the app has taken the step meanwhile (TASK-69545).
+        """
+        row = conn.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
+        return row["version"] if row else 0
+
     def _migrate_v1_to_v2(self) -> None:
         """Add JSON columns for ingest options, progress, error detail, and content hash.
 
@@ -155,6 +167,8 @@ class LibraryIngestJobsDB(BaseDB):
             ("content_hash", "TEXT DEFAULT NULL"),
         ]
         with self.transaction() as conn:
+            if self._schema_version(conn) >= 2:
+                return
             for name, dtype in columns:
                 try:
                     conn.execute(f"ALTER TABLE ingest_jobs ADD COLUMN {name} {dtype}")
@@ -178,7 +192,9 @@ class LibraryIngestJobsDB(BaseDB):
         wrong position.
         """
         with self.transaction() as conn:
-            conn.executescript(
+            if self._schema_version(conn) >= 3:
+                return
+            for statement in split_migration_statements(
                 """
                 CREATE TABLE ingest_jobs_v3 (
                     seq INTEGER PRIMARY KEY,
@@ -224,15 +240,11 @@ class LibraryIngestJobsDB(BaseDB):
 
                 DROP TABLE ingest_jobs;
                 ALTER TABLE ingest_jobs_v3 RENAME TO ingest_jobs;
-                """
-            )
-            # task-22224: ``executescript`` ends the manager's explicit
-            # transaction and commits as it goes (it did so under legacy
-            # isolation too -- verified empirically on 3.12/SQLite 3.49), so
-            # everything after it runs in autocommit. The version stamp must
-            # therefore be ONE statement: a DELETE+INSERT pair here could be
-            # split by a crash, leaving ``schema_version`` empty. The table
-            # always holds exactly one row (created by ``_initialize_schema``).
+                """,
+                error_type=sqlite3.DatabaseError,
+            ):
+                # Not ``executescript``: it would commit the transaction first.
+                conn.execute(statement)
             conn.execute("UPDATE schema_version SET version = 3")
 
     def _initialize_schema(self) -> None:
@@ -282,8 +294,7 @@ class LibraryIngestJobsDB(BaseDB):
         # ``executescript`` commits as it goes; a trailing commit() would be a
         # no-op that invites copying the wrong idiom out of this template.
 
-        row = conn.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
-        current_version = row["version"] if row else 0
+        current_version = self._schema_version(conn)
         if current_version < 2:
             self._migrate_v1_to_v2()
             current_version = 2
@@ -305,14 +316,7 @@ class LibraryIngestJobsDB(BaseDB):
             from .migrations.library_ingest_jobs_v7_to_v8 import MIGRATION
 
             with self.transaction() as conn:
-                # Claim the writer lock before rechecking a concurrent opener.
-                conn.execute(
-                    "UPDATE schema_version SET version = version WHERE version = 7"
-                )
-                if (
-                    conn.execute("SELECT version FROM schema_version").fetchone()[0]
-                    == 7
-                ):
+                if self._schema_version(conn) == 7:
                     for statement in MIGRATION:
                         conn.execute(statement)
 
@@ -329,6 +333,8 @@ class LibraryIngestJobsDB(BaseDB):
         an existing CHECK constraint, so SQLite can add the column in place.
         """
         with self.transaction() as conn:
+            if self._schema_version(conn) >= 4:
+                return
             try:
                 conn.execute(
                     "ALTER TABLE ingest_jobs ADD COLUMN remote_media_id TEXT DEFAULT NULL"
@@ -343,6 +349,8 @@ class LibraryIngestJobsDB(BaseDB):
         """Add nullable STT failure and retry-lineage fields."""
 
         with self.transaction() as conn:
+            if self._schema_version(conn) >= 5:
+                return
             for name, dtype in self._STT_LINEAGE_COLUMNS:
                 conn.execute(f"ALTER TABLE ingest_jobs ADD COLUMN {name} {dtype}")
             conn.execute("DELETE FROM schema_version")
@@ -352,6 +360,8 @@ class LibraryIngestJobsDB(BaseDB):
         """Add the nullable opaque Research source-operation link."""
 
         with self.transaction() as conn:
+            if self._schema_version(conn) >= 6:
+                return
             conn.execute(
                 """
                 ALTER TABLE ingest_jobs
@@ -365,6 +375,8 @@ class LibraryIngestJobsDB(BaseDB):
         """Add a durable, validated Research dispatch-eligibility hold."""
 
         with self.transaction() as conn:
+            if self._schema_version(conn) >= 7:
+                return
             conn.execute(
                 """
                 ALTER TABLE ingest_jobs

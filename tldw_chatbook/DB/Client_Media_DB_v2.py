@@ -75,6 +75,7 @@ from .base_db import (
     _QuiescentSQLiteConnection,
     registry_acquisition,
     sqlite_connection_quiescence_registry,
+    switch_to_wal,
 )
 from .private_sqlite import backup_connection_to_private, connect_private_sqlite
 from tldw_chatbook.Utils.private_paths import PrivatePathError, lexical_path
@@ -1243,7 +1244,7 @@ class MediaDatabase:
                     raise
                 conn.row_factory = sqlite3.Row
                 if not self.is_memory_db and not self._read_only:
-                    conn.execute("PRAGMA journal_mode=WAL;")
+                    switch_to_wal(conn)
                 # NORMAL is safe under WAL (app-crash-safe; only an OS/power
                 # crash can lose the last commit or two, acceptable for this
                 # local media cache -- source files can be re-ingested) and
@@ -1652,8 +1653,7 @@ class MediaDatabase:
             # --- Create FTS Tables Separately (Remains the same) ---
             try:
                 logging.debug("[Schema V1] Applying FTS Tables...")
-                conn.executescript(self._FTS_TABLES_SQL)
-                conn.commit()
+                self._execute_transactional_script(conn, self._FTS_TABLES_SQL)
                 logging.info("[Schema V1] FTS Tables created successfully.")
             except sqlite3.Error as fts_err:
                 logging.error(
@@ -2033,11 +2033,6 @@ class MediaDatabase:
             # that ever changes (spec §5.3).
             self._assert_no_foreign_keys_reference(conn, "ChunkingTemplates")
 
-            if conn.in_transaction:
-                raise SchemaError(
-                    "Migration v6->v7 requires an idle connection to open "
-                    "its own BEGIN IMMEDIATE transaction"
-                )
             with self.transaction(immediate=True):
                 self._execute_transactional_script(
                     conn, self._CHUNKING_TEMPLATES_V7_CREATE_SQL
@@ -2292,38 +2287,44 @@ class MediaDatabase:
 
             # Apply migrations sequentially using the migration registry
             while current_db_version < target_version:
-                migration = self._MIGRATIONS.get(current_db_version)
-                if not migration:
-                    raise SchemaError(
-                        f"No migration path defined from version {current_db_version}"
+                # Another copy of the app may be building the same file, so each step
+                # reads the version under the write lock it commits with (TASK-69545).
+                with self.transaction(immediate=True):
+                    current_db_version = self._get_db_version(conn)
+                    if current_db_version == target_version:
+                        break
+                    migration = self._MIGRATIONS.get(current_db_version)
+                    if not migration:
+                        raise SchemaError(
+                            f"No migration path defined from version {current_db_version}"
+                        )
+
+                    next_version = migration["to_version"]
+                    migration_func_name = migration["function"]
+                    description = migration["description"]
+
+                    # Get the migration function
+                    migration_func = getattr(self, migration_func_name, None)
+                    if not migration_func:
+                        raise SchemaError(
+                            f"Migration function {migration_func_name} not found"
+                        )
+
+                    logging.info(
+                        f"Applying migration: {description} (v{current_db_version} → v{next_version})"
                     )
+                    migration_func(conn)
 
-                next_version = migration["to_version"]
-                migration_func_name = migration["function"]
-                description = migration["description"]
+                    # Verify the migration updated the version correctly
+                    new_db_version = self._get_db_version(conn)
+                    if new_db_version != next_version:
+                        raise SchemaError(
+                            f"Migration {migration_func_name} failed to update version. "
+                            f"Expected {next_version}, got {new_db_version}"
+                        )
 
-                # Get the migration function
-                migration_func = getattr(self, migration_func_name, None)
-                if not migration_func:
-                    raise SchemaError(
-                        f"Migration function {migration_func_name} not found"
-                    )
-
-                logging.info(
-                    f"Applying migration: {description} (v{current_db_version} → v{next_version})"
-                )
-                migration_func(conn)
-
-                # Verify the migration updated the version correctly
-                new_db_version = self._get_db_version(conn)
-                if new_db_version != next_version:
-                    raise SchemaError(
-                        f"Migration {migration_func_name} failed to update version. "
-                        f"Expected {next_version}, got {new_db_version}"
-                    )
-
-                current_db_version = new_db_version
-                logging.info(f"Successfully migrated to version {current_db_version}")
+                    current_db_version = new_db_version
+                    logging.info(f"Successfully migrated to version {current_db_version}")
 
             logging.info(f"Database schema fully migrated to version {target_version}")
 

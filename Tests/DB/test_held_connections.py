@@ -824,7 +824,9 @@ def _library_ingest_probe(tmp_path) -> _AutocommitProbe:
                 "UPDATE ingest_jobs SET title = 'renamed' WHERE job_id = 'ingest-job-1'"
             )
 
-    return _AutocommitProbe(conn, bare_dml, write_transaction, "BEGIN", db.close)
+    return _AutocommitProbe(
+        conn, bare_dml, write_transaction, "BEGIN IMMEDIATE", db.close
+    )
 
 
 def _chachanotes_probe(tmp_path) -> _AutocommitProbe:

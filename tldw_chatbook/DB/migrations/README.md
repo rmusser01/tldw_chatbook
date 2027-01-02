@@ -38,6 +38,10 @@ packaging derivation in step 3 with it.
 1. Bump `_CURRENT_SCHEMA_VERSION` in the owning DB module.
 2. Add `<db>_v<n>_to_v<n+1>_<what>.sql` here **and** the
    `_migrate_from_v<n>_to_v<n+1>` step that runs it.
+   The step takes the write lock first (`transaction(immediate=True)`) and then
+   reads the version again: another copy of the app may be running the same step
+   on the same file (TASK-69545). Do not use `executescript` in it, which commits
+   and gives the lock away.
 3. **Migration log lines name the database by `db_sha256=<fingerprint>`,
    never by its path.** A migration runs on the first boot after an upgrade,
    at the default log level, for every user — and a default-profile database
