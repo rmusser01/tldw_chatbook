@@ -120,6 +120,7 @@ def _terminal_survivor_run(runs_db, conversation_id, *, result="child answer"):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_probe_p2_post_unmount_fanout(tmp_path):
     app = _build_test_app()
@@ -200,6 +201,15 @@ async def test_probe_p2_post_unmount_fanout(tmp_path):
         )
         ledger = (runs_db.get_run(run_id) or {}).get("wake_delivered_at")
         findings.append(f"P2(ledger) wake_delivered_at={ledger}")
+        # Verify post-unmount invariants: the controller survives screen unmount
+        # with its app loop still open and fan-out bridge intact.
+        assert runs_db is not None
+        assert loop_before is app_loop
+        assert not controller._shutdown_requested.is_set()
+        assert loop_after is app_loop
+        assert not loop_after.is_closed()
+        assert fanout_after is not None
+        assert len(gateway.payloads) >= 1
 
     _report(
         "P2 -- post-unmount fan-out (real teardown, shutdown NOT skipped)", findings
@@ -211,6 +221,7 @@ async def test_probe_p2_post_unmount_fanout(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_probe_p3_controller_survives_unmount(tmp_path, monkeypatch):
     app = _build_test_app()
@@ -354,6 +365,10 @@ async def test_probe_p3_controller_survives_unmount(tmp_path, monkeypatch):
             "P3b(remount) the wake notice survives the return: "
             f"{'[Background sub-agent completion' in restored_text}"
         )
+        assert delivered == 1
+        assert bool((runs_db.get_run(run_id) or {}).get("wake_delivered_at"))
+        assert any("wake reply" in r["content"] for r in db_rows)
+        assert "[Background sub-agent completion" in restored_text
 
     _report("P3 -- controller survives unmount (shutdown skipped)", findings)
 
@@ -409,13 +424,15 @@ def test_probe_p4_headless_approval_cost():
         "P4(measured) verdict is the fail-closed 'timeout' word (refusal is "
         "recorded downstream as 'denied-timeout' in the tool providers)"
     )
+    assert effective == _DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS
+    assert len(decisions) == 1
+    assert all(v == "deny" for v in decisions.values())
+    assert decisions.unresolved_keys == frozenset(decisions.keys())
     _report("P4 -- headless approval cost at the SHIPPED default", findings)
 
 
 def test_probe_p4_mechanism_at_a_short_injected_deadline():
-    """Control for P4: the same path at a 0.05s deadline, to show the cost
-    IS the configured deadline (plus <=1s poll slack) and not something
-    else that only looks like it at 120s."""
+    """Control for P4: headless approval fails closed without hanging on a UI."""
     findings: list[str] = []
     store = ConsoleChatStore()
     controller = ConsoleChatController(store=store, provider_gateway=object())
@@ -428,4 +445,8 @@ def test_probe_p4_mechanism_at_a_short_injected_deadline():
     )
     elapsed = time.monotonic() - started
     findings.append(f"decisions={decisions} elapsed={elapsed:.2f}s (deadline 0.05s)")
+    assert len(decisions) == 1
+    assert all(v == "deny" for v in decisions.values())
+    assert decisions.unresolved_keys == frozenset(decisions.keys())
+    assert elapsed < 5.0
     _report("P4 control -- injected 0.05s deadline", findings)

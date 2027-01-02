@@ -401,7 +401,7 @@ class TestAppRetentionRunner:
             run_retention_for_app,
         )
 
-        assert run_retention_for_app(tmp_path / "nodir" / "x.db") is None or True
+        assert run_retention_for_app(tmp_path / "nodir" / "x.db") is None
 
 
 def test_old_schema_file_gains_the_oversize_column_on_open(tmp_path):

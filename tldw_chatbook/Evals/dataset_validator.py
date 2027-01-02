@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple, Union
 from dataclasses import dataclass, field
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 import statistics
 from loguru import logger
 
@@ -221,7 +222,9 @@ class DatasetValidator:
             metadata={
                 "task_type": task_type,
                 "file_format": path.suffix[1:],
-                "validated_at": str(Path.ctime(path)),
+                "validated_at": datetime.fromtimestamp(
+                    path.stat().st_ctime, timezone.utc
+                ).isoformat(),
             },
         )
 

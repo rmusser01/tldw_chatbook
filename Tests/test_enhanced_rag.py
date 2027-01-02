@@ -148,6 +148,11 @@ async def test_enhanced_chunking():
     )
 
     logger.info(f"Created {len(chunks)} hierarchical chunks")
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert chunk.text.strip()
+        assert chunk.end_char >= chunk.start_char >= 0
+
     for i, chunk in enumerate(chunks[:3]):  # Show first 3 chunks
         logger.info(f"\nChunk {i}:")
         logger.info(f"  Type: {chunk.chunk_type.value}")
@@ -162,6 +167,17 @@ async def test_enhanced_chunking():
     parent_result = service.chunk_with_parent_retrieval(
         content, chunk_size=150, chunk_overlap=30, parent_size_multiplier=3
     )
+
+    assert parent_result["metadata"]["total_chunks"] == len(parent_result["chunks"])
+    assert parent_result["metadata"]["total_parent_chunks"] == len(
+        parent_result["parent_chunks"]
+    )
+    assert len(parent_result["chunks"]) > 0
+    assert len(parent_result["parent_chunks"]) > 0
+    for chunk in parent_result["chunks"]:
+        parent_idx = chunk.get("metadata", {}).get("parent_chunk_index")
+        if parent_idx is not None:
+            assert 0 <= parent_idx < len(parent_result["parent_chunks"])
 
     logger.info(f"Created {parent_result['metadata']['total_chunks']} retrieval chunks")
     logger.info(
@@ -210,6 +226,7 @@ async def test_enhanced_rag_service():
     )
 
     logger.info(f"Indexing result: {result}")
+    assert result
 
     # Test search with context expansion
     logger.info("\n2. Testing search with context expansion...")
@@ -232,6 +249,10 @@ async def test_enhanced_rag_service():
         results_expanded = await service.search(
             query=query, top_k=2, search_type="semantic"
         )
+
+        assert len(results_basic) > 0
+        assert len(results_expanded) > 0
+        assert results_expanded[0].document.strip()
 
         logger.info(f"Basic results: {len(results_basic)} chunks")
         logger.info(f"Expanded results: {len(results_expanded)} chunks")
@@ -279,6 +300,7 @@ async def test_v2_full_features():
     )
 
     logger.info(f"Indexed document: {result}")
+    assert result
 
     # Test search with all features
     queries = ["revenue growth", "customer satisfaction"]
@@ -292,6 +314,9 @@ async def test_v2_full_features():
             search_type="hybrid",  # Uses both keyword and semantic
             rerank=True,  # Should use reranking
         )
+
+        assert len(results) > 0
+        assert all(r.document.strip() for r in results)
 
         logger.info(f"Found {len(results)} results")
         for i, result in enumerate(results[:2]):
@@ -341,6 +366,8 @@ async def test_profile_switching():
             query="test document", search_type=search_type, top_k=1
         )
 
+        assert len(results) >= 1
+        assert "test document" in results[0].document.lower()
         logger.info(f"  Search type: {search_type}, Results: {len(results)}")
 
 

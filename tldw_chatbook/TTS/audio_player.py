@@ -314,9 +314,9 @@ class SimpleAudioPlayer:
             if identity is None:
                 return None
             audio_format = file_path.suffix.lstrip(".").lower()
-            name, cmd, supports_pause = self._player_for(
-                audio_format if audio_format in _ALL_FILE_FORMATS else None
-            )
+            if audio_format not in _ALL_FILE_FORMATS:
+                return None
+            name, cmd, supports_pause = self._player_for(audio_format)
             if name is None:
                 return None
             if name == "windows":

@@ -700,17 +700,26 @@ class TestCostTracker:
         assert abs(cost - expected) < 0.001
 
 
-def test_play_audio_file_security():
-    """Test that play_audio_file is secure"""
-    # Test path validation
-    test_path = Path("/tmp/test.mp3")
+def test_play_audio_file_security(tmp_path):
+    """Test that play_audio_file rejects missing files and non-audio extensions."""
+    from tldw_chatbook.TTS import audio_player
 
-    # Should handle non-existent files gracefully
-    play_audio_file(test_path)  # Should not raise
+    missing_path = tmp_path / "does_not_exist.mp3"
+    bad_ext_path = tmp_path / "malicious.exe"
+    bad_ext_path.write_bytes(b"MZnotaudio")
 
-    # Should reject non-audio extensions
-    bad_path = Path("/tmp/test.exe")
-    play_audio_file(bad_path)  # Should not raise, just log error
+    with (
+        patch.object(audio_player.SimpleAudioPlayer, "play_prepared") as mock_play_prepared,
+        patch.object(tts_events_module.logger, "error") as mock_log_error,
+    ):
+        assert audio_player.play_audio_file(missing_path) is False
+        assert audio_player.play_audio_file(bad_ext_path) is False
+
+        play_audio_file(missing_path)
+        play_audio_file(bad_ext_path)
+
+        mock_play_prepared.assert_not_called()
+        assert mock_log_error.call_count == 2
 
 
 if __name__ == "__main__":

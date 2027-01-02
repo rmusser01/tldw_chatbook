@@ -43,7 +43,8 @@ def test_score_metrics_from_full_verification_payload():
     assert metrics["citation_accuracy"] == pytest.approx(8 / 10)
     assert metrics["quote_grounding"] == pytest.approx(3 / 4)
     assert metrics["claim_support_rate"] == pytest.approx(3 / 4)
-    assert metrics["cited_sentence_ratio"] == pytest.approx(10 / 16)
+    # 4 cited sentences (claims) + 6 uncited sentences = 10 total sentences
+    assert metrics["cited_sentence_ratio"] == pytest.approx(4 / 10)
 
 
 def test_score_zero_when_no_markers():

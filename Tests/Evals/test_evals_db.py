@@ -692,6 +692,14 @@ class TestMetricsOperations:
             },
         )
 
+        stored = in_memory_db.get_run_metrics(run_id)
+        assert stored["accuracy"] == {"value": pytest.approx(0.85), "type": "accuracy"}
+        assert stored["f1_score"] == {"value": pytest.approx(0.82), "type": "f1"}
+        assert stored["custom_metric"] == {
+            "value": pytest.approx(1.2),
+            "type": "custom",
+        }
+
     def test_get_run_metrics(self, in_memory_db):
         """Test retrieving run metrics."""
         # Create dependencies and run

@@ -662,54 +662,58 @@ class TestOrchestratorIntegration:
         db_path = tmp_path / "test_evals.db"
         orchestrator = EvaluationOrchestrator(db_path=str(db_path))
 
-        # Create a test task file
+        # Create a test dataset and task file
+        dataset_file = tmp_path / "dataset.json"
+        dataset_samples = [
+            {
+                "id": "1",
+                "input": "What is the capital of France?",
+                "output": "Paris",
+            },
+            {"id": "2", "input": "What is 2+2?", "output": "4"},
+        ]
+        import json
+
+        dataset_file.write_text(json.dumps(dataset_samples), encoding="utf-8")
+
         task_file = tmp_path / "test_task.json"
         task_data = {
             "name": "Integration Test Task",
+            "description": "End-to-end integration test task",
             "task_type": "question_answer",
-            "dataset": [
-                {
-                    "id": "1",
-                    "input": "What is the capital of France?",
-                    "output": "Paris",
-                },
-                {"id": "2", "input": "What is 2+2?", "output": "4"},
-            ],
+            "dataset_name": str(dataset_file),
             "metric": "exact_match",
         }
-
-        import json
 
         with open(task_file, "w") as f:
             json.dump(task_data, f)
 
-        # Mock the LLM calls
-        with patch("tldw_chatbook.Chat.Chat_Functions.chat_api_call") as mock_chat:
-            mock_chat.return_value = ("Paris", None)  # Mock response
+        # Mock the LLM calls at the eval_runner boundary
+        with patch("tldw_chatbook.Evals.eval_runner.chat_api_call") as mock_chat:
+            mock_chat.side_effect = [("Paris", None), ("4", None)]
 
-            try:
-                # Create task
-                task_id = await orchestrator.create_task_from_file(
-                    str(task_file), "Integration Test"
-                )
+            task_id = await orchestrator.create_task_from_file(
+                str(task_file), format_type="custom"
+            )
+            assert task_id is not None
 
-                # Prepare model config
-                model_config = {
-                    "provider": "mock",
-                    "model_id": "mock-model",
-                    "name": "Mock Model",
-                    "api_key": "mock_key",
-                }
+            model_id = orchestrator.db.create_model(
+                name="Mock Model",
+                provider="mock",
+                model_id="mock-model",
+                config={"api_key": "mock_key"},
+            )
 
-                # Run evaluation
-                # Note: This may fail in test environment, but we're testing the flow
-                await orchestrator.run_evaluation(
-                    task_id=task_id, model_configs=[model_config], max_samples=2
-                )
+            run_id = await orchestrator.run_evaluation(
+                task_id=task_id, model_id=model_id, max_samples=2
+            )
 
-            except Exception as e:
-                # Expected in test environment
-                print(f"Expected error in test: {e}")
+        assert run_id is not None
+        results = orchestrator.get_run_results(run_id)
+        assert len(results) == 2
+        summary = orchestrator.get_run_summary(run_id)
+        assert summary["status"] == "completed"
+        assert summary["metrics"]["exact_match_mean"]["value"] == pytest.approx(1.0)
 
     @pytest.mark.asyncio
     async def test_concurrent_evaluation_management(self, tmp_path):

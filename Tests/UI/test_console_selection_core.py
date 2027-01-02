@@ -27,8 +27,9 @@ def test_drag_across_rows_clamps_to_origin_row():
     mgr.begin_drag("m1", 2)
     mgr.extend_drag("m2", 50)  # different row: ignored
     sel = mgr.finish_drag()
-    assert sel is None or sel == TextSelection(row_key="m1", start=2, end=2)
-    assert mgr.finish_drag() is None or True  # empty selection is fine
+    assert sel is None
+    assert mgr.state.selection is None
+    assert mgr.finish_drag() is None
 
 
 def test_empty_selection_finishes_none_and_sets_just_finished():

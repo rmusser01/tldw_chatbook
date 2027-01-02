@@ -16,7 +16,11 @@ def test_no_mid_word_splits():
     for c in chunks:
         # the old slicer cut at raw char boundaries; the engine splits on units
         assert not c["text"].startswith(" "), "mid-word split detected"
-        assert not c["text"].endswith("word"[len(c["text"].split()[-1]) :]) or True
+        assert not c["text"].endswith(" "), "trailing whitespace split detected"
+        tokens = c["text"].split()
+        assert tokens and all(tok == "word" for tok in tokens), (
+            f"mid-word split detected in chunk: {c['text']!r}"
+        )
     # every chunk is a whole-word boundary slice of the original
     for c in chunks:
         start, end = c["start_char"], c["end_char"]

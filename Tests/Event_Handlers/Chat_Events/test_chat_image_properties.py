@@ -173,21 +173,19 @@ class TestChatImageProperties:
                 img.save(f, format="PNG")
                 f.flush()
 
-                try:
-                    processed_data, _ = await ChatImageHandler.process_image_file(
-                        f.name
-                    )
-                    processed_img = PILImage.open(BytesIO(processed_data))
+                processed_data, _ = await ChatImageHandler.process_image_file(
+                    f.name
+                )
+                processed_img = PILImage.open(BytesIO(processed_data))
 
-                    needs_resize = width > 2048 or height > 2048
-                    was_resized = (
-                        processed_img.width != width or processed_img.height != height
-                    )
+                needs_resize = width > 2048 or height > 2048
+                was_resized = (
+                    processed_img.width != width or processed_img.height != height
+                )
 
-                    results.append((needs_resize, was_resized))
-                except Exception:
-                    # Skip on error
-                    pass
+                results.append((needs_resize, was_resized))
+
+        assert len(results) == len(dimensions)
 
         # All images that need resize should be resized
         # All images that don't need resize should not be resized

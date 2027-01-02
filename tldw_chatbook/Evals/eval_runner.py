@@ -42,6 +42,13 @@ from .task_loader import TaskConfig
 
 # Use existing Chat infrastructure for LLM calls
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
+from tldw_chatbook.model_capabilities import (
+    deepseek_model_supports_reasoning_effort,
+    google_model_thinks_inside_output_cap,
+    model_always_reasons,
+    moonshot_model_returns_reasoning_content,
+    openai_model_requires_max_completion_tokens,
+)
 from tldw_chatbook.Provider_Contract import (
     ChatProviderError as EvalProviderError,
     ChatAPIError as EvalAPIError,
@@ -701,37 +708,48 @@ class MetricsCalculator:
         if not pred_tokens:
             return 0.0
 
-        # Calculate n-gram precision
-        total_precision = 0.0
-        for i in range(1, min(n + 1, len(expected_tokens) + 1)):
+        # Calculate modified n-gram precisions and combine with geometric mean
+        # (Chen & Cherry smoothing method 1 for zero higher-order matches).
+        max_n = min(n, len(expected_tokens))
+        log_precision_sum = 0.0
+        for i in range(1, max_n + 1):
             pred_ngrams = get_ngrams(pred_tokens, i)
             expected_ngrams = get_ngrams(expected_tokens, i)
 
             if not pred_ngrams:
-                continue
+                if i == 1:
+                    return 0.0
+                precision = 0.1 / max(1, len(expected_ngrams))
+            else:
+                matches = 0
+                expected_ngram_counts: Dict[Tuple[str, ...], int] = {}
+                for ngram in expected_ngrams:
+                    expected_ngram_counts[ngram] = (
+                        expected_ngram_counts.get(ngram, 0) + 1
+                    )
 
-            matches = 0
-            expected_ngram_counts = {}
-            for ngram in expected_ngrams:
-                expected_ngram_counts[ngram] = expected_ngram_counts.get(ngram, 0) + 1
+                for ngram in pred_ngrams:
+                    if expected_ngram_counts.get(ngram, 0) > 0:
+                        matches += 1
+                        expected_ngram_counts[ngram] -= 1
 
-            for ngram in pred_ngrams:
-                if ngram in expected_ngram_counts and expected_ngram_counts[ngram] > 0:
-                    matches += 1
-                    expected_ngram_counts[ngram] -= 1
+                if matches == 0:
+                    if i == 1:
+                        return 0.0
+                    precision = 0.1 / len(pred_ngrams)
+                else:
+                    precision = matches / len(pred_ngrams)
 
-            precision = matches / len(pred_ngrams) if pred_ngrams else 0.0
-            total_precision += precision
+            log_precision_sum += math.log(precision)
 
-        # Average precision across n-grams
-        avg_precision = total_precision / min(n, len(expected_tokens))
+        geo_mean_precision = math.exp(log_precision_sum / max_n)
 
-        # Brevity penalty
+        # Standard Papineni et al. brevity penalty: exp(1 - r / c) for c < r
         bp = 1.0
         if len(pred_tokens) < len(expected_tokens):
-            bp = min(1.0, (len(pred_tokens) / len(expected_tokens)) ** 0.5)
+            bp = math.exp(1.0 - len(expected_tokens) / len(pred_tokens))
 
-        return bp * avg_precision
+        return bp * geo_mean_precision
 
     @staticmethod
     def calculate_rouge_1(predicted: str, expected: str) -> float:
@@ -781,7 +799,7 @@ class MetricsCalculator:
         expected_tokens = expected.lower().split()
 
         if len(expected_tokens) < 2:
-            return 1.0 if len(pred_tokens) < 2 else 0.0
+            return 1.0 if expected_tokens == pred_tokens else 0.0
 
         if len(pred_tokens) < 2:
             return 0.0
@@ -1406,6 +1424,35 @@ class BaseEvalRunner(ABC):
         # Create llm_interface for compatibility with specialized runners
         self.llm_interface = self.LLMInterface(self)
 
+    def _is_reasoning_configured(self, config: Dict[str, Any]) -> bool:
+        """Return whether the active model or config spends tokens on reasoning."""
+        model = self.model_id or config.get("model_id") or config.get("model")
+        if model and (
+            model_always_reasons(model)
+            or google_model_thinks_inside_output_cap(model)
+            or openai_model_requires_max_completion_tokens(model)
+            or deepseek_model_supports_reasoning_effort(model)
+            or moonshot_model_returns_reasoning_content(model)
+        ):
+            return True
+        for key in ("reasoning_effort", "thinking_effort"):
+            val = config.get(key)
+            if isinstance(val, str) and val.strip().lower() not in (
+                "",
+                "none",
+                "off",
+                "disabled",
+            ):
+                return True
+        budget = config.get("thinking_budget_tokens")
+        if (
+            isinstance(budget, (int, float))
+            and not isinstance(budget, bool)
+            and budget > 0
+        ):
+            return True
+        return False
+
     async def _call_llm(
         self, prompt: str, system_prompt: Optional[str] = None, **kwargs
     ) -> str:
@@ -1413,17 +1460,15 @@ class BaseEvalRunner(ABC):
         # Extract known parameters to avoid duplicates
         temperature = kwargs.pop("temperature", kwargs.pop("temp", 0.7))
         max_tokens = kwargs.pop("max_tokens", None)
-        top_p = kwargs.pop("top_p", kwargs.pop("maxp", None))
+        top_p = kwargs.pop("top_p", kwargs.pop("topp", kwargs.pop("maxp", None)))
 
         # Remove any other parameter variations that might conflict
         kwargs.pop("max_token", None)  # Sometimes misspelled
         kwargs.pop("maxTokens", None)  # camelCase variant
 
-        # Build the messages payload for chat_api_call
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
+        # Build the messages payload for chat_api_call (system_prompt goes via
+        # system_message so Anthropic/Google providers do not drop it).
+        messages = [{"role": "user", "content": prompt}]
 
         # Build the call parameters
         call_params = {
@@ -1435,11 +1480,16 @@ class BaseEvalRunner(ABC):
             "streaming": False,  # Eval doesn't need streaming
         }
 
+        if system_prompt:
+            call_params["system_message"] = system_prompt
+
         # Only add optional params if they have values
         if max_tokens is not None:
             call_params["max_tokens"] = max_tokens
         if top_p is not None:
-            call_params["maxp"] = top_p  # chat_api_call uses maxp, not top_p
+            # Providers map either topp or maxp in PROVIDER_PARAM_MAP
+            call_params["topp"] = top_p
+            call_params["maxp"] = top_p
 
         # Only add kwargs that chat_api_call actually accepts
         # Based on the function signature, these are the accepted parameters:
@@ -1450,6 +1500,14 @@ class BaseEvalRunner(ABC):
             # PROVIDER_PARAM_MAP maps it for every provider; dropping it
             # here silently discarded stop_sequences (a None value is
             # harmless — project_chat_handler_kwargs skips None params).
+            "seed",
+            "reasoning_effort",
+            "thinking_effort",
+            "thinking_budget_tokens",
+            "presence_penalty",
+            "frequency_penalty",
+            "response_format",
+            "chat_template_kwargs",
             "query_system_prompt",
             "user_uploaded_images",
             "media_content",
@@ -1501,7 +1559,40 @@ class BaseEvalRunner(ABC):
                 return response["content"]
             elif "choices" in response:
                 # OpenAI-style response
-                return response["choices"][0]["message"]["content"]
+                first_choice = (response.get("choices") or [{}])[0]
+                message = (
+                    first_choice.get("message")
+                    if isinstance(first_choice, dict)
+                    else {}
+                )
+                content = (
+                    message.get("content") if isinstance(message, dict) else None
+                )
+                finish_reason = (
+                    first_choice.get("finish_reason")
+                    if isinstance(first_choice, dict)
+                    else None
+                )
+                if (
+                    finish_reason == "length"
+                    and (content is None or not str(content).strip())
+                ):
+                    raise ExecutionError(
+                        ErrorContext(
+                            category=ErrorCategory.API_COMMUNICATION,
+                            severity=ErrorSeverity.ERROR,
+                            message=(
+                                "Model response truncated at max_tokens "
+                                "(finish_reason=length) with empty content"
+                            ),
+                            error_code="RESPONSE_TRUNCATED_LENGTH",
+                            suggestion=(
+                                "Increase max_tokens or adjust reasoning budget"
+                            ),
+                            is_retryable=False,
+                        )
+                    )
+                return "" if content is None else str(content)
 
         return str(response)
 
@@ -1686,11 +1777,26 @@ class BaseEvalRunner(ABC):
                 "\n-" in predicted or "\n•" in predicted or "\n*" in predicted
             ):
                 format_score = 1.0
-            elif (
-                "paragraph" in instructions.lower()
-                and len(predicted.split("\n\n")) >= 1
-            ):
-                format_score = 1.0
+            elif "paragraph" in instructions.lower():
+                paragraphs = [
+                    p.strip()
+                    for p in predicted.strip().split("\n\n")
+                    if p.strip()
+                ]
+                non_list_paragraphs = [
+                    p
+                    for p in paragraphs
+                    if not all(
+                        line.lstrip().startswith(("-", "*", "•"))
+                        or bool(re.match(r"^\d+[.)]\s", line.lstrip()))
+                        for line in p.splitlines()
+                        if line.strip()
+                    )
+                ]
+                if non_list_paragraphs and any(
+                    len(p.split()) >= 3 for p in non_list_paragraphs
+                ):
+                    format_score = 1.0
             requirement_scores.append(format_score)
 
         # Length checking
@@ -1698,8 +1804,6 @@ class BaseEvalRunner(ABC):
             length_score = 0.0
             word_count = len(predicted.split())
             # Extract target length from instructions
-            import re
-
             length_match = re.search(r"(\d+)\s*words?", instructions.lower())
             if length_match:
                 target_length = int(length_match.group(1))
@@ -1762,13 +1866,17 @@ class BaseEvalRunner(ABC):
         # Table/CSV format
         elif "table" in format_lower or "csv" in format_lower:
             # Check for table-like structure
-            lines = predicted.strip().split("\n")
+            lines = [line for line in predicted.strip().split("\n") if line.strip()]
             if len(lines) > 1:
-                # Check if lines have consistent delimiter counts
+                # Check if lines have consistent non-zero delimiter counts
                 delimiter = "," if "csv" in format_lower else "|"
                 delimiter_counts = [line.count(delimiter) for line in lines]
-                if delimiter_counts and all(
-                    count == delimiter_counts[0] for count in delimiter_counts
+                if (
+                    delimiter_counts
+                    and delimiter_counts[0] > 0
+                    and all(
+                        count == delimiter_counts[0] for count in delimiter_counts
+                    )
                 ):
                     return 1.0
             return 0.0
@@ -2353,17 +2461,22 @@ class ClassificationRunner(BaseEvalRunner):
                 f"^{label}\\.",  # A.
                 f"^{label}\\)",  # A)
                 f"^\\({label}\\)",  # (A)
-                f"answer\\s*:?\\s*{label}",  # Answer: A
-                f"choice\\s*:?\\s*{label}",  # Choice: A
+                f"answer\\s*:?\\s*\\(?{label}\\)?\\b",  # Answer: A
+                f"choice\\s*:?\\s*\\(?{label}\\)?\\b",  # Choice: A
             ]
 
             for pattern in patterns:
-                if re.search(pattern, response_clean):
+                if re.search(pattern, response_clean, re.IGNORECASE):
                     return choice
 
-        # If no clear choice found, try to match choice text
+        # If no clear choice found, try to match choice text on word boundaries
         for choice in choices:
-            if choice.lower() in response.lower():
+            if not choice:
+                continue
+            escaped = re.escape(choice)
+            prefix = r"\b" if (choice[0].isalnum() or choice[0] == "_") else ""
+            suffix = r"\b" if (choice[-1].isalnum() or choice[-1] == "_") else ""
+            if re.search(f"{prefix}{escaped}{suffix}", response, re.IGNORECASE):
                 return choice
 
         # Extraction failed: return the None sentinel instead of
@@ -2380,15 +2493,18 @@ class ClassificationRunner(BaseEvalRunner):
             config = self.model_config.copy()
             config.update(self.task_config.generation_kwargs)
 
-            # For classification, we usually want shorter responses
-            config.setdefault("max_tokens", 10)
+            # For classification, we usually want shorter responses — unless the
+            # model reasons inside the completion cap or reasoning is enabled,
+            # where a 10-token cap truncates reasoning before any answer is emitted.
+            if not self._is_reasoning_configured(config):
+                config.setdefault("max_tokens", 10)
             config.setdefault("temperature", 0.0)  # More deterministic
 
             # Call LLM using the unified interface
             response = await self._call_llm(
                 prompt=prompt,
                 temperature=config.get("temperature", config.get("temp", 0.0)),
-                max_tokens=config.get("max_tokens", 10),
+                max_tokens=config.get("max_tokens"),
                 top_p=config.get("top_p", config.get("maxp")),
                 **{
                     k: v
@@ -3039,11 +3155,25 @@ class EvalRunner:
             if values:
                 aggregate_metrics[f"{metric_name}_mean"] = sum(values) / len(values)
                 aggregate_metrics[f"{metric_name}_count"] = len(values)
+                if metric_name != "error":
+                    # All-samples mean counting error/unscored samples as 0.0
+                    # prevents survivorship-bias inflation when errors occur.
+                    aggregate_metrics[f"{metric_name}_overall_mean"] = (
+                        sum(values) / len(results)
+                    )
+                    aggregate_metrics[f"{metric_name}_coverage"] = (
+                        len(values) / len(results)
+                    )
 
         # Add summary stats
         aggregate_metrics["total_samples"] = len(results)
         aggregate_metrics["error_count"] = sum(
-            1 for r in results if "error" in r.metrics
+            1
+            for r in results
+            if "error" in r.metrics or bool(r.error_info)
+        )
+        aggregate_metrics["error_rate"] = (
+            aggregate_metrics["error_count"] / len(results)
         )
         aggregate_metrics["success_rate"] = (
             len(results) - aggregate_metrics["error_count"]

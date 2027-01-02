@@ -309,43 +309,35 @@ class TestRaceConditions:
         def modifier():
             """Continuously modify cache."""
             for i in range(50):
-                try:
-                    if i % 3 == 0:
-                        cache.put(
-                            f"stats_query_{i}", "test", 10, [{"id": i}], f"Context {i}"
-                        )
-                    elif i % 3 == 1:
-                        cache.get(f"stats_query_{i - 1}", "test", 10)
-                    else:
-                        cache.clear()
-                except Exception:
-                    # Ignore errors during concurrent operations
-                    pass
+                if i % 3 == 0:
+                    cache.put(
+                        f"stats_query_{i}", "test", 10, [{"id": i}], f"Context {i}"
+                    )
+                elif i % 3 == 1:
+                    cache.get(f"stats_query_{i - 1}", "test", 10)
+                else:
+                    cache.clear()
 
         def stats_reader():
             """Continuously read stats."""
             stats_results = []
             for _ in range(20):
-                try:
-                    stats = cache.get_metrics()
-                    stats_results.append(stats)
-                    time.sleep(0.01)
-                except Exception:
-                    # Ignore errors during concurrent stats reading
-                    pass
+                stats = cache.get_metrics()
+                stats_results.append(stats)
+                time.sleep(0.01)
             return stats_results
 
-        # Run concurrent operations
+        # Run concurrent operations; any unexpected exception must fail the test
         with ThreadPoolExecutor(max_workers=2) as executor:
             futures = [executor.submit(modifier), executor.submit(stats_reader)]
             results = []
             for future in as_completed(futures):
                 result = future.result()
-                if result:  # stats_reader returns results
+                if result is not None:  # stats_reader returns results
                     results = result
 
-        # Verify stats were readable throughout
-        assert len(results) > 0
+        # Verify every stats read succeeded without error
+        assert len(results) == 20
         for stats in results:
             assert isinstance(stats, dict)
             assert "size" in stats
