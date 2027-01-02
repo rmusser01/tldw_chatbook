@@ -10544,9 +10544,9 @@ class ConsoleChatController:
 
         active_rejection = self._active_run_rejection(
             session_id=session_id,
-            # A raced wake refusal is machine-internal (retried later);
-            # only user-facing origins get the explanatory SYSTEM row.
-            append_row=origin
+            # SYSTEM row for a refused user send: a wake retries, a resume goes on.
+            append_row=resumed_preparation is None
+            and origin
             not in (
                 ConsoleSubmissionOrigin.AGENT_WAKE,
                 ConsoleSubmissionOrigin.GOAL_ITERATION,

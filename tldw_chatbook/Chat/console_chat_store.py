@@ -14379,10 +14379,10 @@ class ConsoleChatStore(
         nodes = self._nodes_by_session.get(session_id, {})
         if message_id is not None and message_id not in nodes:
             raise KeyError(f"Unknown Console message: {message_id}")
-        if message_id != self._active_leaf_by_session.get(session_id):
-            self.invalidate_response_rule_source(session_id, "branch_changed")
         if not self._persist_active_leaf(session_id, message_id):
             raise RuntimeError("Conversation cursor change was refused.")
+        if message_id != self._active_leaf_by_session.get(session_id):
+            self.invalidate_response_rule_source(session_id, "branch_changed")
         self._apply_active_leaf(session_id, message_id)
 
     def _apply_active_leaf(self, session_id: str, message_id: str | None) -> None:
