@@ -411,3 +411,139 @@ async def test_settings_open_reads_a_chat_that_changed_again_within_bounds(
     finally:
         await asyncio.gather(*tasks)
         database.close()
+
+
+@pytest.mark.asyncio
+async def test_streamed_text_is_left_to_the_real_screens_ticking_run_poll(
+    tmp_path, monkeypatch
+):
+    """TASK-46217: the context memo reads the run poll by the screen's own names.
+
+    The reader's unit tests use a stand-in screen. Were one of these names
+    renamed on ``ChatScreen``, the reader would read every streamed chunk at
+    once again: correct, five reads a second, and no other test red.
+    """
+    database, store, controller, screen, _pushed, tasks = _screen(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        ChatScreen, "_console_chat_controller", property(lambda _self: controller)
+    )
+    assert callable(ChatScreen._console_transcript_poll_needed)
+    screen._console_transcript_poll_needed = lambda: True
+    screen._console_transcript_sync_timer = ticking = object()
+    screen._console_transcript_poll_asked = False
+    groups = []
+    run_worker = screen.run_worker
+
+    def recording(operation, **kwargs):
+        groups.append(kwargs.get("group"))
+        return run_worker(operation, **kwargs)
+
+    screen.run_worker = recording
+    try:
+        reply = store.append_message(
+            "session-1", role=ConsoleMessageRole.ASSISTANT, content="", persist=False
+        )
+        snapshot = spend.ConsoleContextReadSnapshot.for_screen(screen, max_age=60)
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        store.append_stream_chunk(reply.id, "streamed ")
+        assert snapshot.inputs(controller, "session-1") == value
+        assert "console-context-presentation" not in groups
+        # The real starter, with a timer already ticking, only records the
+        # ask, which keeps the tick that waited from being the poll's last.
+        assert screen._console_transcript_poll_asked is True
+        assert screen._console_transcript_sync_timer is ticking
+        screen._console_transcript_sync_timer = None  # The poll has stopped.
+        assert snapshot.inputs(controller, "session-1") == value
+        assert groups.count("console-context-presentation") == 1
+    finally:
+        if tasks:
+            await asyncio.gather(*tasks)
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_a_tick_that_left_streamed_text_waiting_is_not_the_polls_last(
+    tmp_path, monkeypatch
+):
+    """TASK-46217: the screen's real poll callback, with the reader waiting.
+
+    Work that begins and ends inside one paint (TASK-34789's window) is live
+    when the reader is asked and over when the tick decides whether to stop.
+    The reader left the change to the poll, so the poll owes one more tick.
+    That tick finds no live work: the reader reads at once and the poll stops.
+    """
+    from tldw_chatbook.UI.Console_Modules import config_sync
+    from tldw_chatbook.UI.Screens import chat_screen
+
+    database, store, controller, screen, _pushed, tasks = _screen(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        ChatScreen, "_console_chat_controller", property(lambda _self: controller)
+    )
+    state = {"live": False, "work_inside_the_paint": True}
+    ticks, shown, settled, groups = [], [], [], []
+    screen._console_transcript_poll_needed = lambda: state["live"]
+    screen._console_transcript_sync_timer = None
+    screen._record_ui_timer_created = lambda _name: None
+    screen._record_ui_timer_stopped = lambda _name: None
+    screen._workspace = SimpleNamespace(
+        _invalidate_console_persisted_rows_cache=lambda: None
+    )
+    screen._fleet = SimpleNamespace(
+        _maybe_start_console_fleet_survivor_tick=lambda: None
+    )
+
+    def set_interval(_seconds, callback):
+        ticks.append(callback)
+        return SimpleNamespace(stop=lambda: None)
+
+    screen.set_interval = set_interval
+    run_worker = screen.run_worker
+
+    def recording(operation, **kwargs):
+        groups.append(kwargs.get("group"))
+        return run_worker(operation, **kwargs)
+
+    screen.run_worker = recording
+    snapshot = spend.ConsoleContextReadSnapshot.for_screen(screen, max_age=60)
+
+    async def paint(_display, _screen):
+        state["live"] = state["work_inside_the_paint"]
+        shown.append(snapshot.inputs(controller, "session-1"))
+        state["live"] = False
+
+    monkeypatch.setattr(config_sync, "run_periodic_console_sync", paint)
+    monkeypatch.setattr(config_sync, "warm_run_presentation", lambda _screen: None)
+    monkeypatch.setattr(
+        config_sync, "settle_stopped_poll", lambda *_args: settled.append(1)
+    )
+    monkeypatch.setattr(
+        chat_screen, "request_console_heap_refreeze", lambda *_args: None
+    )
+    try:
+        reply = store.append_message(
+            "session-1", role=ConsoleMessageRole.ASSISTANT, content="", persist=False
+        )
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        screen._start_console_transcript_sync_timer()
+        (tick,) = ticks
+        store.append_stream_chunk(reply.id, "streamed ")
+
+        await tick()
+        assert shown == [value]
+        assert "console-context-presentation" not in groups
+        assert screen._console_transcript_sync_timer is not None
+        assert not settled
+
+        state["work_inside_the_paint"] = False
+        await tick()
+        assert shown == [value, value]
+        assert groups.count("console-context-presentation") == 1
+        assert screen._console_transcript_sync_timer is None
+        assert settled == [1]
+    finally:
+        if tasks:
+            await asyncio.gather(*tasks)
+        database.close()
+
