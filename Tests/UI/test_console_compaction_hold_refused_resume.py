@@ -19,7 +19,6 @@ from dataclasses import replace
 import pytest
 from textual.widgets import Button
 
-from Tests.Chat.console_controller_factory import bound_app
 from Tests.UI.test_console_received_intent_feedback import (
     _received_console_case,
     _send,
@@ -35,6 +34,9 @@ from tldw_chatbook import config as config_module
 from tldw_chatbook import emergency_stop
 from tldw_chatbook.Chat import Chat_Functions
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
+from tldw_chatbook.Chat.console_configuration_preparation import (
+    publish_cold_skill_trust,
+)
 from tldw_chatbook.Chat.console_remote_commands import (
     REVISION_FIELDS,
     ConsoleRemoteCommands,
@@ -99,8 +101,10 @@ async def _speak(case, typed: str = TYPED) -> None:
     """Hand a spoken turn to the runtime while the composer holds ``typed``."""
     await _type(case, typed)
     session_id = case.session.id
-    # Direct worker capture requires the real lazy sources to be ready.
-    await bound_app(case.controller).ensure_local_skill_trust_service()
+    # As a real voice turn does first: building the skill trust service is not
+    # enough, the skills service must hold it. The Console may not have got that
+    # far, and a voice turn whose capture is unfinished is refused.
+    await publish_cold_skill_trust(case.controller.app)
     _, context = await case.controller._capture_and_resolve_turn_execution_context(
         session_id,
         await case.controller.capture_turn_configuration_snapshot(
