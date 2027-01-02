@@ -650,7 +650,7 @@ _BUDGETS: dict[str, int] = {
     # A queued prompt keeps the agent picked for it.
     # 2026-12-29, TASK-58147 (owner rule: raise by the change's own lines): +37,
     # every exit of a send settles its question: 29,231, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29231,
+    "tldw_chatbook/Chat/console_chat_controller.py": 29229,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1654,7 +1654,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation on dev a594361877 (owner rule: raise by the
     # change's own lines): 4006 -> 4028, exact.
     # Settlement proof for queued agents, and schema 34.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4028,
+    "tldw_chatbook/DB/AgentRuns_DB.py": 3977,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1856,7 +1856,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, queued delegation (owner rule: raise by the change's own
     # lines): 10361 -> 10398, exact.
     # Queued agents launch and settle through the bridge.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10398,
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10396,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -2120,7 +2120,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-49707 (owner rule 2026-10-04: raise by the change's own
     # lines): 8451 -> 8458 (+7), exact. A failed provider call logs its error's
     # type and raise site before the queue drops the error.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8458,
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8398,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2514,7 +2514,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 4184 -> 4187.
     # 2026-12-12, dev red at eea35844d4 (measured): +23 -> 4,210.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Agents/agent_runtime.py": 4210,
+    "tldw_chatbook/Agents/agent_runtime.py": 4204,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

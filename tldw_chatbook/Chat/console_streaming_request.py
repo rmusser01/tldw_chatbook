@@ -977,7 +977,23 @@ def chat_call_impl(
     message: dict = {"content": gate.full_text}
     if native_calls:
         message["tool_calls"] = native_calls
-    response: dict[str, Any] = {"choices": [{"message": message}]}
+    choice: dict[str, Any] = {"message": message}
+    reason = (
+        terminal_metadata.finish_reason if terminal_metadata is not None
+        else call_signals.logical_finish_reason() if call_signals is not None else None
+    )
+    if reason:
+        choice["finish_reason"] = reason
+    if (
+        call_signals is not None
+        and call_signals.saw_tool_calls()
+        and not native_calls
+        and not stream_cut()
+    ):
+        from tldw_chatbook.Provider_Contract import ChatToolProtocolError
+
+        raise ChatToolProtocolError(finish_reason=reason or "parse_error")
+    response: dict[str, Any] = {"choices": [choice]}
     # Design decision (TASK-16270): usage accounting is pure
     # observability. By the time this block runs, the provider turn has
     # already streamed and completed successfully — a failure HERE is

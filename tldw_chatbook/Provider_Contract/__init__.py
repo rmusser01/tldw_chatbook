@@ -189,9 +189,37 @@ class ChatUnreadableReplyError(ChatProviderError):
         super().__init__(message, status_code=None, provider=provider)
 
 
+# Closed vocabulary shared by provider observation and diagnostic export.
+TOOL_FINISH_REASONS = frozenset({
+    "stop", "length", "tool_calls", "function_call", "content_filter",
+    "end_turn", "max_tokens", "tool_use", "other",
+})
+
+
+def safe_finish_reason(value: object) -> str:
+    """Keep terminal codes without retaining arbitrary provider text."""
+    if not isinstance(value, str) or not value:
+        return ""
+    return value if value in TOOL_FINISH_REASONS else "other"
+
+
+class ChatToolProtocolError(ChatUnreadableReplyError):
+    """The provider explicitly failed to deliver a usable tool call."""
+
+    def __init__(self, *, provider: str | None = None, finish_reason: str = "parse_error") -> None:
+        super().__init__("The provider could not deliver a valid tool call.", provider=provider)
+        self.finish_reason = (
+            "parse_error" if finish_reason == "parse_error"
+            else safe_finish_reason(finish_reason) or "parse_error"
+        )
+        self.tool_protocol = ""
+
+
 def project_provider_error(exc: BaseException, provider: str) -> ChatAPIError | None:
     """Preserve known retry semantics with content-free diagnostic bodies."""
     status = getattr(exc, "status_code", None)
+    if isinstance(exc, ChatToolProtocolError):
+        return ChatToolProtocolError(provider=provider, finish_reason=exc.finish_reason)
     if isinstance(exc, ChatUnreadableReplyError):
         return ChatUnreadableReplyError(provider=provider)
     if isinstance(exc, ChatModelUnavailableError):

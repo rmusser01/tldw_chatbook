@@ -157,6 +157,8 @@ async def test_reasoning_history_remembers_normalized_target_and_clears_override
             collapsible.query(".settings-detail-row").first(Static).content
         )
         assert target_line.startswith(f"{provider_display_name('local_vllm')} / alias")
+        help_text = str(collapsible.query(".settings-detail-row").last(Static).content)
+        assert "automatic tool choice" in help_text and "tool parser" in help_text
 
         assert override.value == "inherit"
         assert next((str(label), value) for label, value in override._options) == (
@@ -165,10 +167,14 @@ async def test_reasoning_history_remembers_normalized_target_and_clears_override
         )
         assert native.value is False
 
+        collapsible.collapsed = False
+        await pilot.pause()
         override.value = "all"
         native.value = True
         await pilot.pause()
-        await pilot.click("#settings-save-category")
+        save_button = screen.query_one("#settings-save-category")
+        assert not save_button.disabled, screen._console_behavior_result
+        assert await pilot.click("#settings-save-category")
         await pilot.app.workers.wait_for_complete()
         await pilot.pause()
 
@@ -179,7 +185,7 @@ async def test_reasoning_history_remembers_normalized_target_and_clears_override
                 "reasoning_native_tool_overrides": {key: True},
             }
         }
-        assert saved == [expected_first]
+        assert saved == [expected_first], screen._console_behavior_result
         assert app.app_config["console"]["reasoning_history_overrides"] == {key: "all"}
         assert app.app_config["console"]["reasoning_native_tool_overrides"] == {
             key: True

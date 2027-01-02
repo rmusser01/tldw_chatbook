@@ -19740,7 +19740,13 @@ class SettingsScreen(BaseAppScreen):
                 )
                 remembered = Static(
                     "Remembered for this normalized endpoint and model. Native tool "
-                    "support is configured separately from reasoning replay.",
+                    "support is configured separately from reasoning replay."
+                    + (
+                        " For vLLM, configure automatic tool choice and the model's "
+                        "tool parser on the server before enabling this option."
+                        if target and target[0].lower() in {"vllm", "local_vllm"}
+                        else ""
+                    ),
                     classes="settings-detail-row",
                 )
                 native_tools.display = remembered.display = target is not None

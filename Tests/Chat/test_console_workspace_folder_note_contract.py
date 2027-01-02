@@ -257,6 +257,7 @@ def test_first_request_guides_project_exploration(request, tmp_path, monkeypatch
     note = " ".join(plan.config.workspace_context_note.split())
 
     assert "before saying project information is unavailable" in note
+    assert plan.config.workspace_tools_offered
     (alias,) = _advertised_aliases(provider)
     assert alias in note
     result = provider.invoke("fs_list", {"root_alias": alias, "path": "."})

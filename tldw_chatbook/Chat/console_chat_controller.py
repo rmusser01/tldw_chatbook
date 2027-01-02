@@ -27589,6 +27589,19 @@ class ConsoleChatController:
         ``_record_run_assistant_message`` -- the load-bearing correction of
         the native id ``create_run`` recorded, which resume anchors markers by.
         """
+        def finish(completed: ConsoleChatMessage) -> ConsoleSubmitResult:
+            self._record_run_assistant_message(run_id, completed)
+            self._set_run_state(
+                ConsoleRunState(ConsoleRunStatus.COMPLETED, "Response complete."),
+                session_id=session_id,
+            )
+            # Completed states leave the activity chip. Keep guidance out of
+            # assistant content and never toast a background chat's result.
+            notice = getattr(outcome, "tool_notice", "")
+            if notice and self.store.active_session_id == session_id:
+                self._notify_app(notice, severity="information")
+            return ConsoleSubmitResult(True, True, completed.content)
+
         placeholder = self._ensure_assistant_placeholder(
             assistant_message_id, session_id
         )
@@ -27607,12 +27620,8 @@ class ConsoleChatController:
                         stream_signals=stream_signals,
                     )
                 except KeyError:
-                    # F4 fix (Qodo wave): `session_id` is a REQUIRED
-                    # parameter of this method (always known, never
-                    # re-derived) -- the bare no-arg call defaulted to
-                    # whatever session is ACTIVE right now, wrongly
-                    # stamping a STOPPED run state on an unrelated live
-                    # session instead of this run's own owning session.
+                    # Close the owning session only. The active chat may
+                    # have changed while the repair was in progress.
                     return self._session_closed_result(session_id=session_id)
                 if selection.state == "canceled":
                     completed = self._ensure_assistant_placeholder(
@@ -27622,20 +27631,11 @@ class ConsoleChatController:
                     if completed is None:
                         return self._session_closed_result(session_id=session_id)
                     self._record_run_assistant_message(run_id, completed)
-                    return ConsoleSubmitResult(
-                        True,
-                        True,
-                        selection.selected_body,
-                    )
+                    return ConsoleSubmitResult(True, True, selection.selected_body)
             completed = self._complete_agent_message(
                 assistant_message_id, variant_mode, outcome
             )
-            self._record_run_assistant_message(run_id, completed)
-            self._set_run_state(
-                ConsoleRunState(ConsoleRunStatus.COMPLETED, "Response complete."),
-                session_id=session_id,
-            )
-            return ConsoleSubmitResult(True, True, completed.content)
+            return finish(completed)
 
         runtime_written = self._find_runtime_written_assistant(session_id)
         if runtime_written is not None and runtime_written.status in {
@@ -27645,23 +27645,13 @@ class ConsoleChatController:
             completed = self._complete_agent_message(
                 runtime_written.id, variant_mode=False, outcome=outcome
             )
-            self._record_run_assistant_message(run_id, completed)
-            self._set_run_state(
-                ConsoleRunState(ConsoleRunStatus.COMPLETED, "Response complete."),
-                session_id=session_id,
-            )
-            return ConsoleSubmitResult(True, True, completed.content)
+            return finish(completed)
 
         final_text = getattr(outcome, "final_text", "") or "No response was generated."
         completed = self.store.append_message(
             session_id, role=ConsoleMessageRole.ASSISTANT, content=final_text
         )
-        self._record_run_assistant_message(run_id, completed)
-        self._set_run_state(
-            ConsoleRunState(ConsoleRunStatus.COMPLETED, "Response complete."),
-            session_id=session_id,
-        )
-        return ConsoleSubmitResult(True, True, completed.content)
+        return finish(completed)
 
     def _record_run_assistant_message(
         self,
@@ -27776,6 +27766,14 @@ class ConsoleChatController:
         if outcome.status == RUN_ERROR and getattr(outcome, "console_copy", None):
             # TASK-33621.11 AC#4: the gateway's sentence is the whole row.
             return outcome.console_copy
+        if reason in {
+            "request exceeds model context budget",
+            "first request exceeds model context budget",
+        }:
+            return (
+                f"Agent run failed: {reason}. Check the model's context window in "
+                "Settings against the server's capacity, or try a shorter chat."
+            )
         return f"Agent run failed: {(reason or outcome.status).rstrip('.')}."
 
     @staticmethod

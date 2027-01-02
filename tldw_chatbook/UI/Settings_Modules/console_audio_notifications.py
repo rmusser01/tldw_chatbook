@@ -396,7 +396,7 @@ def compose_console_audio_notifications(screen: SettingsScreen) -> ComposeResult
             tooltip="Minimum seconds between notifications (0 to 30).",
         )
     yield StateCheckbox(
-        "Suppress while speaking or dictating",
+        "Mute for TTS or dictation",
         value=bool(
             console_audio_notification_value(screen, "suppress_during_speech")
         ),

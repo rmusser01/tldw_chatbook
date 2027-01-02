@@ -191,8 +191,10 @@ async def test_timeout_failure_is_cached_from_completion_and_cancellation_settle
         entered.set()
         await asyncio.Event().wait()
 
+    # Keep host DNS outside the 20 ms budget so the mock actually receives
+    # the request before we test timeout, negative caching and cancellation.
     target = ContextWindowTarget(
-        "custom", "custom", "http://localhost:9000", "selected"
+        "custom", "custom", "http://127.0.0.1:9000", "selected"
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         cache = ContextWindowCache(timeout=0.02)

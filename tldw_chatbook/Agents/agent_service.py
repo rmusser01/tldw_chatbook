@@ -1537,6 +1537,13 @@ def _safe_agent_step_record(
     if omit_content:
         step = _body_free_review_step(step)
     record = dataclasses.asdict(step)
+    # Preserve the exact shape of unrelated and legacy step payloads.
+    if not step.tool_protocol:
+        record.pop("tool_protocol")
+    if not step.finish_reason:
+        record.pop("finish_reason")
+    if step.tool_call_count is None:
+        record.pop("tool_call_count")
     states = dict(step.field_states)
     if step.summary:
         summary = step.summary

@@ -185,6 +185,30 @@ The list clears when the run ends. A direct reply skips agent tools.
 **No tools offered** means the request carried none. **Tools unavailable**
 means Chatbook cannot show the list yet or cannot verify the tool switch.
 
+If the model announces a workspace inspection and stops, check **Access**
+and the run's tool activity. An announcement alone does not mean a file
+was opened. When a chat offers folder access and uses vLLM's text
+protocol, the Console shows a notice if the reply completes without any
+tool calls. Chatbook never turns a promise to inspect files into a tool
+request.
+
+For a vLLM server that supports structured calls, configure automatic tool
+choice and the model's parser on the server first. For example, the
+[Muse Glimmer 1.5 serving recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-1.5-30B)
+uses `--enable-auto-tool-choice`, `--tool-call-parser muse_glimmer` and
+`--reasoning-parser muse_glimmer`. Select the endpoint and model in
+Console. In **Settings → Console Behavior → Local reasoning history**,
+open **Reasoning replay override** and enable **Native tool support**
+for that endpoint and model. Retry in a new chat and review any requested
+file access. This setting does not grant permission to read a folder.
+
+If a run instead reports that the request exceeds the context budget,
+check the server's actual per-request context window. Chatbook can use
+verified serving metadata that arrived before tool planning. If capacity
+is still unknown, go to **Settings → Providers & Models → Advanced →
+Context window** and enter the server's limit or shorten the conversation.
+A model's advertised training limit may exceed the server's capacity.
+
 The tools a send carries count toward the context meter: the status strip's
 **Context N%**, the model tab's **Request estimate**, and **Next request** and
 **Request overhead** under **Chat settings** (**Ctrl+O**) ▸ **Context and

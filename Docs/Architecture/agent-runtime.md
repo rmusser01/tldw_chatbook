@@ -211,6 +211,17 @@ input ceiling through schema loading, project startup/nested admission, preview
 and final request checks. Late inboxes cannot expand their frozen schema set.
 Terminal step metadata logging is in `Agents/tool_disclosure_diagnostics.py`.
 
+[ADR-438](../../backlog/decisions/438-agent-tool-turn-diagnostics.md) adds
+`tool_protocol`, `finish_reason` and `tool_call_count` to retained model
+steps. The count measures recognized requests before review or dispatch.
+A missing field is unknown. A count of zero means no call was recognized.
+The bug report reads these facts from bounded agent records, independently
+of the option to share tool bodies. Explicit tool parser failures are
+unreadable replies and skip transient retries. Normal text still completes
+without guessed calls or automatic resends. A local window discovered
+during send preparation can inform the first plan for the exact target.
+Once planned, the compact ceiling remains fixed under ADR-253.
+
 ### Native retained-review association (ADR281)
 
 The runtime binds a native review service only after minting the actual primary
