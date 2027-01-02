@@ -1416,8 +1416,12 @@ class ServiceWiringMixin(
     def _publish_application_services(self) -> None:
         """Set ``self.services`` once, after composition (ADR-250 section 3)."""
         from .app_services import assemble_application_services
+        from .Utils.logs_service import ensure_owner_logs_session_buffer
 
-        self.services = assemble_application_services(self)
+        self.services = assemble_application_services(
+            self,
+            logs_session_buffer=ensure_owner_logs_session_buffer(self),
+        )
 
     def _wire_character_persona_services(self) -> None:
         from .Backup_Recovery.chat_source_participants import (

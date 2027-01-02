@@ -14,6 +14,7 @@ import pytest
 from loguru import logger as loguru_logger
 
 from tldw_chatbook.UI.Logs_Window import LogRecord, LogsWindow, MAX_LOG_RECORDS
+from tldw_chatbook.Utils.logs_service import LogsViewService
 from tldw_chatbook.Utils.persistent_diagnostics import log_persistent_metadata
 
 pytestmark = pytest.mark.unit
@@ -186,9 +187,15 @@ def test_copy_all_keeps_failure_context_and_masks_credentials_and_pii() -> None:
             API_KEY_SENTINEL,
         )
 
+        service = LogsViewService(
+            read_buffer_snapshot=stub._persistent_log_handler.snapshot_records,
+            read_all_lines=stub._persistent_log_handler.snapshot_all_lines,
+        )
+
         class Window:
             app_instance = stub
             app = Clipboard()
+            _service = service
 
         LogsWindow._on_copy_all(Window())
         assert "trace validation failed: expected append" in copied[0]
@@ -210,12 +217,16 @@ def test_copy_visible_describes_the_credential_and_pii_policy() -> None:
         def notify(self, message: str, **_kwargs: object) -> None:
             notifications.append(message)
 
+    service = LogsViewService()
+    service.append_record("INFO", "test", "visible diagnostic")
+
     class _Window:
         app = _App()
+        _service = service
 
         @staticmethod
-        def _visible_records() -> list[LogRecord]:
-            return [LogRecord("INFO", "test", "visible diagnostic")]
+        def _current_filter_text() -> str:
+            return service.filter_text
 
     LogsWindow._on_copy_visible(_Window())
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -190,8 +189,13 @@ def test_log_lines_styled_by_level_with_text_intact() -> None:
 
 # UX-076 -----------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_token_display_hidden_on_non_chat_screens() -> None:
+async def test_token_display_hidden_on_non_chat_screens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from Tests.Backup_Recovery.config_test_support import install_config_source
     from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+
+    install_config_source(monkeypatch)
 
     class FooterApp(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:
@@ -209,12 +213,18 @@ async def test_token_display_hidden_on_non_chat_screens() -> None:
 async def test_copy_all_uses_full_session_buffer() -> None:
     from collections import deque
 
-    buffer = deque(["line one", "line two", "line three"])
+    from tldw_chatbook.Utils.logs_service import LogsSessionBuffer, LogsViewService
+
+    buf = LogsSessionBuffer(lines=deque(["line one", "line two", "line three"]))
+    service = LogsViewService(
+        read_buffer_snapshot=buf.snapshot_records,
+        read_all_lines=buf.snapshot_all_lines,
+    )
     copied = {}
 
     class LogsApp(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:
-            yield LogsWindow(SimpleNamespace(_log_records=deque(), _log_buffer=buffer))
+            yield LogsWindow(logs_service=service)
 
         def copy_to_clipboard(self, text: str) -> None:
             copied["text"] = text

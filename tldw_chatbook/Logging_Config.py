@@ -15,7 +15,7 @@ import threading
 import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 #
 # 3rd-Party Imports
@@ -423,7 +423,7 @@ class LogsBufferHandler(logging.Handler):
     is handed to the app loop when a record arrives from another thread.
     """
 
-    def __init__(self, app: "TldwCli") -> None:
+    def __init__(self, app: "TldwCli", *, buffer: Any = None) -> None:
         """Feed ``app``'s Logs buffers and its current Logs window.
 
         Args:
@@ -431,8 +431,11 @@ class LogsBufferHandler(logging.Handler):
                 ``_current_logs_window``. Gains ``_log_records_lock`` and
                 ``_log_records_seq``, which the Logs window reads when it seeds
                 from the buffer.
+            buffer: Optional pre-built :class:`LogsSessionBuffer` to share.
         """
         super().__init__()
+        from tldw_chatbook.Utils.logs_service import LogsSessionBuffer
+
         self.app = app
         self.setFormatter(
             RedactingFileFormatter(
@@ -444,21 +447,47 @@ class LogsBufferHandler(logging.Handler):
         # Numbering each buffered record under a lock the Logs window also
         # seeds under lets the deferred display skip a record the window
         # already loaded from the buffer (Qodo, #2904).
-        self._sequence = 0
-        app._log_records_lock = threading.Lock()
-        app._log_records_seq = 0
+        buf = buffer
+        if not isinstance(buf, LogsSessionBuffer):
+            try:
+                existing = app._logs_session_buffer
+            except AttributeError:
+                existing = None
+            buf = existing if isinstance(existing, LogsSessionBuffer) else None
+        if buf is None:
+            try:
+                existing_records = app._log_records
+            except AttributeError:
+                existing_records = None
+            try:
+                existing_lines = app._log_buffer
+            except AttributeError:
+                existing_lines = None
+            buf = LogsSessionBuffer(
+                records=existing_records,
+                lines=existing_lines,
+            )
+            app._logs_session_buffer = buf
+        self._buffer = buf
+        self._sequence = buf.sequence
+        app._log_buffer = buf.lines
+        app._log_records = buf.records
+        app._log_records_lock = buf.lock
+        app._log_records_seq = buf.sequence
 
     def snapshot_report_tail(
         self, limit: int = 500
     ) -> tuple[int, int, tuple[tuple[str, str, str], ...]]:
         """Return the sequence watermark, buffer size, and immutable sanitized tail."""
-        if type(limit) is not int or not 1 <= limit <= 500:
-            raise ValueError("report log limit must be between 1 and 500")
-        from itertools import islice
+        return self._buffer.snapshot_report_tail(limit=limit)
 
-        with self.app._log_records_lock:
-            records = tuple(reversed(tuple(islice(reversed(self.app._log_records), limit))))
-            return self.app._log_records_seq, len(self.app._log_records), records
+    def snapshot_records(self) -> tuple[int, tuple[tuple[str, str, str], ...]]:
+        """Return ``(sequence, records)`` atomically under the handler lock."""
+        return self._buffer.snapshot_records()
+
+    def snapshot_all_lines(self) -> tuple[str, ...]:
+        """Return all buffered redacted log lines atomically under the handler lock."""
+        return self._buffer.snapshot_all_lines()
 
     def emit(self, record: logging.LogRecord) -> None:
         """Append the redacted line to the buffers, then show it in the Logs view.
@@ -470,11 +499,11 @@ class LogsBufferHandler(logging.Handler):
             message = self.format(record)
             name = _safe_logger_name(record.name)
             app = self.app
-            with app._log_records_lock:
-                self._sequence += 1
-                sequence = self._sequence
-                app._log_buffer.append(message)
-                app._log_records.append((record.levelname, name, message))
+            with self._buffer.lock:
+                sequence = self._buffer.append_unlocked(
+                    record.levelname, name, message
+                )
+                self._sequence = sequence
                 app._log_records_seq = sequence
             loop = self._loop
             if loop is None or _running_loop() is loop:
