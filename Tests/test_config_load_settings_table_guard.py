@@ -752,7 +752,9 @@ def test_propagation_follows_imports_not_names():
 # TASK-659 (5fc6d32b77, 2026-12-24) added the two helper limits and a two-line
 # workspace-budget comment under the agent run budget. Removing just those four
 # lines restores the prior pin; re-pinned on purpose.
-_TEMPLATE_SHA256 = "d5d410419d6c56ccdc88a68c3dfcea3407354a8bf07350333d739b385b734224"
+# Since 2e1ae8cc3a, 9533643db4 updated Claude and Gemini model capabilities
+# and family patterns, and ba5ca72a8d revised two remote Whisper comments.
+_TEMPLATE_SHA256 = "f1e48f9d1cb09816819b6e83416ab675a4803b53dfbc48ccddd58e81a76b7671"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 

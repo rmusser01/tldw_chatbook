@@ -173,16 +173,7 @@ async def test_cloud_whisper_points_remote_whisper_at_openai_without_a_key_copy(
 
 
 def test_a_rerun_with_cloud_saved_starts_on_cloud_and_writes_nothing_unchanged() -> None:
-    # The table as the Cloud choice saves it.
-    transcription = {
-        "default_provider": "remote-whisper",
-        "default_model": "gpt-transcribe",
-        "remote_whisper": {
-            "enabled": True,
-            "api_endpoint": engines.OPENAI_TRANSCRIPTIONS_URL,
-            "api_key_env_var": "",
-        },
-    }
+    transcription = _saved_with("gpt-transcribe")
     assert engines.saved_engine(transcription, FACTS) == engines.ENGINE_CLOUD
     assert (
         engines.build_engine_commit(
@@ -1463,6 +1454,16 @@ async def test_an_ending_model_is_kept_until_cloud_is_chosen(model) -> None:
     committed = wizard.commit_config.await_args.args[0]
     assert committed["transcription"]["default_model"] == "gpt-transcribe"
     assert committed["transcription.remote_whisper"]["model"] == "gpt-transcribe"
+
+
+def test_choosing_cloud_fills_a_missing_server_model() -> None:
+    saved = _saved_with("gpt-transcribe")
+    del saved["remote_whisper"]["model"]
+    assert engines.saved_engine(saved, FACTS) == engines.ENGINE_CLOUD
+    commit = engines.build_engine_commit(
+        engines.ENGINE_CLOUD, facts=FACTS, transcription=saved
+    )
+    assert commit["transcription.remote_whisper"]["model"] == "gpt-transcribe"
 
 
 def test_choosing_cloud_replaces_a_model_saved_only_in_the_servers_own_table() -> None:

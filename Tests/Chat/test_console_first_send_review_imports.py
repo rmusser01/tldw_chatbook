@@ -84,6 +84,10 @@ for name in warm.FIRST_SEND_MODULES:
 
 family = json.loads(sys.argv[1])
 draft = sys.argv[2]
+if sys.argv[3] == "force-review":
+    from tldw_chatbook.Agents import code_review_models
+
+    code_review_models.review_turn_possible = lambda *args, **kwargs: True
 
 from Tests.console_provider_doubles import provider_resolution
 from tldw_chatbook.Agents.library_tool_provider import LibraryToolProvider
@@ -224,7 +228,9 @@ print(
 """
 
 
-def _send_in_fresh_interpreter(root: Path, draft: str) -> dict:
+def _send_in_fresh_interpreter(
+    root: Path, draft: str, *, force_review: bool = False
+) -> dict:
     """Run one first agent send of ``draft`` after the warm-up; return its record."""
     home, data, config_dir = (root / n for n in ("home", "data", "config"))
     for directory in (home, data, config_dir):
@@ -242,7 +248,10 @@ def _send_in_fresh_interpreter(root: Path, draft: str) -> dict:
     env.pop("PYTEST_CURRENT_TEST", None)
     env.pop("TLDW_CONFIG_PATH", None)
     result = subprocess.run(
-        [sys.executable, "-c", _SEND_SCRIPT, json.dumps(REVIEW_FAMILY), draft],
+        [
+            sys.executable, "-c", _SEND_SCRIPT, json.dumps(REVIEW_FAMILY), draft,
+            "force-review" if force_review else "normal",
+        ],
         cwd=REPO_ROOT,
         env=env,
         text=True,
@@ -294,7 +303,10 @@ def test_a_first_ordinary_agent_send_loads_no_review_module_on_the_ui_loop(
     loaded the managed-skill gate's module, the review delivery seam and the
     whole review service there.
     """
-    record = _send_in_fresh_interpreter(tmp_path, "hello")
+    _assert_ordinary_send(_send_in_fresh_interpreter(tmp_path, "hello"))
+
+
+def _assert_ordinary_send(record):
     # Non-vacuity: the send reached the provider, and run start built the
     # managed-skill proposal gate, the step that loaded its module live.
     assert record["dispatched"] == 1 and record["answered"], record
@@ -310,6 +322,14 @@ def test_a_first_ordinary_agent_send_loads_no_review_module_on_the_ui_loop(
     composed = set(REVIEW_COMPOSITION) & set(record["resident_after"])
     composed -= set(record["warmed"])
     assert not composed, f"an ordinary first send loaded {sorted(composed)}"
+
+
+@pytest.mark.integration
+def test_ordinary_guard_rejects_forced_review_composition(tmp_path):
+    """Reintroduce unconditional composition in the isolated child only."""
+    record = _send_in_fresh_interpreter(tmp_path, "hello", force_review=True)
+    with pytest.raises(AssertionError, match="ordinary first send loaded"):
+        _assert_ordinary_send(record)
 
 
 @pytest.mark.integration
@@ -330,9 +350,9 @@ def test_a_first_review_request_loads_the_review_service_on_a_worker_thread(
         record["loop_loads"]
     ), record
 
-    on_loop = _loaded_on_the_loop(record, REVIEW_SERVICE)
+    on_loop = _loaded_on_the_loop(record, REVIEW_COMPOSITION)
     assert not on_loop, (
-        "a first review request loaded the review service on the UI loop:\n"
+        "a first review request loaded review composition on the UI loop:\n"
         + _report(on_loop)
     )
 

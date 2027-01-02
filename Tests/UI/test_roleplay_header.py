@@ -131,14 +131,11 @@ async def test_header_is_one_row_and_the_kind_stays_visible(
 async def test_first_list_item_sits_right_under_the_one_row_toolbar(
     styled_tier, roleplay_size, mock_app_instance, roleplay_data
 ):
-    """B2b AC#2 (spec 5.3's interim geometry): the first item sits on row 13
-    at 120 columns and row 12 at 160 and wider, measured from the header
-    (spec 5.7.2 item 1). The rail title row carries Import (owner decision
-    D2), then the toolbar: the search with the controls under it at 120 (2
-    rows), beside it at 160 and wider (1 row). At 80x24, whose compact
-    workbench has one row less chrome, each control takes its own row under
-    the search (4 rows): row 14. On dev the stacked toolbar put the first
-    item on row 19 at every design size and row 18 at 80x24."""
+    """The first item follows the toolbar without an empty row.
+
+    At 80x24 the compact workbench saves one row of chrome and the
+    18-cell rail fits the controls on one row below the search field.
+    """
     async with open_styled_roleplay(
         styled_tier, mock_app_instance, size=roleplay_size
     ) as pilot:
@@ -146,7 +143,11 @@ async def test_first_list_item_sits_right_under_the_one_row_toolbar(
         nav_bottom, header_bottom = chrome_bottoms(screen)
         assert header_bottom == nav_bottom + 1
         width = roleplay_size[0]
-        band = {80: 9, 120: 8}.get(width, 7)
+        toolbar = screen.query_one("#personas-library-toolbar")
+        if width == 80:
+            assert toolbar.region.height == 2
+            assert first_list_item(screen).region.y == toolbar.region.bottom
+        band = 8 if width == 120 else 7
         assert first_list_item(screen).region.y == header_bottom + band
 
 

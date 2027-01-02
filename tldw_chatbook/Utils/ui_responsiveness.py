@@ -559,6 +559,11 @@ def compact_long_lived_heap(reason: str) -> int:
     return frozen
 
 
+#: Leave a click time to acquire the navigation lock (observed 27–53 ms).
+INPUT_QUIET_SECONDS = 0.15
+#: Yield for the first key or mouse move, then allow imports to make
+#: progress during steady input, including typing at four keys per second.
+INPUT_BURST_GAP_SECONDS = 0.5
 #: Quiet time an idle re-freeze waits for after its request and after the
 #: last user input, so it never lands in a send window or while typing.
 REFREEZE_QUIET_SECONDS = 2.0
@@ -679,7 +684,7 @@ class IdleHeapRefreezer:
         self._compact = compact
         self._freeze_count = freeze_count
         self._unfrozen_count = unfrozen_count
-        self._last_input = float("-inf")
+        self._last_input = self._last_navigation_input = float("-inf")
         self._requested_at = float("-inf")
         self._request: tuple[str, weakref.ref[Any], Callable[[Any], bool]] | None = None
         self._generation = 0
@@ -706,9 +711,16 @@ class IdleHeapRefreezer:
         #: ``(action, reason)`` of each maintenance run, newest last.
         self.actions: deque[tuple[str, str]] = deque(maxlen=32)
 
-    def note_input(self) -> None:
+    def note_input(self, *, may_navigate: bool = True) -> None:
         """Record that the user just typed, clicked or pasted."""
-        self._last_input = self._clock()
+        now = self._clock()
+        if may_navigate or now - self._last_input >= INPUT_BURST_GAP_SECONDS:
+            self._last_navigation_input = now
+        self._last_input = now
+
+    def seconds_since_navigation_input(self) -> float:
+        """Seconds since possible navigation or the start of an input burst."""
+        return self._clock() - self._last_navigation_input
 
     def seconds_since_input(self) -> float:
         """Seconds since the last user input; infinite before the first."""
@@ -836,9 +848,9 @@ class IdleHeapRefreezer:
         warm-up's modules unfrozen. Live on origin/dev 29592ecc9b
         (TASK-33620.15.51), 4 of 36 such requests met a due compaction, waited
         for 5 s of quiet, and were dropped by the first send, which then paid
-        those modules in its generation-2 passes. The warm-up waits out input
-        before its completion, as before each import, so the completion
-        re-freezes there and then, on the UI loop.
+        those modules in its generation-2 passes. The import pass can run during typing or
+        mouse motion. Its last step must defer collection to idle maintenance
+        if any input is still recent (TASK-33620.15.49).
 
         It is a runtime re-freeze, not a boot point (TASK-33620.15.50): a full
         collection first, and what it freezes counts as growth, since the
@@ -862,11 +874,13 @@ class IdleHeapRefreezer:
         Returns:
             ``"refreeze"``; ``"busy"`` when another thread's collection kept
             the full collection from running (nothing frozen); ``"held"``
-            when ``busy(owner)`` said not now; ``"off"`` when re-freezes are
-            disabled.
+            during recent input or when ``busy(owner)`` said not now;
+            ``"off"`` when re-freezes are disabled.
         """
         if not self._enabled():
             return "off"
+        if self.seconds_since_input() < INPUT_QUIET_SECONDS:
+            return "held"
         try:
             if busy is not None and busy(owner):
                 return "held"
@@ -944,9 +958,14 @@ def heap_refreezer() -> IdleHeapRefreezer:
     return _HEAP_REFREEZER
 
 
-def note_user_input() -> None:
-    """Stamp a user input for the idle re-freeze's quiet check."""
-    _HEAP_REFREEZER.note_input()
+def note_user_input(*, may_navigate: bool = True) -> None:
+    """Stamp every input for heap maintenance, and possible navigation for imports."""
+    _HEAP_REFREEZER.note_input(may_navigate=may_navigate)
+
+
+def seconds_since_navigation_input() -> float:
+    """Return the quiet interval for speculative imports only."""
+    return _HEAP_REFREEZER.seconds_since_navigation_input()
 
 
 def seconds_since_user_input() -> float:

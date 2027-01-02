@@ -2265,16 +2265,11 @@ async def test_the_marks_bar_paints_every_action_it_shows_whole(
     [(12, False), (2, True)],
     ids=["12-marks", "ascii-2-marks"],
 )
-async def test_delete_stays_whole_and_clickable_when_the_count_cannot_fit(
-    styled_tier, marks, ascii_glyphs, mock_app_instance, volume_348
+@pytest.mark.parametrize("narrow", [False, True], ids=["standard", "ten-cells"])
+async def test_delete_stays_whole_and_clickable_with_or_without_visible_count(
+    styled_tier, marks, ascii_glyphs, narrow, mock_app_instance, volume_348
 ):
-    """At 80x24 the bar has 10 content cells; the count yields before Delete.
-
-    ``✓ 12 Delete`` needs 11 cells and ``[x] 2 Delete`` needs 12, so the
-    count moves into Delete's tooltip and Delete stays, whole and clickable.
-    The Task 5 review found the count alone there, with no bulk action at
-    the standard terminal size.
-    """
+    """80x24 fits both labels. At ten cells the count moves to the tooltip."""
     async with open_styled_roleplay(
         styled_tier,
         mock_app_instance,
@@ -2283,6 +2278,12 @@ async def test_delete_stays_whole_and_clickable_when_the_count_cannot_fit(
         character_db=volume_348,
     ) as pilot:
         screen = pilot.app.screen
+        if narrow:
+            pane = screen.query_one("#personas-library-pane")
+            bar = screen.query_one("#personas-library-marks")
+            # Reserve all but ten content cells before the first mark.
+            bar.styles.padding = (0, pane.content_size.width - 10, 0, 0)
+            await settle(pilot)
         await _mark_rows(pilot, screen, visible_item_ids(screen)[1 : 1 + marks])
         inside = screen.query_one("#personas-library-marks").content_region
         delete = screen.query_one("#personas-library-marks-delete")
@@ -2290,8 +2291,14 @@ async def test_delete_stays_whole_and_clickable_when_the_count_cannot_fit(
         region = delete.region
         assert inside.x <= region.x and region.right <= inside.right, (region, inside)
         assert painted_rows(screen)[inside.y][region.x : region.right] == "Delete"
-        assert _bar(screen) == "Delete"
-        assert str(delete.tooltip) == f"{marks} marked"
+        if narrow:
+            assert inside.width == 10
+            assert _bar(screen) == "Delete"
+            assert str(delete.tooltip) == f"{marks} marked"
+        else:
+            glyph = "[x]" if ascii_glyphs else "✓"
+            assert _bar(screen) == f"{glyph} {marks} Delete"
+            assert delete.tooltip is None
         assert await pilot.click("#personas-library-marks-delete")
         await wait_until(
             pilot,

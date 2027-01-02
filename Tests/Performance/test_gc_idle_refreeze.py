@@ -1516,3 +1516,47 @@ async def test_input_posted_but_not_yet_dispatched_holds_off_a_maintenance(
         else:
             assert ops.calls == ["refreeze:run_settled"]
         await pilot.pause()
+
+
+def test_steady_typing_and_hover_defer_collection_but_not_imports(monkeypatch):
+    """Keep the click's quiet period even when a printable key follows it."""
+    from textual import events
+
+    clock, ops = Clock(), Ops()
+    refreezer = make(clock, ops)
+    monkeypatch.setattr(ui_responsiveness, "_HEAP_REFREEZER", refreezer)
+    stamp = text_selection_crash_guard._stamp_input
+    mouse = (None, 1, 2, 1, 0, 0, False, False, False)
+    stamp(events.Key("x", "x"))
+    assert ui_responsiveness.seconds_since_navigation_input() == 0
+    clock.now += 0.05
+    stamp(events.MouseDown(*mouse))
+    clock.now += 0.10
+    stamp(events.Key("x", "x"))
+    assert ui_responsiveness.seconds_since_navigation_input() == pytest.approx(0.10)
+    for _ in range(10):
+        clock.now += 0.125
+        stamp(events.MouseMove(*mouse))
+        clock.now += 0.125
+        stamp(events.Key("x", "x"))
+    assert ui_responsiveness.seconds_since_navigation_input() > 2
+    assert ui_responsiveness.seconds_since_user_input() == 0
+    stamp(events.Key("ctrl+3", None))
+    assert ui_responsiveness.seconds_since_navigation_input() == 0
+    from tldw_chatbook.UI.Console_Modules import transcript
+
+    owner = Owner()
+    monkeypatch.setattr(transcript, "_console_foreground_busy", owner_busy)
+    monkeypatch.setattr(transcript, "_console_heap_busy", owner_busy)
+    transcript.finish_console_heap_warm_up(owner, "first_send_preimport")
+    assert not ops.calls
+    for _ in range(3):
+        clock.now += 2
+        stamp(events.MouseMove(*mouse))
+        owner.fire_last()
+        assert not ops.calls
+    clock.now += 2
+    owner.fire_last()
+    assert ops.calls == ["refreeze:first_send_preimport"]
+    transcript.finish_console_heap_warm_up(owner, "first_send_preimport")
+    assert len(ops.calls) == 2

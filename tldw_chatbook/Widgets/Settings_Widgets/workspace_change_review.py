@@ -100,6 +100,9 @@ class WorkspaceChangeReviewPanel(Vertical):
 
     def on_mount(self) -> None:
         """Paint current consent and start polling unfinished preparation."""
+        # Textual skips child mounting during teardown but still delivers Mount.
+        if self._closing or self._pruning:
+            return
         self._paint_status()
         self.set_interval(0.5, self._poll_preparing)
 

@@ -707,7 +707,9 @@ async def test_navigation_keys_remain_unconsumed_outside_inspector_and_in_editab
         )
         editor = Input(id="inspector-navigation-consumption-editor")
         await section.viewport.mount(editor)
-        editor.focus()
+        # Widget.focus() defers the change, but we invoke on_key synchronously.
+        pilot.app.screen.set_focus(editor)
+        assert pilot.app.focused is editor
 
         editable_key = events.Key("n", "n")
         rail.on_key(editable_key)
@@ -715,7 +717,8 @@ async def test_navigation_keys_remain_unconsumed_outside_inspector_and_in_editab
         assert editable_key._no_default_action is False
 
         outside = pilot.app.screen.query_one("#console-native-composer")
-        outside.focus()
+        pilot.app.screen.set_focus(outside)
+        assert pilot.app.focused is outside
         outside_key = events.Key("p", "p")
         rail.on_key(outside_key)
         assert outside_key._stop_propagation is False

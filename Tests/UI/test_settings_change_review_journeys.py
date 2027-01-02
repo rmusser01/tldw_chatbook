@@ -40,6 +40,30 @@ def _receipt(host, needle):
     assert "/private/synthetic-root" not in str(receipt.renderable)
 
 
+@pytest.mark.asyncio
+async def test_change_review_pruned_before_compose_skips_paint_and_polling():
+    from unittest.mock import patch
+
+    from textual.app import App
+
+    app = App()
+    async with app.run_test() as pilot:
+        panel = WorkspaceChangeReviewPanel(
+            read_status=lambda: None,
+            toggle=lambda *_: pytest.fail("unexpected change of consent"),
+            retry=lambda: pytest.fail("unexpected retry"),
+            git_available=False,
+        )
+        # Removing before yielding skips child mounting but still delivers Mount.
+        with patch.object(panel, "set_interval", wraps=panel.set_interval) as interval:
+            app.screen.mount(panel)
+            await panel.remove()
+            await pilot.pause()
+        interval.assert_not_called()
+        assert not panel.children
+        assert not panel.is_attached
+
+
 @private_profile_test
 async def test_a_selected_git_filter_names_its_cause_and_remedy(
     request, tmp_path, monkeypatch

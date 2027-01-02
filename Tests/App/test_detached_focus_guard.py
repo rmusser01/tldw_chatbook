@@ -180,16 +180,20 @@ async def test_a_key_that_a_screen_holds_back_still_counts_as_input(
     """
     from textual import events
 
-    stamps: list[None] = []
+    stamps: list[bool] = []
     monkeypatch.setattr(
-        text_selection_crash_guard, "note_user_input", lambda: stamps.append(None)
+        text_selection_crash_guard,
+        "note_user_input",
+        lambda *, may_navigate: stamps.append(may_navigate),
     )
     app = _ShippedGuardsApp()
     async with app.run_test():
         app.screen.holds_key = lambda event: True
         stamps.clear()
         await app.on_event(events.Key("f1", None))
-        assert stamps == [None]
+        assert stamps == [True]
+        await app.on_event(events.Key("a", "a"))
+        assert stamps == [True, False]
 
 
 async def test_a_key_after_exit_logs_nothing() -> None:
