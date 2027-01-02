@@ -209,23 +209,6 @@ def recenter_window_on(
     return start
 
 
-def should_dismiss_more_menu_on_refresh(transcript: Any) -> bool:
-    """Return whether an open More menu must close on transcript refresh."""
-    from .console_message_more_menu import message_more_menus_on_screen
-
-    return bool(
-        transcript.is_attached
-        and any(
-            menu.owner is transcript
-            and (
-                menu.message_id != transcript.selected_message_id
-                or transcript._message_by_id(menu.message_id) is None
-            )
-            for menu in message_more_menus_on_screen(transcript.screen)
-        )
-    )
-
-
 def scroll_selected_message_into_view(
     transcript: Any, message_id: str, _dom_token: str | None = None
 ) -> None:

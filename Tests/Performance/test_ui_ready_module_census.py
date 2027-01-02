@@ -267,6 +267,10 @@ ABSENT_AT_READY_MODULES = (
     "tldw_chatbook.Subscriptions.watchlist_filter_service",
     "tldw_chatbook.Subscriptions.watchlist_opml_service",
     "tldw_chatbook.Subscriptions.watchlist_preview_service",
+    # TASK-78244: far jumps and action focus are first-use work. A transcript
+    # refresh that beat ready on a slow runner used to load both (1044, not 1042).
+    "tldw_chatbook.Widgets.Console.console_transcript_fill",
+    "tldw_chatbook.Widgets.Console.console_transcript_reveal",
     # Prompt Browse/Mix-ins is an explicit composer action, not mount work.
     "tldw_chatbook.Widgets.Console.console_prompts_modal",
     "tldw_chatbook.Widgets.Console.console_prompt_mixins_view",
@@ -777,6 +781,53 @@ def test_census_script_embeds_the_unit_tested_helper():
     compile(_CENSUS_SCRIPT, "<census>", "exec")
 
 
+def _run_in_fresh_profile(tmp_path: Path, script: str) -> str:
+    """Run a script in its own process and profile, and require success.
+
+    Args:
+        tmp_path: pytest fixture; holds the script's private profile.
+        script: Python source to run.
+
+    Returns:
+        The script's stdout.
+    """
+    profile = tmp_path / "first-use-profile"
+    profile.mkdir(mode=0o700)
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT", "WINDIR")
+        if key in os.environ
+    }
+    env.update(
+        {
+            "HOME": str(profile),
+            "XDG_DATA_HOME": str(profile / "data"),
+            "XDG_CONFIG_HOME": str(profile / "config"),
+            "TLDW_CONFIG_PATH": str(profile / "config.toml"),
+            "TLDW_TEST_MODE": "1",
+            "PYTHONPATH": os.pathsep.join(
+                (str(REPO_ROOT), str(REPO_ROOT / "packages/tldw_profile_core/src"))
+            ),
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+        }
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=REPO_ROOT,
+        env=env,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
 def test_console_interaction_helpers_load_only_on_first_use(tmp_path):
     """Cold Console import defers helpers; actual handlers keep canonical owners."""
     script = r"""
@@ -848,38 +899,44 @@ assert pushed[0]._snapshot.messages == (("user", "parent turn"),)
 assert pushed[0]._origin_is_current()
 print("FIRST_USE_IDENTITY_OK")
 """
-    profile = tmp_path / "first-use-profile"
-    profile.mkdir(mode=0o700)
-    env = {
-        key: os.environ[key]
-        for key in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT", "WINDIR")
-        if key in os.environ
-    }
-    env.update(
-        {
-            "HOME": str(profile),
-            "XDG_DATA_HOME": str(profile / "data"),
-            "XDG_CONFIG_HOME": str(profile / "config"),
-            "TLDW_CONFIG_PATH": str(profile / "config.toml"),
-            "TLDW_TEST_MODE": "1",
-            "PYTHONPATH": os.pathsep.join(
-                (str(REPO_ROOT), str(REPO_ROOT / "packages/tldw_profile_core/src"))
-            ),
-            "PYTHONIOENCODING": "utf-8",
-            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
-            "HF_HUB_OFFLINE": "1",
-            "TRANSFORMERS_OFFLINE": "1",
-        }
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=REPO_ROOT,
-        env=env,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=60,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "FIRST_USE_IDENTITY_OK" in result.stdout
+    assert "FIRST_USE_IDENTITY_OK" in _run_in_fresh_profile(tmp_path, script)
+
+
+def test_an_early_transcript_refresh_loads_no_reveal_code(tmp_path):
+    """A refresh that beats ``_ui_ready`` must not add modules to the census.
+
+    A slow runner can refresh the Console transcript before the app is ready.
+    That refresh loaded the two reveal modules, so the census read 1044 there
+    and 1042 elsewhere. This runs the refresh itself, without the race.
+    """
+    script = r"""
+import Tests.conftest  # private profile/null keyring/network guard before product
+import asyncio
+import importlib
+import sys
+from textual.app import App
+from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
+
+class Harness(App):
+    def compose(self):
+        yield ConsoleTranscript()
+
+async def main():
+    async with Harness().run_test() as pilot:
+        transcript = pilot.app.query_one(ConsoleTranscript)
+        assert transcript.is_mounted and transcript._can_mutate_widget(transcript)
+        await transcript.refresh_messages()
+        await pilot.pause()
+
+asyncio.run(main())
+names = (
+    "tldw_chatbook.Widgets.Console.console_transcript_reveal",
+    "tldw_chatbook.Widgets.Console.console_transcript_fill",
+)
+loaded = [name for name in names if name in sys.modules]
+assert not loaded, f"an empty transcript's refresh loaded {loaded}"
+for name in names:  # a renamed module must not turn the check above into a no-op
+    importlib.import_module(name)
+print("EARLY_REFRESH_OK")
+"""
+    assert "EARLY_REFRESH_OK" in _run_in_fresh_profile(tmp_path, script)

@@ -138,6 +138,7 @@ from tldw_chatbook.Widgets.Console.console_message_more_menu import (
     open_message_more_menu,
     remove_message_more_menus,
     restore_message_action_focus,
+    should_dismiss_more_menu_on_refresh,
 )
 from tldw_chatbook.Widgets.Console.console_selection import (
     SelectionManager,
@@ -4649,8 +4650,6 @@ class ConsoleTranscript(OwnScreenRefresh, VerticalScroll):
         """Reconcile mounted message rows from the current transcript state."""
         if not self._can_mutate_widget(self):
             return
-        from .console_transcript_reveal import should_dismiss_more_menu_on_refresh
-
         restore = (
             await self.dismiss_message_more_menu(restore_focus=False)
             if should_dismiss_more_menu_on_refresh(self)
