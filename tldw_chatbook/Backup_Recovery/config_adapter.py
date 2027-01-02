@@ -1017,7 +1017,7 @@ class _ResearchPasteStaging(_RawDeclaration):
 
             try:
                 data = _read_recovery_file(
-                    self.owner_id, entries[1].path, max_bytes=64 * 1024
+                    self.owner_id, entries[1].path, max_bytes=self.max_bytes
                 )
                 # The shipped startup sweep writes this exact empty index even
                 # when no paste has ever been staged. Other bytes stay visible.
@@ -1092,7 +1092,10 @@ class _CollectionsScaffolding(_RawDeclaration):
             ):
                 from .storage_admission import _read_recovery_file
 
-                if _read_recovery_file(self.owner_id, lock, max_bytes=1) == b"\0":
+                if (
+                    _read_recovery_file(self.owner_id, lock, max_bytes=self.max_bytes)
+                    == b"\0"
+                ):
                     return tuple(replace(item, status="unused") for item in entries)
         except (OSError, ValueError, RuntimeError):
             return tuple(replace(item, status="unavailable") for item in entries)
@@ -1154,9 +1157,9 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
         _InstanceLock("runtime.instance_lock"),
         _ConfigLock("runtime.config_lock"),
         _ChatbookScratch("runtime.chatbook_scratch"),
-        _ResearchPasteStaging("research.paste_staging"),
+        _ResearchPasteStaging("research.paste_staging", max_bytes=64 * 1024),
         _ActorImportStaging("actor_packs.import_staging"),
-        _CollectionsScaffolding("collections.archives"),
+        _CollectionsScaffolding("collections.archives", max_bytes=1),
         _TransientRuntimeFile("runtime.crash_forensics", leaf="faulthandler.log"),
         _TransientRuntimeFile(
             "runtime.scheduler_heartbeat", leaf="scheduler_heartbeat.json"
@@ -1223,6 +1226,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "citations.records_choice",
             leaf="citation_records_choice.json",
             location="config",
+            max_bytes=_MAX_CONFIG_BYTES,
         ),
         _Definition(
             "chat.prompts", leaf="Chat/prompt_templates", location="package", tree=True

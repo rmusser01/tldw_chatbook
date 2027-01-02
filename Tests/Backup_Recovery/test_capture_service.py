@@ -774,6 +774,75 @@ def test_console_opened_profile_archive_passes_isolated_review_on_a_fresh_home(
         service.close()
 
 
+def test_a_saved_citation_records_answer_backs_up_and_restores(tmp_path, monkeypatch):
+    """TASK-50823: answering "Keep a record of which sources replies cite?"
+    made every later backup end with ``backup_operation_failed``."""
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    source = tmp_path / "source" / "config.toml"
+    source.parent.mkdir(mode=0o700)
+    (tmp_path / "data" / "default_user").mkdir(parents=True, mode=0o700)
+    source.write_text(
+        f'[general]\nusers_name="default_user"\n[paths]\ndata_dir="{tmp_path / "data"}"\n'
+    )
+    source.chmod(0o600)
+    answer = source.parent / "citation_records_choice.json"
+    answer.write_text(
+        '{"schema_version": 1, "answer": "keep", "answered_at": "2026-12-26T00:00:00Z"}'
+    )
+    answer.chmod(0o600)
+    saved = answer.read_bytes()
+    monkeypatch.setattr(
+        bootstrap, "default_bootstrap_root", lambda: tmp_path / "bootstrap"
+    )
+    monkeypatch.setattr(owner_registry, "_adapters", {})
+    options = {"allow_partial": True, "staging_parent": tmp_path}
+    archive = tmp_path / "answer.tldw-backup.zip"
+    restores = tmp_path / "restores"
+    restores.mkdir(mode=0o700)
+    service = RecoveryService(tmp_path / "control")
+
+    def succeeded(operation):
+        status = service.wait(operation, timeout=120)
+        assert status["state"] == "succeeded", status["issues"]
+        return operation
+
+    try:
+        _populate_required_dependencies(
+            service.preview_backup((source,), options=options)
+        )
+        preview = service.preview_backup((source,), options=options)
+        succeeded(
+            service.start_backup(
+                (source,),
+                preview.scope_digest,
+                archive,
+                options=options,
+                password=None,
+            )
+        )
+        inspection = succeeded(service.start_inspection(archive, password=None))
+        (slot,) = (
+            row["logical_id"]
+            for row in service.summary(inspection)["destination_slots"]
+            if row["kind"] == "profile_base"
+        )
+        plan = service.preview_restore(
+            inspection,
+            mode="isolated",
+            profile_bases={slot: restores / "answered"},
+            external_destinations={},
+            target=None,
+            profile_names={slot: "Restored"},
+        )
+        succeeded(service.start_restore(inspection, plan))
+    finally:
+        service.close()
+    (restored,) = restores.rglob(answer.name)
+    assert restored.read_bytes() == saved
+    assert answer.read_bytes() == saved
+
+
 def test_public_capture_includes_legacy_mobile_and_referenced_artifact(
     tmp_path, monkeypatch
 ):
