@@ -1199,6 +1199,7 @@ async def test_controller_capture_snapshot_refuses_a_per_instance_impostor(
     from tldw_chatbook import config
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.Chat import console_configuration_preparation as prep
+    from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
     from tldw_chatbook.MCP import console_snapshot
     from tldw_chatbook.UI.Console_Modules import turn_admission
 
@@ -1215,7 +1216,7 @@ async def test_controller_capture_snapshot_refuses_a_per_instance_impostor(
         app=app, store=store, _turn_context_provider=None, _scratch_spaces=object(),
         _provider_config=object(), _disposed=False,
         _shutdown_requested=threading.Event(),
-        _provider_selection_for_session=lambda sid: "selection",
+        _provider_selection_for_session=lambda sid: ConsoleProviderSelection("p"),
     )
     monkeypatch.setattr(prep, "_mcp_attachment_source", lambda *a: None)
     monkeypatch.setattr(prep, "_require_mcp_attachment_source", lambda *a: None)
