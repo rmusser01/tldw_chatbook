@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import traceback
 from dataclasses import replace
 
 import pytest
@@ -111,6 +112,27 @@ async def _speak(case, typed: str = TYPED) -> None:
     case.controller.submit_accepted_voice_turn(SPOKEN, context)
 
 
+def _keep_ended_turns(monkeypatch, runtime) -> list:
+    """Record each ended turn's task; the app logs only its error's type."""
+    ended: list = []
+    finish = runtime._finish_custodied_turn
+
+    def keep(task, **kwargs):
+        ended.append(task)
+        return finish(task, **kwargs)
+
+    monkeypatch.setattr(runtime, "_finish_custodied_turn", keep)
+    return ended
+
+
+def _turn_errors(ended: list) -> str:
+    """Say why the send was never held: the ended turns' full errors."""
+    errors = [t.exception() for t in ended if not t.cancelled()]
+    return f"never held; {len(ended)} turn(s) ended\n" + "".join(
+        line for error in errors if error for line in traceback.format_exception(error)
+    )
+
+
 @contextlib.asynccontextmanager
 async def _held_case(monkeypatch, name: str, follow_up: bool, *, voice: bool = False):
     """Hold a send with an image; yield ``(case, image)`` with its card shown."""
@@ -137,12 +159,13 @@ async def _held_case(monkeypatch, name: str, follow_up: bool, *, voice: bool = F
             mime_type="image/png",
         )
         assert store.add_pending_attachment(session_id, image)
+        ended = _keep_ended_turns(monkeypatch, case.runtime)
         if voice:
             await _speak(case)
         else:
             _send(case, "enter")
         kind = ConsolePreparationPauseKind.CONTEXT_COMPACTION
-        assert await _until(lambda: _paused_for(case, kind), 20)
+        assert await _until(lambda: _paused_for(case, kind), 20), _turn_errors(ended)
         assert await _until(lambda: _turn_ended(case), 15)
         if voice:  # admitted without the composer's own repaint: draw the card
             await case.console._sync_native_console_chat_ui()
