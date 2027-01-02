@@ -30,6 +30,7 @@ from .console_provider_support import build_local_thinking_payload_fields
 from .local_reasoning import (
     reasoning_mode_setting,
     reasoning_override_key,
+    records_structured_thinking,
     resolve_reasoning_policy,
     supports_local_reasoning,
 )
@@ -458,10 +459,11 @@ async def resolve_reasoning_history(
     self.reasoning_policies[key] = policy
     while len(self.reasoning_policies) > gateway.REASONING_METADATA_CACHE_SIZE:
         self.reasoning_policies.pop(next(iter(self.reasoning_policies)))
+    records = records_structured_thinking(resolution.provider, resolution.model or "")
     return replace(
         resolution,
         reasoning_replay=policy,
-        local_structured_thinking="kimi" not in (resolution.model or "").lower(),
+        local_structured_thinking=records,
         **(
             {
                 "thinking_stream_disposition": "displayable",
@@ -469,7 +471,7 @@ async def resolve_reasoning_history(
             }
             if policy.verified
             and resolution.reasoning_effort != "none"
-            and "kimi" not in (resolution.model or "").lower()
+            and records
             else {}
         ),
     )

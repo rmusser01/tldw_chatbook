@@ -800,6 +800,9 @@ fields in the request; the server template can still omit older reasoning. For
 example, Gemma 4 can preserve older tool-call thinking while omitting older final
 answer thinking.
 
+A sub-agent gets back only its own earlier thinking, and follows the setting for
+the model it runs on.
+
 Conversation **Include** explicitly requests all compatible thinking; **Exclude**
 disables optional replay. Provider-required continuation remains **Required**.
 Settings shows the last detected template policy after a send. llama.cpp reports

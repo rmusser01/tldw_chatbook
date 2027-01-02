@@ -330,7 +330,7 @@ def make_call_model(
             runtime.count_model_messages(
                 accounting_rows(raw_payload),
                 config.model,
-                api_endpoint,
+                config.execution_provider or api_endpoint,
                 reasoning_replay=config.reasoning_replay,
                 continuation_groups=effective_groups,
             )
@@ -340,7 +340,7 @@ def make_call_model(
             return runtime.count_model_messages(
                 accounting_rows(rows) if groups else rows,
                 config.model,
-                api_endpoint,
+                config.execution_provider or api_endpoint,
                 reasoning_replay=config.reasoning_replay,
                 **({"continuation_groups": groups} if groups else {}),
             )
@@ -464,6 +464,10 @@ def make_call_model(
                 call_kwargs["api_base_url"] = config.base_url
             if config.execution_provider:
                 call_kwargs["execution_provider"] = config.execution_provider
+                # Only routed runs carry it: a primary's policy is already on
+                # the Console's own resolution.
+                if config.reasoning_replay is not None:
+                    call_kwargs["reasoning_replay"] = config.reasoning_replay
             checked_payload = runtime.check_host_context(payload)
             review_capture = getattr(self.registry, "_review_service", None)
             admission_scope = runtime.contextlib.nullcontext()
@@ -600,7 +604,7 @@ def make_call_model(
                 input_tokens = runtime.count_model_messages(
                     accounting_rows(payload) if selected_groups else payload,
                     config.model,
-                    api_endpoint,
+                    config.execution_provider or api_endpoint,
                     reasoning_replay=config.reasoning_replay,
                     tokenizer_model=est_model,
                     **({"continuation_groups": selected_groups} if selected_groups else {}),

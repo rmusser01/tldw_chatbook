@@ -118,6 +118,7 @@ async def _spawn_turn(
     trace_view=False,
     preset_fallback=False,
     follow_up=False,
+    local_child=False,
 ) -> SimpleNamespace:
     """Send one turn (Capture On unless ``capture`` says otherwise) whose model
     spawns a child; return the facts.
@@ -126,7 +127,9 @@ async def _spawn_turn(
     model is unavailable (404 ``model_not_found``) and whose
     ``fallback_models`` names FALLBACK_MODEL (ADR-200, TASK-42556), or names
     MODEL itself when ``"same"``. ``follow_up``: once every run has settled,
-    send the parent's next message (``facts.follow_up``)."""
+    send the parent's next message (``facts.follow_up``). ``local_child``: the
+    endpoint is a llama.cpp server and the ``worker`` preset runs FALLBACK_MODEL on
+    it, which thinks before its own fenced tool call."""
     import httpx
     import urllib3
 
@@ -154,8 +157,12 @@ async def _spawn_turn(
         Path(os.environ["TLDW_TEST_CONFIG_ROOT"])
     )
     endpoint = (
-        {**ENDPOINT, "models": [MODEL, FALLBACK_MODEL]} if preset_fallback else ENDPOINT
+        {**ENDPOINT, "models": [MODEL, FALLBACK_MODEL]}
+        if preset_fallback or local_child
+        else ENDPOINT
     )
+    if local_child:
+        endpoint["family"] = "llama_cpp"
     old_endpoint = config.get_cli_setting("custom_endpoints", "spawntrace", {})
     config.save_setting_to_cli_config("custom_endpoints", "spawntrace", endpoint)
     original_preparation = console_chat_controller.ConsoleTurnPreparation
@@ -271,6 +278,19 @@ async def _spawn_turn(
     )
 
     async def metadata(transport, request):
+        if local_child and request.method == "POST":
+            # The local transport streams over httpx, not urllib3.
+            url = request.url
+            pool = SimpleNamespace(host=url.host, port=url.port)
+            reply = physical(pool, None, "POST", url.path, body=request.content)
+            return httpx.Response(200, content=reply.read())
+        if local_child and request.url.path == "/props":
+            # Where a llama.cpp server reports its context window.
+            return httpx.Response(
+                200, json={"default_generation_settings": {"n_ctx": 32768}}
+            )
+        if local_child and request.url.path != "/v1/models":
+            return httpx.Response(200 if request.url.path == "/health" else 404)
         assert request.method == "GET" and request.url.path == "/v1/models"
         return httpx.Response(
             200, json={"data": [{"id": MODEL, "context_length": 32768}]}
@@ -310,7 +330,8 @@ async def _spawn_turn(
         if fenced_spawn and kind == "primary" and len(roles) == 2:
             from tldw_chatbook.Agents.agent_runtime import FENCE_OPEN
 
-            call = json.dumps({"name": "spawn_subagent", "arguments": {"task": task}})
+            arguments = {"task": task, **({"agent": "worker"} if local_child else {})}
+            call = json.dumps({"name": "spawn_subagent", "arguments": arguments})
             body = _sse({"content": f"{FENCE_OPEN}\n{call}\n```"}, "stop")
         elif kind == "primary" and "tool" not in roles and not fenced_spawn:
             calls = [
@@ -325,7 +346,7 @@ async def _spawn_turn(
                                 "task": each,
                                 **(
                                     {"agent": "worker"}
-                                    if parent_openai or preset_fallback
+                                    if parent_openai or preset_fallback or local_child
                                     else {}
                                 ),
                             }
@@ -350,7 +371,8 @@ async def _spawn_turn(
             from tldw_chatbook.Agents.agent_runtime import FENCE_OPEN
 
             call = json.dumps({"name": "get_current_datetime", "arguments": {}})
-            body = _sse({"content": f"{FENCE_OPEN}\n{call}\n```"}, "stop")
+            thought = {"reasoning_content": "child thought"} if local_child else {}
+            body = _sse({**thought, "content": f"{FENCE_OPEN}\n{call}\n```"}, "stop")
         else:
             text = "parent final" if kind == "primary" else "child done"
             body = _sse({"content": text}, "stop")
@@ -392,15 +414,15 @@ async def _spawn_turn(
         ),
         agent_runtime_enabled=True,
     )
-    if parent_openai or preset_fallback:
+    if parent_openai or preset_fallback or local_child:
         from tldw_chatbook.Agents.agent_models import AgentDefinition
 
         runs.create_agent_definition(
             AgentDefinition(
                 name="worker",
                 instructions="Do the task.",
-                provider="custom-ep:spawntrace",
-                model=MODEL,
+                provider="" if local_child else "custom-ep:spawntrace",
+                model=FALLBACK_MODEL if local_child else MODEL,
                 fallback_models=(
                     (
                         (
@@ -424,7 +446,7 @@ async def _spawn_turn(
                 urllib3.connectionpool.HTTPConnectionPool, "_make_request", physical
             ),
         ):
-            if preset_fallback:
+            if preset_fallback or local_child:
                 # The first send plans on an unverified 4096-token window (the
                 # metadata probe runs behind it), and the worker preset's
                 # spawn_subagent schema no longer fits beside the base prompt
@@ -842,3 +864,34 @@ async def test_trace_view_lists_child_calls_under_the_spawning_turn(
     # prompt 10 and completion 5 on every reply).
     assert {tuple(cells[4:7]) for cells in child_rows} == {("10", "0", "5")}, rows
     assert landed[1] == "Child call", landed
+
+
+@pytest.mark.parametrize("capture", ["capture_on", "capture_off"])
+async def test_child_on_another_local_model_keeps_its_thinking(
+    tmp_path, monkeypatch, capture
+):
+    """TASK-84203: under a parent with the default capture, the child's own
+    thinking is sent back to it with its tool result, and its calls are traced."""
+    facts = await _spawn_turn(
+        tmp_path,
+        monkeypatch,
+        "Say child done.",
+        child_tool=True,
+        fenced_spawn=True,
+        local_child=True,
+        capture=capture,
+    )
+    why = str(vars(facts))
+    assert facts.boundary_errors == [] and facts.refusals == [], why
+    assert ("subagent", "done") in facts.runs and facts.child_errors == [], why
+    assert ("subagent", FALLBACK_MODEL) in facts.models, why
+    sent = {"primary": [], "subagent": []}
+    for kind, messages in facts.sent:
+        sent[kind].append(
+            [m["reasoning_content"] for m in messages if "reasoning_content" in m]
+        )
+    assert sent["subagent"] == [[], ["child thought"]], why
+    assert not any(sent["primary"]), why
+    if capture == "capture_on":
+        child = [call[4:] for call in facts.owned_calls if not call[0]]
+        assert child == [("agent_first", "complete"), ("tool_loop", "complete")], why

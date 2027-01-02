@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from .console_chat_store import require_continuation_persistence_support
+from .local_reasoning import records_structured_thinking
 
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     validate_continuation_restore,
@@ -81,6 +82,7 @@ def chat_call_impl(
     }
     api_base_url = per_call_kwargs.pop("api_base_url", None)
     execution_provider = str(per_call_kwargs.pop("execution_provider", "") or "")
+    call_reasoning_replay = per_call_kwargs.pop("reasoning_replay", None)
     # Any keys still in per_call_kwargs stay ignored, exactly as before.
     # Same-target decision keys on the parent's RAW selection identity,
     # not the flattened execution key: a child explicitly routed to the
@@ -289,12 +291,18 @@ def chat_call_impl(
     call_resolution = self._resolution
     if model and model != self._resolution.model:
         # Endpoint/model metadata is frozen for the primary target; it is
-        # not rediscovered for overrides during a running agent loop.
+        # not rediscovered for overrides during a running agent loop. The
+        # saved Reasoning history setting for this model comes from the run's
+        # own config, which also counted the request with it. Only a local
+        # model has one, and its thinking is recorded by its own rule.
         call_resolution = bridge.dataclass_replace(
             self._resolution,
             model=model,
-            reasoning_replay=None,
-            local_structured_thinking=False,
+            reasoning_replay=call_reasoning_replay,
+            local_structured_thinking=call_reasoning_replay is not None
+            and records_structured_thinking(
+                parent_execution_key or self._resolution.provider, model
+            ),
         )
     # ADR-344 Task 6B: per-call sampling/base-url kwargs overlay the
     # call-local resolution (model already handled above). Only the

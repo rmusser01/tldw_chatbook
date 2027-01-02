@@ -208,7 +208,7 @@ def review_input_capacity(
         used = runtime.count_model_messages(
             list(request.messages),
             config.model,
-            api_endpoint,
+            config.execution_provider or api_endpoint,
             reasoning_replay=config.reasoning_replay,
         )
         if request.tools:

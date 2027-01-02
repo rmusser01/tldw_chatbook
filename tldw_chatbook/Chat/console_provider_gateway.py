@@ -127,7 +127,7 @@ from tldw_chatbook.Chat.console_trace_errors import (  # ADR-097 boot ratchet
 from tldw_chatbook.Chat.local_reasoning import (
     ReasoningReplayPolicy,
     effective_replay_policy,
-    supports_local_reasoning,
+    records_structured_thinking,
 )
 from tldw_chatbook.Chat.console_thinking_history import (
     ProviderThinkingSidecar,
@@ -2625,7 +2625,7 @@ def _structured_local_thinking(
     native_deepseek: bool = False,
 ) -> ProviderThinkingDelta | None:
     if not (native_deepseek and provider == "deepseek") and (
-        not supports_local_reasoning(provider, model) or "kimi" in model.lower()
+        not records_structured_thinking(provider, model)
     ):
         return None
     choices = item.get("choices")

@@ -1483,6 +1483,7 @@ class AgentRunTools:
                         else None
                     )
                 ),
+                parent=self.config.reasoning_replay,
             )
         child_config = agent_service.AgentConfig(
             model=child_model,

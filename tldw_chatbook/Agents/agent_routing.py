@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import fnmatch
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 from tldw_chatbook.Agents.agent_models import AgentDefinition
 
@@ -23,6 +23,9 @@ from tldw_chatbook.Provider_Contract.sampling_params import (
     params_to_dict,
     params_to_tuple,
 )
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.local_reasoning import ReasoningReplayPolicy
 
 DEFAULT_SUBAGENT_DEFAULT_PROVIDER = ""
 DEFAULT_SUBAGENT_DEFAULT_MODEL = ""
@@ -534,6 +537,7 @@ def resolve_child_reasoning_replay(
     model: str,
     execution_provider: str = "",
     base_url: str | None = None,
+    parent: ReasoningReplayPolicy | None = None,
 ):
     """Resolve a local sub-agent's reasoning and native-tool policy from config.
 
@@ -550,6 +554,8 @@ def resolve_child_reasoning_replay(
         model: Target model identifier.
         execution_provider: Pre-resolved execution provider key, if known.
         base_url: Target endpoint URL, if already resolved.
+        parent: Policy of the run this target serves. A mode the conversation
+            set with Include or Exclude outranks the saved setting here too.
 
     Returns:
         A ``ReasoningReplayPolicy`` for supported local reasoning transports,
@@ -603,7 +609,10 @@ def resolve_child_reasoning_replay(
     native_tools = bool(
         isinstance(overrides, Mapping) and overrides.get(key) is True
     )
-    return resolve_reasoning_policy(mode, template=None, native_tools=native_tools)
+    policy = resolve_reasoning_policy(mode, template=None, native_tools=native_tools)
+    if parent is not None and parent.source == "conversation":
+        policy = replace(policy, mode=parent.mode, source=parent.source)
+    return policy
 
 
 def resolve_preset_fallback_targets(
