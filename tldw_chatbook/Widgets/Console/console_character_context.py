@@ -101,8 +101,8 @@ class ConsoleCharacterContext(Vertical):
         self._browse_focus: ConsoleCharacterFocusIdentity | None = None
         self._search_text = ""  # as typed: the controller's query is trimmed
         self._recompose_generation = 0
-        self._focus_intent_generation = 0
         self._pending_focus_restore: ConsoleCharacterFocusIdentity | None = None
+        self._pending_scroll_restore: int | None = None
         # TASK-35970: a snapshot arrived while the browser could not be seen
         # and is not rendered yet. compose() renders the newest one.
         self._render_deferred = False
@@ -113,6 +113,65 @@ class ConsoleCharacterContext(Vertical):
     @property
     def state(self) -> ConsoleCharacterContextState:
         return self._state
+
+    def _redrawing(self) -> bool:
+        """Whether a redraw is scheduled or running (a done one is discarded late)."""
+        return any(not task.done() for task in self._render_tasks)
+
+    @property
+    def focus_restore_pending(self) -> bool:
+        """Whether focus is only away from the list and will come back to it.
+
+        A redraw took it, "Refreshing…" does not show the control that had it, or
+        the terminal window is inactive.
+        """
+        if self.screen.focused is not None or not self._presented():
+            return False
+        if (held := self._held_focus()) is not None:
+            return self in held.ancestors
+        return self._pending_focus_restore is not None and (
+            self._redrawing() or self._refreshing()
+        )
+
+    def _refreshing(self) -> bool:
+        """Whether "Refreshing…" stands in for controls its result shows again."""
+        return self._state.phase is ConsoleCharacterOperationPhase.REFRESHING
+
+    def _window_inactive(self) -> bool:
+        """Whether Textual holds this screen's focus until the window is back."""
+        return not self.app.app_focus and self.app.screen is self.screen
+
+    def _held_focus(self) -> Any | None:
+        """This screen's focus, or what an inactive terminal window gives back."""
+        focused = self.screen.focused
+        if focused is None and self._window_inactive():
+            parked = self.app._last_focused_on_app_blur
+            # A dialog that closed meanwhile leaves its own, removed control here.
+            if parked is not None and self.screen in parked.ancestors:
+                return parked
+        return focused
+
+    def _hold_focus(self, widget: Any | None) -> None:
+        """Focus ``widget``, once the terminal window is active (TASK-70141)."""
+        inactive = self._window_inactive()
+        self.screen.set_focus(None if inactive else widget)
+        if inactive:
+            self.app._last_focused_on_app_blur = widget
+
+    def claim_search_focus(self) -> bool:
+        """Have the current redraw focus its new search box when it ends.
+
+        A redraw removes the old box and mounts a new one, so focus given to
+        the box meanwhile is lost. Focus moved elsewhere before the end wins.
+
+        Returns:
+            False when there is no redraw: focus the mounted box instead.
+        """
+        if not self._redrawing():
+            return False
+        self._hold_focus(None)
+        self._pending_focus_restore = ConsoleCharacterFocusIdentity("search")
+        return True
 
     @staticmethod
     def group_dom_id(key: CharacterConversationKey) -> str:
@@ -170,8 +229,8 @@ class ConsoleCharacterContext(Vertical):
     def _observe_focus_intent(self, old: Any, new: Any) -> None:
         """External focus wins; pruning the owning node is not a new intent."""
         if new is not None and new is not self and self not in new.ancestors:
-            self._focus_intent_generation += 1
             self._pending_focus_restore = None
+            self._pending_scroll_restore = None
 
     def _start(self, coroutine: Any) -> None:
         worker = self.run_worker(
@@ -246,20 +305,14 @@ class ConsoleCharacterContext(Vertical):
         self._sync_identity_line()
         self._recompose_generation += 1
         task = self._spawn_render(
-            self._render_deferred_snapshot(
-                self._recompose_generation, self._focus_intent_generation
-            )
+            self._render_deferred_snapshot(self._recompose_generation)
         )
         if on_rendered is not None:
             task.add_done_callback(lambda _task: on_rendered())
         return True
 
-    async def _render_deferred_snapshot(
-        self, generation: int, focus_intent_generation: int
-    ) -> None:
-        await self._recompose_and_restore(
-            generation, None, None, focus_intent_generation
-        )
+    async def _render_deferred_snapshot(self, generation: int) -> None:
+        await self._recompose_and_restore(generation)
         # The sweep paused while hidden; the new rows start at 0 until its
         # next tick. Write the counts now so the opened section is current.
         self._sync_progress_counts()
@@ -285,56 +338,59 @@ class ConsoleCharacterContext(Vertical):
             self._state = state
             self._render_deferred = True
             return
-        current_focus = (
-            self._focus_identity(self.app.focused) if self.is_mounted else None
-        )
+        # This screen's focus, not the app's: a dialog may be on top (TASK-70111).
+        focused = self._held_focus()
+        current_focus = self._focus_identity(focused) if self.is_mounted else None
+        # A cleared search leaves its target in the state, and later snapshots
+        # copy it. Only the one that brings it may move focus and scroll.
+        restore = current_focus
+        asked = (state.restore_focus, state.restore_scroll_offset)
+        if asked != (self._state.restore_focus, self._state.restore_scroll_offset):
+            restore = state.restore_focus or current_focus
+            self._pending_scroll_restore = state.restore_scroll_offset
         self._state = state
         self._sync_identity_line()
-        restore = state.restore_focus or current_focus
-        if restore is None and self.app.focused is None:
+        if restore is None and focused is None:
             restore = self._pending_focus_restore
         self._pending_focus_restore = restore
         self._recompose_generation += 1
-        generation = self._recompose_generation
-        self._spawn_render(
-            self._recompose_and_restore(
-                generation,
-                restore,
-                state.restore_scroll_offset,
-                self._focus_intent_generation,
-            )
-        )
+        self._spawn_render(self._recompose_and_restore(self._recompose_generation))
 
-    async def _recompose_and_restore(
-        self,
-        generation: int,
-        focus: ConsoleCharacterFocusIdentity | None,
-        scroll_offset: int | None,
-        focus_intent_generation: int,
-    ) -> None:
-        """Restore only after Textual has mounted the new semantic projection."""
+    async def _recompose_and_restore(self, generation: int) -> None:
+        """Restore only after Textual has mounted the new semantic projection.
+
+        ``_pending_focus_restore`` names what to focus then, and
+        ``_pending_scroll_restore`` where to scroll. Both outlive a redraw
+        overtaken by a snapshot that copies the target; a snapshot with another
+        target replaces the scroll. A move of focus out of the browser clears
+        both, and `claim_search_focus` can set the first.
+        """
 
         if not self.is_attached or not self.app.screen_stack:
             return
-        focused = self.app.focused
+        focused = self._held_focus()
         if focused is not None and self in focused.ancestors:
-            if focus is None:
+            if self._pending_focus_restore is None:
                 # Focus entered the browser after this render was scheduled
                 # (a Roleplay/Library return focuses search as it opens the
                 # section, TASK-35970): keep it rather than prune it to None.
-                focus = self._focus_identity(focused)
+                self._pending_focus_restore = self._focus_identity(focused)
             # Avoid Textual's automatic external fallback while pruning the
-            # old node. A real subsequent external focus still advances intent.
-            self.screen.set_focus(None)
+            # old node. A real subsequent external focus still wins.
+            self._hold_focus(None)
         await self.recompose()
         if (
             self.is_attached
             and bool(self.app.screen_stack)
             and generation == self._recompose_generation
-            and focus_intent_generation == self._focus_intent_generation
         ):
-            self._restore_browse_position(focus, scroll_offset)
-            self._pending_focus_restore = None
+            self._restore_browse_position(
+                self._pending_focus_restore, self._pending_scroll_restore
+            )
+            self._pending_scroll_restore = None
+            # A "Refreshing…" redraw has no rows: the next one restores the row.
+            if self._held_focus() is not None:
+                self._pending_focus_restore = None
 
     def _outer_scroll(self) -> Any | None:
         try:
@@ -372,12 +428,16 @@ class ConsoleCharacterContext(Vertical):
         scroll_offset: int | None,
     ) -> None:
         if focus is not None:
-            try:
-                self.query_one(f"#{self._resolve_focus_id(focus)}").focus()
-            except (NoMatches, QueryError):
-                if self._state.query:  # the focused result row is gone
-                    for box in self.query(f"#{CONSOLE_CHARACTER_SEARCH_ID}"):
-                        box.focus()
+            target = next(iter(self.query(f"#{self._resolve_focus_id(focus)}")), None)
+            if target is None and not self._refreshing():
+                # A new search or its result, or Retry, replaced the control.
+                target = next(iter(self.query(f"#{CONSOLE_CHARACTER_SEARCH_ID}")), None)
+            if target is not None:
+                # Now, not `focus()`: that queues the move, and nothing has
+                # focus until it runs. A new widget has no size yet, and only
+                # `scroll_visible` waits for one.
+                self._hold_focus(target)
+                target.scroll_visible(animate=False)
         outer = self._outer_scroll()
         if outer is not None and scroll_offset is not None:
             outer.scroll_to(y=scroll_offset, animate=False, immediate=True, force=True)
@@ -601,7 +661,7 @@ class ConsoleCharacterContext(Vertical):
         search.tooltip = "Global Keyword search over local character chats"
         yield search
 
-        if self._state.phase is ConsoleCharacterOperationPhase.REFRESHING:
+        if self._refreshing():
             yield Static(
                 "Refreshing local character chats…",
                 id="console-character-loading",
@@ -617,7 +677,10 @@ class ConsoleCharacterContext(Vertical):
             return
         if self._state.error:
             yield Static(self._state.error, id="console-character-error", markup=False)
-            yield Button("Retry", id="console-character-retry", compact=True)
+            retry = Button("Retry", id="console-character-retry", compact=True)
+            # Pressing it redraws the list without it: focus goes to the search.
+            retry.character_focus_identity = ConsoleCharacterFocusIdentity("search")
+            yield retry
             return
         if self._state.query:
             yield from self._compose_search_rows()
