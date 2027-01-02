@@ -2577,7 +2577,7 @@ async def test_mounted_activity_renders_ready_and_expands_bounded_failure(
 
 
 async def _mount_vllm_screen(
-    app, pilot
+    app, pilot, *, wait_for_profiles: bool = True
 ) -> tuple[LLMScreen, LLMManagementWindow, VllmSetupView]:
     screen = LLMScreen(app)
     await app.push_screen(screen)
@@ -2589,6 +2589,9 @@ async def _mount_vllm_screen(
         await pilot.pause()
         views = list(screen.query(VllmSetupView))
         if views and views[0].is_mounted:  # It takes no edits before (TASK-68391).
+            # The first profile load repaints the pane and enables its buttons.
+            if wait_for_profiles:
+                await _wait_for_profile_mutation_idle(screen, pilot)
             return screen, window, views[0]
     raise AssertionError("vLLM setup view did not mount")
 
@@ -2958,7 +2961,9 @@ async def test_delayed_profile_hydration_interaction_fence_preserves_exact_ready
     assert owner.settle(token, expected_ready)
 
     async with app.run_test(size=(235, 52)) as pilot:
-        screen, _, view = await _mount_vllm_screen(app, pilot)
+        screen, _, view = await _mount_vllm_screen(
+            app, pilot, wait_for_profiles=False
+        )
         assert load_entered.wait(1)
         assert not screen._vllm_profiles_loaded
         before = owner.snapshot()
@@ -3111,7 +3116,9 @@ async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
     )
     app = _build_test_app()
     async with app.run_test(size=(235, 52)) as pilot:
-        screen, _, view = await _mount_vllm_screen(app, pilot)
+        screen, _, view = await _mount_vllm_screen(
+            app, pilot, wait_for_profiles=False
+        )
         worker = await _finish_in_removal_window(
             app, screen, view, removal, load_entered, release_load
         )
@@ -3187,7 +3194,9 @@ async def test_fresh_screen_profile_load_failure_invalidates_ready_with_recovery
     assert owner.settle(token, _ready_result(token))
 
     async with app.run_test(size=(235, 52)) as pilot:
-        screen, _, view = await _mount_vllm_screen(app, pilot)
+        screen, _, view = await _mount_vllm_screen(
+            app, pilot, wait_for_profiles=False
+        )
         assert load_entered.wait(1)
         focused = view.query_one("#vllm-stop", Button)
         focused.focus()
