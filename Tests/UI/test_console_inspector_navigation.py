@@ -2366,6 +2366,12 @@ async def test_footer_and_f1_help_read_live_inspector_focus(monkeypatch):
 
         outside = screen.query_one("#console-native-composer")
         outside.focus()
+        # ``focus()`` is deferred: until it lands, focus may still be in the rail.
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: outside.has_focus_within,
+            description="composer focus before reading the footer",
+        )
         screen._register_console_footer_shortcuts()
         assert ("n/p", "Sections") not in registered[-1][1]
 

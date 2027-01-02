@@ -92,6 +92,9 @@ reply and the spoken version must fit the existing 5,000-character speech limit.
   **Esc** / **Ctrl+Shift+H** to exit the loop from any phase.
 - The mic closes while a reply is generated/spoken (no echo cancellation),
   then reopens for your next turn.
+- If a spoken message is refused (for example by the emergency stop) while
+  the composer holds text you typed, your text stays there. The spoken
+  message is offered above the composer as an unsent turn.
 - A capture ends itself at 60 seconds — in the normal pipeline that ends
   the turn (retained text lands in your draft); it is not a turn boundary.
 

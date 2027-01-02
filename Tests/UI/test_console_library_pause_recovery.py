@@ -284,7 +284,9 @@ async def test_cancel_after_a_resend_leaves_the_message_on_the_shelf_for_a_follo
             for key in "next":
                 press(host, key, key)
             await until(lambda: composer.draft_text() == "next")
-            console.query_one("#console-stop-generation", Button).press()
+            stop = console.query_one("#console-stop-generation", Button)
+            await until(lambda: stop.display)  # a hidden button ignores press()
+            stop.press()
             await until(lambda: _paused_retrieval(controller))
             cancel = console.query_one(_CARD_ACTIONS["Cancel send"], Button)
             await until(lambda: cancel.display and not cancel.disabled)
@@ -682,14 +684,10 @@ async def test_a_card_retry_whose_failed_commit_pauses_and_cancel_send_frees_the
             library.release.set()
             console.query_one(_CARD_ACTIONS["Retry Library search"], Button).press()
             await until(lambda: bool(refused))
+            # Not the shelf: until it repaints, it still offers the first pause.
             await until(
-                lambda: (
-                    _shelf_offers_unsent_turn(console)
-                    or _paused(controller, ConsolePreparationPauseKind.PERSISTENCE)
-                )
-            )
-            assert _paused(controller, ConsolePreparationPauseKind.PERSISTENCE), (
-                getattr(store.preparation_for_session(session_id), "state", None)
+                lambda: _paused(controller, ConsolePreparationPauseKind.PERSISTENCE),
+                pending=lambda: store.preparation_for_session(session_id),
             )
             assert gateway.stream_calls == 0
             cancel = console.query_one(_CARD_ACTIONS["Cancel send"], Button)

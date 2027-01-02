@@ -203,8 +203,14 @@ async def _drive_to_hold(host, pilot, monkeypatch, adapter, adapter_calls):
     assert held is not None and held.pause_kind is (
         ConsolePreparationPauseKind.CONTEXT_COMPACTION
     ), (held, controller.run_state_for(session.id))
-    await console._sync_native_console_chat_ui()
-    await pilot.pause()
+    card = console.query_one(TraceCallRecoveryCallout)
+    # A sync asked for while another runs only queues a later one; wait for its card.
+    for _ in range(100):
+        await console._sync_native_console_chat_ui()
+        await pilot.pause()
+        if card.display:
+            break
+        await pilot.pause(0.1)
     return console, controller, session, runtime, held_draft
 
 
@@ -351,6 +357,7 @@ async def test_an_ask_hold_shows_the_card_and_each_action_completes(
                 last = controller.store.messages_for_session(session.id)[-1]
                 assert last.role is ConsoleMessageRole.ASSISTANT
                 assert last.status != "failed"
+            assert runtime._turn_recoveries == {}  # TASK-67411: its card settled it
             assert "waiting for dispatch" not in _frame(host)
     finally:
         if console is not None:
@@ -560,7 +567,10 @@ async def test_a_default_agent_chat_reads_ready_then_may_pause_and_the_send_hold
                 memory = spend.ConsoleContextReadSnapshot.for_screen(
                     console, max_age=1.0
                 )
-                assert await memory.warm(controller, session.id)
+                # A background repaint during the read makes a passive read refuse.
+                async with asyncio.timeout(5):
+                    while not await memory.warm(controller, session.id):
+                        await asyncio.sleep(0.05)
                 await _sync_console_control_bar_now(console)
                 for _ in range(5):
                     await console._sync_native_console_chat_ui()
